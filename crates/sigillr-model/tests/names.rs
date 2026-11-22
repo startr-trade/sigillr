@@ -275,3 +275,26 @@ fn refuses_mail_domain_after_separator() {
         assert_eq!(user_id_reason(input), None, "user_id {input:?}");
     }
 }
+
+// --- T3: phone numbers ---
+
+#[test]
+fn refuses_phone_number_patterns() {
+    // R-2
+    for input in [
+        "+91 98765 43210",
+        "(555) 123-4567",
+        "555.123.4567",
+        "user5551234567",
+        "５５５１２３４５６７",
+        "९८७६५४३२१०",
+    ] {
+        assert_pseudonym(input, Reason::PhoneNumber);
+    }
+    assert_eq!(user_id_reason("user5551234567"), Some(Reason::PhoneNumber));
+    assert_eq!(user_id_reason("555-123-4567"), Some(Reason::PhoneNumber));
+    for input in ["agent-007", "2026", "r2d2"] {
+        assert_eq!(user_id_reason(input), None, "user_id {input:?}");
+        assert_eq!(pseudonym_reason(input), None, "pseudonym {input:?}");
+    }
+}
