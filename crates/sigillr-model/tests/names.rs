@@ -298,3 +298,96 @@ fn refuses_phone_number_patterns() {
         assert_eq!(pseudonym_reason(input), None, "pseudonym {input:?}");
     }
 }
+
+// --- T7: free text and upheld appeals ---
+
+#[test]
+fn screen_text_refuses_contact_details() {
+    // R-1, R-2 on free text: no length or grammar rules.
+    assert_eq!(
+        screen_text("write to alice@example.com please"),
+        Err(Reason::PlainEmail)
+    );
+    assert_eq!(
+        screen_text("Please mail alice at example dot com"),
+        Err(Reason::SpelledOutEmail)
+    );
+    assert_eq!(
+        screen_text("call me on +1 555 123 4567"),
+        Err(Reason::PhoneNumber)
+    );
+    // A hidden character can't split an address in free text.
+    assert_eq!(
+        screen_text("a\u{200B}lice@example.com"),
+        Err(Reason::PlainEmail)
+    );
+    assert_eq!(
+        screen_text("This name is my real name and I want it back."),
+        Ok(())
+    );
+    assert_eq!(screen_text(&"x".repeat(500)), Ok(()));
+    assert_eq!(screen_text(""), Ok(()));
+}
+
+#[test]
+fn allowing_skips_only_the_named_rule() {
+    let any_domain = Reason::MailDomain {
+        domain: String::new(),
+    };
+    // The allowed rule is skipped, whatever its payload.
+    assert_eq!(
+        check_user_id_allowing("gmail-com", &any_domain)
+            .unwrap()
+            .as_str(),
+        "gmail-com"
+    );
+    assert_eq!(
+        check_user_id_allowing("555-123-4567", &Reason::PhoneNumber)
+            .unwrap()
+            .as_str(),
+        "555-123-4567"
+    );
+    assert_eq!(
+        check_user_id_allowing("sigillr", &Reason::Reserved)
+            .unwrap()
+            .as_str(),
+        "sigillr"
+    );
+    // Every other rule still runs.
+    assert_eq!(
+        check_user_id_allowing("gmail-com", &Reason::PhoneNumber)
+            .unwrap_err()
+            .reason
+            .code(),
+        "mail_domain"
+    );
+    assert_eq!(
+        check_pseudonym_allowing("alice@example.com", &Reason::PlainEmail)
+            .unwrap_err()
+            .reason,
+        Reason::MailDomain {
+            domain: "com".to_owned()
+        }
+    );
+    assert_eq!(
+        check_user_id_allowing("sigillr", &Reason::PhoneNumber)
+            .unwrap_err()
+            .reason,
+        Reason::Reserved
+    );
+    // Hidden characters and the user_id grammar are never allowable.
+    assert_eq!(
+        check_pseudonym_allowing("ali\u{200B}ce", &Reason::HiddenCharacters)
+            .unwrap_err()
+            .reason,
+        Reason::HiddenCharacters
+    );
+    assert_eq!(
+        check_user_id_allowing("al_ice", &Reason::Syntax)
+            .unwrap_err()
+            .reason,
+        Reason::Syntax
+    );
+    // An ordinary name passes whatever is allowed.
+    assert!(check_pseudonym_allowing("Alice Smith", &Reason::PlainEmail).is_ok());
+}
