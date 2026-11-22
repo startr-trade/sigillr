@@ -28,9 +28,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The lock mode every audit object is written with.
 pub const LOCK_MODE: &str = "COMPLIANCE";
 
-/// The writer credential's policy (`BUCKET` stands for the bucket name): put objects, read
-/// their attributes (checksum) and retention; no read of contents, no delete, no retention
-/// change (R-4).
+/// The writer credential's policy (`BUCKET` stands for the bucket name): put objects (with
+/// `s3:PutObjectRetention`, which a PUT carrying object-lock headers is authorised as; under
+/// COMPLIANCE it can only lengthen), read their attributes (checksum) and retention; no
+/// delete, no shortening (R-4). Caveat: S3 and the compatible servers checked also require
+/// `s3:GetObject` for GetObjectAttributes (an open point for the person).
 pub const WRITER_POLICY: &str = include_str!("../policy/writer.json");
 /// The audit role's policy: read and list objects; nothing else.
 pub const AUDITOR_POLICY: &str = include_str!("../policy/auditor.json");
@@ -496,7 +498,8 @@ mod tests {
             [
                 "s3:GetObjectAttributes",
                 "s3:GetObjectRetention",
-                "s3:PutObject"
+                "s3:PutObject",
+                "s3:PutObjectRetention"
             ]
         );
         assert_eq!(actions(AUDITOR_POLICY), ["s3:GetObject", "s3:ListBucket"]);
