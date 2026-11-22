@@ -215,3 +215,63 @@ proptest! {
         let _ = check_pseudonym_allowing(&s, &Reason::PlainEmail);
     }
 }
+
+// --- T2: email detectors ---
+
+#[test]
+fn refuses_plain_email() {
+    // R-1. These are the examples docs/guide/choosing-a-user-id.md shows.
+    for input in ["alice@example.com", "a.b+c@sub.example.co.uk", "me @ home"] {
+        assert_both(input, Reason::PlainEmail);
+    }
+}
+
+#[test]
+fn refuses_spelled_out_at_dot() {
+    // R-1
+    for input in [
+        "alice at example dot com",
+        "alice(at)example(dot)com",
+        "alice[at]example[dot]com",
+        "alice {at} example {dot} com",
+        "alice <at> example <dot> com",
+        "alice at example.com",
+    ] {
+        assert_pseudonym(input, Reason::SpelledOutEmail);
+    }
+    assert_both("alice-at-example-dot-com", Reason::SpelledOutEmail);
+}
+
+#[test]
+fn refuses_fullwidth_and_lookalike_at_after_nfkc() {
+    // R-1
+    assert_both("alice＠example.com", Reason::LookalikeAt);
+    assert_both("alice﹫example.com", Reason::LookalikeAt);
+    assert_both("ａｌｉｃｅ@ｅｘａｍｐｌｅ.ｃｏｍ", Reason::PlainEmail);
+}
+
+#[test]
+fn refuses_mail_domain_after_separator() {
+    // R-1
+    let gmail = || Reason::MailDomain {
+        domain: "gmail".to_owned(),
+    };
+    assert_both("alice at gmail", gmail());
+    assert_both("gmail-com", gmail());
+    assert_pseudonym(
+        "example.in",
+        Reason::MailDomain {
+            domain: "in".to_owned(),
+        },
+    );
+    assert_eq!(user_id_reason("johnatgmail"), Some(gmail()));
+    assert_both("gmaildotcom", gmail());
+    assert_both("johngmailcom", gmail());
+    // Not refused: no false positive on ordinary words next to "at" or "dot".
+    for input in ["Dot Matrix", "Atlas", "Mr. Smith", "at-home", "rust-dev"] {
+        assert_eq!(pseudonym_reason(input), None, "pseudonym {input:?}");
+    }
+    for input in ["atlas", "at-home", "rust-dev"] {
+        assert_eq!(user_id_reason(input), None, "user_id {input:?}");
+    }
+}

@@ -286,13 +286,13 @@ fn data_lines(file: &'static str) -> impl Iterator<Item = &'static str> {
 /// Steps 4 to 8 on the detection form `n` (and its skeleton).
 fn screen(input: &str, n: &str, allowed: Option<&Reason>) -> Result<(), Reason> {
     let mut gate = Gate::new(allowed);
-    let tokens = email::tokenise(n);
+    let tokens = email::tokenise(n, email::Form::Normalised);
     gate.check(email::plain(n, input))?;
     gate.check(email::spelled_out(&tokens))?;
     gate.check(email::mail_domain(&tokens, email::Form::Normalised))?;
     let s = normalise::skeleton_form(n);
     if !gate.found {
-        let folded = email::tokenise(&s);
+        let folded = email::tokenise(&s, email::Form::Skeleton);
         let hit = email::plain(&s, input).is_some()
             || email::spelled_out(&folded).is_some()
             || email::mail_domain(&folded, email::Form::Skeleton).is_some();
