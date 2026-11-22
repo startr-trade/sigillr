@@ -24,7 +24,17 @@ HEAVY :=
 endif
 endif
 
-.PHONY: help ci fmt lint deny cross test actionlint docs no-c
+# Image builds take the whole budget and the kind targets a container slot; heavy, on demand and
+# nightly, never a PR gate (house rules). Override with `make kind-test HEAVY_EXCL= HEAVY_DOCKER=`.
+ifeq ($(origin HEAVY_EXCL),undefined)
+HEAVY_EXCL := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes)),heavy excl)
+endif
+ifeq ($(origin HEAVY_DOCKER),undefined)
+HEAVY_DOCKER := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes)),heavy docker)
+endif
+IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
+
+.PHONY: help ci fmt lint deny cross test actionlint docs no-c image kind-up kind-test kind-down
 
 help: ## List the targets.
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -85,3 +95,20 @@ NO_C_CHANGED = $(shell { git diff --name-only $(NO_C_BASE)...HEAD -- $(NO_C_PATH
 # on artifacts a C compiler built.
 no-c: ## Build everything, tests included, with no C compiler available (the build is the proof).
 	CC=/bin/false CXX=/bin/false CARGO_TARGET_DIR=target/no-c $(HEAVY) cargo build --workspace --all-targets --locked -j$(CARGO_JOBS)
+
+image: ## Build the container image as sigillr:dev (and the ghcr.io name the kind manifests use).
+	$(HEAVY_EXCL) docker build -t sigillr:dev -t $(IMAGE_DEV) .
+
+kind-up: ## Create the local kind cluster (127.0.0.1:8443 only) and load the dev image.
+	$(HEAVY_DOCKER) kind create cluster --name sigillr --config deploy/kind/kind.yaml
+	$(HEAVY_DOCKER) kind load docker-image $(IMAGE_DEV) --name sigillr
+
+kind-test: ## Deploy the dev image to kind with OpenTofu and run scripts/kind-smoke.sh.
+	$(HEAVY_DOCKER) tofu -chdir=deploy/tofu/envs/kind init -input=false
+	$(HEAVY_DOCKER) tofu -chdir=deploy/tofu/envs/kind apply -auto-approve -input=false -var image_tag=dev
+	kubectl --context kind-sigillr -n sigillr wait --for=condition=Available deploy/sigillr --timeout=300s
+	$(HEAVY_DOCKER) scripts/kind-smoke.sh $(KIND_SMOKE_ARGS)
+
+kind-down: ## Delete the local kind cluster and the kind env's local state.
+	kind delete cluster --name sigillr
+	rm -f deploy/tofu/envs/kind/terraform.tfstate deploy/tofu/envs/kind/terraform.tfstate.backup

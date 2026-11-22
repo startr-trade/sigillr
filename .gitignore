@@ -2,3 +2,6 @@
 .claude/settings.local.json
 .claude/worktrees/
 /target
+# OpenTofu state of the local kind env (B-070) and provider caches
+deploy/tofu/envs/kind/*.tfstate*
+deploy/tofu/**/.terraform/
