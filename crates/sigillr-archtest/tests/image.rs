@@ -633,6 +633,8 @@ fn tofu_module_takes_both_origins() {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || ".-".contains(*c))
                 .collect();
+            // A sentence may end right after the URL: its full stop is not part of the host.
+            let host = host.trim_end_matches('.');
             let allowed = host == "example.org"
                 || host.ends_with(".example.org")
                 || host == "github.com"
