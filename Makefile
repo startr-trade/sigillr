@@ -35,8 +35,10 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 	@$(MAKE) --no-print-directory deny
 	@$(MAKE) --no-print-directory cross
 	@$(MAKE) --no-print-directory test
-	@if [ -n "$(NO_C_CHANGED)" ]; then $(MAKE) --no-print-directory no-c; \
-	 else echo "no-c: skipped (no dependency or toolchain change since $(BASE); run make no-c to force)"; fi
+	@if [ -z "$(NO_C_BASE)" ]; then echo "no-c: neither $(BASE) nor $(BASE_FALLBACK) resolves; running it"; \
+	 $(MAKE) --no-print-directory no-c; \
+	 elif [ -n "$(NO_C_CHANGED)" ]; then $(MAKE) --no-print-directory no-c; \
+	 else echo "no-c: skipped (no dependency or toolchain change since $(NO_C_BASE); run make no-c to force)"; fi
 	@echo "make ci: all steps passed"
 
 fmt: ## cargo fmt --check.
@@ -72,9 +74,12 @@ docs: ## Build the user guide (mdBook).
 
 # The no-C proof only changes when dependencies or the toolchain do, so `make ci` runs it only
 # when this branch changes those files against BASE (CI also runs it nightly).
+# BASE falls back to BASE_FALLBACK; when neither resolves, `make ci` runs the proof (DEF-005).
 BASE ?= origin/main
+BASE_FALLBACK ?= main
 NO_C_PATHS := Cargo.toml Cargo.lock rust-toolchain.toml
-NO_C_CHANGED = $(shell { git diff --name-only $(BASE)...HEAD -- $(NO_C_PATHS); git diff --name-only HEAD -- $(NO_C_PATHS); } 2>/dev/null | head -1)
+NO_C_BASE = $(shell for b in $(BASE) $(BASE_FALLBACK); do git rev-parse -q --verify "$$b^{commit}" >/dev/null 2>&1 && { echo "$$b"; break; }; done)
+NO_C_CHANGED = $(shell { git diff --name-only $(NO_C_BASE)...HEAD -- $(NO_C_PATHS); git diff --name-only HEAD -- $(NO_C_PATHS); } 2>/dev/null | head -1)
 
 # Its own target directory: cargo does not rebuild for a changed CC, so reusing target/ would pass
 # on artifacts a C compiler built.

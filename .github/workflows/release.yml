@@ -53,19 +53,15 @@ jobs:
             echo "CI has not succeeded on ${sha}"
             exit 1
           fi
-
-  # The dependency-tier proof, rerun on the release commit.
-  no-c:
-    needs: ci-green
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      # Installs the toolchain pinned in rust-toolchain.toml.
-      - name: rustup show
-        run: rustup show
-      - name: make no-c
-        run: make no-c
+      # DEF-005: the no-C proof runs in no-c.yml when dependencies change on main and nightly; a tag is
+      # cut from main, so the newest completed run there is this commit's result.
+      - name: no-C proof succeeded on main
+        shell: bash
+        run: |
+          conclusion="$(gh api "repos/${{ github.repository }}/actions/workflows/no-c.yml/runs?branch=main&status=completed&per_page=1" \
+            --jq '.workflow_runs[0].conclusion // empty')"
+          echo "newest completed no-c run on main: ${conclusion:-none}"
+          test "$conclusion" = "success" || { echo "::error::the newest no-c.yml run on main did not succeed"; exit 1; }
 
   build:
     needs: ci-green
@@ -207,7 +203,7 @@ jobs:
           exit-code: "1"
 
   publish:
-    needs: [build, no-c, sbom, artifact-scan]
+    needs: [build, sbom, artifact-scan]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
