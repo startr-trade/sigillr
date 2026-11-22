@@ -21,6 +21,7 @@ sigillr-index = { path = "crates/sigillr-index", version = "0.1.0" }
 sigillr-archtest = { path = "crates/sigillr-archtest", version = "0.1.0" }
 sigillr-model = { path = "crates/sigillr-model", version = "0.1.0" }
 sigillr-testkit = { path = "crates/sigillr-testkit", version = "0.1.0" }
+sigillr-audit = { path = "crates/sigillr-audit", version = "0.1.0" }
 toml = "0.9"
 clap = { version = "4.5", features = ["derive"] }
 gix-hash = { version = "0.28.1", features = ["sha1"] }
@@ -38,3 +39,12 @@ criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic"] }
 getrandom = "0.2.16"
+rusty-s3 = { version = "0.7.0", default-features = false }
+reqwest = { version = "0.12.28", default-features = false }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = "0.4.0"
+secrecy = "0.10.3"
+serde_json = "1.0.154"
+tokio = "1.54.1"
+url = "2.5.9"
+uuid = "1.29.0"
