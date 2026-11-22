@@ -7,6 +7,7 @@ pub mod audit;
 pub mod clock;
 pub mod format;
 pub mod id;
+pub mod names;
 pub mod record;
 
 pub use audit::{Actor, AuditEvent, AuditSink, MemoryAuditSink, Subject, TracingAuditSink};
