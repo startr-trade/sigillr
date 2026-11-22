@@ -1,5 +1,10 @@
 //! The S3 writer: signed PUTs with compliance-mode object lock that never overwrite (R-1, R-3),
-//! and the HEAD check that confirms an upload before its segment is deleted.
+//! and the check that confirms an upload before its segment is deleted: GetObjectAttributes
+//! (the stored checksum) plus GetObjectRetention (mode and retain-until), never HEAD or GET, so
+//! the writer credential holds no `s3:GetObject` (R-4; the person's decision of 2026-11-22).
+//!
+//! The writer's policy is [`WRITER_POLICY`]; the audit role's is [`AUDITOR_POLICY`]. Both are
+//! applied by the deployment (and by the integration tests), never by the service.
 //!
 //! Requests are presigned with SigV4 by `rusty-s3` (sans-I/O) and sent with `reqwest` over
 //! rustls with the `graviola` provider (Q-2), verified against the platform roots.
@@ -23,10 +28,17 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The lock mode every audit object is written with.
 pub const LOCK_MODE: &str = "COMPLIANCE";
 
+/// The writer credential's policy (`BUCKET` stands for the bucket name): put objects, read
+/// their attributes (checksum) and retention; no read of contents, no delete, no retention
+/// change (R-4).
+pub const WRITER_POLICY: &str = include_str!("../policy/writer.json");
+/// The audit role's policy: read and list objects; nothing else.
+pub const AUDITOR_POLICY: &str = include_str!("../policy/auditor.json");
+
 /// A presigned request: what is sent, with exactly these headers (they are signed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedRequest {
-    /// `PUT` or `HEAD`.
+    /// `PUT` or `GET`.
     pub method: &'static str,
     /// The presigned URL (it carries `X-Amz-SignedHeaders`).
     pub url: Url,
@@ -44,14 +56,14 @@ pub enum PutOutcome {
     Exists,
 }
 
-/// What a HEAD tells about an object.
+/// What GetObjectAttributes and GetObjectRetention tell about an object.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectInfo {
-    /// `x-amz-checksum-sha256` (base64).
+    /// `Checksum/ChecksumSHA256` (base64).
     pub checksum_sha256: Option<String>,
-    /// `x-amz-object-lock-mode`.
+    /// `Retention/Mode`.
     pub lock_mode: Option<String>,
-    /// `x-amz-object-lock-retain-until-date`.
+    /// `Retention/RetainUntilDate`.
     pub retain_until: Option<OffsetDateTime>,
 }
 
@@ -206,19 +218,59 @@ impl S3Writer {
         }
     }
 
-    /// The presigned HEAD of `key`, asking for its checksum.
-    pub fn head_request(&self, key: &str) -> SignedRequest {
-        let headers = vec![("x-amz-checksum-mode".to_owned(), "ENABLED".to_owned())];
-        let mut action = self.bucket.head_object(Some(&self.creds), key);
+    /// A presigned GET of `key` with the subresource `sub` (`attributes` or `retention`).
+    fn subresource_request(
+        &self,
+        key: &str,
+        sub: &'static str,
+        headers: Vec<(String, String)>,
+    ) -> SignedRequest {
+        let mut action = self.bucket.get_object(Some(&self.creds), key);
+        action.query_mut().insert(sub, "");
         for (k, v) in &headers {
             action.headers_mut().insert(k.clone(), v.clone());
         }
         let url = action.sign_with_time(PRESIGN_FOR, &self.clock.now());
         SignedRequest {
-            method: "HEAD",
+            method: "GET",
             url,
             headers,
         }
+    }
+
+    /// The presigned GetObjectAttributes of `key` (`GET ?attributes`), asking for its checksum.
+    pub fn attributes_request(&self, key: &str) -> SignedRequest {
+        self.subresource_request(
+            key,
+            "attributes",
+            vec![(
+                "x-amz-object-attributes".to_owned(),
+                "Checksum,ObjectSize".to_owned(),
+            )],
+        )
+    }
+
+    /// The presigned GetObjectRetention of `key` (`GET ?retention`).
+    pub fn retention_request(&self, key: &str) -> SignedRequest {
+        self.subresource_request(key, "retention", Vec::new())
+    }
+
+    /// Sends a presigned GET and returns its status and body.
+    async fn get(&self, req: SignedRequest) -> Result<(StatusCode, String), S3Error> {
+        let mut b = self.http.get(req.url);
+        for (k, v) in &req.headers {
+            b = b.header(k.as_str(), v.as_str());
+        }
+        let resp = b
+            .send()
+            .await
+            .map_err(|e| S3Error::Transport(e.without_url().to_string()))?;
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| S3Error::Transport(e.without_url().to_string()))?;
+        Ok((status, body))
     }
 
     /// Uploads `body` as `key`; never replaces an existing object.
@@ -245,32 +297,57 @@ impl S3Writer {
         }
     }
 
-    /// What the store holds as `key`, or `None` when there is no such object.
-    pub async fn head(&self, key: &str) -> Result<Option<ObjectInfo>, S3Error> {
-        let req = self.head_request(key);
-        let mut b = self.http.head(req.url);
-        for (k, v) in &req.headers {
-            b = b.header(k.as_str(), v.as_str());
-        }
-        let resp = b
-            .send()
-            .await
-            .map_err(|e| S3Error::Transport(e.without_url().to_string()))?;
-        match resp.status() {
-            StatusCode::NOT_FOUND => Ok(None),
-            s if s.is_success() => {
-                let h = resp.headers();
-                let get = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-                Ok(Some(ObjectInfo {
-                    checksum_sha256: get("x-amz-checksum-sha256"),
-                    lock_mode: get("x-amz-object-lock-mode"),
-                    retain_until: get("x-amz-object-lock-retain-until-date")
-                        .and_then(|s| sigillr_model::format::parse_rfc3339(&s).ok()),
-                }))
-            }
-            s => Err(S3Error::Status(s.as_u16())),
+    /// The stored SHA-256 checksum (base64) of `key`, `Some(None)` when the object has none, or
+    /// `None` when there is no such object.
+    pub async fn checksum(&self, key: &str) -> Result<Option<Option<String>>, S3Error> {
+        match self.get(self.attributes_request(key)).await? {
+            (StatusCode::NOT_FOUND, _) => Ok(None),
+            (s, body) if s.is_success() => Ok(Some(parse_attributes_checksum(&body))),
+            (s, _) => Err(S3Error::Status(s.as_u16())),
         }
     }
+
+    /// What the store holds as `key` (checksum, lock mode, retain-until), or `None` when there
+    /// is no such object.
+    pub async fn object_info(&self, key: &str) -> Result<Option<ObjectInfo>, S3Error> {
+        let Some(checksum_sha256) = self.checksum(key).await? else {
+            return Ok(None);
+        };
+        let (lock_mode, retain_until) = match self.get(self.retention_request(key)).await? {
+            // An object without retention (NoSuchObjectLockConfiguration).
+            (StatusCode::NOT_FOUND, _) => (None, None),
+            (s, body) if s.is_success() => parse_retention(&body),
+            (s, _) => return Err(S3Error::Status(s.as_u16())),
+        };
+        Ok(Some(ObjectInfo {
+            checksum_sha256,
+            lock_mode,
+            retain_until,
+        }))
+    }
+}
+
+/// The text of the first `<tag>…</tag>` in `xml` (S3 responses carry no prefixes or entities
+/// in these values).
+fn xml_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = start + xml[start..].find(&close)?;
+    Some(xml[start..end].trim())
+}
+
+/// `Checksum/ChecksumSHA256` of a GetObjectAttributes response.
+pub(crate) fn parse_attributes_checksum(xml: &str) -> Option<String> {
+    xml_text(xml_text(xml, "Checksum")?, "ChecksumSHA256").map(str::to_owned)
+}
+
+/// `Mode` and `RetainUntilDate` of a GetObjectRetention response.
+pub(crate) fn parse_retention(xml: &str) -> (Option<String>, Option<OffsetDateTime>) {
+    let mode = xml_text(xml, "Mode").map(str::to_owned);
+    let until =
+        xml_text(xml, "RetainUntilDate").and_then(|s| sigillr_model::format::parse_rfc3339(s).ok());
+    (mode, until)
 }
 
 #[cfg(test)]
@@ -350,6 +427,79 @@ mod tests {
             !req.url.as_str().contains("s3cr3t"),
             "the secret never appears in a request"
         );
+    }
+
+    #[test]
+    fn upload_check_uses_attributes_and_retention_not_head_or_get() {
+        let clock = FixedClock::new(datetime!(2026-11-22 10:00:00 UTC));
+        let w = S3Writer::new(&cfg(), clock).unwrap();
+        let key = "events/2026/11/22/6f0c/000000000001.jsonl";
+        let a = w.attributes_request(key);
+        assert_eq!(a.method, "GET");
+        assert!(
+            a.url.query_pairs().any(|(k, _)| k == "attributes"),
+            "{}",
+            a.url
+        );
+        let signed = a
+            .url
+            .query_pairs()
+            .find(|(k, _)| k == "X-Amz-SignedHeaders")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+        assert!(signed.split(';').any(|s| s == "x-amz-object-attributes"));
+        let r = w.retention_request(key);
+        assert_eq!(r.method, "GET");
+        assert!(
+            r.url.query_pairs().any(|(k, _)| k == "retention"),
+            "{}",
+            r.url
+        );
+
+        let attrs = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<GetObjectAttributesResponse xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Checksum><ChecksumSHA256>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</ChecksumSHA256><ChecksumType>FULL_OBJECT</ChecksumType></Checksum><ObjectSize>0</ObjectSize></GetObjectAttributesResponse>";
+        assert_eq!(
+            parse_attributes_checksum(attrs).as_deref(),
+            Some("47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=")
+        );
+        assert_eq!(
+            parse_attributes_checksum(
+                "<GetObjectAttributesResponse><ObjectSize>3</ObjectSize></GetObjectAttributesResponse>"
+            ),
+            None
+        );
+        let ret = "<Retention xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Mode>COMPLIANCE</Mode><RetainUntilDate>2033-11-22T10:00:00.000Z</RetainUntilDate></Retention>";
+        assert_eq!(
+            parse_retention(ret),
+            (
+                Some("COMPLIANCE".to_owned()),
+                Some(datetime!(2033-11-22 10:00:00 UTC))
+            )
+        );
+    }
+
+    #[test]
+    fn writer_policy_grants_no_read_delete_or_retention_change() {
+        let actions = |policy: &str| -> Vec<String> {
+            let v: serde_json::Value = serde_json::from_str(policy).unwrap();
+            let mut out = Vec::new();
+            for st in v["Statement"].as_array().unwrap() {
+                assert_eq!(st["Effect"], "Allow");
+                for a in st["Action"].as_array().unwrap() {
+                    out.push(a.as_str().unwrap().to_owned());
+                }
+            }
+            out.sort();
+            out
+        };
+        assert_eq!(
+            actions(WRITER_POLICY),
+            [
+                "s3:GetObjectAttributes",
+                "s3:GetObjectRetention",
+                "s3:PutObject"
+            ]
+        );
+        assert_eq!(actions(AUDITOR_POLICY), ["s3:GetObject", "s3:ListBucket"]);
     }
 
     #[test]

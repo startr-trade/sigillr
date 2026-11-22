@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SigillrAuditWriter",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObjectAttributes",
+        "s3:GetObjectRetention"
+      ],
+      "Resource": ["arn:aws:s3:::BUCKET/events/*"]
+    }
+  ]
+}

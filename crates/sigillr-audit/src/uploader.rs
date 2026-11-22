@@ -1,5 +1,5 @@
 //! The background upload loop: closed segments go up in order; a segment is deleted locally only
-//! once a HEAD confirms its object; nothing is ever dropped (R-2) or replaced (R-3).
+//! once GetObjectAttributes and GetObjectRetention confirm its object; nothing is ever dropped (R-2) or replaced (R-3).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -143,7 +143,7 @@ impl Uploader {
             Err(e) => return Step::Halt(e.to_string()),
         };
         match self.writer.put(&key, body, until).await {
-            Ok(PutOutcome::Stored) => match self.writer.head(&key).await {
+            Ok(PutOutcome::Stored) => match self.writer.object_info(&key).await {
                 Ok(Some(info))
                     if info.checksum_sha256.as_deref() == Some(sum.as_str())
                         && info.lock_mode.as_deref() == Some(LOCK_MODE)
@@ -164,11 +164,9 @@ impl Uploader {
                 Ok(None) => Step::Retry("the object is not visible yet".into()),
                 Err(e) => Step::Retry(e.to_string()),
             },
-            Ok(PutOutcome::Exists) => match self.writer.head(&key).await {
+            Ok(PutOutcome::Exists) => match self.writer.checksum(&key).await {
                 // An earlier upload whose response was lost.
-                Ok(Some(info)) if info.checksum_sha256.as_deref() == Some(sum.as_str()) => {
-                    self.remove(seg)
-                }
+                Ok(Some(Some(stored))) if stored == sum => self.remove(seg),
                 Ok(Some(_)) => Step::Halt(format!(
                     "an object with other contents already exists as {key} (R-3)"
                 )),
