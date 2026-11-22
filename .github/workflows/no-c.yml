@@ -1,9 +1,11 @@
 name: no-c
 
 # Whether sigillr builds without a C compiler changes only with its dependencies or toolchain, so
-# this runs when those change, nightly, and on demand.
+# this runs when those change on main or in a pull request, nightly, and on demand. Tags are left out:
+# GitHub ignores `paths` for them, and the release reads the newest result on main instead (DEF-005).
 on:
   push:
+    branches: [main]
     paths:
       - Cargo.toml
       - Cargo.lock
