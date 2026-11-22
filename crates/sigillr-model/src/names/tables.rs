@@ -40,7 +40,7 @@ pub(super) fn is_default_ignorable(c: char) -> bool {
     let cp = u32::from(c);
     DEFAULT_IGNORABLE
         .iter()
-        .any(|&(lo, hi)| lo <= cp && cp <= hi)
+        .any(|&(lo, hi)| (lo..=hi).contains(&cp))
 }
 
 /// Maps a decimal digit of any script (Nd) to the ASCII digit of the same value.

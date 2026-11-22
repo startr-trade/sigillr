@@ -265,7 +265,7 @@ fn user_id_rules(stored: &str, allowed: Option<&Reason>) -> Result<(), Reason> {
 /// length part is checked separately so the reason can say which limit failed.)
 fn len_free_grammar(s: &str) -> bool {
     let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    let (Some(first), Some(last)) = (s.chars().next(), s.chars().last()) else {
+    let (Some(first), Some(last)) = (s.chars().next(), s.chars().next_back()) else {
         // Empty: its reason is `Empty`, decided by the length rule.
         return true;
     };
