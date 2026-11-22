@@ -94,3 +94,45 @@ fn mdbook_builds_without_broken_links() {
         ),
     }
 }
+
+/// The release notes pages kanbanr writes, `docs/guide/releases/v<version>.md`, by file name.
+fn release_notes_pages() -> Vec<String> {
+    let dir = repo_root().join("docs/guide/releases");
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .expect("releases dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('v') && n.ends_with(".md"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// DEF-006 R-1. Every release notes page is in SUMMARY.md (so mdBook publishes it) and on the index.
+#[test]
+fn release_notes_pages_are_listed() {
+    let summary = link_targets(&read("docs/guide/SUMMARY.md"));
+    let index = link_targets(&read("docs/guide/releases/README.md"));
+    for page in release_notes_pages() {
+        assert!(
+            summary.contains(&format!("releases/{page}")),
+            "SUMMARY.md does not list releases/{page}"
+        );
+        assert!(
+            index.contains(&page),
+            "releases/README.md does not list {page}"
+        );
+    }
+}
+
+/// DEF-006 R-2. Once a release exists, the index does not say there is none.
+#[test]
+fn release_index_has_no_stale_text() {
+    if release_notes_pages().is_empty() {
+        return;
+    }
+    let index = read("docs/guide/releases/README.md");
+    assert!(
+        !index.contains("no release yet"),
+        "releases/README.md still says there is no release yet"
+    );
+}
