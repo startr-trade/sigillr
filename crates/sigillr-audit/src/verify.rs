@@ -38,13 +38,6 @@ pub(crate) struct ChainState {
 }
 
 impl ChainState {
-    /// A state that continues after the line `seq` whose hash is `hash`.
-    pub(crate) fn after(seq: u64, hash: [u8; 32]) -> ChainState {
-        ChainState {
-            last: Some((seq, hash)),
-        }
-    }
-
     /// The last line checked: its seq and hash.
     pub(crate) fn last(&self) -> Option<(u64, [u8; 32])> {
         self.last

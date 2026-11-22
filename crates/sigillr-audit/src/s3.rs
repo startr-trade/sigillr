@@ -1,7 +1,8 @@
 //! The S3 writer: signed PUTs with compliance-mode object lock that never overwrite (R-1, R-3),
-//! and the check that confirms an upload before its segment is deleted: GetObjectAttributes
-//! (the stored checksum) plus GetObjectRetention (mode and retain-until), never HEAD or GET, so
-//! the writer credential holds no `s3:GetObject` (R-4; the person's decision of 2026-11-22).
+//! and the check that confirms an upload before its segment is deleted: GetObjectRetention
+//! only (COMPLIANCE and retain-until). The bytes are vouched for by the store itself, which
+//! refuses a PUT whose `x-amz-checksum-sha256` does not match (400 BadDigest). The writer holds
+//! no `s3:GetObject` and no list (R-4; the person's decision of 2026-11-23).
 //!
 //! The writer's policy is [`WRITER_POLICY`]; the audit role's is [`AUDITOR_POLICY`]. Both are
 //! applied by the deployment (and by the integration tests), never by the service.
@@ -28,11 +29,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The lock mode every audit object is written with.
 pub const LOCK_MODE: &str = "COMPLIANCE";
 
-/// The writer credential's policy (`BUCKET` stands for the bucket name): put objects (with
-/// `s3:PutObjectRetention`, which a PUT carrying object-lock headers is authorised as; under
-/// COMPLIANCE it can only lengthen), read their attributes (checksum) and retention; no
-/// delete, no shortening (R-4). Caveat: S3 and the compatible servers checked also require
-/// `s3:GetObject` for GetObjectAttributes (an open point for the person).
+/// The writer credential's policy (`BUCKET` stands for the bucket name): put objects with
+/// their lock headers (`s3:PutObjectRetention`, which under COMPLIANCE can only lengthen) and
+/// read their retention; no read of contents, no list, no delete, no shortening (R-4).
 pub const WRITER_POLICY: &str = include_str!("../policy/writer.json");
 /// The audit role's policy: read and list objects; nothing else.
 pub const AUDITOR_POLICY: &str = include_str!("../policy/auditor.json");
@@ -58,11 +57,9 @@ pub enum PutOutcome {
     Exists,
 }
 
-/// What GetObjectAttributes and GetObjectRetention tell about an object.
+/// What GetObjectRetention tells about an object.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ObjectInfo {
-    /// `Checksum/ChecksumSHA256` (base64).
-    pub checksum_sha256: Option<String>,
+pub struct ObjectRetention {
     /// `Retention/Mode`.
     pub lock_mode: Option<String>,
     /// `Retention/RetainUntilDate`.
@@ -220,41 +217,16 @@ impl S3Writer {
         }
     }
 
-    /// A presigned GET of `key` with the subresource `sub` (`attributes` or `retention`).
-    fn subresource_request(
-        &self,
-        key: &str,
-        sub: &'static str,
-        headers: Vec<(String, String)>,
-    ) -> SignedRequest {
+    /// The presigned GetObjectRetention of `key` (`GET ?retention`).
+    pub fn retention_request(&self, key: &str) -> SignedRequest {
         let mut action = self.bucket.get_object(Some(&self.creds), key);
-        action.query_mut().insert(sub, "");
-        for (k, v) in &headers {
-            action.headers_mut().insert(k.clone(), v.clone());
-        }
+        action.query_mut().insert("retention", "");
         let url = action.sign_with_time(PRESIGN_FOR, &self.clock.now());
         SignedRequest {
             method: "GET",
             url,
-            headers,
+            headers: Vec::new(),
         }
-    }
-
-    /// The presigned GetObjectAttributes of `key` (`GET ?attributes`), asking for its checksum.
-    pub fn attributes_request(&self, key: &str) -> SignedRequest {
-        self.subresource_request(
-            key,
-            "attributes",
-            vec![(
-                "x-amz-object-attributes".to_owned(),
-                "Checksum,ObjectSize".to_owned(),
-            )],
-        )
-    }
-
-    /// The presigned GetObjectRetention of `key` (`GET ?retention`).
-    pub fn retention_request(&self, key: &str) -> SignedRequest {
-        self.subresource_request(key, "retention", Vec::new())
     }
 
     /// Sends a presigned GET and returns its status and body.
@@ -299,33 +271,20 @@ impl S3Writer {
         }
     }
 
-    /// The stored SHA-256 checksum (base64) of `key`, `Some(None)` when the object has none, or
-    /// `None` when there is no such object.
-    pub async fn checksum(&self, key: &str) -> Result<Option<Option<String>>, S3Error> {
-        match self.get(self.attributes_request(key)).await? {
+    /// The retention of `key`, or `None` when there is no such object (or it has no retention:
+    /// both are `404`).
+    pub async fn retention(&self, key: &str) -> Result<Option<ObjectRetention>, S3Error> {
+        match self.get(self.retention_request(key)).await? {
             (StatusCode::NOT_FOUND, _) => Ok(None),
-            (s, body) if s.is_success() => Ok(Some(parse_attributes_checksum(&body))),
+            (s, body) if s.is_success() => {
+                let (lock_mode, retain_until) = parse_retention(&body);
+                Ok(Some(ObjectRetention {
+                    lock_mode,
+                    retain_until,
+                }))
+            }
             (s, _) => Err(S3Error::Status(s.as_u16())),
         }
-    }
-
-    /// What the store holds as `key` (checksum, lock mode, retain-until), or `None` when there
-    /// is no such object.
-    pub async fn object_info(&self, key: &str) -> Result<Option<ObjectInfo>, S3Error> {
-        let Some(checksum_sha256) = self.checksum(key).await? else {
-            return Ok(None);
-        };
-        let (lock_mode, retain_until) = match self.get(self.retention_request(key)).await? {
-            // An object without retention (NoSuchObjectLockConfiguration).
-            (StatusCode::NOT_FOUND, _) => (None, None),
-            (s, body) if s.is_success() => parse_retention(&body),
-            (s, _) => return Err(S3Error::Status(s.as_u16())),
-        };
-        Ok(Some(ObjectInfo {
-            checksum_sha256,
-            lock_mode,
-            retain_until,
-        }))
     }
 }
 
@@ -337,11 +296,6 @@ fn xml_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     let start = xml.find(&open)? + open.len();
     let end = start + xml[start..].find(&close)?;
     Some(xml[start..end].trim())
-}
-
-/// `Checksum/ChecksumSHA256` of a GetObjectAttributes response.
-pub(crate) fn parse_attributes_checksum(xml: &str) -> Option<String> {
-    xml_text(xml_text(xml, "Checksum")?, "ChecksumSHA256").map(str::to_owned)
 }
 
 /// `Mode` and `RetainUntilDate` of a GetObjectRetention response.
@@ -432,43 +386,20 @@ mod tests {
     }
 
     #[test]
-    fn upload_check_uses_attributes_and_retention_not_head_or_get() {
+    fn upload_check_reads_only_the_retention() {
         let clock = FixedClock::new(datetime!(2026-11-22 10:00:00 UTC));
         let w = S3Writer::new(&cfg(), clock).unwrap();
         let key = "events/2026/11/22/6f0c/000000000001.jsonl";
-        let a = w.attributes_request(key);
-        assert_eq!(a.method, "GET");
-        assert!(
-            a.url.query_pairs().any(|(k, _)| k == "attributes"),
-            "{}",
-            a.url
-        );
-        let signed = a
-            .url
-            .query_pairs()
-            .find(|(k, _)| k == "X-Amz-SignedHeaders")
-            .map(|(_, v)| v.into_owned())
-            .unwrap();
-        assert!(signed.split(';').any(|s| s == "x-amz-object-attributes"));
         let r = w.retention_request(key);
         assert_eq!(r.method, "GET");
-        assert!(
-            r.url.query_pairs().any(|(k, _)| k == "retention"),
-            "{}",
-            r.url
-        );
+        let subresources: Vec<String> = r
+            .url
+            .query_pairs()
+            .map(|(k, _)| k.into_owned())
+            .filter(|k| !k.starts_with("X-Amz-"))
+            .collect();
+        assert_eq!(subresources, ["retention"], "{}", r.url);
 
-        let attrs = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<GetObjectAttributesResponse xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Checksum><ChecksumSHA256>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</ChecksumSHA256><ChecksumType>FULL_OBJECT</ChecksumType></Checksum><ObjectSize>0</ObjectSize></GetObjectAttributesResponse>";
-        assert_eq!(
-            parse_attributes_checksum(attrs).as_deref(),
-            Some("47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=")
-        );
-        assert_eq!(
-            parse_attributes_checksum(
-                "<GetObjectAttributesResponse><ObjectSize>3</ObjectSize></GetObjectAttributesResponse>"
-            ),
-            None
-        );
         let ret = "<Retention xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Mode>COMPLIANCE</Mode><RetainUntilDate>2033-11-22T10:00:00.000Z</RetainUntilDate></Retention>";
         assert_eq!(
             parse_retention(ret),
@@ -496,7 +427,6 @@ mod tests {
         assert_eq!(
             actions(WRITER_POLICY),
             [
-                "s3:GetObjectAttributes",
                 "s3:GetObjectRetention",
                 "s3:PutObject",
                 "s3:PutObjectRetention"

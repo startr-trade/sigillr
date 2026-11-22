@@ -23,7 +23,7 @@ pub mod spool;
 mod uploader;
 pub mod verify;
 
-pub use s3::{ObjectInfo, PutOutcome, S3Error, S3Writer, SignedRequest};
+pub use s3::{ObjectRetention, PutOutcome, S3Error, S3Writer, SignedRequest};
 pub use spool::{Segment, Spool};
 pub use verify::{ChainError, verify_chain};
 

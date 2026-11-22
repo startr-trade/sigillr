@@ -1,5 +1,5 @@
 //! The background upload loop: closed segments go up in order; a segment is deleted locally only
-//! once GetObjectAttributes and GetObjectRetention confirm its object; nothing is ever dropped (R-2) or replaced (R-3).
+//! once GetObjectRetention confirms its object's lock; nothing is ever dropped (R-2) or replaced (R-3).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -136,43 +136,32 @@ impl Uploader {
             Ok(b) => b,
             Err(e) => return Step::Retry(format!("cannot read the segment: {e}")),
         };
-        let sum = s3::checksum_sha256(&body);
         let key = s3::object_key(seg.first_at, self.spool.instance(), seg.first_seq);
         let until = match s3::retain_until(self.clock.now(), self.retention) {
             Ok(t) => t,
             Err(e) => return Step::Halt(e.to_string()),
         };
         match self.writer.put(&key, body, until).await {
-            Ok(PutOutcome::Stored) => match self.writer.object_info(&key).await {
-                Ok(Some(info))
-                    if info.checksum_sha256.as_deref() == Some(sum.as_str())
-                        && info.lock_mode.as_deref() == Some(LOCK_MODE)
-                        && info.retain_until.is_some_and(|r| r >= until) =>
+            // The store checked `x-amz-checksum-sha256` before answering 2xx; confirm the lock.
+            Ok(PutOutcome::Stored) => match self.writer.retention(&key).await {
+                Ok(Some(r))
+                    if r.lock_mode.as_deref() == Some(LOCK_MODE)
+                        && r.retain_until.is_some_and(|t| t >= until) =>
                 {
                     self.remove(seg)
                 }
-                Ok(Some(info)) => Step::Retry(format!(
-                    "the stored object does not confirm the upload (checksum {}, lock {:?}, retain until {:?})",
-                    if info.checksum_sha256.as_deref() == Some(sum.as_str()) {
-                        "matches"
-                    } else {
-                        "differs"
-                    },
-                    info.lock_mode,
-                    info.retain_until
+                Ok(Some(r)) => Step::Retry(format!(
+                    "the stored object's retention does not confirm the upload (lock {:?}, retain until {:?})",
+                    r.lock_mode, r.retain_until
                 )),
-                Ok(None) => Step::Retry("the object is not visible yet".into()),
+                Ok(None) => Step::Retry("the object's retention is not visible yet".into()),
                 Err(e) => Step::Retry(e.to_string()),
             },
-            Ok(PutOutcome::Exists) => match self.writer.checksum(&key).await {
-                // An earlier upload whose response was lost.
-                Ok(Some(Some(stored))) if stored == sum => self.remove(seg),
-                Ok(Some(_)) => Step::Halt(format!(
-                    "an object with other contents already exists as {key} (R-3)"
-                )),
-                Ok(None) => Step::Retry("412 but no object".into()),
-                Err(e) => Step::Retry(e.to_string()),
-            },
+            // The writer cannot read objects (R-4), so it cannot tell a lost response from a
+            // foreign object: fail closed and let an operator compare with the audit role (R-3).
+            Ok(PutOutcome::Exists) => Step::Halt(format!(
+                "an object already exists as {key}; compare it with the local segment as the audit role (R-3)"
+            )),
             Err(e) => Step::Retry(e.to_string()),
         }
     }
