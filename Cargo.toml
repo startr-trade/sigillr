@@ -31,3 +31,10 @@ sha2 = "0.10.9"
 thiserror = "2.0.18"
 time = { version = "0.3.47", features = ["serde", "formatting", "parsing"] }
 tracing = "0.1.44"
+ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519", "std", "alloc"] }
+gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision"] }
+tempfile = "3.20.0"
+criterion = { version = "0.5.1", default-features = false }
+ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic"] }
+getrandom = "0.2.16"
