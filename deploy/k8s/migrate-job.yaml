@@ -1,5 +1,6 @@
 # Migrations run as a Job with the new image before the new version starts (B-065, ADR-0028). The
-# name carries the release, so a rollback to a release whose Job already ran does not rerun it.
+# name carries the release. A rollback, or an apply after the TTL removed the Job, reruns it; that
+# is safe because migrations are idempotent (B-066, decided 2026-11-23).
 # IMAGE_TAG is replaced by OpenTofu; never apply this file with the sentinel.
 apiVersion: batch/v1
 kind: Job

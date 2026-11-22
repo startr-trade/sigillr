@@ -8,7 +8,10 @@
 #   scripts/kind-smoke.sh              the checks above
 #   scripts/kind-smoke.sh --rollback   also rehearse a rollback (B-073): apply the previous tag
 #                                      (ROLLBACK_TAG, default dev-prev, loaded from the dev image),
-#                                      check it serves, then apply IMAGE_TAG (default dev) again
+#                                      check it serves, then apply IMAGE_TAG (default dev) again.
+#                                      Each apply reruns that release's migration Job (decided
+#                                      2026-11-23: migrations are idempotent, B-066); the check is
+#                                      that the reruns change nothing in the database schema.
 #
 # Needs kubectl (context kind-sigillr), curl, openssl, and for --rollback docker, kind and tofu.
 set -euo pipefail
@@ -71,14 +74,25 @@ check_names() {
 check_rollout "$tag"
 check_names
 
+# The dev PostgreSQL's schema, as a hash, to show a migration rerun changes nothing.
+schema_hash() {
+  k exec deploy/postgres -- pg_dump --schema-only --no-owner -U sigillr sigillr | sha256sum | cut -d' ' -f1
+}
+
 if [ "${1:-}" = "--rollback" ]; then
+  before="$(schema_hash)"
+  done_before="$(k get job "sigillr-migrate-$tag" -o jsonpath='{.status.completionTime}')"
   docker tag "ghcr.io/startr-trade/sigillr:$tag" "ghcr.io/startr-trade/sigillr:$prev"
   kind load docker-image "ghcr.io/startr-trade/sigillr:$prev" --name sigillr
   tofu -chdir="$env_dir" apply -auto-approve -var "image_tag=$prev"
   check_rollout "$prev"
   tofu -chdir="$env_dir" apply -auto-approve -var "image_tag=$tag"
   check_rollout "$tag"
-  echo "kind-smoke: rollback to $prev and forward to $tag rehearsed"
+  done_after="$(k get job "sigillr-migrate-$tag" -o jsonpath='{.status.completionTime}')"
+  [ "$done_after" != "$done_before" ] || fail "the migration Job of $tag did not rerun on the forward apply"
+  after="$(schema_hash)"
+  [ "$after" = "$before" ] || fail "rerunning the migrations changed the schema ($before -> $after)"
+  echo "kind-smoke: rollback to $prev and forward to $tag rehearsed; the migration reruns changed nothing"
 fi
 
 echo "kind-smoke: passed"
