@@ -192,3 +192,70 @@ fn ci_test_job_installs_actionlint_and_cargo_deny() {
         "ci.yml's test job must install actionlint with the pinned download script before `make test`"
     );
 }
+
+/// The lines of the job `job` (its `  job:` header up to the next top-level job) in `text`.
+fn job_lines<'a>(text: &'a str, job: &str) -> Vec<&'a str> {
+    let head = format!("  {job}:");
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(start) = lines.iter().position(|l| *l == head) else {
+        return Vec::new();
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'))
+        .map_or(lines.len(), |i| start + 1 + i);
+    lines[start..end].to_vec()
+}
+
+/// DEF-005 R-1. no-c.yml's push trigger is limited to main (a tag push ignores `paths`), the release
+/// runs no `make no-c` of its own, and its `ci-green` job reads the newest no-c.yml result instead.
+#[test]
+fn no_c_runs_once_per_dependency_change() {
+    let no_c = read(".github/workflows/no-c.yml");
+    let push: Vec<&str> = no_c
+        .lines()
+        .skip_while(|l| l.trim() != "push:")
+        .skip(1)
+        .take_while(|l| l.starts_with("    "))
+        .map(str::trim)
+        .collect();
+    assert!(
+        push.contains(&"branches: [main]"),
+        "no-c.yml's push trigger must be limited to `branches: [main]`"
+    );
+    let release = read(".github/workflows/release.yml");
+    assert!(
+        !release.lines().any(|l| l.trim() == "run: make no-c"),
+        "release.yml must not run make no-c again; it reads no-c.yml's result"
+    );
+    let ci_green = job_lines(&release, "ci-green");
+    assert!(
+        ci_green
+            .iter()
+            .any(|l| l.contains("workflows/no-c.yml/runs") && l.contains("branch=main")),
+        "release.yml's ci-green must check the newest no-c.yml run on main"
+    );
+}
+
+/// DEF-005 R-2. When neither BASE nor the fallback resolves, `make ci` runs the no-C build rather
+/// than skipping it (`make -n` prints the recursive targets' commands without running them).
+#[test]
+fn make_ci_runs_no_c_without_base() {
+    let out = Command::new("make")
+        .current_dir(repo_root())
+        .args([
+            "-n",
+            "ci",
+            "BASE=refs/heads/does-not-exist",
+            "BASE_FALLBACK=refs/heads/does-not-exist-either",
+            "HEAVY=",
+        ])
+        .output()
+        .expect("run make");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("CC=/bin/false"),
+        "make ci skipped the no-C build without a base:\n{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
