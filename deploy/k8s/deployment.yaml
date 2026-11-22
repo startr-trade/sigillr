@@ -1,0 +1,107 @@
+# The sigillr service. One replica and Recreate: only one process may write the registry repository
+# (ADR-0001). One port serves both host names; the service picks the certificate by SNI (B-037).
+# IMAGE_TAG is replaced by OpenTofu with the release version (B-072); never apply it with the sentinel.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sigillr
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: server
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sigillr
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: server
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sigillr
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["serve"]
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sigillr
+          env:
+            - name: SIGILLR_INDEX_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_URL }
+            - name: SIGILLR_PRIVATE_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_URL }
+            - name: SIGILLR_CSRF_KEY
+              valueFrom:
+                secretKeyRef: { name: sigillr, key: SIGILLR_CSRF_KEY }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # Placeholders until FEAT-021's load benchmark measures steady-state use.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+          startupProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - { name: registry, mountPath: /var/lib/sigillr }
+            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
+            - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: registry
+          persistentVolumeClaim:
+            claimName: sigillr-registry
+        - name: signing-key
+          secret:
+            secretName: sigillr
+            items:
+              - { key: registry-signing-key, path: registry-signing-key }
+        - name: tls
+          secret:
+            secretName: sigillr-tls
+        - name: tmp
+          emptyDir: {}
