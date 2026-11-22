@@ -338,3 +338,204 @@ fn trivy_exceptions_are_recorded() {
         );
     }
 }
+
+/// The YAML documents of every manifest under `deploy/k8s`: (path, document text).
+fn k8s_docs() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("deploy/k8s") {
+            let p = e.expect("entry").path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "yaml") {
+                out.push(p);
+            }
+        }
+    }
+    let root = sigillr_archtest::repo_root();
+    let mut files = vec![];
+    walk(&root.join("deploy/k8s"), &mut files);
+    files.sort();
+    let mut out = vec![];
+    for p in files {
+        let rel = p
+            .strip_prefix(&root)
+            .expect("under the repository")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&p).expect("manifest");
+        for doc in text.split("\n---\n") {
+            out.push((rel.clone(), doc.to_string()));
+        }
+    }
+    out
+}
+
+fn kind_of(doc: &str) -> Option<&str> {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("kind: "))
+        .map(str::trim)
+}
+
+/// Pending Q-15, R-1 supporting (B-037, B-045, B-046, B-062, B-063). Every workload under
+/// `deploy/k8s` sets CPU and memory requests and a memory limit, runs non-root on a read-only root
+/// with no capabilities and no privilege escalation; every Deployment has a readiness probe;
+/// sigillr's own workloads use the `IMAGE_TAG` sentinel and any other image is pinned by digest; the
+/// sigillr Service has one port; the Secrets example holds no value.
+#[test]
+fn k8s_manifests_meet_baseline() {
+    let docs = k8s_docs();
+    let mut workloads = 0;
+    for (path, doc) in &docs {
+        let Some(kind) = kind_of(doc) else { continue };
+        let name = doc
+            .lines()
+            .find_map(|l| l.strip_prefix("  name: "))
+            .unwrap_or("?")
+            .trim();
+        let what = format!("{path}: {kind} {name}");
+        if matches!(kind, "Deployment" | "Job" | "StatefulSet" | "DaemonSet") {
+            workloads += 1;
+            let req = doc
+                .split("requests:")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{what} sets no resource requests"));
+            let req: String = req.lines().take(3).collect::<Vec<_>>().join("\n");
+            assert!(
+                req.contains("cpu:") && req.contains("memory:"),
+                "{what} lacks a cpu or memory request"
+            );
+            let lim = doc
+                .split("limits:")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{what} sets no resource limits"));
+            assert!(
+                lim.lines().take(3).any(|l| l.contains("memory:")),
+                "{what} lacks a memory limit"
+            );
+            for needle in [
+                "runAsNonRoot: true",
+                "readOnlyRootFilesystem: true",
+                "allowPrivilegeEscalation: false",
+                "drop: [\"ALL\"]",
+                "type: RuntimeDefault",
+            ] {
+                assert!(doc.contains(needle), "{what} lacks `{needle}`");
+            }
+            if kind == "Deployment" {
+                assert!(
+                    doc.contains("readinessProbe:"),
+                    "{what} has no readiness probe"
+                );
+            }
+            for image in doc.lines().filter_map(|l| l.trim().strip_prefix("image: ")) {
+                let image = image.trim();
+                if image.starts_with("ghcr.io/startr-trade/sigillr") {
+                    assert_eq!(
+                        image, "ghcr.io/startr-trade/sigillr:IMAGE_TAG",
+                        "{what} does not use the IMAGE_TAG sentinel"
+                    );
+                } else {
+                    assert!(
+                        path.starts_with("deploy/k8s/dev/"),
+                        "{what} runs a foreign image outside dev/"
+                    );
+                    assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
+                }
+            }
+        }
+        if kind == "Service" && name == "sigillr" {
+            assert_eq!(
+                doc.matches("targetPort:").count(),
+                1,
+                "{what} must have exactly one port (B-037)"
+            );
+        }
+        if kind == "Secret" {
+            assert_eq!(
+                path, "deploy/k8s/secrets.example.yaml",
+                "{what}: Secrets live only in the example, never with values"
+            );
+            let values = doc
+                .split_once("stringData:")
+                .map(|(_, v)| v)
+                .unwrap_or_else(|| panic!("{what} has no stringData"));
+            for l in values.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                if let Some((_, v)) = l.split_once(':') {
+                    assert_eq!(v.trim(), "\"\"", "{what} holds a value: {l}");
+                }
+            }
+        }
+    }
+    assert!(
+        workloads >= 3,
+        "expected the Deployment, the Job and the dev PostgreSQL"
+    );
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).expect("create dir");
+    for e in std::fs::read_dir(from).expect("read dir") {
+        let e = e.expect("entry");
+        let name = e.file_name();
+        if name == ".terraform" || name.to_string_lossy().contains(".tfstate") {
+            continue;
+        }
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(name));
+        } else {
+            std::fs::copy(&p, to.join(name)).expect("copy file");
+        }
+    }
+}
+
+/// The OpenTofu roots `tofu validate` checks.
+const TOFU_ROOTS: &[&str] = &["tofu/modules/sigillr", "tofu/envs/kind"];
+
+/// Pending Q-15, R-1 supporting (B-012). `tofu validate` passes for the module and each env. Runs
+/// only when `tofu` is on PATH (set `$TOFU` to use another binary), on a copy of `deploy/` so no
+/// `.terraform` or lock file lands in the repository; providers are cached in
+/// `$TF_PLUGIN_CACHE_DIR` (default `~/.cache/sigillr-tofu-plugins`).
+#[test]
+fn tofu_module_validates() {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if std::process::Command::new(&tofu)
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        println!("tofu_module_validates: skipped, `{tofu}` is not on PATH");
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-validate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{home}/.cache/sigillr-tofu-plugins")
+    });
+    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    for root in TOFU_ROOTS {
+        let dir = work.join(root);
+        for args in [
+            &["init", "-backend=false", "-input=false", "-no-color"][..],
+            &["validate", "-no-color"][..],
+        ] {
+            let out = std::process::Command::new(&tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", &cache)
+                .env("TF_IN_AUTOMATION", "1")
+                .output()
+                .expect("run tofu");
+            assert!(
+                out.status.success(),
+                "tofu {} failed in deploy/{root}:\n{}{}",
+                args[0],
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
