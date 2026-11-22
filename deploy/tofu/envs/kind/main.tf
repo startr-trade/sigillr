@@ -1,5 +1,5 @@
-# The local kind environment (FEAT-023): the module with the dev PostgreSQL, a local CA and server
-# and client certificates, and a NodePort reachable on 127.0.0.1:8443 (deploy/kind/kind.yaml).
+# The local kind environment (FEAT-023): the module with the dev PostgreSQL, a local CA, server
+# certificates for both host names and a client certificate, and a NodePort reachable on 127.0.0.1:8443 (deploy/kind/kind.yaml).
 # Local only (B-070); state is local and git-ignored.
 #
 #   tofu -chdir=deploy/tofu/envs/kind init
@@ -36,6 +36,7 @@ provider "kubernetes" {
 
 locals {
   public_host = "sigillr.localhost"
+  login_host  = "login.sigillr.localhost"
   # kind only: the dev PostgreSQL's sample password, never a real one.
   database_url = "postgres://sigillr:sample-db-password-not-real@postgres.${module.sigillr.namespace}.svc:5432/sigillr"
 }
@@ -45,6 +46,7 @@ module "sigillr" {
   image_tag     = var.image_tag
   dev_postgres  = true
   public_origin = "https://${local.public_host}:8443"
+  login_origin  = "https://${local.login_host}:8443"
 }
 
 # A local CA, the server certificate and a client certificate (for the walkthrough and kind-smoke.sh).
@@ -78,6 +80,27 @@ resource "tls_cert_request" "public" {
 
 resource "tls_locally_signed_cert" "public" {
   cert_request_pem      = tls_cert_request.public.cert_request_pem
+  ca_private_key_pem    = tls_private_key.ca.private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.ca.cert_pem
+  validity_period_hours = 24 * 30
+  allowed_uses          = ["digital_signature", "key_encipherment", "server_auth"]
+}
+
+resource "tls_private_key" "login" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "login" {
+  private_key_pem = tls_private_key.login.private_key_pem
+  dns_names       = [local.login_host]
+  subject {
+    common_name = local.login_host
+  }
+}
+
+resource "tls_locally_signed_cert" "login" {
+  cert_request_pem      = tls_cert_request.login.cert_request_pem
   ca_private_key_pem    = tls_private_key.ca.private_key_pem
   ca_cert_pem           = tls_self_signed_cert.ca.cert_pem
   validity_period_hours = 24 * 30
@@ -122,6 +145,19 @@ resource "kubernetes_manifest" "secret_tls" {
   }
 }
 
+resource "kubernetes_manifest" "secret_login_tls" {
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Secret"
+    type       = "Opaque"
+    metadata   = { name = "sigillr-login-tls", namespace = module.sigillr.namespace }
+    data = {
+      "tls.crt" = base64encode(tls_locally_signed_cert.login.cert_pem)
+      "tls.key" = base64encode(tls_private_key.login.private_key_pem)
+    }
+  }
+}
+
 resource "kubernetes_manifest" "secret" {
   manifest = {
     apiVersion = "v1"
@@ -156,4 +192,8 @@ resource "kubernetes_manifest" "nodeport" {
 
 output "namespace" {
   value = module.sigillr.namespace
+}
+
+output "dns_names" {
+  value = module.sigillr.dns_names
 }

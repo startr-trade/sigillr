@@ -34,8 +34,29 @@ variable "public_origin" {
   }
 }
 
+variable "login_origin" {
+  description = "The instance's login origin, https://host[:port] (SIGILLR_CERT_ORIGIN), where a client certificate is requested. No default."
+  type        = string
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.login_origin))
+    error_message = "login_origin must be https://host[:port] with no path."
+  }
+}
+
+variable "secret_name" {
+  description = "Existing Secret holding SIGILLR_INDEX_DATABASE_URL, SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_CSRF_KEY and registry-signing-key (shape: deploy/k8s/secrets.example.yaml)."
+  type        = string
+  default     = "sigillr"
+}
+
 variable "tls_secret_name" {
   description = "Secret holding tls.crt and tls.key for the public host name."
   type        = string
   default     = "sigillr-tls"
+}
+
+variable "login_tls_secret_name" {
+  description = "Secret holding tls.crt and tls.key for the login host name."
+  type        = string
+  default     = "sigillr-login-tls"
 }

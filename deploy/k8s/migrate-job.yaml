@@ -67,6 +67,7 @@ spec:
             - { name: registry, mountPath: /var/lib/sigillr }
             - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
             - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
+            - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: registry
@@ -79,5 +80,8 @@ spec:
         - name: tls
           secret:
             secretName: sigillr-tls
+        - name: login-tls
+          secret:
+            secretName: sigillr-login-tls
         - name: tmp
           emptyDir: {}

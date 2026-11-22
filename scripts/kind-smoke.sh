@@ -2,6 +2,8 @@
 # Checks the reference deployment on kind (FEAT-023), after `make kind-up` and the kind env's apply:
 #   kind_deploy_rolls_out_after_migration: the migration Job completed before the Deployment's pod
 #     started, and /readyz answers through 127.0.0.1:8443.
+#   kind_serves_both_names: https://sigillr.localhost:8443 answers without asking for a client
+#     certificate, and https://login.sigillr.localhost:8443 asks for one.
 #
 #   scripts/kind-smoke.sh              the checks above
 #   scripts/kind-smoke.sh --rollback   also rehearse a rollback (B-073): apply the previous tag
@@ -18,6 +20,7 @@ tag="${IMAGE_TAG:-dev}"
 prev="${ROLLBACK_TAG:-dev-prev}"
 env_dir="$root/deploy/tofu/envs/kind"
 public_host=sigillr.localhost
+login_host=login.sigillr.localhost
 tmp="$(mktemp -d)"
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() { rm -rf "$tmp"; }
@@ -50,7 +53,23 @@ check_rollout() { # <tag>
   echo "kind-smoke: release $t rolled out after its migration (job done $done_at, pod started $started_at); /readyz 200"
 }
 
+# Whether the server sends a CertificateRequest for this SNI name (the handshake messages, TLS 1.3 included).
+asks_for_cert() { # <host>
+  openssl s_client -connect 127.0.0.1:8443 -servername "$1" -CAfile "$tmp/ca.crt" -msg \
+    </dev/null 2>/dev/null | grep -q 'CertificateRequest'
+}
+
+check_names() {
+  local code
+  if asks_for_cert "$public_host"; then fail "$public_host asks for a client certificate"; fi
+  code="$(readyz "$public_host")"
+  [ "$code" = "200" ] || fail "$public_host answered $code without a client certificate"
+  asks_for_cert "$login_host" || fail "$login_host does not ask for a client certificate"
+  echo "kind-smoke: $public_host serves without a client certificate; $login_host asks for one"
+}
+
 check_rollout "$tag"
+check_names
 
 if [ "${1:-}" = "--rollback" ]; then
   docker tag "ghcr.io/startr-trade/sigillr:$tag" "ghcr.io/startr-trade/sigillr:$prev"

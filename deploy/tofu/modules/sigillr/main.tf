@@ -9,17 +9,21 @@ locals {
   # Each manifest with the IMAGE_TAG sentinel, the namespace and the TLS Secret name filled in.
   raw = {
     for name in ["configmap", "pvc", "migrate-job", "deployment", "service"] :
-    name => replace(replace(replace(
+    name => replace(replace(replace(replace(replace(replace(
       file("${local.dir}/${name}.yaml"),
       "IMAGE_TAG", var.image_tag),
       "namespace: sigillr\n", "namespace: ${var.namespace}\n"),
-    "secretName: sigillr-tls\n", "secretName: ${var.tls_secret_name}\n")
+      "secretName: sigillr-tls\n", "secretName: ${var.tls_secret_name}\n"),
+      "secretName: sigillr-login-tls\n", "secretName: ${var.login_tls_secret_name}\n"),
+      "secretName: sigillr\n", "secretName: ${var.secret_name}\n"),
+    "secretKeyRef: { name: sigillr,", "secretKeyRef: { name: ${var.secret_name},")
   }
   doc = { for name, text in local.raw : name => yamldecode(text) }
 
   configmap = merge(local.doc["configmap"], {
     data = merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
+      SIGILLR_CERT_ORIGIN   = var.login_origin
     })
   })
 

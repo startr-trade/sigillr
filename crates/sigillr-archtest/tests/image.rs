@@ -490,7 +490,11 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// The OpenTofu roots `tofu validate` checks.
-const TOFU_ROOTS: &[&str] = &["tofu/modules/sigillr", "tofu/envs/kind"];
+const TOFU_ROOTS: &[&str] = &[
+    "tofu/modules/sigillr",
+    "tofu/envs/kind",
+    "tofu/envs/example",
+];
 
 /// Pending Q-15, R-1 supporting (B-012). `tofu validate` passes for the module and each env. Runs
 /// only when `tofu` is on PATH (set `$TOFU` to use another binary), on a copy of `deploy/` so no
@@ -538,4 +542,117 @@ fn tofu_module_validates() {
         }
     }
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The body of `variable "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
+fn tf_variable<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("variable \"{name}\" {{"))?;
+    let body = &text[start..];
+    let end = body.find("\n}").map_or(body.len(), |e| e + 2);
+    Some(&body[..end])
+}
+
+/// R-3. The module takes `public_origin` and `login_origin` with no default, writes them as
+/// `SIGILLR_PUBLIC_ORIGIN` and `SIGILLR_CERT_ORIGIN`, mounts both TLS Secrets and outputs both
+/// names; no module default names an instance, domain or upstream; `envs/example` names no host
+/// outside `example.org`.
+#[test]
+fn tofu_module_takes_both_origins() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    for name in ["public_origin", "login_origin", "image_tag"] {
+        let body =
+            tf_variable(&vars, name).unwrap_or_else(|| panic!("the module lacks variable {name}"));
+        assert!(
+            !body.lines().any(|l| l.trim_start().starts_with("default")),
+            "variable {name} must have no default"
+        );
+    }
+    for l in vars
+        .lines()
+        .filter(|l| l.trim_start().starts_with("default"))
+    {
+        assert!(
+            !l.contains("://")
+                && !l.contains("provr")
+                && !l.contains(".dev")
+                && !l.contains(".org"),
+            "a module default names an instance, domain or upstream: {l}"
+        );
+    }
+    for name in ["tls_secret_name", "login_tls_secret_name"] {
+        assert!(
+            tf_variable(&vars, name).is_some(),
+            "the module lacks variable {name}"
+        );
+    }
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    assert!(main.contains("SIGILLR_PUBLIC_ORIGIN = var.public_origin"));
+    assert!(main.contains("SIGILLR_CERT_ORIGIN   = var.login_origin"));
+    assert!(
+        main.contains("${var.tls_secret_name}") && main.contains("${var.login_tls_secret_name}")
+    );
+    let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
+    assert!(
+        outputs.contains("output \"dns_names\""),
+        "no dns_names output"
+    );
+
+    let deployment = read("deploy/k8s/deployment.yaml");
+    for (secret, mount) in [
+        (
+            "secretName: sigillr-tls\n",
+            "mountPath: /run/secrets/sigillr-tls, readOnly: true",
+        ),
+        (
+            "secretName: sigillr-login-tls\n",
+            "mountPath: /run/secrets/sigillr-login-tls, readOnly: true",
+        ),
+    ] {
+        assert!(
+            deployment.contains(secret),
+            "the Deployment lacks `{secret}`"
+        );
+        assert!(deployment.contains(mount), "the Deployment lacks `{mount}`");
+    }
+    let config = read("deploy/k8s/configmap.yaml");
+    for key in [
+        "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: \"/run/secrets/sigillr-login-tls/tls.crt\"",
+        "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE: \"/run/secrets/sigillr-login-tls/tls.key\"",
+    ] {
+        assert!(config.contains(key), "the ConfigMap lacks `{key}`");
+    }
+
+    for file in [
+        "deploy/tofu/envs/example/main.tf",
+        "deploy/tofu/envs/example/variables.tf",
+        "deploy/tofu/envs/example/terraform.tfvars.example",
+    ] {
+        let text = read(file);
+        for (i, _) in text.match_indices("://") {
+            let host: String = text[i + 3..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || ".-".contains(*c))
+                .collect();
+            let allowed = host == "example.org"
+                || host.ends_with(".example.org")
+                || host == "github.com"
+                    && text[i..].starts_with("://github.com/startr-trade/sigillr");
+            assert!(allowed, "{file} names a host outside example.org: {host}");
+        }
+        assert!(!text.contains("provr"), "{file} names an instance");
+    }
+    let example_vars = read("deploy/tofu/envs/example/variables.tf");
+    for name in [
+        "public_origin",
+        "login_origin",
+        "database_url_secret",
+        "kubeconfig_path",
+    ] {
+        let body = tf_variable(&example_vars, name)
+            .unwrap_or_else(|| panic!("envs/example lacks variable {name}"));
+        assert!(
+            !body.lines().any(|l| l.trim_start().starts_with("default")),
+            "envs/example variable {name} must have no default"
+        );
+    }
 }
