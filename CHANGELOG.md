@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-22
+
+### Fixed
+
+- The README shows the logo on crates.io and no longer says there is no public release (DEF-004).
+- The release workflow reads the release notes under the tag's name and checks they exist on every dry run (DEF-003).
+
 ## [0.1.0] - 2026-11-22
 
 ### Added
