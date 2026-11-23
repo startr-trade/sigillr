@@ -12,7 +12,7 @@ pub mod record;
 
 pub use audit::{Actor, AuditEvent, AuditSink, MemoryAuditSink, Subject, TracingAuditSink};
 pub use clock::{Clock, FixedClock, SystemClock};
-pub use format::{FormatError, Versioned, from_yaml, to_yaml};
+pub use format::{FormatError, Mapping, Value, Versioned, from_yaml, to_yaml};
 pub use id::{CommitId, Fingerprint, FingerprintError, FpAlg, IdError, OpSeq, Pseudonym, UserId};
 pub use record::{
     Bound, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, Issuer, KeyRecord, KeyStatus,
