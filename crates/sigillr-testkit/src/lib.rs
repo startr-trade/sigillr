@@ -127,7 +127,7 @@ impl Default for TempRegistry {
 
 /// Random public keys.
 pub mod keys {
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::elliptic_curve::sec1::ToSec1Point;
     use sigillr_model::{Fingerprint, Issuer, KeyType, KeyUsage, format};
     use sigillr_store::NewKey;
     use time::{Duration, OffsetDateTime};
@@ -157,7 +157,7 @@ pub mod keys {
             Alg::P256 => loop {
                 // a random 32-byte scalar is out of range with negligible probability; retry
                 if let Ok(sk) = p256::SecretKey::from_slice(&super::random_32()) {
-                    let point = sk.public_key().to_encoded_point(false);
+                    let point = sk.public_key().to_sec1_point(false);
                     let mut der = P256_SPKI_PREFIX.to_vec();
                     der.extend_from_slice(point.as_bytes());
                     break der;

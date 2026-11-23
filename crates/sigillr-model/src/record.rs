@@ -440,7 +440,7 @@ pub struct OpRecord {
     pub key: Option<Fingerprint>,
     /// Op-specific fields; unknown keys are kept and re-emitted as read.
     #[serde(default)]
-    pub detail: serde_yaml_ng::Mapping,
+    pub detail: crate::format::Mapping,
     /// SHA-256 of the previous op file's bytes; `None` for seq 1.
     #[serde(default, deserialize_with = "de_prev")]
     pub prev: Option<[u8; 32]>,
