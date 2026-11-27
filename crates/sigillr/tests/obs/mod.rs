@@ -4,6 +4,7 @@
 
 pub mod dashboards;
 pub mod finding;
+pub mod grafana;
 pub mod known_gaps;
 pub mod promql;
 pub mod rules;
@@ -11,6 +12,10 @@ pub mod selectors;
 
 pub use dashboards::{DsKind, PanelQuery, dashboard_queries, load_repo_dashboards};
 pub use finding::{Finding, Level, Subject};
+pub use grafana::{
+    Auth, Datasource, DsQuery, Grafana, GrafanaError, GrafanaTarget, QueryResult, Secret,
+    target_from_env,
+};
 pub use known_gaps::{Gap, GapKind, load_known_gaps};
 pub use promql::{ExtractError, PromRefs, promql_refs};
 pub use rules::{AlertRule, load_rules};
