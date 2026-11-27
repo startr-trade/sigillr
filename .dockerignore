@@ -1,0 +1,8 @@
+# The build context is source only, so the COPY . . layer is stable and no secret can reach a layer.
+target/
+.git/
+docs/
+.github/
+deploy/
+assets/
+.claude/

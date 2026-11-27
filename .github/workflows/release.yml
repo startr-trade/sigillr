@@ -12,6 +12,10 @@ on:
         description: "Build and check everything, publish nothing"
         type: boolean
         default: true
+      scan_selftest:
+        description: "Also check that the image-scan gate stops a deliberately vulnerable image"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -251,3 +255,171 @@ jobs:
             --notes-file "docs/guide/releases/${GITHUB_REF_NAME}.md" \
             artifacts/* \
             scripts/install.sh scripts/install.ps1
+
+  # FEAT-023 R-1: the container image, built from the tag commit once CI is green (B-020). The output is
+  # an OCI archive: the bytes scanned and smoke-tested are the bytes publish-image pushes.
+  image:
+    needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dryrun"; fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # B-042: the cache is saved from the default branch only; a tag run restores it read-only.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: ghcr.io/startr-trade/sigillr:${{ env.VERSION }}
+          outputs: type=oci,dest=sigillr-image.tar
+          cache-from: type=gha,scope=sigillr-image
+          cache-to: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'type=gha,scope=sigillr-image,mode=max' || '' }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ env.CREATED }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-image
+          path: sigillr-image.tar
+          if-no-files-found: error
+
+  # FEAT-023 R-2: a fixable high or critical finding without a recorded exception stops the release. It
+  # runs in the dry run too, so the dry run before the cut is this job's result (B-051).
+  image-scan:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - name: trivy image over the image archive
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: sigillr-image.tar
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+      # B-027: the image SBOM, attached to the release by publish-image.
+      - name: image SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: sigillr-image.tar
+          format: cyclonedx
+          output: sigillr-image.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-image-sbom
+          path: sigillr-image.cdx.json
+          if-no-files-found: error
+
+  # FEAT-023 R-2 evidence: the same scan of a deliberately vulnerable image must exit 1.
+  image-scan-selftest:
+    needs: image
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_selftest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: the scan gate stops a vulnerable image
+        run: scripts/image-scan-selftest.sh
+
+  # FEAT-023 R-1: the image starts from environment configuration only and reports ready.
+  image-smoke:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
+        env:
+          POSTGRES_USER: sigillr
+          POSTGRES_PASSWORD: sample-db-password-not-real
+          POSTGRES_DB: sigillr
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sigillr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - name: load the image
+        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: smoke test
+        run: scripts/image-smoke.sh sigillr:ci
+
+  # FEAT-023 R-1: the scanned bytes are pushed, so the published digest is the scanned one; provenance is
+  # attested in the registry (B-050). Skipped in a dry run. Idempotent: rerunnable alone.
+  publish-image:
+    needs: [image, image-scan, image-smoke, artifact-scan, publish]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/startr-trade/sigillr
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image-sbom
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # B-072: a release tag and its major.minor; no latest tag.
+      - name: push the scanned image
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          minor="${version%.*}"
+          skopeo copy --preserve-digests --digestfile digest.txt oci-archive:sigillr-image.tar "docker://${IMAGE}:${version}"
+          skopeo copy --preserve-digests oci-archive:sigillr-image.tar "docker://${IMAGE}:${minor}"
+          echo "DIGEST=$(cat digest.txt)" >> "$GITHUB_ENV"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+      - name: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/startr-trade/sigillr
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      # B-049: the notes name the image by digest; the SBOM and digest are release assets.
+      - name: attach the SBOM and digest to the release
+        shell: bash
+        run: |
+          cp sigillr-image.cdx.json "sigillr-${VERSION}-image.cdx.json"
+          echo "${IMAGE}@${DIGEST}" > "sigillr-${VERSION}-image-digest.txt"
+          gh release upload "$GITHUB_REF_NAME" --clobber "sigillr-${VERSION}-image.cdx.json" "sigillr-${VERSION}-image-digest.txt"
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
+          if ! grep -qF "${IMAGE}@${DIGEST}" notes.md; then
+            tick='`'
+            printf '\n\nContainer image: %s%s@%s%s (tags %s, %s)\n' "$tick" "$IMAGE" "$DIGEST" "$tick" "$VERSION" "${VERSION%.*}" >> notes.md
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          fi

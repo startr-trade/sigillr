@@ -39,6 +39,8 @@ enum Command {
         #[command(subcommand)]
         command: crate::cmd::index::IndexCommand,
     },
+    /// Ask the local service whether it is ready (exit 0) or not (exit 1); the container probe.
+    Healthcheck(crate::cmd::healthcheck::HealthcheckArgs),
     /// Verify the stored audit events or inspect the local audit spool.
     Audit {
         #[command(subcommand)]
@@ -75,6 +77,7 @@ pub fn run() -> ExitCode {
         Some(Command::Registry { command }) => crate::cmd::registry::run(command),
         Some(Command::Index { command }) => crate::cmd::index::run(command),
         Some(Command::Audit { command }) => crate::cmd::audit::run(command),
+        Some(Command::Healthcheck(args)) => crate::cmd::healthcheck::run(&args),
     }
 }
 

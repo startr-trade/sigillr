@@ -15,6 +15,7 @@ publish = true
 axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }
+rustls = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
 sigillr-api = { workspace = true }
