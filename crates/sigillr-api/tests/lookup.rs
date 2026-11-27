@@ -1,0 +1,469 @@
+//! The lookup API against PostgreSQL (FEAT-021 R-1 to R-4). Run with `make test-pg`.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use http::{HeaderMap, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use secrecy::SecretString;
+use serde_json::Value;
+use sigillr_api::{ApiState, router};
+use sigillr_index::{Index, IndexConfig};
+use sigillr_model::{
+    Bound, By, Fingerprint, KeyRecord, KeyStatus, Kind, Mapping, OpKind, Pseudonym, UserId,
+};
+use sigillr_store::{NewKey, Register, Registry};
+use sigillr_testkit::keys::{Alg, new_key};
+use sigillr_testkit::pg::TestDb;
+use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
+use time::OffsetDateTime;
+use tower::ServiceExt;
+
+const MAX_AGE: u64 = 60;
+
+/// Now, in whole seconds (as records store it).
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole seconds")
+}
+
+fn uid(s: &str) -> UserId {
+    UserId::from_registry(s).expect("a user_id")
+}
+
+struct Env {
+    tr: TempRegistry,
+    _db: TestDb,
+    ix: Index,
+    app: Router,
+}
+
+impl Env {
+    fn reg(&self) -> &Registry {
+        self.tr.registry()
+    }
+}
+
+/// A registry, a database and an index ensured at the registry's head, and the router on them.
+async fn env() -> Env {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        .await
+        .expect("connect");
+    let reader = tr.registry().reader().clone();
+    ix.ensure(&reader, tr.registry().head())
+        .await
+        .expect("ensure");
+    let app = router(ApiState {
+        index: ix.clone(),
+        reader,
+        cache_max_age: Duration::from_secs(MAX_AGE),
+        catchup_timeout: Duration::from_secs(2),
+    });
+    Env {
+        tr,
+        _db: db,
+        ix,
+        app,
+    }
+}
+
+/// Registers `id` with `key` and applies the commit to the index.
+async fn register(e: &Env, id: &str, key: NewKey) -> Fingerprint {
+    let fp = key.fingerprint;
+    let c = e
+        .reg()
+        .register(
+            Register {
+                user_id: uid(id),
+                kind: Kind::Person,
+                pseudonym: Some(Pseudonym::from_registry("Alice").expect("pseudonym")),
+                tags: Vec::new(),
+                key,
+                notice_version: None,
+            },
+            now(),
+        )
+        .expect("register");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    fp
+}
+
+/// Binds a second key to `id` and applies the commit.
+async fn bind(e: &Env, id: &str, key: NewKey) -> Fingerprint {
+    let fp = key.fingerprint;
+    let t = now();
+    let c = e
+        .reg()
+        .commit(&uid(id), t, move |ed| {
+            let seq = ed.push_op(
+                OpKind::BIND,
+                By::User,
+                Some(key.fingerprint),
+                Mapping::new(),
+            )?;
+            ed.put_key(KeyRecord {
+                fingerprint: key.fingerprint,
+                key_type: key.key_type,
+                usage: key.usage,
+                algorithm: key.algorithm,
+                public_key: key.public_key,
+                not_before: key.not_before,
+                not_after: key.not_after,
+                issuer: key.issuer,
+                status: KeyStatus::Active,
+                bound: Bound { at: t, op: seq },
+                revoked: None,
+                subkeys: key.subkeys,
+            })
+        })
+        .expect("bind");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    fp
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Value) {
+    let req = Request::get(uri)
+        .header(header::ORIGIN, "https://verifier.example")
+        .body(Body::empty())
+        .expect("request");
+    let r = app.clone().oneshot(req).await.expect("response");
+    let status = r.status();
+    let headers = r.headers().clone();
+    let bytes = r.into_body().collect().await.expect("body").to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("a JSON body")
+    };
+    (status, headers, body)
+}
+
+fn hdr<'a>(h: &'a HeaderMap, name: &str) -> &'a str {
+    h.get(name)
+        .unwrap_or_else(|| panic!("header {name}"))
+        .to_str()
+        .expect("ascii header")
+}
+
+/// The body without `checked_at` (which moves between requests).
+fn stable(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("checked_at");
+    }
+    v
+}
+
+fn rfc3339(t: OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .expect("format")
+}
+
+/// R-1: a key lookup gives the bound user_id, status, validity, proofing and the commit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_by_fingerprint_returns_binding_and_commit() {
+    let e = env().await;
+    let key = new_key(Alg::P256, now());
+    let (nb, na) = (key.not_before, key.not_after.expect("x509 expires"));
+    let fp = register(&e, "alice", key).await;
+    let head = e.reg().reader().head().expect("head").to_string();
+
+    let (st, h, body) = get(&e.app, &format!("/v1/keys/sha256:{}", fp.hex())).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["fingerprint"], fp.to_string());
+    assert_eq!(body["user_id"], "alice");
+    assert_eq!(body["status"], "active");
+    assert_eq!(body["key_type"], "x509");
+    assert_eq!(body["usage"], "login");
+    assert_eq!(body["issuer"], "self-signed");
+    assert_eq!(body["revoked"], Value::Null);
+    assert_eq!(body["not_before"], rfc3339(nb));
+    assert_eq!(body["not_after"], rfc3339(na));
+    assert_eq!(body["identity"]["user_id"], "alice");
+    assert_eq!(body["identity"]["kind"], "person");
+    assert_eq!(body["identity"]["proofing"], "self-asserted");
+    assert_eq!(body["identity"]["status"], "active");
+    assert_eq!(body["identity"]["pending_recovery"], Value::Null);
+    assert_eq!(body["registry_commit"], head);
+    assert_eq!(hdr(&h, "sigillr-registry-commit"), head);
+
+    for form in [
+        fp.hex(),
+        format!("sha256-{}", fp.hex()),
+        format!("SHA256:{}", fp.hex().to_uppercase()),
+    ] {
+        let (st2, _, other) = get(&e.app, &format!("/v1/keys/{form}")).await;
+        assert_eq!(st2, StatusCode::OK, "{form}");
+        assert_eq!(stable(other), stable(body.clone()), "{form}");
+    }
+}
+
+/// R-2: an identity lookup gives the identity and each key with its status, sorted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_by_user_id_returns_keys() {
+    let e = env().await;
+    let a = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let b = bind(&e, "alice", new_key(Alg::P256, now())).await;
+    let c = e
+        .reg()
+        .revoke_key(&uid("alice"), &b, By::User, "user", None, now())
+        .expect("revoke");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    let mut expected = vec![(a.to_string(), "active"), (b.to_string(), "revoked")];
+    expected.sort();
+    for path in ["/v1/identities/alice", "/v1/identities/ALICE"] {
+        let (st, h, body) = get(&e.app, path).await;
+        assert_eq!(st, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["identity"]["user_id"], "alice");
+        assert_eq!(body["identity"]["proofing"], "self-asserted");
+        let keys: Vec<(String, &str)> = body["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .map(|k| {
+                (
+                    k["fingerprint"].as_str().expect("fp").to_owned(),
+                    k["status"].as_str().expect("status"),
+                )
+            })
+            .collect();
+        assert_eq!(keys, expected, "{path}");
+        let revoked = body["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .find(|k| k["status"] == "revoked")
+            .expect("the revoked key");
+        assert_eq!(revoked["revoked"]["by"], "user");
+        assert_eq!(revoked["revoked"]["reason"], "user");
+        assert_eq!(body["registry_commit"], c.commit.to_string());
+        assert_eq!(hdr(&h, "sigillr-registry-commit"), c.commit.to_string());
+    }
+
+    let (st, h, body) = get(&e.app, "/v1/identities/nobody").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(hdr(&h, "content-type"), "application/problem+json");
+    assert_eq!(body["code"], "identity_not_found");
+    assert_eq!(body["registry_commit"], c.commit.to_string());
+}
+
+/// R-3: a revocation shows from the next answer on, also when the write path did not apply it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn revoked_key_reported_at_once() {
+    let e = env().await;
+    // (a) revoke, then apply
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let path = format!("/v1/keys/{fp}");
+    assert_eq!(get(&e.app, &path).await.2["status"], "active");
+    let c = e
+        .reg()
+        .revoke_key(&uid("alice"), &fp, By::User, "user", None, now())
+        .expect("revoke");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    let (st, _, body) = get(&e.app, &path).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["status"], "revoked");
+    assert_eq!(body["registry_commit"], c.commit.to_string());
+
+    // (b) revoke without applying, standing in for a failed write-path apply
+    let fp2 = register(&e, "bob", new_key(Alg::P256, now())).await;
+    let path2 = format!("/v1/keys/{fp2}");
+    assert_eq!(get(&e.app, &path2).await.2["status"], "active");
+    let c2 = e
+        .reg()
+        .revoke_key(&uid("bob"), &fp2, By::User, "key_compromise", None, now())
+        .expect("revoke");
+    assert_ne!(e.ix.applied(), Some(c2.commit));
+    let (st, h, body) = get(&e.app, &path2).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["status"], "revoked");
+    assert_eq!(body["revoked"]["reason"], "key_compromise");
+    assert_eq!(body["registry_commit"], c2.commit.to_string());
+    assert_eq!(hdr(&h, "sigillr-registry-commit"), c2.commit.to_string());
+}
+
+fn max_age_of(h: &HeaderMap) -> u64 {
+    let cc = hdr(h, "cache-control");
+    cc.strip_prefix("public, max-age=")
+        .unwrap_or_else(|| panic!("cache-control {cc}"))
+        .parse()
+        .expect("a number")
+}
+
+fn assert_open_origin(h: &HeaderMap) {
+    assert_eq!(hdr(h, "access-control-allow-origin"), "*");
+    assert!(h.get("access-control-allow-credentials").is_none());
+}
+
+/// R-4: every 200 and 404 states a bounded lifetime, cut to the key's next validity edge; every
+/// 503 says `no-store`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn answers_carry_cache_lifetime() {
+    let e = env().await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let mut soon = new_key(Alg::P256, now());
+    soon.not_after = Some(now() + time::Duration::seconds(10));
+    let fp_soon = register(&e, "bob", soon).await;
+    let unknown = Fingerprint::of_spki(b"never registered");
+
+    for path in [
+        format!("/v1/keys/{fp}"),
+        format!("/v1/keys/{unknown}"),
+        "/v1/identities/alice".to_owned(),
+        "/v1/identities/nobody".to_owned(),
+    ] {
+        let (st, h, body) = get(&e.app, &path).await;
+        assert!(
+            st == StatusCode::OK || st == StatusCode::NOT_FOUND,
+            "{path}: {st}"
+        );
+        let n = max_age_of(&h);
+        assert!(n <= MAX_AGE, "{path}: {n}");
+        assert_eq!(body["cache_max_age"], n, "{path}");
+        assert_open_origin(&h);
+    }
+    for path in [
+        format!("/v1/keys/{fp_soon}"),
+        "/v1/identities/bob".to_owned(),
+    ] {
+        let (st, h, body) = get(&e.app, &path).await;
+        assert_eq!(st, StatusCode::OK, "{path}");
+        let n = max_age_of(&h);
+        assert!(n <= 10, "{path}: {n}");
+        assert_eq!(body["cache_max_age"], n, "{path}");
+    }
+
+    // the index's tables gone: every lookup is a 503 that must not be cached
+    drop_live_schema(&e._db).await;
+    for path in [format!("/v1/keys/{fp}"), "/v1/identities/alice".to_owned()] {
+        let (st, h, body) = get(&e.app, &path).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(hdr(&h, "cache-control"), "no-store");
+        assert_eq!(hdr(&h, "retry-after"), "5");
+        assert_eq!(body["code"], "index_unavailable");
+        assert_open_origin(&h);
+    }
+}
+
+async fn drop_live_schema(db: &TestDb) {
+    use sqlx::Connection;
+    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+        .await
+        .expect("connect");
+    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE")
+        .execute(&mut c)
+        .await
+        .expect("drop schema");
+    c.close().await.ok();
+}
+
+/// Malformed inputs are 400 with a stable code, before any query.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn invalid_inputs_are_400() {
+    let e = env().await;
+    for fp in [
+        "sha256:abc",
+        "md5:00",
+        &"z".repeat(64),
+        &format!("sha256:{}", "g".repeat(64)),
+    ] {
+        let (st, h, body) = get(&e.app, &format!("/v1/keys/{fp}")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{fp}");
+        assert_eq!(hdr(&h, "content-type"), "application/problem+json");
+        assert_eq!(body["code"], "invalid_fingerprint", "{fp}");
+        assert_eq!(body["status"], 400);
+    }
+    for id in ["alice%40example.com", "a%20b", "%E2%80%8Balice"] {
+        let (st, _, body) = get(&e.app, &format!("/v1/identities/{id}")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{id}");
+        assert_eq!(body["code"], "invalid_user_id", "{id}");
+    }
+}
+
+/// Every answer names the instance that gave it: the origin, as its OIDC `iss`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn answer_names_its_instance() {
+    let e = env().await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    assert_eq!(
+        get(&e.app, &format!("/v1/keys/{fp}")).await.2["instance"],
+        TEST_ORIGIN
+    );
+    assert_eq!(
+        get(&e.app, "/v1/identities/alice").await.2["instance"],
+        TEST_ORIGIN
+    );
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Request logs and spans carry the route template, never the fingerprint or user_id.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_logs_carry_no_identifiers() {
+    let e = env().await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    // a commit the index has not applied, so the lookup also runs the catch-up
+    let c = e
+        .reg()
+        .revoke_key(&uid("alice"), &fp, By::User, "user", None, now())
+        .expect("revoke");
+    let _ = c;
+
+    let out = Captured::default();
+    let sink = out.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || sink.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    for path in [
+        format!("/v1/keys/{fp}"),
+        format!("/v1/keys/{}", fp.hex()),
+        "/v1/identities/alice".to_owned(),
+        "/v1/identities/zyxwvut".to_owned(),
+        "/v1/keys/sha256:deadbeef".to_owned(),
+    ] {
+        get(&e.app, &path).await;
+    }
+    drop(guard);
+
+    let logs = String::from_utf8(out.0.lock().expect("lock").clone()).expect("utf-8");
+    assert!(
+        logs.contains("/v1/keys/{fingerprint}"),
+        "the capture saw the requests:\n{logs}"
+    );
+    assert!(logs.contains("/v1/identities/{user_id}"), "{logs}");
+    let lower = logs.to_lowercase();
+    for secret in [
+        fp.hex(),
+        "alice".to_owned(),
+        "zyxwvut".to_owned(),
+        "deadbeef".to_owned(),
+    ] {
+        assert!(!lower.contains(&secret), "the logs carry {secret}:\n{logs}");
+    }
+}

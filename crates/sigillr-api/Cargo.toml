@@ -9,15 +9,29 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "matched-path", "query", "tokio", "tower-log", "tracing"] }
+http = "1"
 serde.workspace = true
 serde_json.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-store.workspace = true
 time.workspace = true
+tokio.workspace = true
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "set-header", "trace"] }
+tracing.workspace = true
 utoipa = { version = "5", features = ["time", "uuid"] }
 
+utoipa-axum = "0.2"
+
 [dev-dependencies]
+http-body-util = "0.1"
+secrecy.workspace = true
+sqlx.workspace = true
+sigillr-testkit.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [lints]
 workspace = true

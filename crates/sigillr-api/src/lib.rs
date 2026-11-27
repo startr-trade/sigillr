@@ -1,6 +1,93 @@
 //! sigillr-api: public lookup and verification.
 //!
 //! Role as described in the architecture component doc `architecture/components/api.md` on the sigillr board.
+//!
+//! [`router`] serves `GET /v1/keys/{fingerprint}` and `GET /v1/identities/{user_id}`; both
+//! are described by [`openapi`], built from the same [`OpenApiRouter`], so a route cannot exist
+//! without its description.
 
 pub mod answer;
 pub mod cache;
+mod fresh;
+mod lookup;
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::MatchedPath;
+use http::{Method, Request};
+use sigillr_index::Index;
+use sigillr_store::Reader;
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::trace::TraceLayer;
+use utoipa::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+pub use lookup::{Answer, COMMIT_HEADER};
+
+/// What the handlers share. Cheap to clone.
+#[derive(Clone)]
+pub struct ApiState {
+    /// The relational index answers come from.
+    pub index: Index,
+    /// The registry, for its head (the catch-up guard) and its instance origin.
+    pub reader: Reader,
+    /// `SIGILLR_LOOKUP_CACHE_MAX_AGE`: the longest an answer may be cached.
+    pub cache_max_age: Duration,
+    /// `SIGILLR_INDEX_CATCHUP_TIMEOUT`: how long a lookup waits for the index to catch up.
+    pub catchup_timeout: Duration,
+}
+
+/// The contract's fixed part: its title and version.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "sigillr lookup API",
+        version = "1",
+        description = "Look up which identity a public key or user_id is bound to, its status, \
+                       and the registry commit the answer was read at.",
+        license(name = "MIT OR Apache-2.0", identifier = "MIT OR Apache-2.0")
+    ),
+    tags((name = "lookup", description = "Public, anonymous lookups"))
+)]
+struct ApiDoc;
+
+fn api() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(lookup::get_key))
+        .routes(routes!(lookup::get_identity))
+}
+
+/// The REST API: the lookup routes, any origin without credentials, logged by route template.
+pub fn router(state: ApiState) -> Router {
+    let (v1, _) = api().split_for_parts();
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([Method::GET]);
+    v1.layer(cors)
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+                // the route template only: never the fingerprint or user_id asked about
+                let route = req
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .map_or("unmatched", |m| m.as_str());
+                tracing::info_span!("request", method = %req.method(), route)
+            }),
+        )
+        .with_state(state)
+}
+
+/// The OpenAPI description of [`router`]'s REST routes; needs no state.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api().split_for_parts().1
+}
+
+/// Every REST route [`router`] registers, for the contract test.
+pub fn route_table() -> Vec<(Method, &'static str)> {
+    vec![
+        (Method::GET, "/v1/keys/{fingerprint}"),
+        (Method::GET, "/v1/identities/{user_id}"),
+    ]
+}

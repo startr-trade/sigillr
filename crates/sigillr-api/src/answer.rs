@@ -248,6 +248,100 @@ pub struct Problem {
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_commit: Option<String>,
+    /// How many seconds the answer may be cached (on a 404, as on a 200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_max_age: Option<u32>,
+}
+
+impl Problem {
+    fn new(status: u16, title: &str, code: &str, detail: &str) -> Problem {
+        Problem {
+            problem_type: "about:blank".to_owned(),
+            title: title.to_owned(),
+            status,
+            detail: detail.to_owned(),
+            code: code.to_owned(),
+            registry_commit: None,
+            cache_max_age: None,
+        }
+    }
+
+    /// 400 `invalid_fingerprint`.
+    pub fn invalid_fingerprint() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "invalid_fingerprint",
+            "The fingerprint is not `sha256:<64 hex>`, `sha256-<64 hex>` or 64 hex.",
+        )
+    }
+
+    /// 400 `invalid_user_id`.
+    pub fn invalid_user_id() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "invalid_user_id",
+            "The user_id is not one the registry can hold.",
+        )
+    }
+
+    /// 404 `key_not_found`, read at `commit`, cacheable for `cache_max_age` seconds.
+    pub fn key_not_found(commit: String, cache_max_age: u32) -> Problem {
+        Problem {
+            registry_commit: Some(commit),
+            cache_max_age: Some(cache_max_age),
+            ..Problem::new(
+                404,
+                "Not Found",
+                "key_not_found",
+                "No key with this fingerprint is registered.",
+            )
+        }
+    }
+
+    /// 404 `identity_not_found`, read at `commit`, cacheable for `cache_max_age` seconds.
+    pub fn identity_not_found(commit: String, cache_max_age: u32) -> Problem {
+        Problem {
+            registry_commit: Some(commit),
+            cache_max_age: Some(cache_max_age),
+            ..Problem::new(
+                404,
+                "Not Found",
+                "identity_not_found",
+                "No identity with this user_id is registered.",
+            )
+        }
+    }
+
+    /// 503 `index_behind`: retry after 1 s.
+    pub fn index_behind() -> Problem {
+        Problem::new(
+            503,
+            "Service Unavailable",
+            "index_behind",
+            "The index has not yet caught up with the registry; retry shortly.",
+        )
+    }
+
+    /// 503 `index_unavailable`: retry after 5 s.
+    pub fn index_unavailable() -> Problem {
+        Problem::new(
+            503,
+            "Service Unavailable",
+            "index_unavailable",
+            "The index cannot answer now; retry later.",
+        )
+    }
+
+    /// The seconds a client should wait before retrying, for a 503.
+    pub fn retry_after(&self) -> Option<u32> {
+        match self.code.as_str() {
+            "index_behind" => Some(1),
+            "index_unavailable" => Some(5),
+            _ => None,
+        }
+    }
 }
 
 /// The time an answer is checked at, in whole seconds as the wire shows it.
