@@ -102,3 +102,89 @@ fn metrics_api_takes_no_free_text() {
     }
     assert!(seen > 0, "no attributes found in metrics.rs");
 }
+
+/// The Prometheus names of the sigillr instruments (FEAT-024 metrics table).
+const KNOWN_METRICS: &[&str] = &[
+    "sigillr_registrations_total",
+    "sigillr_revocations_total",
+    "sigillr_lookups_total",
+    "sigillr_index_rebuild_duration_seconds",
+    "sigillr_index_rebuild_last_success_timestamp_seconds",
+];
+
+/// Resource attributes a dashboard may group by, besides the metric attribute keys.
+const RESOURCE_LABELS: &[&str] = &["service_version", "service_instance_id"];
+
+/// PromQL words the dashboards may use, and the `up` helper.
+const PROMQL_WORDS: &[&str] = &[
+    "sum", "count", "max", "min", "avg", "rate", "increase", "by", "without", "time", "up",
+];
+
+/// Every `expr` string anywhere under `v`.
+fn exprs(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, v) in m {
+                match (k.as_str(), v) {
+                    ("expr", serde_json::Value::String(s)) => out.push(s.clone()),
+                    _ => exprs(v, out),
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|v| exprs(v, out)),
+        _ => {}
+    }
+}
+
+/// The identifiers of a PromQL expression, with quoted strings and `[range]`s removed.
+fn identifiers(expr: &str) -> Vec<String> {
+    let mut cleaned = String::new();
+    let mut skip_until = None;
+    for c in expr.chars() {
+        match skip_until {
+            Some(end) if c == end => skip_until = None,
+            Some(_) => {}
+            None if c == '"' => skip_until = Some('"'),
+            None if c == '[' => skip_until = Some(']'),
+            None => cleaned.push(c),
+        }
+    }
+    cleaned
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// R-1 support (B-080, B-081). Both dashboards parse, have panels, and every query names only
+/// sigillr's metrics and known label keys.
+#[test]
+fn dashboards_query_only_known_metrics() {
+    for name in ["service-health", "release-view"] {
+        let path = format!("deploy/dashboards/{name}.json");
+        let json: serde_json::Value = serde_json::from_str(&read(&path))
+            .unwrap_or_else(|e| panic!("{path} is not JSON: {e}"));
+        let panels = json["panels"].as_array().map_or(0, Vec::len);
+        assert!(panels > 0, "{path} has no panels");
+        let mut found = Vec::new();
+        exprs(&json, &mut found);
+        assert!(found.len() >= panels, "{path}: a panel has no query");
+        for expr in &found {
+            for id in identifiers(expr) {
+                let known = KNOWN_METRICS.contains(&id.as_str())
+                    || ALLOWED_KEYS.contains(&id.as_str())
+                    || RESOURCE_LABELS.contains(&id.as_str())
+                    || PROMQL_WORDS.contains(&id.as_str());
+                assert!(
+                    known,
+                    "{path}: `{id}` in `{expr}` is not a known metric or label"
+                );
+            }
+        }
+        let text = read(&path);
+        assert!(
+            text.contains("${datasource}"),
+            "{path} does not use ${{datasource}}"
+        );
+    }
+}
