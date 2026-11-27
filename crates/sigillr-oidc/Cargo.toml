@@ -39,5 +39,9 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 name = "sign"
 harness = false
 
+[[bench]]
+name = "token"
+harness = false
+
 [lints]
 workspace = true

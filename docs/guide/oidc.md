@@ -3,8 +3,7 @@
 sigillr is an OpenID Connect provider. Its ID tokens say only who issued them (`iss`, the
 instance) and who logged in (`sub`, the user_id); there is no profile, email or phone claim.
 Login is by the certificate the person registered. This page covers what a client needs to
-find the provider and how an operator registers clients. The login and token flows arrive in a
-later release.
+find the provider, how an operator registers clients, and how an application logs people in.
 
 ## Discovery
 
@@ -124,3 +123,98 @@ sigillr oidc keys compromise <kid>
 drops the key from the JWKS at once, makes a replacement sign from now, and revokes every
 authorisation that obtained tokens while the key was signing. It prints how many it revoked.
 Both commands read the same configuration as `sigillr serve`.
+
+## Logging in with Sigillr from your application
+
+sigillr offers one flow: the authorisation code flow with PKCE (`S256` only). There is no
+implicit or hybrid flow, no shared client secret, and no bearer token: every access token is
+bound to the client that obtained it.
+
+### 1. Read the discovery document
+
+Take every URL from `/.well-known/openid-configuration` on the public host, never from a
+hard-coded list. The authorisation endpoint is on the certificate host, because that is where
+the person's browser presents its certificate. Confidential clients use the endpoints in
+`mtls_endpoint_aliases`.
+
+### 2. Send the person to the authorisation endpoint
+
+```text
+GET https://login.sigillr.provr.dev/oauth2/authorize
+    ?response_type=code
+    &client_id=<your client id>
+    &redirect_uri=<exactly one of your registered redirect URIs>
+    &scope=openid
+    &state=<random>
+    &nonce=<random>
+    &code_challenge=<base64url(SHA-256(code_verifier))>
+    &code_challenge_method=S256
+```
+
+- `scope` is `openid`, optionally with `offline_access`. Asking for `profile`, `email`, `phone`
+  or `address` is refused with `invalid_scope`: sigillr holds no such data.
+- The redirect URI must match a registered one exactly.
+- The person's browser logs in with their registered certificate. They see a screen naming your
+  application and what it asks for, and approve or deny. A person who approved your application
+  within the last 7 days is sent straight back.
+- The answer is a `303` to your redirect URI with `code`, `state` and `iss`. Check that `iss` is
+  the issuer (RFC 9207) and that `state` is yours.
+- `prompt=none` never shows a screen: when one would be needed you get `login_required`,
+  `consent_required` or `interaction_required` instead.
+
+The code is single use and lives 60 seconds. Exchanging it twice revokes everything issued from
+it.
+
+### 3. Exchange the code
+
+**Browser and native apps (public clients)** call `token_endpoint` on the public host with a
+DPoP proof (RFC 9449) made with a key the app keeps:
+
+```text
+POST /oauth2/token
+DPoP: <proof: typ dpop+jwt, htm POST, htu the token endpoint, iat, jti, your public jwk>
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code&code=…&redirect_uri=…&client_id=…&code_verifier=…
+```
+
+The access token comes back with `token_type` `DPoP` and is bound to that key: every call with it
+needs a fresh proof from the same key, with `ath` set to the token's hash.
+
+**Servers (confidential clients)** call `mtls_endpoint_aliases.token_endpoint` on the certificate
+host over mutual TLS, authenticating with `self_signed_tls_client_auth`, `tls_client_auth`, or
+`private_key_jwt` together with a TLS client certificate. The access token comes back with
+`token_type` `Bearer` and is bound to that certificate (RFC 8705): it is accepted only on the
+mTLS aliases, over a connection with the same certificate.
+
+### 4. The claims you get
+
+Validate the ID token as OpenID Connect Core §3.1.3.7 says: its signature against `jwks_uri`, then
+`iss`, `aud`, `exp` and `nonce`. It carries exactly:
+
+| Claim | Value |
+|---|---|
+| `iss` | the issuer |
+| `sub` | the person's user_id |
+| `aud` | your client id |
+| `exp`, `iat` | the token lives 5 minutes |
+| `auth_time` | when the person logged in with their certificate |
+| `nonce` | the value you sent |
+| `acr` | `urn:sigillr:acr:self-asserted` or `urn:sigillr:acr:verified` |
+| `amr` | `["mtls"]`, or `["mtls", "otp"]` when a second factor was entered |
+
+The identity claims are only `iss` and `sub`. `userinfo_endpoint` answers `{"sub": "<user_id>"}`
+and nothing else; call it with the bound access token (a DPoP proof, or the same TLS
+certificate on the alias). The access token lives 10 minutes.
+
+### 5. Asking for a proofing level or a second factor
+
+- `acr_values=urn:sigillr:acr:verified` admits only identities whose proofing level is verified;
+  anyone else is answered `access_denied`. With no `acr_values`, any level is accepted, and
+  `acr` tells you which one the person has.
+- To require a second factor, send
+  `claims={"id_token":{"amr":{"essential":true,"values":["otp"]}}}`. The screen then asks for the
+  6-digit code from the person's authenticator app, and `amr` is `["mtls", "otp"]`. A person
+  who has no second factor set up is told that your application requires one and pointed to
+  set one up; nothing is issued until they have, and with `prompt=none` you get
+  `interaction_required`.
