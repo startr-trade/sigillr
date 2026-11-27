@@ -552,3 +552,49 @@ async fn advisory_lock_excludes_second_holder() {
         "free after f"
     );
 }
+
+/// `grant_of` finds the token's grant without using the token or touching the grant.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn grant_of_reads_without_rotating() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let g = s
+        .grants()
+        .create(new_grant(&user_id(1), "client-a", key(), t), t)
+        .await
+        .expect("create");
+    let tok = s.refresh_tokens().issue(g.id, t).await.expect("issue");
+    for _ in 0..2 {
+        let found = s
+            .refresh_tokens()
+            .grant_of(tok.expose())
+            .await
+            .expect("grant_of")
+            .expect("found");
+        assert_eq!(found, g, "unchanged by the lookup");
+    }
+    assert!(
+        s.refresh_tokens()
+            .grant_of("srt_unknown")
+            .await
+            .expect("grant_of")
+            .is_none()
+    );
+    // The token is still unused: it rotates.
+    let later = t + Duration::minutes(1);
+    let (next, _) = rotated(
+        s.refresh_tokens()
+            .rotate(tok.expose(), &POLICY, later)
+            .await
+            .expect("rotate"),
+    );
+    let found = s
+        .refresh_tokens()
+        .grant_of(next.expose())
+        .await
+        .expect("grant_of")
+        .expect("found");
+    assert_eq!(found.last_used_at, later);
+}

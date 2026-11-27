@@ -194,6 +194,21 @@ impl<'a> RefreshTokens<'a> {
         Ok(token)
     }
 
+    /// The grant the presented token belongs to, read only: no lock, no change. Lets FEAT-020
+    /// re-check the registry and the CA before `rotate`.
+    pub async fn grant_of(&self, presented: &str) -> Result<Option<Grant>, PrivateError> {
+        let hash = TokenHash::of(presented);
+        let sql = format!(
+            "SELECT {GRANT_COLUMNS} FROM refresh_tokens t JOIN grants g ON g.id = t.grant_id \
+             WHERE t.hash = $1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(&hash.as_bytes()[..])
+            .fetch_optional(self.pool)
+            .await?;
+        row.as_ref().map(grant_from_row).transpose()
+    }
+
     /// Rotates the presented token in one transaction: reuse revokes the grant, an ended or
     /// idle grant is refused, otherwise the token is marked used and a successor is issued.
     pub async fn rotate(
