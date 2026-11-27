@@ -18,6 +18,7 @@ pub mod ca_revocation;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
+pub mod notice;
 pub mod register;
 
 pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
