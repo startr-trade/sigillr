@@ -1,0 +1,390 @@
+//! The wire types of the lookup API and the mapping from the index's answers.
+//!
+//! These are the contract (`openapi.json`, `lookup.proto`): adding a field is compatible,
+//! removing or renaming one needs `/v2`.
+
+use serde::{Deserialize, Serialize};
+use sigillr_index::{IdentityAnswer, IdentityView, KeyAnswer};
+use sigillr_model::{
+    By, EffectiveKeyStatus, IdentityRecord, IdentityStatus as ModelIdentityStatus,
+    Issuer as ModelIssuer, KeyRecord, KeyType as ModelKeyType, KeyUsage as ModelKeyUsage,
+    Kind as ModelKind, Proofing as ModelProofing,
+};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+/// The kind of public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum KeyType {
+    /// An X.509 certificate's key.
+    #[serde(rename = "x509")]
+    X509,
+    /// An SSH key.
+    #[serde(rename = "ssh")]
+    Ssh,
+    /// An OpenPGP key.
+    #[serde(rename = "openpgp")]
+    Openpgp,
+}
+
+/// What the key is used for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyUsage {
+    /// Logging in to the site.
+    Login,
+    /// Signing.
+    Signing,
+}
+
+/// The key's status at `checked_at`: revoked wins over expired, which wins over not yet valid.
+/// Clients must treat any value they do not know as not valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyStatus {
+    /// Bound, within its validity, not revoked.
+    Active,
+    /// `not_before` is still in the future.
+    NotYetValid,
+    /// `not_after` has passed.
+    Expired,
+    /// Revoked.
+    Revoked,
+}
+
+/// Who revoked a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RevokedBy {
+    /// The key's owner.
+    User,
+    /// The certificate's issuing CA (CRL or OCSP).
+    Ca,
+    /// The service (for example when the identity is disabled).
+    Service,
+}
+
+/// How a key was revoked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Revocation {
+    /// When.
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// Who.
+    pub by: RevokedBy,
+    /// A literal code: `user`, `key_compromise`, `ca:<crl reason>` or `identity_disabled`.
+    pub reason: String,
+}
+
+/// The literal `"self-signed"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum SelfSigned {
+    /// `self-signed`
+    #[serde(rename = "self-signed")]
+    SelfSigned,
+}
+
+/// A certificate authority, named by its distinguished name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CaIssuer {
+    /// The issuer distinguished name.
+    pub dn: String,
+}
+
+/// The issuer of the key's certificate: `"self-signed"`, or the CA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum Issuer {
+    /// `"self-signed"`
+    SelfSigned(SelfSigned),
+    /// `{"dn": …}`
+    Ca(CaIssuer),
+}
+
+/// A person or an organisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityKind {
+    /// A person.
+    Person,
+    /// An organisation.
+    Organisation,
+}
+
+/// How far the identity has been proofed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Proofing {
+    /// Every identity starts here.
+    SelfAsserted,
+    /// Verified.
+    Verified,
+}
+
+/// The identity's lifecycle status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityStatus {
+    /// Active.
+    Active,
+    /// A disable request is in its cancellation window.
+    Disabling,
+    /// Irrevocably disabled.
+    Disabled,
+    /// Retired.
+    Retired,
+}
+
+/// An identity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Identity {
+    /// The user_id.
+    pub user_id: String,
+    /// Person or organisation.
+    pub kind: IdentityKind,
+    /// The pseudonym; null once blanked by a retire or disable.
+    pub pseudonym: Option<String>,
+    /// The proofing level.
+    pub proofing: Proofing,
+    /// The lifecycle status.
+    pub status: IdentityStatus,
+    /// A pending or recent recovery; null until recovery exists.
+    #[schema(value_type = Option<Object>)]
+    pub pending_recovery: Option<serde_json::Value>,
+}
+
+/// A key, as listed in an identity lookup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Key {
+    /// `sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`.
+    pub fingerprint: String,
+    /// x509, ssh or openpgp.
+    pub key_type: KeyType,
+    /// login or signing.
+    pub usage: KeyUsage,
+    /// The status at `checked_at`.
+    pub status: KeyStatus,
+    /// Start of validity.
+    #[serde(with = "time::serde::rfc3339")]
+    pub not_before: OffsetDateTime,
+    /// End of validity; null when the key does not expire.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub not_after: Option<OffsetDateTime>,
+    /// The revocation, or null.
+    pub revoked: Option<Revocation>,
+    /// The certificate's issuer.
+    pub issuer: Issuer,
+}
+
+/// The answer to `GET /v1/keys/{fingerprint}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct KeyLookup {
+    /// `sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`.
+    pub fingerprint: String,
+    /// x509, ssh or openpgp.
+    pub key_type: KeyType,
+    /// login or signing.
+    pub usage: KeyUsage,
+    /// The status at `checked_at`.
+    pub status: KeyStatus,
+    /// Start of validity.
+    #[serde(with = "time::serde::rfc3339")]
+    pub not_before: OffsetDateTime,
+    /// End of validity; null when the key does not expire.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub not_after: Option<OffsetDateTime>,
+    /// The revocation, or null.
+    pub revoked: Option<Revocation>,
+    /// The certificate's issuer.
+    pub issuer: Issuer,
+    /// The user_id the key is bound to.
+    pub user_id: String,
+    /// The identity the key is bound to.
+    pub identity: Identity,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+    /// When the status was computed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+    /// How many seconds the answer may be cached.
+    pub cache_max_age: u32,
+    /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
+    pub instance: String,
+}
+
+/// The answer to `GET /v1/identities/{user_id}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct IdentityLookup {
+    /// The identity.
+    pub identity: Identity,
+    /// Its keys, sorted by fingerprint, revoked and expired ones included.
+    pub keys: Vec<Key>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+    /// When the statuses were computed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+    /// How many seconds the answer may be cached.
+    pub cache_max_age: u32,
+    /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
+    pub instance: String,
+}
+
+/// An error, as `application/problem+json` (RFC 9457).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Problem {
+    /// Always `about:blank`: `code` tells the problems apart.
+    #[serde(rename = "type")]
+    pub problem_type: String,
+    /// The HTTP status phrase.
+    pub title: String,
+    /// The HTTP status.
+    pub status: u16,
+    /// What went wrong, for people.
+    pub detail: String,
+    /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
+    /// `identity_not_found`, `index_behind` or `index_unavailable`.
+    pub code: String,
+    /// The registry commit, when the index answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_commit: Option<String>,
+}
+
+/// The time an answer is checked at, in whole seconds as the wire shows it.
+pub fn checked_at(now: OffsetDateTime) -> OffsetDateTime {
+    now.replace_nanosecond(0).unwrap_or(now)
+}
+
+fn key_type(t: ModelKeyType) -> KeyType {
+    match t {
+        ModelKeyType::X509 => KeyType::X509,
+        ModelKeyType::Ssh => KeyType::Ssh,
+        ModelKeyType::OpenPgp => KeyType::Openpgp,
+    }
+}
+
+fn usage(u: ModelKeyUsage) -> KeyUsage {
+    match u {
+        ModelKeyUsage::Login => KeyUsage::Login,
+        ModelKeyUsage::Signing => KeyUsage::Signing,
+    }
+}
+
+fn status(s: EffectiveKeyStatus) -> KeyStatus {
+    match s {
+        EffectiveKeyStatus::Active => KeyStatus::Active,
+        EffectiveKeyStatus::NotYetValid => KeyStatus::NotYetValid,
+        EffectiveKeyStatus::Expired => KeyStatus::Expired,
+        EffectiveKeyStatus::Revoked => KeyStatus::Revoked,
+    }
+}
+
+fn issuer(i: &ModelIssuer) -> Issuer {
+    match i {
+        ModelIssuer::SelfSigned => Issuer::SelfSigned(SelfSigned::SelfSigned),
+        ModelIssuer::Ca { dn } => Issuer::Ca(CaIssuer { dn: dn.clone() }),
+    }
+}
+
+fn identity_record(r: &IdentityRecord, pending_recovery: Option<serde_json::Value>) -> Identity {
+    Identity {
+        user_id: r.user_id.as_str().to_owned(),
+        kind: match r.kind {
+            ModelKind::Person => IdentityKind::Person,
+            ModelKind::Organisation => IdentityKind::Organisation,
+        },
+        pseudonym: r.pseudonym.as_ref().map(|p| p.as_str().to_owned()),
+        proofing: match r.proofing {
+            ModelProofing::SelfAsserted => Proofing::SelfAsserted,
+            ModelProofing::Verified => Proofing::Verified,
+        },
+        status: match r.status {
+            ModelIdentityStatus::Active => IdentityStatus::Active,
+            ModelIdentityStatus::Disabling => IdentityStatus::Disabling,
+            ModelIdentityStatus::Disabled => IdentityStatus::Disabled,
+            ModelIdentityStatus::Retired => IdentityStatus::Retired,
+        },
+        pending_recovery,
+    }
+}
+
+impl From<&IdentityView> for Identity {
+    fn from(v: &IdentityView) -> Identity {
+        identity_record(&v.record, v.pending_recovery.clone())
+    }
+}
+
+impl Key {
+    /// The key `k` with its status at `now`.
+    pub fn from_record(k: &KeyRecord, now: OffsetDateTime) -> Key {
+        Key {
+            fingerprint: k.fingerprint.to_string(),
+            key_type: key_type(k.key_type),
+            usage: usage(k.usage),
+            status: status(k.effective_status(now)),
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked.as_ref().map(|r| Revocation {
+                at: r.at,
+                by: match r.by {
+                    By::User => RevokedBy::User,
+                    By::Ca => RevokedBy::Ca,
+                    By::Service => RevokedBy::Service,
+                },
+                reason: r.reason.clone(),
+            }),
+            issuer: issuer(&k.issuer),
+        }
+    }
+}
+
+impl KeyLookup {
+    /// The wire answer for `a`, checked at `now`, cacheable for `cache_max_age` seconds, from
+    /// the instance `instance`.
+    pub fn from_answer(
+        a: &KeyAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        let now = checked_at(now);
+        let k = Key::from_record(&a.key, now);
+        KeyLookup {
+            fingerprint: k.fingerprint,
+            key_type: k.key_type,
+            usage: k.usage,
+            status: k.status,
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked,
+            issuer: k.issuer,
+            user_id: a.identity.record.user_id.as_str().to_owned(),
+            identity: Identity::from(&a.identity),
+            registry_commit: a.commit.to_string(),
+            checked_at: now,
+            cache_max_age,
+            instance: instance.to_owned(),
+        }
+    }
+}
+
+impl IdentityLookup {
+    /// The wire answer for `a`, checked at `now`, cacheable for `cache_max_age` seconds, from
+    /// the instance `instance`. Keys keep the index's order (by fingerprint).
+    pub fn from_answer(
+        a: &IdentityAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> IdentityLookup {
+        let now = checked_at(now);
+        IdentityLookup {
+            identity: Identity::from(&a.identity),
+            keys: a.keys.iter().map(|k| Key::from_record(k, now)).collect(),
+            registry_commit: a.commit.to_string(),
+            checked_at: now,
+            cache_max_age,
+            instance: instance.to_owned(),
+        }
+    }
+}
