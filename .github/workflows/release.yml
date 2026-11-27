@@ -251,3 +251,49 @@ jobs:
             --notes-file "docs/guide/releases/${GITHUB_REF_NAME}.md" \
             artifacts/* \
             scripts/install.sh scripts/install.ps1
+
+  # FEAT-024 R-1: the two dashboards are validated and attached to the release as
+  # sigillr-<version>-service-health.json and sigillr-<version>-release-view.json. Applying them
+  # to Grafana happens only when both GRAFANA_URL and GRAFANA_TOKEN are set (else Provr applies them).
+  dashboards:
+    needs: [ci-green, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: validate the dashboards
+        run: |
+          for f in service-health release-view; do
+            jq -e '(.panels | type == "array" and length > 0)' "deploy/dashboards/$f.json" > /dev/null \
+              || { echo "deploy/dashboards/$f.json is not JSON with a non-empty panels array"; exit 1; }
+          done
+      - name: attach the dashboards to the release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in service-health release-view; do
+            cp "deploy/dashboards/$f.json" "sigillr-${version}-$f.json"
+          done
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            "sigillr-${version}-service-health.json" "sigillr-${version}-release-view.json"
+      - name: apply the dashboards to Grafana
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+        run: |
+          if [ -z "$GRAFANA_URL" ] || [ -z "$GRAFANA_TOKEN" ]; then
+            echo "GRAFANA_URL and GRAFANA_TOKEN are not both set: not applying the dashboards"
+            exit 0
+          fi
+          for f in service-health release-view; do
+            jq '{dashboard: (. + {id: null}), overwrite: true}' "deploy/dashboards/$f.json" \
+              | curl --fail --silent --show-error -X POST "${GRAFANA_URL%/}/api/dashboards/db" \
+                  -H "Authorization: Bearer $GRAFANA_TOKEN" -H "Content-Type: application/json" \
+                  --data-binary @- > /dev/null
+          done

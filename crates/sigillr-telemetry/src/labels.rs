@@ -7,12 +7,16 @@ pub const OUTCOME: &str = "outcome";
 pub const BY: &str = "by";
 /// The attribute key of [`LookupKey`].
 pub const KEY: &str = "key";
-/// The attribute key of [`LookupResult`] and [`LogoutResult`].
+/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`] and [`RecoveryResult`].
 pub const RESULT: &str = "result";
 /// The attribute key of an introspection's answer: `"true"` or `"false"`.
 pub const ACTIVE: &str = "active";
 /// The attribute key of [`TokenKind`].
 pub const KIND: &str = "kind";
+/// The attribute key of [`CheckSource`].
+pub const SOURCE: &str = "source";
+/// The attribute key of [`KmsOperation`].
+pub const OPERATION: &str = "operation";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -139,6 +143,101 @@ impl TokenKind {
         match self {
             Self::Access => "access",
             Self::Refresh => "refresh",
+        }
+    }
+}
+
+/// Where a CA revocation check got its answer (FEAT-017); `None` when no source answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckSource {
+    Staple,
+    Ocsp,
+    Crl,
+    None,
+}
+
+impl CheckSource {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 4] = [Self::Staple, Self::Ocsp, Self::Crl, Self::None];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Staple => "staple",
+            Self::Ocsp => "ocsp",
+            Self::Crl => "crl",
+            Self::None => "none",
+        }
+    }
+}
+
+/// What a CA revocation check answered (FEAT-017).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckResult {
+    Good,
+    Revoked,
+    Unknown,
+}
+
+impl CheckResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Good, Self::Revoked, Self::Unknown];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Revoked => "revoked",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// The key-management operation that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KmsOperation {
+    Seal,
+    Open,
+}
+
+impl KmsOperation {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Seal, Self::Open];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seal => "seal",
+            Self::Open => "open",
+        }
+    }
+}
+
+/// The stage of an account recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryResult {
+    Requested,
+    Effective,
+    Cancelled,
+    Lapsed,
+}
+
+impl RecoveryResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::Requested,
+        Self::Effective,
+        Self::Cancelled,
+        Self::Lapsed,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Effective => "effective",
+            Self::Cancelled => "cancelled",
+            Self::Lapsed => "lapsed",
         }
     }
 }

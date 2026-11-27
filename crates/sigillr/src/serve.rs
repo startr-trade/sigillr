@@ -25,6 +25,7 @@ use sigillr_oidc::{
 use sigillr_pki::revocation::RowStatus;
 use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
+use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -360,6 +361,51 @@ pub async fn run(
         tracing::warn!(error = %e, "the job scheduler did not stop cleanly");
     }
     served
+}
+
+/// The exporter behind the service's [`Metrics`] (FEAT-024), kept so shutdown can flush it.
+pub struct Exporter {
+    /// The recorders to put in `StartOptions.metrics`; `None` when the caller injected its own.
+    pub metrics: Option<Metrics>,
+    telemetry: Option<Telemetry>,
+}
+
+impl Exporter {
+    /// Flushes the last metrics (at most five seconds) and stops the exporter. A no-op when
+    /// metrics are off or were injected.
+    pub async fn shutdown(self) {
+        if let Some(t) = self.telemetry {
+            t.shutdown().await;
+        }
+    }
+}
+
+/// Starts telemetry from the environment (`OTEL_EXPORTER_OTLP_ENDPOINT`, ...) unless the caller
+/// injected its own `Metrics`. With no endpoint set the metrics are off (no-op) and the server
+/// still starts; an unparsable setting is an error naming it. Call inside the Tokio runtime.
+pub fn start_exporter(
+    injected: Option<Metrics>,
+    version: &'static str,
+) -> Result<Exporter, TelemetryError> {
+    start_exporter_with(injected, TelemetryConfig::from_env(version))
+}
+
+/// [`start_exporter`] over an already read configuration.
+pub fn start_exporter_with(
+    injected: Option<Metrics>,
+    config: Result<TelemetryConfig, TelemetryError>,
+) -> Result<Exporter, TelemetryError> {
+    if injected.is_some() {
+        return Ok(Exporter {
+            metrics: injected,
+            telemetry: None,
+        });
+    }
+    let telemetry = Telemetry::start(config?)?;
+    Ok(Exporter {
+        metrics: Some(telemetry.metrics.clone()),
+        telemetry: Some(telemetry),
+    })
 }
 
 /// Completes on SIGTERM or Ctrl-C.

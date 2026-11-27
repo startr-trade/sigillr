@@ -8,11 +8,13 @@ pub mod labels;
 mod metrics;
 
 pub use labels::{
-    LogoutResult, LookupKey, LookupResult, RegistrationOutcome, RevokedBy, TokenKind,
+    CheckResult, CheckSource, KmsOperation, LogoutResult, LookupKey, LookupResult, RecoveryResult,
+    RegistrationOutcome, RevokedBy, TokenKind,
 };
 pub use metrics::{
-    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, LOGOUT_DELIVERIES, LOOKUPS,
-    Metrics, REGISTRATIONS, REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
+    CA_STATUS_UNKNOWN_KEYS, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION,
+    KMS_ERRORS, LOGOUT_DELIVERIES, LOOKUPS, Metrics, RECOVERIES, REGISTRATIONS, REVOCATION_CHECKS,
+    REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
 };
 
 use std::fmt::Display;

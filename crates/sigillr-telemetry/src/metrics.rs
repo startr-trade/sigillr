@@ -7,8 +7,9 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, KEY, KIND, LogoutResult, LookupKey, LookupResult, OUTCOME, RESULT,
-    RegistrationOutcome, RevokedBy, TokenKind, active_as_str,
+    ACTIVE, BY, CheckResult, CheckSource, KEY, KIND, KmsOperation, LogoutResult, LookupKey,
+    LookupResult, OPERATION, OUTCOME, RESULT, RecoveryResult, RegistrationOutcome, RevokedBy,
+    SOURCE, TokenKind, active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -29,6 +30,14 @@ pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
 /// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_timestamp_seconds`).
 pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success";
+/// `sigillr.revocation.checks` (`sigillr_revocation_checks_total`).
+pub const REVOCATION_CHECKS: &str = "sigillr.revocation.checks";
+/// `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`).
+pub const CA_STATUS_UNKNOWN_KEYS: &str = "sigillr.ca_status.unknown_keys";
+/// `sigillr.kms.errors` (`sigillr_kms_errors_total`).
+pub const KMS_ERRORS: &str = "sigillr.kms.errors";
+/// `sigillr.recoveries` (`sigillr_recoveries_total`).
+pub const RECOVERIES: &str = "sigillr.recoveries";
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -40,6 +49,10 @@ struct Instruments {
     introspection: Counter<u64>,
     token_revocations: Counter<u64>,
     second_factor_renewals: Counter<u64>,
+    revocation_checks: Counter<u64>,
+    ca_status_unknown_keys: Gauge<u64>,
+    kms_errors: Counter<u64>,
+    recoveries: Counter<u64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -81,6 +94,21 @@ fn introspection_attrs(active: bool) -> [KeyValue; 1] {
 
 fn token_attrs(kind: TokenKind) -> [KeyValue; 1] {
     [KeyValue::new(KIND, kind.as_str())]
+}
+
+fn check_attrs(source: CheckSource, result: CheckResult) -> [KeyValue; 2] {
+    [
+        KeyValue::new(SOURCE, source.as_str()),
+        KeyValue::new(RESULT, result.as_str()),
+    ]
+}
+
+fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
+    [KeyValue::new(OPERATION, op.as_str())]
+}
+
+fn recovery_attrs(result: RecoveryResult) -> [KeyValue; 1] {
+    [KeyValue::new(RESULT, result.as_str())]
 }
 
 impl Metrics {
@@ -134,6 +162,26 @@ impl Metrics {
                 .with_unit("{renewal}")
                 .with_description("Second factors renewed")
                 .build(),
+            revocation_checks: meter
+                .u64_counter(REVOCATION_CHECKS)
+                .with_unit("{check}")
+                .with_description("CA revocation checks finished, by source and result")
+                .build(),
+            ca_status_unknown_keys: meter
+                .u64_gauge(CA_STATUS_UNKNOWN_KEYS)
+                .with_unit("{key}")
+                .with_description("CA-issued keys with no fresh revocation answer")
+                .build(),
+            kms_errors: meter
+                .u64_counter(KMS_ERRORS)
+                .with_unit("{error}")
+                .with_description("Key-management seal and open failures, by operation")
+                .build(),
+            recoveries: meter
+                .u64_counter(RECOVERIES)
+                .with_unit("{recovery}")
+                .with_description("Account recoveries, by stage")
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -156,6 +204,18 @@ impl Metrics {
             i.token_revocations.add(0, &token_attrs(k));
         }
         i.second_factor_renewals.add(0, &[]);
+        for src in CheckSource::ALL {
+            for r in CheckResult::ALL {
+                i.revocation_checks.add(0, &check_attrs(src, r));
+            }
+        }
+        i.ca_status_unknown_keys.record(0, &[]);
+        for o in KmsOperation::ALL {
+            i.kms_errors.add(0, &kms_attrs(o));
+        }
+        for r in RecoveryResult::ALL {
+            i.recoveries.add(0, &recovery_attrs(r));
+        }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
         Metrics {
@@ -226,6 +286,35 @@ impl Metrics {
     pub fn second_factor_renewal(&self) {
         if let Some(i) = &self.inner {
             i.second_factor_renewals.add(1, &[]);
+        }
+    }
+
+    /// A CA revocation check finished (FEAT-017).
+    pub fn revocation_check(&self, source: CheckSource, result: CheckResult) {
+        if let Some(i) = &self.inner {
+            i.revocation_checks.add(1, &check_attrs(source, result));
+        }
+    }
+
+    /// The number of CA-issued keys with no fresh revocation answer; set (not added) at the end
+    /// of each CA sweep (FEAT-017).
+    pub fn ca_status_unknown_keys(&self, n: u64) {
+        if let Some(i) = &self.inner {
+            i.ca_status_unknown_keys.record(n, &[]);
+        }
+    }
+
+    /// A key-management seal or open failed.
+    pub fn kms_error(&self, operation: KmsOperation) {
+        if let Some(i) = &self.inner {
+            i.kms_errors.add(1, &kms_attrs(operation));
+        }
+    }
+
+    /// An account recovery reached a stage.
+    pub fn recovery(&self, result: RecoveryResult) {
+        if let Some(i) = &self.inner {
+            i.recoveries.add(1, &recovery_attrs(result));
         }
     }
 }
@@ -306,6 +395,18 @@ mod tests {
             m.token_revocation(k);
         }
         m.second_factor_renewal();
+        for src in CheckSource::ALL {
+            for r in CheckResult::ALL {
+                m.revocation_check(src, r);
+            }
+        }
+        m.ca_status_unknown_keys(3);
+        for o in KmsOperation::ALL {
+            m.kms_error(o);
+        }
+        for r in RecoveryResult::ALL {
+            m.recovery(r);
+        }
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -316,6 +417,10 @@ mod tests {
             .chain(LookupResult::ALL.iter().map(|v| v.as_str()))
             .chain(LogoutResult::ALL.iter().map(|v| v.as_str()))
             .chain(TokenKind::ALL.iter().map(|v| v.as_str()))
+            .chain(CheckSource::ALL.iter().map(|v| v.as_str()))
+            .chain(CheckResult::ALL.iter().map(|v| v.as_str()))
+            .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
+            .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -338,13 +443,19 @@ mod tests {
                         check(&mut p.attributes());
                     }
                 }
+                AggregatedMetrics::U64(MetricData::Gauge(g)) => {
+                    for p in g.data_points() {
+                        check(&mut p.attributes());
+                    }
+                }
                 _ => panic!("unexpected kind for {}", metric.name()),
             }
         }
-        let expected: BTreeSet<String> = [OUTCOME, BY, KEY, RESULT, ACTIVE, KIND]
-            .iter()
-            .map(|k| k.to_string())
-            .collect();
+        let expected: BTreeSet<String> =
+            [OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION]
+                .iter()
+                .map(|k| k.to_string())
+                .collect();
         assert_eq!(keys, expected);
 
         for (k, _) in rm.resource().iter() {
@@ -392,5 +503,9 @@ mod tests {
         m.introspection(false);
         m.token_revocation(TokenKind::Refresh);
         m.second_factor_renewal();
+        m.revocation_check(CheckSource::None, CheckResult::Unknown);
+        m.ca_status_unknown_keys(1);
+        m.kms_error(KmsOperation::Open);
+        m.recovery(RecoveryResult::Lapsed);
     }
 }

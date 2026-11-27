@@ -4,7 +4,16 @@
 use sigillr_archtest::read;
 
 /// The attribute keys a sigillr metric may carry.
-const ALLOWED_KEYS: &[&str] = &["outcome", "by", "key", "result", "active", "kind"];
+const ALLOWED_KEYS: &[&str] = &[
+    "outcome",
+    "by",
+    "key",
+    "result",
+    "active",
+    "kind",
+    "source",
+    "operation",
+];
 
 /// Types that could carry free text into a metric.
 const FORBIDDEN: &[&str] = &["&str", "String", "Cow", "Value", "KeyValue", "impl Into"];
@@ -187,4 +196,42 @@ fn dashboards_query_only_known_metrics() {
             "{path} does not use ${{datasource}}"
         );
     }
+}
+
+/// R-1: release.yml has a `dashboards` job that waits for `ci-green`, validates both dashboard
+/// files, attaches them to the release, and applies them only when both Grafana secrets are set.
+#[test]
+fn dashboards_are_attached_to_release() {
+    let text = read(".github/workflows/release.yml");
+    let start = text
+        .find("\n  dashboards:\n")
+        .expect("release.yml has no `dashboards` job");
+    // `dashboards` is the last job of the file.
+    let body = &text[start..];
+    assert!(
+        body.contains("needs: [ci-green"),
+        "dashboards must wait for ci-green"
+    );
+    for f in ["service-health", "release-view"] {
+        assert!(body.contains(f), "the job does not name {f}");
+        let path = format!("deploy/dashboards/{f}.json");
+        assert!(!read(&path).is_empty(), "{path} is missing");
+        assert!(
+            body.contains(&format!("sigillr-${{version}}-{f}.json")),
+            "the {f} asset is not named sigillr-<version>-{f}.json"
+        );
+    }
+    assert!(
+        body.contains("gh release upload"),
+        "the dashboards are not attached"
+    );
+    assert!(body.contains("panels"), "the dashboards are not validated");
+    assert!(
+        body.contains("GRAFANA_URL") && body.contains("GRAFANA_TOKEN") && body.contains("-z"),
+        "applying must depend on both Grafana secrets being set"
+    );
+    assert!(
+        body.contains("inputs.dry_run"),
+        "attaching must be skipped on a dry run"
+    );
 }
