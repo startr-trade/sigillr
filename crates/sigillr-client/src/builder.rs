@@ -20,7 +20,6 @@ pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The default total timeout of one lookup.
 pub(crate) const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The fixed body limit.
-#[allow(dead_code)] // read by the lookup (T3)
 pub(crate) const MAX_BODY: usize = 1024 * 1024;
 
 /// Why a [`ClientBuilder`] could not build a [`Client`].
@@ -50,7 +49,6 @@ pub enum ConfigError {
 }
 
 /// The settings a [`Client`] runs with, checked.
-#[allow(dead_code)] // read by the lookup (T3)
 #[derive(Debug, Clone)]
 pub(crate) struct Config {
     /// The pinned instance origin, without a trailing `/`.

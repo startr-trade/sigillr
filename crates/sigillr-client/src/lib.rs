@@ -31,17 +31,21 @@
 //! Linux, macOS and Windows on x86_64 and aarch64 (the TLS provider, graviola, builds on
 //! those two architectures only).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub mod answer;
 mod builder;
+mod cache;
 pub mod clock;
+mod error;
+mod fetch;
 pub mod transport;
 pub mod wire;
 
 pub use answer::{Answer, Lookup, NotFound, Source};
 pub use builder::{ClientBuilder, ConfigError};
 pub use clock::{Clock, SystemClock};
+pub use error::Error;
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
     Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus, KeyType,
@@ -65,11 +69,9 @@ impl std::fmt::Debug for Client {
 }
 
 struct Inner {
-    #[allow(dead_code)]
     cfg: builder::Config,
-    #[allow(dead_code)]
+    cache: Mutex<cache::Cache>,
     transport: Arc<dyn Transport>,
-    #[allow(dead_code)]
     clock: Arc<dyn Clock>,
 }
 
@@ -87,10 +89,31 @@ impl Client {
     ) -> Client {
         Client {
             inner: Arc::new(Inner {
+                cache: Mutex::new(cache::Cache::new(cfg.max_cache_bytes)),
                 cfg,
                 transport,
                 clock,
             }),
         }
+    }
+
+    /// Look up a key fingerprint in any form the server accepts. Serves a fresh cached
+    /// answer with no request (R-2). Never returns an answer older than its lifetime (R-3).
+    pub fn key(&self, fingerprint: &str) -> Result<Answer<KeyLookup>, Error> {
+        fetch::lookup(&self.inner, fingerprint)
+    }
+
+    /// Look up a user_id (folded to lower case for the cache key; the server folds it too).
+    pub fn identity(&self, user_id: &str) -> Result<Answer<IdentityLookup>, Error> {
+        fetch::lookup(&self.inner, user_id)
+    }
+
+    /// Drop every cached answer.
+    pub fn clear_cache(&self) {
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
