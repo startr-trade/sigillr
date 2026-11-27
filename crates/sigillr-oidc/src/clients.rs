@@ -171,7 +171,7 @@ impl Client {
 /// The client metadata as given (RFC 7591 §2, and the operator file's `client_id`,
 /// `client_type` and `allowed_resources`). Members are kept loosely typed, so [`validate`] can
 /// name the member it refuses; unknown members are dropped on reading.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, utoipa::ToSchema)]
 pub struct ClientMetadata {
     /// The id; the operator file's only (DCR assigns one).
     #[serde(default)]
@@ -185,6 +185,7 @@ pub struct ClientMetadata {
     #[serde(default)]
     pub redirect_uris: Option<Vec<String>>,
     #[serde(default)]
+    #[schema(value_type = Option<Object>)]
     pub jwks: Option<Value>,
     #[serde(default)]
     pub tls_client_auth_subject_dn: Option<String>,

@@ -10,6 +10,28 @@
     "version": "1"
   },
   "paths": {
+    "/.well-known/openid-configuration": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`GET /.well-known/openid-configuration`.",
+        "description": "The discovery document (OpenID Connect Discovery 1.0, RFC 8414), on the public host; cacheable for an hour, readable from any origin.",
+        "operationId": "openid_configuration",
+        "responses": {
+          "200": {
+            "description": "The provider's metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discovery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/keys/claim": {
       "post": {
         "tags": [
@@ -85,6 +107,93 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NoticeBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/jwks.json": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "The JWKS from the keys' snapshot; `503` when there is none to answer from.",
+        "description": "The public keys that sign ID tokens and access tokens (ES256 and RS256), including the next key from 7 days before it signs; cacheable for an hour, readable from any origin.",
+        "operationId": "jwks",
+        "responses": {
+          "200": {
+            "description": "The JWK Set; no private member is ever present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JwkSet"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable`: no key snapshot to answer from"
+          }
+        }
+      }
+    },
+    "/oauth2/register": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/register`.",
+        "description": "Dynamic Client Registration (RFC 7591) with an initial access token (`Authorization: Bearer sgr_iat_…`). Shared client secrets are not offered; unknown members are dropped. The answer echoes the validated metadata with `client_id` and `client_id_issued_at`, and no secret.",
+        "operationId": "register_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The client is registered: the validated metadata with `client_id` and `client_id_issued_at`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_client_metadata` or `invalid_redirect_uri`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_token`: no valid initial access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
                 }
               }
             }
@@ -549,6 +658,235 @@
           }
         }
       },
+      "ClientMetadata": {
+        "type": "object",
+        "description": "The client metadata as given (RFC 7591 §2, and the operator file's `client_id`,\n`client_type` and `allowed_resources`). Members are kept loosely typed, so [`validate`] can\nname the member it refuses; unknown members are dropped on reading.",
+        "properties": {
+          "allowed_resources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The access-token audiences; the operator file's only."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id; the operator file's only (DCR assigns one)."
+          },
+          "client_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signed_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jwks": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "redirect_uris": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_endpoint_auth_method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "description": "`/.well-known/openid-configuration`.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "userinfo_endpoint",
+          "jwks_uri",
+          "registration_endpoint",
+          "scopes_supported",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "subject_types_supported",
+          "id_token_signing_alg_values_supported",
+          "token_endpoint_auth_methods_supported",
+          "token_endpoint_auth_signing_alg_values_supported",
+          "code_challenge_methods_supported",
+          "claims_supported",
+          "acr_values_supported",
+          "prompt_values_supported",
+          "request_parameter_supported",
+          "request_uri_parameter_supported",
+          "authorization_response_iss_parameter_supported",
+          "tls_client_certificate_bound_access_tokens",
+          "dpop_signing_alg_values_supported",
+          "mtls_endpoint_aliases"
+        ],
+        "properties": {
+          "acr_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "claims_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpop_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "jwks_uri": {
+            "type": "string"
+          },
+          "mtls_endpoint_aliases": {
+            "$ref": "#/components/schemas/MtlsAliases"
+          },
+          "prompt_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registration_endpoint": {
+            "type": "string"
+          },
+          "request_parameter_supported": {
+            "type": "boolean"
+          },
+          "request_uri_parameter_supported": {
+            "type": "boolean"
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tls_client_certificate_bound_access_tokens": {
+            "type": "boolean"
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "userinfo_endpoint": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The error body of a refused JSON sign-up or ticket route.",
@@ -698,6 +1036,117 @@
           }
         ],
         "description": "The issuer of the key's certificate: `\"self-signed\"`, or the CA."
+      },
+      "Jwk": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JwkParams",
+            "description": "The key type and its public parameters."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "alg": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The algorithm the key is for."
+              },
+              "kid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key id; sigillr's own keys use the RFC 7638 thumbprint."
+              },
+              "use": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The intended use (`sig`)."
+              }
+            }
+          }
+        ],
+        "description": "A public JSON Web Key."
+      },
+      "JwkParams": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An elliptic-curve key (`kty: EC`).",
+            "required": [
+              "crv",
+              "x",
+              "y",
+              "kty"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve; only `P-256` is accepted."
+              },
+              "kty": {
+                "type": "string",
+                "enum": [
+                  "EC"
+                ]
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (`kty: RSA`).",
+            "required": [
+              "n",
+              "e",
+              "kty"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent."
+              },
+              "kty": {
+                "type": "string",
+                "enum": [
+                  "RSA"
+                ]
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus."
+              }
+            }
+          }
+        ],
+        "description": "The key type (`kty`) and its public parameters, base64url without padding."
+      },
+      "JwkSet": {
+        "type": "object",
+        "description": "A JWK Set: `{\"keys\":[…]}`.",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jwk"
+            },
+            "description": "The keys."
+          }
+        }
       },
       "Key": {
         "type": "object",
@@ -916,6 +1365,24 @@
           "login",
           "signing"
         ]
+      },
+      "MtlsAliases": {
+        "type": "object",
+        "description": "The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.",
+        "required": [
+          "token_endpoint",
+          "userinfo_endpoint"
+        ],
+        "properties": {
+          "token_endpoint": {
+            "type": "string",
+            "description": "The token endpoint for clients that authenticate with a certificate."
+          },
+          "userinfo_endpoint": {
+            "type": "string",
+            "description": "The userinfo endpoint for certificate-bound access tokens."
+          }
+        }
       },
       "NoticeBody": {
         "type": "object",

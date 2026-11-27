@@ -80,6 +80,23 @@ fn refusal(status: StatusCode, error: &str, description: &str) -> Response {
 }
 
 /// `POST /oauth2/register`.
+#[utoipa::path(
+    post,
+    path = "/oauth2/register",
+    tag = "oidc",
+    operation_id = "register_client",
+    description = "Dynamic Client Registration (RFC 7591) with an initial access token \
+                   (`Authorization: Bearer sgr_iat_…`). Shared client secrets are not offered; \
+                   unknown members are dropped. The answer echoes the validated metadata with \
+                   `client_id` and `client_id_issued_at`, and no secret.",
+    request_body(content = crate::clients::ClientMetadata, content_type = "application/json"),
+    responses(
+        (status = 201, description = "The client is registered: the validated metadata with `client_id` and `client_id_issued_at`.", body = crate::clients::ClientMetadata),
+        (status = 400, description = "`invalid_client_metadata` or `invalid_redirect_uri`", body = crate::token::OAuthError),
+        (status = 401, description = "`invalid_token`: no valid initial access token", body = crate::token::OAuthError),
+        (status = 503, description = "`temporarily_unavailable`", body = crate::token::OAuthError)
+    )
+)]
 pub async fn register(State(p): State<Arc<Provider>>, headers: HeaderMap, body: Bytes) -> Response {
     let bearer = headers
         .get(AUTHORIZATION)

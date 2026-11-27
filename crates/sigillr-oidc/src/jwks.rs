@@ -12,7 +12,7 @@ use sigillr_pki::PublicKey;
 use crate::jws::Alg;
 
 /// A JWK Set: `{"keys":[…]}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct JwkSet {
     /// The keys.
     pub keys: Vec<Jwk>,
@@ -26,7 +26,7 @@ impl JwkSet {
 }
 
 /// A public JSON Web Key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Jwk {
     /// The key type and its public parameters.
     #[serde(flatten)]
@@ -43,7 +43,7 @@ pub struct Jwk {
 }
 
 /// The key type (`kty`) and its public parameters, base64url without padding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kty")]
 pub enum JwkParams {
     /// An elliptic-curve key (`kty: EC`).

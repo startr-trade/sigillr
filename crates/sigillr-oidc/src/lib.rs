@@ -46,18 +46,29 @@ pub use routes::{cert_host_routes, public_routes};
 pub use tokens::{Acr, Amr, LifetimeError, Scope, TokenLifetimes};
 
 /// The OpenAPI description of the provider's JSON endpoints that the contract carries:
-/// the token endpoint and userinfo (B-035, B-057), from the real handlers' annotations.
+/// discovery, the JWKS and client registration (FEAT-018 T4), and the token endpoint and
+/// userinfo (B-035, B-057), from the real handlers' annotations.
 pub fn openapi() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
-    #[openapi(paths(token::token, userinfo::userinfo_get, userinfo::userinfo_post))]
+    #[openapi(paths(
+        routes::discovery_doc,
+        routes::jwks,
+        dcr::register,
+        token::token,
+        userinfo::userinfo_get,
+        userinfo::userinfo_post
+    ))]
     struct Doc;
     <Doc as utoipa::OpenApi>::openapi()
 }
 
-/// Every method and path [`openapi`] describes, as the routers mount them (on the public host,
-/// and again as the certificate host's mTLS aliases), for the contract test.
+/// Every method and path [`openapi`] describes, as the routers mount them (all on the public host;
+/// token and userinfo again as the certificate host's mTLS aliases), for the contract test.
 pub fn route_table() -> Vec<(&'static str, &'static str)> {
     vec![
+        ("GET", "/.well-known/openid-configuration"),
+        ("GET", "/oauth2/jwks.json"),
+        ("POST", "/oauth2/register"),
         ("POST", "/oauth2/token"),
         ("GET", "/oauth2/userinfo"),
         ("POST", "/oauth2/userinfo"),

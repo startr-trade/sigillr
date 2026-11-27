@@ -1,6 +1,7 @@
 //! The committed contract (`crates/sigillr-api/openapi.json`) is the merged one: the lookup API
-//! and the certificate host's JSON routes (FEAT-016 T13), and the OIDC token endpoint and
-//! userinfo (FEAT-019), assembled by `sigillr::contract::openapi()`.
+//! and the certificate host's JSON routes (FEAT-016 T13), the OIDC discovery document, JWKS and
+//! client registration (FEAT-018), and the token endpoint and userinfo (FEAT-019), assembled by
+//! `sigillr::contract::openapi()`.
 
 use std::collections::BTreeSet;
 

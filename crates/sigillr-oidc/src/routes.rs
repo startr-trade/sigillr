@@ -22,7 +22,7 @@ use crate::{Discovery, Provider};
 /// How long discovery and the JWKS may be cached.
 const CACHE: &str = "public, max-age=3600";
 
-struct PublicState {
+pub(crate) struct PublicState {
     provider: Arc<Provider>,
     discovery: Discovery,
 }
@@ -88,12 +88,37 @@ fn cacheable(body: impl IntoResponse) -> Response {
     res
 }
 
-async fn discovery_doc(State(s): State<Arc<PublicState>>) -> Response {
+/// `GET /.well-known/openid-configuration`.
+#[utoipa::path(
+    get,
+    path = "/.well-known/openid-configuration",
+    tag = "oidc",
+    operation_id = "openid_configuration",
+    description = "The discovery document (OpenID Connect Discovery 1.0, RFC 8414), on the public \
+                   host; cacheable for an hour, readable from any origin.",
+    responses(
+        (status = 200, description = "The provider's metadata.", body = crate::discovery::Discovery)
+    )
+)]
+pub(crate) async fn discovery_doc(State(s): State<Arc<PublicState>>) -> Response {
     cacheable(Json(s.discovery.clone()))
 }
 
 /// The JWKS from the keys' snapshot; `503` when there is none to answer from.
-async fn jwks(State(s): State<Arc<PublicState>>) -> Response {
+#[utoipa::path(
+    get,
+    path = "/oauth2/jwks.json",
+    tag = "oidc",
+    operation_id = "jwks",
+    description = "The public keys that sign ID tokens and access tokens (ES256 and RS256), \
+                   including the next key from 7 days before it signs; cacheable for an hour, \
+                   readable from any origin.",
+    responses(
+        (status = 200, description = "The JWK Set; no private member is ever present.", body = crate::jwks::JwkSet),
+        (status = 503, description = "`temporarily_unavailable`: no key snapshot to answer from")
+    )
+)]
+pub(crate) async fn jwks(State(s): State<Arc<PublicState>>) -> Response {
     match s.provider.keys.jwks().await {
         Ok(set) => cacheable(Json(set)),
         Err(e) => {

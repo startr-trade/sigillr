@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::OidcConfig;
 
 /// The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct MtlsAliases {
     /// The token endpoint for clients that authenticate with a certificate.
     pub token_endpoint: String,
@@ -20,7 +20,7 @@ pub struct MtlsAliases {
 }
 
 /// `/.well-known/openid-configuration`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Discovery {
     pub issuer: String,
     pub authorization_endpoint: String,

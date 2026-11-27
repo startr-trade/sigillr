@@ -1,8 +1,8 @@
 //! The one public contract (`/openapi.json`, `sigillr openapi`, the committed
 //! `crates/sigillr-api/openapi.json`), assembled here because its areas sit in crates that do not
 //! all see each other: the lookup API and the certificate host's JSON routes
-//! (`sigillr_web::api::openapi()`), and the OpenID Connect provider's token endpoint and
-//! userinfo (`sigillr_oidc::openapi()`). Each crate describes its own real handlers; an area
+//! (`sigillr_web::api::openapi()`), and the OpenID Connect provider's discovery document, JWKS,
+//! client registration, token endpoint and userinfo (`sigillr_oidc::openapi()`). Each crate describes its own real handlers; an area
 //! above the web crate adds one merge line to [`openapi`].
 
 use axum::Router;
