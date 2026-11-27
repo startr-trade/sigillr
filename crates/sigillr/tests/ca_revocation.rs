@@ -399,3 +399,50 @@ async fn ca_revocation_moves_revocations_counter() {
     assert_eq!(revocations(&provider, &exporter, "ca"), 1);
     provider.shutdown().expect("shutdown");
 }
+
+/// A CA-issued key bound with no `revocation_inputs` row (the write after the commit failed) is
+/// never `Good`: the bound-key check (used for a refresh, where no certificate is presented)
+/// answers `Unknown` and a sweep changes nothing; a login asks the CA about the presented
+/// certificate and is refused with `certificate_status_unknown` when it cannot answer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_key_without_revocation_inputs_is_unknown() {
+    use sigillr_account::CaChecks;
+    use sigillr_account::login::RevocationCheck as _;
+    use sigillr_pki::revocation::CaStatus;
+
+    let s = server().await;
+    TestCa::serve_all(&s.fetch);
+    let mut checked = TestCa::checked("ca_good", s.service.clock.now());
+    let fp = checked.cert.fingerprint;
+    checked.issuer = None; // as if the inputs write failed: the key is bound, no row is stored
+    let form = SignUp {
+        user_id: "no-inputs".to_owned(),
+        pseudonym: None,
+    };
+    register(&s.service.account, checked, form)
+        .await
+        .expect("registered");
+    let row = s.service.private.revocation_inputs().get(&fp).await;
+    assert!(matches!(row, Ok(None)), "no inputs row: {row:?}");
+
+    let status = CaChecks::new(s.service.account.clone())
+        .check_bound(&fp)
+        .await;
+    assert!(matches!(status, CaStatus::Unknown { .. }), "{status:?}");
+
+    past_cache(&s);
+    let head = s.head();
+    s.run_sweep().await.expect("sweep runs");
+    assert_eq!(s.head(), head, "the sweep commits nothing");
+    // A login presents the certificate, so the CA is asked directly: good while it answers,
+    // refused when it cannot (the missing row changes neither).
+    let res = s.client(Some("ca_good")).get_json("/me").await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    past_cache(&s);
+    s.fetch.set_down(TestCa::OCSP_HOST, true);
+    s.fetch.set_down(TestCa::CRL_HOST, true);
+    let res = s.client(Some("ca_good")).get_json("/me").await;
+    assert_eq!(res.status, 503, "{}", res.body);
+    assert_eq!(res.error(), "certificate_status_unknown");
+}
