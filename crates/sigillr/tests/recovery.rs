@@ -345,25 +345,59 @@ async fn pending_recovery_shown_and_reported() {
     let tf = s1.get("/me/2fa").await;
     assert!(tf.body.contains("A recovery was requested"), "{}", tf.body);
 
-    // The lookup answers (FEAT-021's identity and key lookups read the same index view).
-    let (by_user, _) = server.service.index.identity(&x).await.expect("index");
-    let (by_key, _) = server
-        .service
-        .index
-        .key(&TestCa::fingerprint("s1"))
-        .await
-        .expect("index");
-    for view in [
-        &by_user.expect("identity").identity,
-        &by_key.expect("key").identity,
-    ] {
-        let wire = serde_json::to_value(sigillr_api::answer::Identity::from(view)).unwrap();
-        let p = &wire["pending_recovery"];
+    // FEAT-021's lookups, served on the public host, by user_id and by s1's fingerprint.
+    let c = anonymous(&server);
+    let by_user = lookup(&c, &server, "/v1/identities/xavier-1").await;
+    let by_key = lookup(
+        &c,
+        &server,
+        &format!("/v1/keys/{}", TestCa::fingerprint("s1")),
+    )
+    .await;
+    for wire in [&by_user, &by_key] {
+        let p = &wire["identity"]["pending_recovery"];
         assert_eq!(p["recovery_id"], id.as_str(), "{wire}");
-        assert_eq!(p["new_key"], TestCa::fingerprint("s2").to_string());
+        assert_eq!(
+            p["new_key"],
+            TestCa::fingerprint("s2").to_string(),
+            "{wire}"
+        );
+        assert_eq!(p["authorised_by"], "totp", "{wire}");
         assert_eq!(
             p["effective_after"],
-            sigillr_model::format::rfc3339(deadline).unwrap()
+            sigillr_model::format::rfc3339(deadline).unwrap(),
+            "{wire}"
         );
     }
+}
+
+/// A client of the public host that presents no certificate.
+fn anonymous(server: &TestServer) -> reqwest::Client {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(TestCa::root()).expect("root");
+    let tls = rustls::ClientConfig::builder_with_provider(sigillr_pki::provider::provider())
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .resolve(support::client::PUBLIC_HOST, server.addr)
+        .build()
+        .expect("client")
+}
+
+/// `GET path` on the public host: 200 and its JSON.
+async fn lookup(c: &reqwest::Client, server: &TestServer, path: &str) -> serde_json::Value {
+    let res = c
+        .get(format!(
+            "https://{}:{}{path}",
+            support::client::PUBLIC_HOST,
+            server.addr.port()
+        ))
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(res.status().as_u16(), 200, "GET {path}");
+    serde_json::from_str(&res.text().await.expect("body")).expect("json")
 }

@@ -110,7 +110,12 @@ async fn openapi_matches_routes() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");
     let committed = std::fs::read_to_string(path).unwrap_or_default();
     let committed: serde_json::Value = serde_json::from_str(&committed).unwrap_or_default();
-    if committed != generated {
+    // The committed file is the merged contract (`sigillr_web::api::openapi()`): it must hold
+    // every path of this crate's own contract unchanged.
+    let same = generated["paths"]
+        .as_object()
+        .is_some_and(|ps| ps.iter().all(|(k, v)| committed["paths"].get(k) == Some(v)));
+    if !same {
         let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("openapi.json");
         std::fs::write(&out, sigillr_api::openapi_json()).expect("write the generated contract");
         panic!(

@@ -162,6 +162,9 @@ async fn revoke_locked(
         Err(e) => return Err(e),
     };
 
+    // Once per committed CA revocation; `Registry::revoke_key` records only its own commits.
+    deps.metrics.revocation(sigillr_telemetry::RevokedBy::Ca);
+
     let now = deps.clock.now();
     match deps
         .private

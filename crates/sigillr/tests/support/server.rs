@@ -39,6 +39,8 @@ pub struct Options {
     pub accepted_issuers: Option<PathBuf>,
     /// Where the clock starts; `None`: [`START`].
     pub start: Option<OffsetDateTime>,
+    /// The recorders the service runs with; `None`: no-op.
+    pub metrics: Option<sigillr_telemetry::Metrics>,
 }
 
 /// A running server.
@@ -123,7 +125,11 @@ impl TestServer {
         let config = Config::from_map(&vars).expect("test configuration");
         let clock = FixedClock::new(opts.start.unwrap_or(START));
         let fetch = FixtureFetch::new();
-        let service = Service::start_with_fetch(config, clock.clone(), Some(fetch.clone()))
+        let mut start = sigillr::service::StartOptions::default();
+        start.clock = Some(clock.clone());
+        start.fetch = Some(fetch.clone());
+        start.metrics = opts.metrics.clone();
+        let service = Service::start_with(config, start)
             .await
             .expect("service starts");
         service
@@ -154,6 +160,11 @@ impl TestServer {
             _registry: registry,
             _db: db,
         }
+    }
+
+    /// The test database (shared by the index and the private store).
+    pub fn db(&self) -> &TestDb {
+        &self._db
     }
 
     /// A client presenting fixture `identity`, or no certificate.

@@ -64,6 +64,7 @@ impl Site {
             private,
             clock: clock.clone(),
             audit: Arc::new(MemoryAuditSink::new()),
+            metrics: sigillr_telemetry::Metrics::noop(),
             cfg: Arc::new(AccountConfig::default()),
             sealer: Arc::new(
                 sigillr_pki::LocalSealer::from_base64(
@@ -85,6 +86,7 @@ impl Site {
             account: Arc::new(account),
             csrf: Arc::new(CsrfKey::new([7; 32])),
             clock,
+            metrics: sigillr_telemetry::Metrics::noop(),
         };
         Site {
             app: cert_host_routes(state),

@@ -10,7 +10,6 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::Router;
 use sigillr_account::{CaChecks, LoginCheck, Scheduler, sweep_job};
 use sigillr_api::ca::{CaStatusSource, CaVerdict, async_trait};
 use sigillr_model::{Clock, Fingerprint};
@@ -78,6 +77,7 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
         account: Arc::clone(&service.account),
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
+        metrics: service.metrics.clone(),
     })
 }
 
@@ -147,9 +147,28 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
         .map_err(|e| ServeError::Bind(config.listen, e))
 }
 
+/// The public host's routes: `/openapi.json` (the merged contract), then the lookup API's two
+/// `/v1` routes, `/docs`, `/healthz` and `/readyz` as the fallback. None asks for a client
+/// certificate, and none is mounted on the certificate host.
+///
+/// The CA status source stays unset until the revocation item (FEAT-017) provides it.
+// The read-only `/registry.git` route (the store item) is merged in here.
+pub fn public_routes(service: &Service) -> axum::Router {
+    let api = sigillr_api::router(sigillr_api::ApiState {
+        index: service.index.clone(),
+        reader: service.registry.reader().clone(),
+        cache_max_age: service.config.lookup_cache_max_age,
+        catchup_timeout: service.config.index.catchup_timeout,
+        metrics: service.metrics.clone(),
+        readiness: Arc::new(service.clone()),
+        ca_status: Some(ca_status_source(service)),
+    });
+    sigillr_web::api::contract_router().fallback_service(api)
+}
+
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
-/// `SIGILLR_SHUTDOWN_GRACE`. The public host has no routes of its own yet (the lookup API and
-/// the OIDC discovery mount there); in single-host mode the certificate host serves both.
+/// `SIGILLR_SHUTDOWN_GRACE`. The public host serves the merged `/openapi.json` and the lookup
+/// API (the OIDC discovery mounts there later); in single-host mode the certificate host serves both.
 pub async fn run(
     service: &Service,
     listener: TcpListener,
@@ -157,8 +176,9 @@ pub async fn run(
 ) -> Result<(), ServeError> {
     let state = app_state(service)?;
     let tls = tls_settings(&service.config);
-    let public = Router::new();
+    let public = public_routes(service);
     let cert_host = sigillr_web::cert_host_routes(state);
+    // Periodic jobs are added to this one scheduler.
     let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
     jobs.add(sweep_job(
         Arc::clone(&service.account),

@@ -97,6 +97,25 @@ impl TestDb {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Runs `sql` against this database (a test breaks a table to see how the code under test
+    /// fails). Panics with the reason if it does not run.
+    pub fn run_sql(&self, sql: &str) {
+        let url = self.url.clone();
+        let sql = sql.to_owned();
+        on_own_thread(move || {
+            block_on(async {
+                let mut conn = PgConnection::connect(&url)
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
+                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut conn)
+                    .await
+                    .unwrap_or_else(|e| panic!("test SQL failed: {e}"));
+                conn.close().await.ok();
+            });
+        });
+    }
 }
 
 impl Default for TestDb {

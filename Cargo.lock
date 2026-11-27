@@ -3984,6 +3984,8 @@ dependencies = [
  "clap",
  "data-encoding",
  "hyper-util",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "reqwest",
  "rustls",
  "secrecy",
@@ -4007,6 +4009,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "utoipa",
 ]
 
 [[package]]
@@ -4033,6 +4036,7 @@ dependencies = [
  "sigillr-pki",
  "sigillr-private",
  "sigillr-store",
+ "sigillr-telemetry",
  "sigillr-testkit",
  "subtle",
  "thiserror",
@@ -4263,11 +4267,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sigillr-account",
+ "sigillr-api",
  "sigillr-index",
  "sigillr-model",
  "sigillr-pki",
  "sigillr-private",
  "sigillr-store",
+ "sigillr-telemetry",
  "sigillr-testkit",
  "tempfile",
  "thiserror",
@@ -4276,6 +4282,8 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]

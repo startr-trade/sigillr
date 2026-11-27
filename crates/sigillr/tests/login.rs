@@ -135,6 +135,7 @@ async fn expired_cert_login_refused() {
     let server = TestServer::start_with(Options {
         accepted_issuers: None,
         start: Some(datetime!(2026-01-15 00:00 UTC)),
+        ..Options::default()
     })
     .await;
     let expired = server.client(Some("expired"));
@@ -148,4 +149,79 @@ async fn expired_cert_login_refused() {
     assert_eq!(res.status, 403, "{}", res.body);
     assert_eq!(res.error(), "certificate_expired");
     assert_eq!(res.json()["key_status"], "expired");
+}
+
+/// Opens a ticket as `client` (bound) and returns its id and code.
+async fn open_ticket_as(client: &CertClient) -> (String, String) {
+    let me = client.get("/me").await;
+    let token = csrf_for(&me.body, "/me/keys/tickets");
+    let opened = client
+        .post_form("/me/keys/tickets", &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let ticket = text_after(
+        &opened.body,
+        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd class=\"font-mono\">",
+    )
+    .to_owned();
+    let code = text_after(
+        &opened.body,
+        "<dd class=\"font-mono text-2xl tracking-widest\">",
+    )
+    .to_owned();
+    (ticket, code)
+}
+
+/// The JSON form of `POST /keys/claim`: the right ticket and code claim (the opening identity
+/// can then confirm); a wrong code counts against its ticket, so the fifth voids it; and an
+/// unknown ticket, a malformed id and a wrong code answer with one and the same body and status.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn claim_json_by_ticket_and_code() {
+    let server = TestServer::start().await;
+    let (s1, s2) = (server.client(Some("s1")), server.client(Some("s2")));
+    sign_up(&s1, "ident-j").await;
+
+    // A wrong code, an unknown ticket and a malformed id are refused alike.
+    let (ticket, code) = open_ticket_as(&s1).await;
+    let wrong = if code == "00000000" {
+        "11111111"
+    } else {
+        "00000000"
+    };
+    let first = s2
+        .post_json("/keys/claim", json!({"ticket": ticket, "code": wrong}))
+        .await;
+    assert_eq!(first.status, 403, "{}", first.body);
+    for body in [
+        json!({"ticket": "7f0c2a52-0000-4000-8000-000000000000", "code": code}),
+        json!({"ticket": "not-a-ticket", "code": code}),
+    ] {
+        let res = s2.post_json("/keys/claim", body).await;
+        assert_eq!(res.status, first.status, "{}", res.body);
+        assert_eq!(res.body, first.body);
+    }
+    assert_eq!(first.error(), "no_matching_ticket");
+
+    // Four more wrong codes void the ticket: the right code no longer claims it.
+    for _ in 0..4 {
+        let res = s2
+            .post_json("/keys/claim", json!({"ticket": ticket, "code": wrong}))
+            .await;
+        assert_eq!(res.status, 403, "{}", res.body);
+        assert_eq!(res.body, first.body);
+    }
+    let voided = s2
+        .post_json("/keys/claim", json!({"ticket": ticket, "code": code}))
+        .await;
+    assert_eq!(voided.status, 403, "{}", voided.body);
+    assert_eq!(voided.body, first.body);
+
+    // A fresh ticket with the right code claims.
+    let (ticket, code) = open_ticket_as(&s1).await;
+    let ok = s2
+        .post_json("/keys/claim", json!({"ticket": ticket, "code": code}))
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    assert_eq!(ok.json(), json!({"claimed": true}));
 }

@@ -23,6 +23,7 @@ sigillr-model = { workspace = true }
 sigillr-pki = { workspace = true }
 sigillr-private = { workspace = true }
 sigillr-store = { workspace = true }
+sigillr-telemetry = { workspace = true }
 sigillr-web = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
@@ -35,6 +36,8 @@ url = { workspace = true }
 # FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
 axum = { workspace = true }
 base64 = { workspace = true }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 data-encoding = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true }
@@ -49,6 +52,7 @@ tokio-rustls = { workspace = true }
 url = { workspace = true }
 sigillr-telemetry = { workspace = true }
 tower = { workspace = true }
+utoipa = { version = "6", features = ["time", "uuid"] }
 
 [lints]
 workspace = true

@@ -4,12 +4,16 @@
 
 mod support;
 
+use opentelemetry::metrics::MeterProvider as _;
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use serde_json::json;
 use sigillr_account::{SignUp, record_revocation_inputs, register};
 use sigillr_model::{Fingerprint, KeyStatus, UserId};
 use sigillr_pki::revocation::RowStatus;
 use sigillr_pki::revocation::fetch::FetchKind;
 use sigillr_private::{NewGrant, RevokeReason};
+use sigillr_telemetry::{Metrics, REVOCATIONS};
 use support::{CertClient, Options, TestCa, TestServer};
 use time::Duration;
 
@@ -18,6 +22,7 @@ async fn server() -> TestServer {
     TestServer::start_with(Options {
         accepted_issuers: Some(TestCa::root_path()),
         start: Some(TestCa::epoch() + Duration::minutes(1)),
+        ..Options::default()
     })
     .await
 }
@@ -338,4 +343,106 @@ async fn lookup_reports_ca_status_unknown_when_unchecked() {
     let own = lookup(&api, &format!("/v1/keys/{}", TestCa::fingerprint("s1"))).await;
     assert!(own.get("ca_status").is_none(), "{own}");
     assert!(own.get("ca_checked_at").is_none(), "{own}");
+}
+
+/// The value of `sigillr.revocations{by=<by>}` exported so far.
+fn revocations(provider: &SdkMeterProvider, exporter: &InMemoryMetricExporter, by: &str) -> u64 {
+    provider.force_flush().expect("flush");
+    let Some(last) = exporter.get_finished_metrics().expect("metrics").pop() else {
+        return 0;
+    };
+    let mut total = 0;
+    for m in last
+        .scope_metrics()
+        .flat_map(|s| s.metrics())
+        .filter(|m| m.name() == REVOCATIONS)
+    {
+        if let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() {
+            for p in sum.data_points() {
+                if p.attributes()
+                    .any(|kv| kv.key.as_str() == "by" && kv.value.as_str() == by)
+                {
+                    total += p.value();
+                }
+            }
+        }
+    }
+    total
+}
+
+/// T9: one CA revocation moves `sigillr.revocations{by=ca}` by one and `{by=user}` not at all;
+/// a second sweep that commits nothing moves neither.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_revocation_moves_revocations_counter() {
+    let exporter = InMemoryMetricExporter::default();
+    let reader = PeriodicReader::builder(exporter.clone())
+        .with_interval(std::time::Duration::from_secs(3600))
+        .build();
+    let provider = SdkMeterProvider::builder().with_reader(reader).build();
+    let s = TestServer::start_with(Options {
+        accepted_issuers: Some(TestCa::root_path()),
+        start: Some(TestCa::epoch() + Duration::minutes(1)),
+        metrics: Some(Metrics::new(&provider.meter("sigillr"))),
+    })
+    .await;
+    let _ = bind_unchecked(&s, "ca_revoked", "revoked-by-ca").await;
+    assert_eq!(revocations(&provider, &exporter, "ca"), 0);
+
+    TestCa::serve_all(&s.fetch);
+    s.run_sweep().await.expect("sweep runs");
+    assert_eq!(revocations(&provider, &exporter, "ca"), 1);
+    assert_eq!(revocations(&provider, &exporter, "user"), 0);
+
+    past_cache(&s);
+    s.run_sweep().await.expect("second sweep runs");
+    assert_eq!(revocations(&provider, &exporter, "ca"), 1);
+    provider.shutdown().expect("shutdown");
+}
+
+/// A CA-issued key bound with no `revocation_inputs` row (the write after the commit failed) is
+/// never `Good`: the bound-key check (used for a refresh, where no certificate is presented)
+/// answers `Unknown` and a sweep changes nothing; a login asks the CA about the presented
+/// certificate and is refused with `certificate_status_unknown` when it cannot answer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_key_without_revocation_inputs_is_unknown() {
+    use sigillr_account::CaChecks;
+    use sigillr_account::login::RevocationCheck as _;
+    use sigillr_pki::revocation::CaStatus;
+
+    let s = server().await;
+    TestCa::serve_all(&s.fetch);
+    let mut checked = TestCa::checked("ca_good", s.service.clock.now());
+    let fp = checked.cert.fingerprint;
+    checked.issuer = None; // as if the inputs write failed: the key is bound, no row is stored
+    let form = SignUp {
+        user_id: "no-inputs".to_owned(),
+        pseudonym: None,
+    };
+    register(&s.service.account, checked, form)
+        .await
+        .expect("registered");
+    let row = s.service.private.revocation_inputs().get(&fp).await;
+    assert!(matches!(row, Ok(None)), "no inputs row: {row:?}");
+
+    let status = CaChecks::new(s.service.account.clone())
+        .check_bound(&fp)
+        .await;
+    assert!(matches!(status, CaStatus::Unknown { .. }), "{status:?}");
+
+    past_cache(&s);
+    let head = s.head();
+    s.run_sweep().await.expect("sweep runs");
+    assert_eq!(s.head(), head, "the sweep commits nothing");
+    // A login presents the certificate, so the CA is asked directly: good while it answers,
+    // refused when it cannot (the missing row changes neither).
+    let res = s.client(Some("ca_good")).get_json("/me").await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    past_cache(&s);
+    s.fetch.set_down(TestCa::OCSP_HOST, true);
+    s.fetch.set_down(TestCa::CRL_HOST, true);
+    let res = s.client(Some("ca_good")).get_json("/me").await;
+    assert_eq!(res.status, 503, "{}", res.body);
+    assert_eq!(res.error(), "certificate_status_unknown");
 }

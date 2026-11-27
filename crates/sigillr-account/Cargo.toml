@@ -27,6 +27,7 @@ sigillr-private.workspace = true
 sigillr-store.workspace = true
 sha1.workspace = true
 subtle.workspace = true
+sigillr-telemetry.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio-util.workspace = true

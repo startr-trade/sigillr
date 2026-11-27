@@ -9,21 +9,23 @@
 //!   ticket is rejected. Another identity gets `403 wrong_identity` and nothing is committed.
 
 use askama::Template;
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use http::{HeaderMap, StatusCode, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sigillr_account::{
     CheckedCert, LoggedIn, Refusal, TicketError, TicketId, claim, confirm, open_ticket, reject,
 };
 use sigillr_pki::fingerprint::short;
 use time::macros::format_description;
+use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
-use crate::pages::{page, presented, see_other};
+use crate::pages::signup::ErrorBody;
+use crate::pages::{page, presented, see_other, sends_json};
 
 /// The form opening a ticket (on `/me`).
 pub(crate) const FORM_OPEN: &str = "key_ticket";
@@ -79,6 +81,22 @@ struct ClaimForm {
     code: String,
     #[serde(default)]
     csrf: String,
+}
+
+/// The JSON body of a claim.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ClaimJson {
+    /// The ticket id, as the opening identity shows it.
+    ticket: String,
+    /// The ticket's one-time code.
+    code: String,
+}
+
+/// The `200` body of a JSON claim.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ClaimDone {
+    /// Always `true`: the ticket now waits for the opening identity's confirmation.
+    claimed: bool,
 }
 
 /// `?ticket=<id>` on the claim link.
@@ -140,15 +158,19 @@ pub async fn open(State(st): State<AppState>, who: LoggedIn, Form(f): Form<Token
 async fn claimer(
     st: &AppState,
     parts: &mut http::request::Parts,
+    json: bool,
 ) -> Result<(CertSession, CheckedCert), Box<Response>> {
     let session = CertSession::from_request_parts(parts, st)
         .await
-        .map_err(|r| Box::new(r.into_response()))?;
+        .map_err(|mut r| {
+            r.json |= json;
+            Box::new(r.into_response())
+        })?;
     let checked = st
         .login
         .certificate(presented(parts).as_deref(), ocsp_staple(parts).as_deref())
         .await
-        .map_err(|r| Box::new(refusal_response(&r, false)))?;
+        .map_err(|r| Box::new(refusal_response(&r, json)))?;
     Ok((session, checked))
 }
 
@@ -179,7 +201,7 @@ pub async fn claim_form(
     req: Request,
 ) -> Response {
     let (mut parts, _) = req.into_parts();
-    let (session, _) = match claimer(&st, &mut parts).await {
+    let (session, _) = match claimer(&st, &mut parts, false).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -187,16 +209,47 @@ pub async fn claim_form(
 }
 
 /// `POST /keys/claim`: claims the ticket with the code for the presented certificate's key.
+/// The form (with its CSRF token) answers with a page; a JSON body
+/// (`{"ticket": …, "code": …}`) answers `200 {"claimed": true}`. An unknown, voided or expired
+/// ticket, a malformed id and a wrong code all answer `403 {"error": "no_matching_ticket"}`.
+#[utoipa::path(
+    post,
+    path = "/keys/claim",
+    tag = "registration",
+    operation_id = "claim_key_ticket",
+    request_body(content = ClaimJson, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Claimed: the key of the presented certificate waits for the opening identity's confirmation", body = ClaimDone),
+        (status = 403, description = "The certificate is not acceptable, or no open ticket matches the id and code (`no_matching_ticket`, the same answer for every cause)", body = ErrorBody),
+        (status = 409, description = "`already_registered`: the presented key is already bound", body = ErrorBody),
+        (status = 503, description = "The registry or index is unavailable", body = ErrorBody)
+    )
+)]
 pub async fn claim_submit(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, body) = req.into_parts();
-    let (session, checked) = match claimer(&st, &mut parts).await {
+    let json = sends_json(&parts);
+    let (session, checked) = match claimer(&st, &mut parts, json).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
     let req = Request::from_parts(parts, body);
-    let f = match <Form<ClaimForm> as axum::extract::FromRequest<AppState>>::from_request(req, &st)
-        .await
-    {
+    if json {
+        let b = match Json::<ClaimJson>::from_request(req, &st).await {
+            Ok(Json(b)) => b,
+            Err(e) => return e.into_response(),
+        };
+        let Ok(id) = b.ticket.parse::<TicketId>() else {
+            return no_match_json();
+        };
+        return match claim(&st.account, checked, id, &b.code).await {
+            Ok(_) => Json(serde_json::json!({ "claimed": true })).into_response(),
+            Err(TicketError::NotFound | TicketError::Expired | TicketError::TooManyAttempts) => {
+                no_match_json()
+            }
+            Err(e) => ticket_error(e, true),
+        };
+    }
+    let f = match Form::<ClaimForm>::from_request(req, &st).await {
         Ok(Form(f)) => f,
         Err(e) => return e.into_response(),
     };
@@ -243,6 +296,15 @@ pub async fn claim_submit(State(st): State<AppState>, req: Request) -> Response 
         ),
         Err(e) => ticket_error(e, false),
     }
+}
+
+/// The one JSON refusal for a claim that matches no open ticket.
+fn no_match_json() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": "no_matching_ticket", "message": NO_MATCH })),
+    )
+        .into_response()
 }
 
 /// `POST /me/keys/tickets/{id}/confirm`: binds the claimed key to the logged-in identity.
