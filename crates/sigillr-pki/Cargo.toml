@@ -9,8 +9,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-trait.workspace = true
+base64.workspace = true
 const-oid.workspace = true
-der.workspace = true
+der = { workspace = true, features = ["derive"] }
 graviola.workspace = true
 rustls.workspace = true
 rustls-graviola.workspace = true
@@ -20,9 +22,11 @@ thiserror.workspace = true
 time.workspace = true
 url.workspace = true
 x509-cert.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
