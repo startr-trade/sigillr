@@ -4,12 +4,14 @@
 //! to a directory; every other path is 404 and only `GET` and `HEAD` are accepted.
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use http::{HeaderValue, StatusCode, header};
+use http::{HeaderValue, Method, StatusCode, header};
 use sigillr_store::Reader;
-use sigillr_store::publish::{Published, Target};
+use sigillr_store::publish::{Published, Served, Target};
+use tokio_util::io::ReaderStream;
 
 /// The route, mounted at `/registry.git/{*rest}`; it needs only the registry reader.
 pub fn router(reader: Reader) -> Router {
@@ -18,33 +20,50 @@ pub fn router(reader: Reader) -> Router {
         .with_state(Published::new(reader))
 }
 
-async fn serve(State(p): State<Published>, Path(rest): Path<String>) -> Response {
+/// Bytes per read when streaming a file: the most memory one request holds for its body.
+pub const STREAM_BUFFER: usize = 64 * 1024;
+
+async fn serve(State(p): State<Published>, method: Method, Path(rest): Path<String>) -> Response {
     let Some(target) = Target::parse(&rest) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let immutable = target.immutable();
-    let read = tokio::task::spawn_blocking(move || p.read(&target)).await;
-    match read {
-        Ok(Ok(Some(bytes))) => {
-            let cache = if immutable {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-cache"
-            };
-            let mut r = bytes.into_response();
-            r.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/octet-stream"),
-            );
-            r.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-            r
+    let opened = tokio::task::spawn_blocking(move || p.open(&target)).await;
+    let (body, len) = match opened {
+        Ok(Ok(Some(Served::Bytes(b)))) => {
+            let n = b.len() as u64;
+            (Body::from(b), n)
         }
-        Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Ok(Some(Served::File { file, len }))) => {
+            if method == Method::HEAD {
+                // Length from the metadata only: the handle is dropped unread.
+                drop(file);
+                (Body::empty(), len)
+            } else {
+                let stream =
+                    ReaderStream::with_capacity(tokio::fs::File::from_std(file), STREAM_BUFFER);
+                (Body::from_stream(stream), len)
+            }
+        }
+        Ok(Ok(None)) => return StatusCode::NOT_FOUND.into_response(),
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "registry.git read failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let cache = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let mut r = body.into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    r
 }

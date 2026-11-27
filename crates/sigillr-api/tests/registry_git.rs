@@ -130,3 +130,93 @@ async fn registry_git_serves_only_the_six_shapes_over_get_and_head() {
         assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED);
     }
 }
+
+/// Writes a loose-object-shaped file of `n` patterned bytes and returns its URL path.
+fn big_object(tr: &TempRegistry, n: usize) -> (String, std::path::PathBuf, Vec<u8>) {
+    let (a, b) = ("ab", "cdef0123456789abcdef0123456789abcdef01");
+    let dir = tr.registry().reader().path().join("objects").join(a);
+    std::fs::create_dir_all(&dir).unwrap();
+    let data: Vec<u8> = (0..n).map(|i| (i * 31 + i / 251) as u8).collect();
+    let file = dir.join(b);
+    std::fs::write(&file, &data).unwrap();
+    (format!("/registry.git/objects/{a}/{b}"), file, data)
+}
+
+fn open_fds_to(file: &std::path::Path) -> usize {
+    let want = std::fs::canonicalize(file).unwrap();
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .filter(|t| *t == want)
+        .count()
+}
+
+#[tokio::test]
+async fn registry_git_streams_a_file_larger_than_the_buffer() {
+    let tr = TempRegistry::new();
+    let app = registry_git::router(tr.registry().reader().clone());
+    let (uri, file, data) = big_object(&tr, 5 * 1024 * 1024 + 123);
+    assert!(data.len() > 10 * registry_git::STREAM_BUFFER);
+    let r = app
+        .clone()
+        .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["content-length"], data.len().to_string());
+    let mut body = r.into_body();
+    let mut got = Vec::new();
+    let mut max_frame = 0;
+    while let Some(f) = body.frame().await {
+        if let Ok(d) = f.unwrap().into_data() {
+            max_frame = max_frame.max(d.len());
+            got.extend_from_slice(&d);
+        }
+    }
+    assert!(got == data, "received bytes differ from the file");
+    assert!(
+        max_frame <= registry_git::STREAM_BUFFER,
+        "frame {max_frame}"
+    );
+    drop(body);
+    assert_eq!(open_fds_to(&file), 0);
+}
+
+#[tokio::test]
+async fn registry_git_head_gives_the_length_and_no_body() {
+    let tr = TempRegistry::new();
+    let app = registry_git::router(tr.registry().reader().clone());
+    let (uri, file, data) = big_object(&tr, 3 * 1024 * 1024);
+    let r = app
+        .clone()
+        .oneshot(Request::head(&uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["content-length"], data.len().to_string());
+    assert!(r.into_body().collect().await.unwrap().to_bytes().is_empty());
+    assert_eq!(open_fds_to(&file), 0);
+}
+
+#[tokio::test]
+async fn registry_git_holds_no_file_handle_after_an_aborted_request() {
+    let tr = TempRegistry::new();
+    let app = registry_git::router(tr.registry().reader().clone());
+    let (uri, file, _) = big_object(&tr, 4 * 1024 * 1024);
+    let r = app
+        .clone()
+        .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let mut body = r.into_body();
+    assert!(body.frame().await.is_some());
+    assert_eq!(open_fds_to(&file), 1, "the handle is open while streaming");
+    drop(body); // the client went away
+    for _ in 0..100 {
+        if open_fds_to(&file) == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("handle still open after the body was dropped");
+}

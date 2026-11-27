@@ -65,6 +65,15 @@ impl Target {
     }
 }
 
+/// What [`Published::open`] found.
+#[derive(Debug)]
+pub enum Served {
+    /// A small generated file, in memory.
+    Bytes(Vec<u8>),
+    /// An object or pack file: the open handle and its length. Streamed by the caller.
+    File { file: std::fs::File, len: u64 },
+}
+
 /// The registry's published files.
 #[derive(Clone)]
 pub struct Published {
@@ -77,26 +86,52 @@ impl Published {
         Published { reader }
     }
 
-    /// The bytes of `target`, or `None` when the file does not exist.
-    pub fn read(&self, target: &Target) -> Result<Option<Vec<u8>>, StoreError> {
+    /// Opens `target` for serving, or `None` when the file does not exist. Object and pack
+    /// files are returned as an open handle and a length, never read here; the three generated
+    /// files are small and returned as bytes.
+    pub fn open(&self, target: &Target) -> Result<Option<Served>, StoreError> {
         let root = self.reader.path();
         let file: PathBuf = match target {
-            Target::Head => return Ok(Some(b"ref: refs/heads/main\n".to_vec())),
+            Target::Head => return Ok(Some(Served::Bytes(b"ref: refs/heads/main\n".to_vec()))),
             Target::InfoRefs => {
                 let head = self.reader.head()?;
-                return Ok(Some(format!("{head}\trefs/heads/main\n").into_bytes()));
+                return Ok(Some(Served::Bytes(
+                    format!("{head}\trefs/heads/main\n").into_bytes(),
+                )));
             }
-            Target::InfoPacks => return Ok(Some(self.packs()?)),
+            Target::InfoPacks => return Ok(Some(Served::Bytes(self.packs()?))),
             Target::Loose(a, b) => root.join("objects").join(a).join(b),
             Target::Pack { hash, idx } => root
                 .join("objects")
                 .join("pack")
                 .join(format!("pack-{hash}.{}", if *idx { "idx" } else { "pack" })),
         };
-        match std::fs::read(&file) {
-            Ok(b) => Ok(Some(b)),
+        let opened = std::fs::File::open(&file).and_then(|f| {
+            let m = f.metadata()?;
+            Ok((f, m))
+        });
+        match opened {
+            Ok((f, m)) if m.is_file() => Ok(Some(Served::File {
+                file: f,
+                len: m.len(),
+            })),
+            Ok(_) => Ok(None),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(StoreError::from(e)),
+        }
+    }
+
+    /// The whole bytes of `target` (reads a file into memory; for tests and small callers).
+    pub fn read(&self, target: &Target) -> Result<Option<Vec<u8>>, StoreError> {
+        use std::io::Read;
+        match self.open(target)? {
+            None => Ok(None),
+            Some(Served::Bytes(b)) => Ok(Some(b)),
+            Some(Served::File { mut file, .. }) => {
+                let mut v = Vec::new();
+                file.read_to_end(&mut v)?;
+                Ok(Some(v))
+            }
         }
     }
 
