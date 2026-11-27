@@ -1,0 +1,5 @@
+/* Input of `make css`: the Tailwind layers. Every style is a utility class in the templates
+   (ADR-0026); this file adds nothing of its own. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
