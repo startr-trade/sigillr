@@ -17,6 +17,23 @@ use crate::layout;
 use crate::reader::Snapshot;
 use crate::sign::Signer;
 
+/// The public methods of [`Edit`] (FEAT-013 R-3 checks that none of them deletes `identity.yaml`).
+/// Keep it in step with the `impl` below when a method is added.
+#[doc(hidden)]
+pub const EDIT_OPERATIONS: &[&str] = &[
+    "user_id",
+    "now",
+    "snapshot",
+    "identity",
+    "put_identity",
+    "key",
+    "keys",
+    "put_key",
+    "push_op",
+    "ops",
+    "ops_head",
+];
+
 /// The staged change of one commit, for one identity.
 pub struct Edit<'a> {
     snap: &'a Snapshot,
