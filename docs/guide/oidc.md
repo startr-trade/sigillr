@@ -218,3 +218,46 @@ certificate on the alias). The access token lives 10 minutes.
   who has no second factor set up is told that your application requires one and pointed to
   set one up; nothing is issued until they have, and with `prompt=none` you get
   `interaction_required`.
+
+### 6. Staying signed in
+
+To keep a person signed in while they are away, register your client with
+`grant_types: [authorization_code, refresh_token]` and ask for `scope=openid offline_access`.
+The person sees "stay signed in when you are away" on the screen, and the code exchange then
+also returns a `refresh_token` (it starts with `srt_`).
+
+Refresh at the same token endpoint, with the same client authentication as the exchange (a
+public client sends a DPoP proof from **the same key** it logged in with):
+
+```text
+POST /oauth2/token
+DPoP: <proof from the key the code was exchanged with>
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=refresh_token&refresh_token=srt_…&client_id=…
+```
+
+You may add `scope=…` to ask for fewer of the scopes granted. The answer carries a new access
+token and a **new** refresh token, and no ID token:
+
+```json
+{"access_token":"…","token_type":"DPoP","expires_in":600,"refresh_token":"srt_…","scope":"openid offline_access"}
+```
+
+- **Keep only the newest refresh token.** Each one works once. Presenting one that was already
+  used ends the whole authorisation, for you and for whoever else holds a copy, and the person
+  must log in again. If two parts of your application share a session, let one of them refresh.
+- **When it ends.** An authorisation ends after 7 days without a refresh, 30 days after login,
+  or when the certificate the person logged in with expires, whichever comes first. It also ends
+  when the login key is revoked or expires in the registry, when the certificate's CA revokes
+  it, or when the identity is disabled: every refresh checks these again. You then get `400 invalid_grant`
+  ("the authorisation has ended; log in again"); send the person through the authorisation
+  endpoint again.
+- **`503 temporarily_unavailable`** with `Retry-After` means sigillr could not get a fresh answer
+  from the certificate's CA, or a backing service is down. Nothing was used up: retry after the
+  given seconds with **the same** refresh token.
+- `invalid_grant` also answers a refresh token of another client, or a proof from another DPoP
+  key; `invalid_scope` a `scope` that was not granted.
+- **One authorisation per person and application.** A new login of the same person to your
+  client replaces the earlier one, so signing in on a second device ends the first device's
+  refresh token. Log in again on the first device when it is refused.

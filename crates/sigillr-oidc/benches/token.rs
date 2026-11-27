@@ -1,10 +1,15 @@
 //! The CPU cost of the token endpoint and of userinfo (FEAT-019 performance budget, B-064,
 //! placeholders: code exchange p95 at most 40 ms at 50 requests/s, userinfo p95 at most 10 ms at
-//! 200 requests/s, authorize with the screen skipped p95 at most 50 ms).
+//! 200 requests/s, authorize with the screen skipped p95 at most 50 ms; FEAT-020: a refresh of a
+//! self-signed login key p95 at most 40 ms at 50 requests/s, a CA key with a cached answer at
+//! most 45 ms).
 //!
 //! This measures the work each request does outside the private store: for a code exchange, the
 //! PKCE check, the DPoP proof's checks, and signing the ID token and the access token; for
-//! userinfo, verifying the access token against the JWKS and the DPoP proof with its `ath`. The
+//! userinfo, verifying the access token against the JWKS and the DPoP proof with its `ath`; for
+//! a refresh, the DPoP proof's checks and its key against the grant's, the next refresh token
+//! and its hash, and signing the access token (the re-check and the rotation are store and CA
+//! round trips). The
 //! end-to-end budgets, store round trips included, are measured with `oha` against `TestServer`.
 
 use std::collections::BTreeSet;
@@ -21,6 +26,7 @@ use sigillr_oidc::pkce;
 use sigillr_oidc::tokens::{Acr, Amr, Scope, TokenLifetimes, access_token_claims, id_token_claims};
 use sigillr_oidc::{Alg, ClientId, Jwk, JwkSet, sign_compact, verify_compact};
 use sigillr_pki::crypto::PrivateKey;
+use sigillr_private::RefreshToken;
 use time::{Duration, OffsetDateTime};
 use url::Url;
 
@@ -65,7 +71,7 @@ fn token(c: &mut Criterion) {
         j.kid = None;
         j.thumbprint()
     };
-    let binding = Binding::Dpop { jkt };
+    let binding = Binding::Dpop { jkt: jkt.clone() };
     let (max_age, skew) = (Duration::seconds(60), Duration::seconds(5));
 
     let exchange_proof = HeaderValue::from_str(&proof(
@@ -136,6 +142,29 @@ fn token(c: &mut Criterion) {
                 skew,
             )
             .expect("proof")
+        })
+    });
+    let offline: BTreeSet<Scope> = [Scope::OpenId, Scope::OfflineAccess].into_iter().collect();
+    group.bench_function("refresh_cpu", |b| {
+        b.iter(|| {
+            let proof = check_proof(
+                Some(&exchange_proof),
+                &Method::POST,
+                &token_ep,
+                None,
+                now,
+                max_age,
+                skew,
+            )
+            .expect("proof");
+            assert_eq!(black_box(&proof.jkt), &jkt);
+            let next = RefreshToken::generate();
+            let hash = next.hash();
+            let at = access_token_claims(
+                &iss, &sub, &iss, &client, &offline, "jti", now, &life, &binding,
+            );
+            let at = sign_compact(Alg::ES256, "kid", Some("at+jwt"), &at, &signer).expect("signs");
+            black_box((at, hash, next))
         })
     });
     group.finish();
