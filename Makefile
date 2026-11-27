@@ -26,7 +26,8 @@ endif
 
 .PHONY: help ci fmt lint deny cross test actionlint docs no-c css
 
-# The Tailwind standalone CLI (v3), for `make css` only; never needed by cargo or `make ci`.
+# The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
+# Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
 TAILWIND ?= tailwindcss
 WEB := crates/sigillr-web
 
@@ -91,4 +92,4 @@ no-c: ## Build everything, tests included, with no C compiler available (the bui
 	CC=/bin/false CXX=/bin/false CARGO_TARGET_DIR=target/no-c $(HEAVY) cargo build --workspace --all-targets --locked -j$(CARGO_JOBS)
 
 css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the templates (Tailwind standalone CLI; not part of ci).
-	$(TAILWIND) -c $(WEB)/tailwind/tailwind.config.js -i $(WEB)/tailwind/input.css -o $(WEB)/assets/app.css --minify
+	$(TAILWIND) -i $(WEB)/tailwind/input.css -o $(WEB)/assets/app.css --minify
