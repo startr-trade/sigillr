@@ -107,9 +107,27 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
         .map_err(|e| ServeError::Bind(config.listen, e))
 }
 
+/// The public host's routes: `/openapi.json` (the merged contract), then the lookup API's two
+/// `/v1` routes, `/docs`, `/healthz` and `/readyz` as the fallback. None asks for a client
+/// certificate, and none is mounted on the certificate host.
+///
+/// The CA status source stays unset until the revocation item (FEAT-017) provides it.
+// The read-only `/registry.git` route (the store item) is merged in here.
+pub fn public_routes(service: &Service) -> axum::Router {
+    let api = sigillr_api::router(sigillr_api::ApiState {
+        index: service.index.clone(),
+        reader: service.registry.reader().clone(),
+        cache_max_age: service.config.lookup_cache_max_age,
+        catchup_timeout: service.config.index.catchup_timeout,
+        metrics: service.metrics.clone(),
+        readiness: Arc::new(service.clone()),
+    });
+    sigillr_web::api::contract_router().fallback_service(api)
+}
+
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
-/// `SIGILLR_SHUTDOWN_GRACE`. The public host has only `/openapi.json` (the merged contract) so far (the lookup API and
-/// the OIDC discovery mount there later); in single-host mode the certificate host serves both.
+/// `SIGILLR_SHUTDOWN_GRACE`. The public host serves the merged `/openapi.json` and the lookup
+/// API (the OIDC discovery mounts there later); in single-host mode the certificate host serves both.
 pub async fn run(
     service: &Service,
     listener: TcpListener,
@@ -117,7 +135,7 @@ pub async fn run(
 ) -> Result<(), ServeError> {
     let state = app_state(service)?;
     let tls = tls_settings(&service.config);
-    let public = sigillr_web::api::contract_router();
+    let public = public_routes(service);
     let cert_host = sigillr_web::cert_host_routes(state);
     if let Ok(addr) = listener.local_addr() {
         tracing::info!(%addr, single_host = tls.cert_host.is_none(), "listening");

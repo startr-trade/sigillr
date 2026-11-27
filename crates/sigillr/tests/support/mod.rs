@@ -11,4 +11,5 @@ pub mod server;
 pub use ca::TestCa;
 #[allow(unused_imports)]
 pub use client::CertClient;
+#[allow(unused_imports)]
 pub use server::{Options, TestServer};
