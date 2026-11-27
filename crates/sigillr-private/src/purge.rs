@@ -1,0 +1,26 @@
+//! Ended-grant retention: an ended (revoked or expired) grant is kept for `keep_ended_grants`,
+//! so the person can see it on the site (FEAT-027), then deleted. Its refresh tokens went when
+//! it ended (revocation) or go with it (`ON DELETE CASCADE`, expiry). The service runs `purge`
+//! daily from a background task.
+
+use time::OffsetDateTime;
+
+use crate::{PrivateError, PrivateStore};
+
+impl PrivateStore {
+    /// Deletes the grants that ended more than `keep_ended_grants` before `now`, and returns
+    /// how many.
+    pub async fn purge(&self, now: OffsetDateTime) -> Result<u64, PrivateError> {
+        let cutoff = now - self.keep_ended_grants;
+        let n = sqlx::query(
+            "DELETE FROM grants WHERE (revoked_at IS NOT NULL AND revoked_at < $1) \
+             OR (revoked_at IS NULL AND expires_at < $1)",
+        )
+        .bind(cutoff)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        tracing::info!(rows = n, "purged ended grants");
+        Ok(n)
+    }
+}

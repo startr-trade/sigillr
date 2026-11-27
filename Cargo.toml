@@ -18,6 +18,7 @@ sigillr-web = { path = "crates/sigillr-web", version = "0.1.0" }
 sigillr-api = { path = "crates/sigillr-api", version = "0.1.0" }
 sigillr-store = { path = "crates/sigillr-store", version = "0.1.0" }
 sigillr-index = { path = "crates/sigillr-index", version = "0.1.0" }
+sigillr-private = { path = "crates/sigillr-private", version = "0.1.0" }
 sigillr-archtest = { path = "crates/sigillr-archtest", version = "0.1.0" }
 sigillr-model = { path = "crates/sigillr-model", version = "0.1.0" }
 sigillr-testkit = { path = "crates/sigillr-testkit", version = "0.1.0" }
@@ -68,3 +69,4 @@ unicode-normalization = "0.1.26"
 unicode-security = "0.1.3"
 regex = "1.13.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+uuid = { version = "1.18", features = ["v4"] }
