@@ -27,6 +27,77 @@ sigillr index status    # live and next schema hashes, the commit, the lag behin
 
 Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
 `SIGILLR_REGISTRY_PATH`.
+## Run the container image
+
+From 0.2.0 each release is also a container image, `ghcr.io/startr-trade/sigillr:<version>` (and
+`:<major>.<minor>`). There is no `latest` tag: a deployment names the release it runs. The image
+holds only the `sigillr` binary on a distroless base, runs as uid 65532, needs no capabilities, and
+writes nothing to its root filesystem, so it runs with a read-only root.
+
+Every setting comes from the environment ([Configuration](configuration.md)).
+`deploy/sigillr.env.example` lists them with safe samples. Secrets and certificates are files you
+mount read-only; the registry repository lives in a directory owned by uid 65532
+(`sudo chown 65532:65532 registry`):
+
+```sh
+docker run -d --name sigillr \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp \
+  -v "$PWD/registry:/var/lib/sigillr" \
+  -v "$PWD/secrets:/run/secrets/sigillr:ro" \
+  -v "$PWD/tls:/run/secrets/sigillr-tls:ro" \
+  -v "$PWD/login-tls:/run/secrets/sigillr-login-tls:ro" \
+  --env-file sigillr.env \
+  -p 8443:8443 \
+  ghcr.io/startr-trade/sigillr:0.2.0
+```
+
+The image has no shell and no `curl`, so the probe is the binary: `sigillr healthcheck` exits 0
+when the service answers ready on `/readyz`, and 1 otherwise. Use it as the health command
+(`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe.
+
+### Check the image you run
+
+The release notes list the image's digest. Pull by digest, and check the build provenance that
+the release workflow attested:
+
+```sh
+docker pull ghcr.io/startr-trade/sigillr@sha256:<digest from the notes>
+gh attestation verify oci://ghcr.io/startr-trade/sigillr:0.2.0 --repo startr-trade/sigillr
+```
+
+Each release also carries the image's CycloneDX SBOM (`sigillr-<version>-image.cdx.json`). Every
+image is scanned before it is published, and the latest one is scanned again every week.
+
+### Deploy to Kubernetes
+
+`deploy/k8s` holds plain manifests: a namespace with the restricted Pod Security level, the
+ConfigMap, the registry volume, a migration Job that runs before each new release starts, the
+Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
+host names, public and login, are served on that one port; your load balancer or TLS-passthrough
+ingress forwards to it, since sigillr ends its own TLS.
+
+`deploy/tofu/modules/sigillr` applies them with OpenTofu, and `deploy/tofu/envs/example` is an
+environment to copy. It takes your public and login origins, the names of the Secrets you created
+(their shape is `deploy/k8s/secrets.example.yaml`) and the release to deploy; it has no default
+instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
+bucket. To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
+
+### Try it on kind
+
+With docker, [kind](https://kind.sigs.k8s.io/), kubectl and OpenTofu installed, from a checkout:
+
+```sh
+make image      # docker build, tagged sigillr:dev
+make kind-up    # a local cluster, reachable on 127.0.0.1:8443 only
+make kind-test  # tofu apply of deploy/tofu/envs/kind, then scripts/kind-smoke.sh
+make kind-down
+```
+
+The kind environment runs its own PostgreSQL and generates a local CA, server certificates for
+`sigillr.localhost` and `login.sigillr.localhost`, and a client certificate. Browsers resolve
+`*.localhost` to your machine, so `https://sigillr.localhost:8443` works once you trust the local
+CA (`kubectl -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d`).
 
 ## What later releases add
 

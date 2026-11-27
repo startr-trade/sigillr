@@ -133,7 +133,8 @@ fn release_workflow_scans_artifacts_before_publish() {
     );
 }
 
-/// R-6. `publish` attests build provenance for the archives, and only `publish` may mint tokens.
+/// R-6. `publish` attests build provenance for the archives, and only `publish` and FEAT-023's
+/// `publish-image` (which attests the image) may mint tokens.
 #[test]
 fn release_attests_build_provenance() {
     let text = read(".github/workflows/release.yml");
@@ -150,7 +151,7 @@ fn release_attests_build_provenance() {
         publish.body.contains("id-token: write") && publish.body.contains("attestations: write")
     );
     for (name, job) in &jobs {
-        if name != "publish" {
+        if name != "publish" && name != "publish-image" {
             assert!(
                 !job.body.contains("id-token: write") && !job.body.contains("attestations: write"),
                 "job `{name}` must not have id-token or attestations write"

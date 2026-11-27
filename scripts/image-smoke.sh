@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Smoke test of the sigillr image (FEAT-023 R-1): it starts from environment configuration only,
+# runs as uid 65532 on a read-only root with no capabilities, reports ready through
+# `sigillr healthcheck`, leaks no secret value into its logs or layers, and refuses to start when a
+# required setting is missing.
+#
+#   scripts/image-smoke.sh <image>          e.g. scripts/image-smoke.sh sigillr:ci
+#
+# Needs docker, openssl, ssh-keygen and jq, and PostgreSQL on 127.0.0.1:5432 with the user, password
+# and database deploy/sigillr.env.example names (the release workflow's service container).
+# Env: SMOKE_READY_SECS (default 60), SMOKE_ENV_FILE (default deploy/sigillr.env.example).
+set -euo pipefail
+
+image="${1:?usage: image-smoke.sh <image>}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+env_file="${SMOKE_ENV_FILE:-$root/deploy/sigillr.env.example}"
+ready_secs="${SMOKE_READY_SECS:-60}"
+name="sigillr-smoke-$$"
+tmp="$(mktemp -d)"
+
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+  docker rm -f "$name" "$name-missing" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fail() { echo "image-smoke: FAIL: $*" >&2; exit 1; }
+
+# TLS material and the registry signing key, generated here; never committed, never in the image.
+mkdir -p "$tmp/tls" "$tmp/login-tls" "$tmp/secrets"
+gen_cert() { # <dir> <host>
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+    -subj "/CN=$2" -addext "subjectAltName=DNS:$2" \
+    -keyout "$1/tls.key" -out "$1/tls.crt" 2>/dev/null
+}
+gen_cert "$tmp/tls" sigillr.localhost
+cp "$tmp/tls/tls.crt" "$tmp/tls/client-ca.crt"
+gen_cert "$tmp/login-tls" login.sigillr.localhost
+ssh-keygen -q -t ed25519 -N '' -C sigillr-smoke -f "$tmp/secrets/registry-signing-key"
+# The container runs as 65532; the mounts are read-only, so world-readable test files are enough.
+chmod -R a+rX "$tmp"
+
+# shellcheck disable=SC2054 # the commas are --tmpfs mount options
+run_args=(
+  --network host
+  --read-only
+  --user 65532:65532
+  --cap-drop ALL
+  --security-opt no-new-privileges
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m
+  --tmpfs /var/lib/sigillr:rw,noexec,nosuid,size=256m,uid=65532,gid=65532
+  -v "$tmp/tls:/run/secrets/sigillr-tls:ro"
+  -v "$tmp/login-tls:/run/secrets/sigillr-login-tls:ro"
+  -v "$tmp/secrets:/run/secrets/sigillr:ro"
+)
+
+echo "image-smoke: image size $(docker image inspect --format '{{.Size}}' "$image") bytes (budget 60 MiB compressed, not enforced yet)"
+
+start=$(date +%s)
+docker run -d --name "$name" "${run_args[@]}" --env-file "$env_file" "$image" >/dev/null
+
+ready=""
+while [ $(( $(date +%s) - start )) -lt "$ready_secs" ]; do
+  if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != "true" ]; then
+    docker logs "$name" >&2 || true
+    fail "the container stopped before it was ready"
+  fi
+  if docker exec "$name" /sigillr healthcheck >/dev/null 2>&1; then
+    ready=yes
+    break
+  fi
+  sleep 1
+done
+if [ -z "$ready" ]; then
+  docker logs "$name" >&2 || true
+  docker exec "$name" /sigillr healthcheck || true
+  fail "not ready within ${ready_secs}s"
+fi
+echo "image-smoke: ready after $(( $(date +%s) - start ))s (budget 10s, recorded only)"
+
+# The process runs as uid 65532.
+pid="$(docker inspect --format '{{.State.Pid}}' "$name")"
+uid="$(ps -o uid= -p "$pid" | tr -d ' ')"
+[ "$uid" = "65532" ] || fail "the process runs as uid $uid, not 65532"
+
+# No secret value from the env file, nor the signing key, appears in the logs or the layers (B-031, B-046).
+logs="$tmp/logs.txt"
+history="$tmp/history.txt"
+docker logs "$name" >"$logs" 2>&1
+docker history --no-trunc "$image" >"$history"
+secrets=()
+for key in SIGILLR_INDEX_DATABASE_URL SIGILLR_PRIVATE_DATABASE_URL SIGILLR_CSRF_KEY; do
+  value="$(grep -E "^${key}=" "$env_file" | head -n1 | cut -d= -f2-)"
+  [ -n "$value" ] && secrets+=("$value")
+  # The password inside a database URL, on its own.
+  pw="$(printf '%s' "$value" | sed -n 's#^[a-z]*://[^:]*:\([^@]*\)@.*#\1#p')"
+  [ -n "$pw" ] && secrets+=("$pw")
+done
+secrets+=("$(sed -n 2p "$tmp/secrets/registry-signing-key")")
+for s in "${secrets[@]}"; do
+  if grep -qF -- "$s" "$logs"; then fail "a secret value appears in the container logs"; fi
+  if grep -qF -- "$s" "$history"; then fail "a secret value appears in the image history"; fi
+done
+
+# The logs are structured lines (B-075; JSON when stdout is not a terminal, FEAT-022).
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  printf '%s' "$line" | jq -e . >/dev/null 2>&1 || fail "a log line is not structured: $line"
+done <"$logs"
+
+docker rm -f "$name" >/dev/null
+
+# A required setting removed: the start exits non-zero naming it (FEAT-022 R-2).
+grep -v '^SIGILLR_REGISTRY_PATH=' "$env_file" >"$tmp/missing.env"
+set +e
+out="$(docker run --name "$name-missing" "${run_args[@]}" --env-file "$tmp/missing.env" "$image" 2>&1)"
+code=$?
+set -e
+[ "$code" -ne 0 ] || fail "the start without SIGILLR_REGISTRY_PATH exited 0"
+printf '%s' "$out" | grep -q SIGILLR_REGISTRY_PATH || fail "the refusal does not name SIGILLR_REGISTRY_PATH: $out"
+
+echo "image-smoke: passed"
