@@ -10,7 +10,6 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::Router;
 use sigillr_account::{LoginCheck, NoCaChecks};
 use sigillr_pki::{TrustAnchors, TrustError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
@@ -108,8 +107,8 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
-/// `SIGILLR_SHUTDOWN_GRACE`. The public host has no routes of its own yet (the lookup API and
-/// the OIDC discovery mount there); in single-host mode the certificate host serves both.
+/// `SIGILLR_SHUTDOWN_GRACE`. The public host has only `/openapi.json` (the merged contract) so far (the lookup API and
+/// the OIDC discovery mount there later); in single-host mode the certificate host serves both.
 pub async fn run(
     service: &Service,
     listener: TcpListener,
@@ -117,7 +116,7 @@ pub async fn run(
 ) -> Result<(), ServeError> {
     let state = app_state(service)?;
     let tls = tls_settings(&service.config);
-    let public = Router::new();
+    let public = sigillr_web::api::contract_router();
     let cert_host = sigillr_web::cert_host_routes(state);
     if let Ok(addr) = listener.local_addr() {
         tracing::info!(%addr, single_host = tls.cert_host.is_none(), "listening");

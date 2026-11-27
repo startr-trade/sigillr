@@ -5,9 +5,10 @@ use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, register};
 use sigillr_pki::fingerprint::short;
+use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::{CertSession, refusal_response, wants_json};
@@ -38,11 +39,35 @@ struct SignupForm {
 }
 
 /// The JSON body a command-line client sends.
-#[derive(Debug, Deserialize)]
-struct SignupJson {
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SignupJson {
+    /// The pseudonymous user_id to register; never an email address.
     user_id: String,
+    /// An optional display pseudonym, checked like the user_id.
     #[serde(default)]
     pseudonym: Option<String>,
+}
+
+/// The `201` body of a JSON sign-up.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignupDone {
+    /// The registered user_id.
+    user_id: String,
+    /// The registry commit that recorded the registration.
+    commit: String,
+}
+
+/// The error body of a refused JSON sign-up or ticket route.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    /// A stable machine-readable code, such as `user_id_taken`.
+    error: String,
+    /// A human-readable explanation (absent for certificate refusals).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    /// The presented key's status, for certificate refusals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_status: Option<String>,
 }
 
 /// What GET and POST share: the presented certificate, checked, and not bound yet.
@@ -112,6 +137,20 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
 /// `POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a
 /// JSON body (`{"user_id": …, "pseudonym": …}`). Success is `303` to `/me` for the form and
 /// `201 {"user_id", "commit"}` for JSON.
+#[utoipa::path(
+    post,
+    path = "/signup",
+    tag = "registration",
+    operation_id = "sign_up",
+    request_body(content = SignupJson, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Registered: the key of the presented certificate is bound to the user_id", body = SignupDone),
+        (status = 403, description = "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)", body = ErrorBody),
+        (status = 409, description = "`already_registered` or `user_id_taken`", body = ErrorBody),
+        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code)", body = ErrorBody),
+        (status = 503, description = "The registry or index is unavailable", body = ErrorBody)
+    )
+)]
 pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, body) = req.into_parts();
     let (session, checked) = match ready(&st, &mut parts).await {

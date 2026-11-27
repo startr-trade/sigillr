@@ -16,6 +16,7 @@ axum = { workspace = true }
 clap = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
+sigillr-api = { workspace = true }
 sigillr-index = { workspace = true }
 sigillr-model = { workspace = true }
 sigillr-pki = { workspace = true }
@@ -36,6 +37,7 @@ serde_json = { workspace = true }
 sigillr-testkit = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true, features = ["macros"] }
+utoipa = { version = "6", features = ["time", "uuid"] }
 
 [lints]
 workspace = true

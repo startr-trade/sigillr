@@ -16,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sigillr-account.workspace = true
+sigillr-api.workspace = true
 sigillr-model.workspace = true
 time.workspace = true
 axum.workspace = true
@@ -29,6 +30,8 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tower.workspace = true
 tracing.workspace = true
+utoipa = { version = "6", features = ["time", "uuid"] }
+utoipa-axum = "0.3"
 
 [dev-dependencies]
 secrecy.workspace = true
