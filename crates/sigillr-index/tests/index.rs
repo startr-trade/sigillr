@@ -2,8 +2,9 @@
 
 use secrecy::SecretString;
 use sigillr_index::{Index, IndexConfig, IndexError};
-use sigillr_model::{By, Fingerprint, KeyStatus, UserId};
+use sigillr_model::{By, CommitId, Fingerprint, Issuer, KeyStatus, UserId};
 use sigillr_store::Registry;
+use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_request, user_id};
 use sigillr_testkit::pg::TestDb;
@@ -164,6 +165,88 @@ async fn index_follows_registry_head() {
     assert_eq!(state.commit, reg.head());
     let (found, _) = ix.identity(&user_id(4)).await.expect("identity");
     assert_eq!(found.expect("registered").keys.len(), 1);
+
+    // 5: only an active key with a CA issuer is a CA key; revoking it removes it.
+    assert!(ix.active_ca_keys().await.expect("ca keys").is_empty());
+    let mut req = register_request(5, now());
+    req.key.issuer = Issuer::Ca {
+        dn: "CN=Example CA,O=Example".to_owned(),
+    };
+    let (bob, ca_fp) = (req.user_id.clone(), req.key.fingerprint);
+    let c5 = reg.register(req, now()).expect("register CA-issued");
+    ix.apply(reader, c5.commit).await.expect("apply");
+    assert_eq!(
+        ix.active_ca_keys().await.expect("ca keys"),
+        vec![(bob.clone(), ca_fp)]
+    );
+    let c6 = reg
+        .revoke_key(&bob, &ca_fp, By::User, "user", None, now())
+        .expect("revoke");
+    ix.apply(reader, c6.commit).await.expect("apply revoke");
+    assert!(ix.active_ca_keys().await.expect("ca keys").is_empty());
+}
+
+/// FEAT-024: a finished build sets both rebuild gauges; a failed one leaves them alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_sets_rebuild_gauges() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    // (duration, last success) as exported now; a gauge never set reads 0.
+    let gauges = || -> (f64, f64) {
+        provider.force_flush().expect("flush");
+        let rm = exporter
+            .get_finished_metrics()
+            .expect("metrics")
+            .pop()
+            .expect("one export");
+        let value = |name: &str| {
+            rm.scope_metrics()
+                .flat_map(|s| s.metrics())
+                .find(|m| m.name() == name)
+                .map_or(0.0, |m| match m.data() {
+                    AggregatedMetrics::F64(MetricData::Gauge(g)) => {
+                        g.data_points().next().map_or(0.0, |p| p.value())
+                    }
+                    _ => 0.0,
+                })
+        };
+        (
+            value("sigillr.index.rebuild.duration"),
+            value("sigillr.index.rebuild.last_success"),
+        )
+    };
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db)
+        .await
+        .with_metrics(Metrics::new(&provider.meter("sigillr")));
+    assert_eq!(gauges().1, 0.0, "nothing before a build");
+    let c = reg
+        .register(register_request(1, now()), now())
+        .expect("register");
+    ix.rebuild(reader, c.commit).await.expect("rebuild");
+    let after = gauges();
+    assert!(
+        after.0 > 0.0 && after.1 > 1.0e9,
+        "both gauges set: {after:?}"
+    );
+
+    // A failed build (a commit the registry does not have) records nothing new.
+    let bogus: CommitId = "0123456789abcdef0123456789abcdef01234567"
+        .parse()
+        .expect("a commit id");
+    assert!(ix.rebuild(reader, bogus).await.is_err());
+    assert_eq!(gauges(), after, "gauges untouched after a failed rebuild");
 }
 
 /// `ensure` catches up a schema prepared by the migration job and swaps it in.

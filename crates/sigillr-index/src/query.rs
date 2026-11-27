@@ -79,3 +79,27 @@ pub(crate) async fn identity(
         commit,
     ))
 }
+
+/// The `(user_id, fingerprint)` of every active key with a CA issuer, ordered by fingerprint.
+pub(crate) async fn active_ca_keys(
+    pool: &PgPool,
+) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
+    let rows = sqlx::query(
+        "SELECT user_id, fingerprint FROM keys WHERE status = 'active' \
+         AND issuer <> '\"self-signed\"' ORDER BY fingerprint",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            let id: String = r.try_get("user_id")?;
+            let fp: String = r.try_get("fingerprint")?;
+            Ok((
+                UserId::from_registry(&id)
+                    .map_err(|_| IndexError::Corrupt(format!("bad user_id `{id}`")))?,
+                fp.parse()
+                    .map_err(|_| IndexError::Corrupt(format!("bad fingerprint `{fp}`")))?,
+            ))
+        })
+        .collect()
+}

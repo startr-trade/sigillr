@@ -140,8 +140,26 @@ impl PrivateStore {
         })
     }
 
+    /// Like [`PrivateStore::connect`] (the same pool settings) but makes no connection until
+    /// first use, so the service can start while the private store is unreachable. The schema
+    /// is created by [`PrivateStore::migrate`]. Needs a Tokio runtime.
+    pub fn connect_lazy(cfg: PrivateConfig) -> Result<Self, PrivateError> {
+        let opts = PgConnectOptions::from_str(cfg.database_url.expose_secret())?
+            .options([("search_path", format!("{SCHEMA},pg_catalog"))]);
+        let pool = PgPoolOptions::new()
+            .max_connections(cfg.max_connections.max(1))
+            .connect_lazy_with(opts);
+        Ok(PrivateStore {
+            pool,
+            keep_ended_grants: cfg.keep_ended_grants,
+        })
+    }
+
     /// Applies every embedded migration not yet applied. The migration job calls it.
     pub async fn migrate(&self) -> Result<(), PrivateError> {
+        sqlx::query("CREATE SCHEMA IF NOT EXISTS sigillr_private")
+            .execute(&self.pool)
+            .await?;
         MIGRATOR.run(&self.pool).await?;
         Ok(())
     }

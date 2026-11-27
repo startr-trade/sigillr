@@ -25,7 +25,7 @@ pub enum StartError {
     Registry(StoreError),
     /// The index database stayed unreachable, or the index could not be brought up (exit 1).
     Index(IndexError),
-    /// The private store's database could not be reached (exit 1).
+    /// The private store's connection settings were refused (exit 1).
     Private(PrivateError),
 }
 
@@ -74,8 +74,8 @@ pub struct Service {
 
 impl Service {
     /// Opens the registry (on a blocking thread), connects the index and brings it to the
-    /// registry's head, connects the private store and checks its migrations (a missing
-    /// migration is logged, not fatal), then spawns the index follower and the daily purge.
+    /// registry's head, prepares the private store without connecting and checks its migrations (an
+    /// unreachable or unmigrated store is logged, not fatal), then spawns the index follower and the daily purge.
     pub async fn start(config: Config) -> Result<Service, StartError> {
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
@@ -97,9 +97,9 @@ impl Service {
             .map_err(StartError::Index)?;
         tracing::info!(commit = %state.commit, "index ready");
 
-        let private = PrivateStore::connect(config.private.clone())
-            .await
-            .map_err(StartError::Private)?;
+        // Lazy: an unreachable private store does not stop start-up (readiness reports it).
+        let private =
+            PrivateStore::connect_lazy(config.private.clone()).map_err(StartError::Private)?;
         if let Err(e) = private.check_migrated().await {
             tracing::error!(error = %e, "private store not migrated; the OIDC routes answer 503");
         }

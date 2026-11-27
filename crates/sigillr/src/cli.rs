@@ -24,6 +24,16 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Create or verify the registry repository.
+    Registry {
+        #[command(subcommand)]
+        command: crate::cmd::registry::RegistryCommand,
+    },
+    /// Prepare or inspect the relational index.
+    Index {
+        #[command(subcommand)]
+        command: crate::cmd::index::IndexCommand,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -52,6 +62,8 @@ pub fn run() -> ExitCode {
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => config_show(),
+        Some(Command::Registry { command }) => crate::cmd::registry::run(command),
+        Some(Command::Index { command }) => crate::cmd::index::run(command),
     }
 }
 
