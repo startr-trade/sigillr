@@ -169,7 +169,10 @@ async fn signup_form_registers_and_me_lists_the_key() {
         )
         .await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER, "{}", text(res).await);
-    assert_eq!(location(&res), "/me");
+    // sign-up lands on the second-factor page (FEAT-032)
+    assert_eq!(location(&res), "/me/2fa");
+    let res = site.get(Some("s1"), "/me/2fa").await;
+    assert_eq!(res.status(), StatusCode::OK);
 
     let res = site.get(Some("s1"), "/me").await;
     assert_eq!(res.status(), StatusCode::OK);
