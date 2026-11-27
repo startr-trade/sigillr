@@ -235,3 +235,88 @@ fn dashboards_are_attached_to_release() {
         "attaching must be skipped on a dry run"
     );
 }
+
+/// Every `.rs` file under `dir`, recursively.
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// The `recorder:` values of `deploy/observability/known-gaps.yaml`, read line by line.
+fn listed_recorders() -> Vec<String> {
+    read("deploy/observability/known-gaps.yaml")
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let l = l.strip_prefix("- ").unwrap_or(l);
+            let v = l.strip_prefix("recorder:")?;
+            let v = v.split('#').next().unwrap_or("").trim();
+            (!v.is_empty()).then(|| v.trim_matches(['"', '\'']).to_owned())
+        })
+        .collect()
+}
+
+/// FTR-007 R-2 support. Every recorder of `Metrics` (each `pub fn` but `new` and `noop`) is
+/// called as `.<name>(` in some `crates/*/src/**/*.rs` outside `sigillr-telemetry`, or is listed
+/// in `deploy/observability/known-gaps.yaml` as `kind: uncalled`; a listed recorder that now
+/// has a caller is a stale entry to remove.
+#[test]
+fn telemetry_recorders_have_callers() {
+    let metrics = read("crates/sigillr-telemetry/src/metrics.rs");
+    let recorders: Vec<String> = pub_fn_signatures(impl_block(&metrics, "Metrics"))
+        .iter()
+        .filter_map(|s| {
+            let name = s.strip_prefix("pub fn ")?.split(['(', '<']).next()?.trim();
+            (!matches!(name, "new" | "noop")).then(|| name.to_owned())
+        })
+        .collect();
+    assert!(
+        recorders.iter().any(|r| r == "registration"),
+        "the recorders were not found: {recorders:?}"
+    );
+    let mut files = Vec::new();
+    let crates = sigillr_archtest::repo_root().join("crates");
+    for c in std::fs::read_dir(&crates).expect("crates/").flatten() {
+        if c.file_name() == "sigillr-telemetry" {
+            continue;
+        }
+        rust_files(&c.path().join("src"), &mut files);
+    }
+    let sources: Vec<String> = files
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .collect();
+    let listed = listed_recorders();
+    for l in &listed {
+        assert!(
+            recorders.contains(l),
+            "known-gaps.yaml lists recorder `{l}`, which `impl Metrics` does not have"
+        );
+    }
+    let mut uncalled = Vec::new();
+    let mut stale = Vec::new();
+    for r in &recorders {
+        let call = format!(".{r}(");
+        let called = sources.iter().any(|s| s.contains(&call));
+        match (called, listed.contains(r)) {
+            (false, false) => uncalled.push(r.clone()),
+            (true, true) => stale.push(r.clone()),
+            _ => {}
+        }
+    }
+    assert!(
+        uncalled.is_empty() && stale.is_empty(),
+        "recorders with no caller, not listed in deploy/observability/known-gaps.yaml: {uncalled:?}; \
+         listed as uncalled but now called (remove the entry): {stale:?}"
+    );
+}
