@@ -306,3 +306,72 @@ fn unknown_sigillr_variable_warns() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("SIGILLR_LISTENN"), "{stderr}");
 }
+
+/// A free loopback address: bound, then released.
+fn free_addr() -> std::net::SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn serve(vars: &[(&str, &str)]) -> (std::process::Output, Duration) {
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .arg("serve")
+        .env_clear()
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    (out, started.elapsed())
+}
+
+/// R-2: without the registry location or the index database, `serve` exits 78 at once, names
+/// each missing setting on its own line, and binds nothing.
+#[test]
+fn missing_required_setting_refuses_start() {
+    let addr = free_addr().to_string();
+    let base = [
+        ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
+        ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
+        ("SIGILLR_LISTEN", addr.as_str()),
+    ];
+    let (out, took) = serve(&base);
+    assert_eq!(out.status.code(), Some(78));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    for var in ["SIGILLR_REGISTRY_PATH", "SIGILLR_INDEX_DATABASE_URL"] {
+        assert_eq!(
+            lines.iter().filter(|l| l.contains(var)).count(),
+            1,
+            "{var}: {stderr}"
+        );
+    }
+    assert!(
+        std::net::TcpStream::connect(&addr).is_err(),
+        "nothing listens on {addr}"
+    );
+
+    // Only the index database missing: only it is named. (The registry signing key, required
+    // since the design was written, is given too.)
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().to_str().unwrap();
+    let key = dir.path().join("signing_key");
+    let key = key.to_str().unwrap();
+    let mut vars = base.to_vec();
+    vars.push(("SIGILLR_REGISTRY_PATH", registry));
+    vars.push(("SIGILLR_REGISTRY_SIGNING_KEY_FILE", key));
+    let (out, took) = serve(&vars);
+    assert_eq!(out.status.code(), Some(78));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "missing required setting SIGILLR_INDEX_DATABASE_URL (index database)"
+    );
+    assert!(
+        std::net::TcpStream::connect(&addr).is_err(),
+        "nothing listens on {addr}"
+    );
+}
