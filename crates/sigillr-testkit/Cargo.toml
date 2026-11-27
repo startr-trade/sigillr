@@ -17,7 +17,6 @@ sigillr-store.workspace = true
 ssh-key.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
-testcontainers.workspace = true
 time.workspace = true
 tokio.workspace = true
 

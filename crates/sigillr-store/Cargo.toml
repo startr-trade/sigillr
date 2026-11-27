@@ -8,5 +8,23 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+gix.workspace = true
+sigillr-model.workspace = true
+ssh-key.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+sigillr-testkit.workspace = true
+tempfile.workspace = true
+time = { workspace = true, features = ["macros"] }
+
+[[bench]]
+name = "commit"
+harness = false
+
 [lints]
 workspace = true

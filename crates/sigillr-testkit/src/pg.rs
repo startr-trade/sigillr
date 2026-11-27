@@ -1,35 +1,56 @@
 //! PostgreSQL for tests: one fresh database per test, dropped when the [`TestDb`] is dropped.
 //!
 //! The server is the one `SIGILLR_TEST_DATABASE_URL` names (CI's `integration` job, or a local
-//! server), or else a `postgres:17-alpine` container, pinned by digest, that testcontainers starts
-//! once and shares between the test databases alive at the same time; the last one to drop stops
-//! it. Tests that use it are `#[ignore = "needs PostgreSQL: make test-pg"]`.
+//! server), or else a `postgres:17-alpine` container, pinned by digest (B-039), started once and
+//! shared between the test databases alive at the same time; the last one to drop removes it.
+//! Tests that use it are `#[ignore = "needs PostgreSQL: make test-pg"]`.
+//!
+//! The container is driven with the `docker` CLI rather than `testcontainers`: testcontainers
+//! 0.28 needs `astral-tokio-tar`, which is unmaintained (RUSTSEC-2026-0440) and fails
+//! `cargo deny` (B-024).
 //!
 //! Setup and teardown run on a plain thread of their own, so a [`TestDb`] can be made and dropped
 //! from synchronous tests and from inside any tokio runtime alike.
 
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use sqlx::Connection;
 use sqlx::postgres::PgConnection;
-use testcontainers::core::{ContainerPort, ImageExt, WaitFor};
-use testcontainers::runners::SyncRunner;
-use testcontainers::{Container, GenericImage};
 
 /// The variable naming an existing server, as a URL to its maintenance database.
 pub const DATABASE_URL_ENV: &str = "SIGILLR_TEST_DATABASE_URL";
 
-/// The image the container runs.
-pub const POSTGRES_IMAGE: &str = "postgres";
+/// The image the container runs: `postgres:17-alpine`, pinned by its index digest (B-039).
+pub const IMAGE: &str =
+    "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73";
 
-/// The image tag the container runs: `postgres:17-alpine`, pinned by its index digest (B-039).
-pub const POSTGRES_TAG: &str =
-    "17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73";
+/// The superuser password of the container's server.
+const PASSWORD: &str = "postgres";
+
+/// How long a fresh container may take to accept connections (a first run pulls the image).
+const READY_WITHIN: Duration = Duration::from_secs(180);
+
+/// A container we started; removed, with its volumes, on drop.
+struct Container {
+    id: String,
+}
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", "-v", &self.id])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
 
 /// A running server: the URL of its maintenance database, and the container if we started one.
 struct Server {
     admin_url: String,
-    _container: Option<Container<GenericImage>>,
+    _container: Option<Container>,
 }
 
 /// The server shared by the test databases alive now; empty when none is.
@@ -131,30 +152,74 @@ fn start_server() -> Server {
             _container: None,
         };
     }
-    // The official image restarts once after initdb, so wait for the second "ready" line.
-    let container = GenericImage::new(POSTGRES_IMAGE, POSTGRES_TAG)
-        .with_exposed_port(ContainerPort::Tcp(5432))
-        .with_wait_for(WaitFor::message_on_stderr(
-            "database system is ready to accept connections",
-        ))
-        .with_wait_for(WaitFor::message_on_stderr(
-            "database system is ready to accept connections",
-        ))
-        .with_env_var("POSTGRES_PASSWORD", "postgres")
-        .with_env_var("POSTGRES_HOST_AUTH_METHOD", "scram-sha-256")
-        .with_env_var("POSTGRES_INITDB_ARGS", "--auth-host=scram-sha-256")
-        .start()
-        .unwrap_or_else(|e| {
-            panic!("no {DATABASE_URL_ENV} and cannot start postgres:{POSTGRES_TAG}: {e}")
-        });
-    let host = container.get_host().expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .expect("container port 5432 is mapped");
+    let pw = format!("POSTGRES_PASSWORD={PASSWORD}");
+    let id = docker(&[
+        "run",
+        "-d",
+        "--label",
+        "sigillr-test=sigillr-testkit",
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        &pw,
+        IMAGE,
+    ]);
+    let container = Container { id };
+    let port = docker(&["port", &container.id, "5432/tcp"]);
+    let port = port
+        .lines()
+        .next()
+        .and_then(|l| l.rsplit(':').next())
+        .unwrap_or_else(|| panic!("docker port gave no port for 5432: {port:?}"))
+        .to_owned();
+    let admin_url = format!("postgres://postgres:{PASSWORD}@127.0.0.1:{port}/postgres");
+    wait_ready(&admin_url);
     Server {
-        admin_url: format!("postgres://postgres:postgres@{host}:{port}/postgres"),
+        admin_url,
         _container: Some(container),
     }
+}
+
+/// Runs `docker <args>`, panics unless it exits 0, and returns its trimmed stdout.
+fn docker(args: &[&str]) -> String {
+    let out = Command::new("docker")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "no {DATABASE_URL_ENV} and cannot run docker (the PostgreSQL tests need one): {e}"
+            )
+        });
+    assert!(
+        out.status.success(),
+        "docker {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Waits until the server answers a query over TCP. The image's initdb phase listens on its
+/// socket only, so a TCP answer means the real server is up.
+fn wait_ready(admin_url: &str) {
+    let deadline = Instant::now() + READY_WITHIN;
+    block_on(async {
+        loop {
+            match PgConnection::connect(admin_url).await {
+                Ok(mut conn) => {
+                    if sqlx::raw_sql("SELECT 1").execute(&mut conn).await.is_ok() {
+                        conn.close().await.ok();
+                        return;
+                    }
+                }
+                Err(e) if Instant::now() >= deadline => {
+                    panic!("the test PostgreSQL did not accept connections in time: {e}")
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
 }
 
 /// Runs `f` on a new plain thread (outside any tokio runtime) and returns its result,
