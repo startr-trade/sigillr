@@ -5,6 +5,7 @@
 - [Configuration](configuration.md)
 - [Choosing a user_id and pseudonym](choosing-a-user-id.md)
 - [Two-factor](two-factor.md)
+- [Recovering an identity](recovery.md)
 - [Verifying the registry](verifying-the-registry.md)
 - [Release notes](releases/README.md)
   - [v0.1.1](releases/v0.1.1.md)
