@@ -85,11 +85,13 @@ impl FromRequestParts<AppState> for LoggedIn {
         let json = wants_json(parts);
         let chain = conn(parts).and_then(|c| c.chain.clone());
         // The OCSP staple header is FEAT-017's (T5); until then no staple is read.
-        state
+        let mut who = state
             .login
             .login(chain.as_deref(), None)
             .await
-            .map_err(|refusal| RefusalResponse { refusal, json })
+            .map_err(|refusal| RefusalResponse { refusal, json })?;
+        who.notices = sigillr_account::login_notices(&state.account, &who.user_id).await;
+        Ok(who)
     }
 }
 

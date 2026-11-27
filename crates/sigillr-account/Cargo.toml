@@ -44,5 +44,13 @@ tokio.workspace = true
 name = "login"
 harness = false
 
+[[bench]]
+name = "recovery_hash"
+harness = false
+
+[[bench]]
+name = "totp"
+harness = false
+
 [lints]
 workspace = true

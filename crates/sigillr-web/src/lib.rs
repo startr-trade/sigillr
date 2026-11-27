@@ -43,7 +43,7 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
 }
 
-/// The certificate host's routes: `/`, `/signup`, `/me`, the key ticket pages and the static
+/// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`), the key ticket pages and the static
 /// assets, with the same-origin guard on every POST and the security headers on every response.
 pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
@@ -53,6 +53,9 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::signup::show).post(pages::signup::submit),
         )
         .route("/me", get(pages::me::show))
+        .route("/me/2fa", get(pages::two_factor::show))
+        .route("/me/2fa/enrol", post(pages::two_factor::enrol))
+        .route("/me/2fa/confirm", post(pages::two_factor::confirm))
         .route("/me/keys/tickets", post(pages::keys::open))
         .route(
             "/me/keys/tickets/{id}/confirm",

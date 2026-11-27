@@ -1,0 +1,16 @@
+# sigillr's Prometheus alerting rules (B-077: every alert names its runbook step).
+groups:
+  - name: sigillr-second-factor # FEAT-032
+    rules:
+      - alert: KmsErrors
+        # Calls to the Transit KMS that seals TOTP secrets are failing.
+        expr: rate(sigillr_kms_errors_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to the TOTP key service (KMS) are failing"
+          runbook: >-
+            The KMS is unreachable: two-factor and recovery stop, certificate login continues.
+            Check SIGILLR_TRANSIT_ADDR is reachable from the pod, that the token file named by
+            SIGILLR_TRANSIT_TOKEN_FILE is fresh (the platform's agent writes it), and that the
+            Transit key exists.

@@ -548,6 +548,15 @@ pub async fn begin_enrolment(d: &AccountDeps, user: &UserId) -> Result<Enrolment
     SecondFactor::of(d).begin_enrolment(user).await
 }
 
+/// The pending enrolment shown again, after a wrong first code; see
+/// [`SecondFactor::pending_enrolment`].
+pub async fn pending_enrolment(
+    d: &AccountDeps,
+    user: &UserId,
+) -> Result<Option<Enrolment>, FactorError> {
+    SecondFactor::of(d).pending_enrolment(user).await
+}
+
 /// Confirms an enrolment and returns the 10 recovery codes, once; see
 /// [`SecondFactor::confirm_enrolment`].
 pub async fn confirm_enrolment(
@@ -684,14 +693,30 @@ impl SecondFactor<'_> {
         self.codes
             .upsert_enrolment(user, &stored, now, now + self.cfg.enrol_ttl)
             .await?;
-        let secret_b32 = Zeroizing::new(data_encoding::BASE32_NOPAD.encode(&secret[..]));
+        Ok(self.enrolment_of(user, &secret[..]))
+    }
+
+    /// What the enrolment page shows for `secret`.
+    fn enrolment_of(&self, user: &UserId, secret: &[u8]) -> Enrolment {
+        let secret_b32 = Zeroizing::new(data_encoding::BASE32_NOPAD.encode(secret));
         let uri = otpauth_uri(&self.cfg.issuer, user, &secret_b32);
         let qr_svg = qr_svg(&uri);
-        Ok(Enrolment {
+        Enrolment {
             qr_svg,
             secret_b32,
             uri,
-        })
+        }
+    }
+
+    /// The unexpired pending enrolment's page again (the same secret), so a person who typed a
+    /// wrong first code can retry while the pending row lives; `None` when none is waiting.
+    pub async fn pending_enrolment(&self, user: &UserId) -> Result<Option<Enrolment>, FactorError> {
+        let now = self.clock.now();
+        let Some(pending) = self.codes.pending_secret(user, now).await? else {
+            return Ok(None);
+        };
+        let secret = self.open(user, &pending).await?;
+        Ok(Some(self.enrolment_of(user, &secret)))
     }
 
     /// Confirms an enrolment with its first code: guards the lockout, opens the pending secret,

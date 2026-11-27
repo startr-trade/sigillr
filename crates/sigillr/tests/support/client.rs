@@ -22,6 +22,10 @@ pub struct Answer {
     pub status: StatusCode,
     /// The `Location` header, if any.
     pub location: Option<String>,
+    /// The `Retry-After` header, if any.
+    pub retry_after: Option<String>,
+    /// The `Cache-Control` header, if any.
+    pub cache_control: Option<String>,
     /// The body.
     pub body: String,
 }
@@ -80,10 +84,20 @@ impl CertClient {
             .get(LOCATION)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let header = |name: &str| {
+            res.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let retry_after = header("retry-after");
+        let cache_control = header("cache-control");
         let body = res.text().await.expect("body");
         Answer {
             status,
             location,
+            retry_after,
+            cache_control,
             body,
         }
     }

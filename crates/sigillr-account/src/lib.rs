@@ -21,7 +21,8 @@ pub mod totp;
 
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
-    CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
+    CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal,
+    RevocationCheck, login_notices,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
 pub use second_factor::SecondFactorConfig;
