@@ -266,11 +266,15 @@
             "description": "Person or organisation."
           },
           "pending_recovery": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "A pending or recent recovery; null until recovery exists."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingRecovery",
+                "description": "The recovery waiting for its deadline; null when none is pending."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
@@ -586,6 +590,41 @@
           "signing"
         ]
       },
+      "PendingRecovery": {
+        "type": "object",
+        "description": "A recovery waiting for its deadline: the key it will bind, the second factor that\nauthorised it, and when it takes effect unless one of the identity's bound keys cancels it.",
+        "required": [
+          "recovery_id",
+          "new_key",
+          "authorised_by",
+          "requested_at",
+          "effective_after"
+        ],
+        "properties": {
+          "authorised_by": {
+            "$ref": "#/components/schemas/RecoveryFactor",
+            "description": "The second factor that authorised it."
+          },
+          "effective_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it takes effect unless cancelled."
+          },
+          "new_key": {
+            "type": "string",
+            "description": "The fingerprint of the key it will bind."
+          },
+          "recovery_id": {
+            "type": "string",
+            "description": "The recovery's id: 26 Crockford base32 characters."
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was requested."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error, as `application/problem+json` (RFC 9457).",
@@ -643,6 +682,14 @@
         "enum": [
           "self-asserted",
           "verified"
+        ]
+      },
+      "RecoveryFactor": {
+        "type": "string",
+        "description": "The second factor that authorised a recovery.",
+        "enum": [
+          "totp",
+          "recovery_code"
         ]
       },
       "Revocation": {
