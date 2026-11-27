@@ -9,17 +9,22 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+argon2.workspace = true
 async-trait.workspace = true
+hmac.workspace = true
 http.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-pki.workspace = true
 sigillr-private.workspace = true
 sigillr-store.workspace = true
+sha1.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

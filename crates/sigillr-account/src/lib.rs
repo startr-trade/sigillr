@@ -14,6 +14,8 @@ use time::Duration;
 
 pub mod login;
 pub mod register;
+pub mod second_factor;
+pub mod totp;
 
 pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
