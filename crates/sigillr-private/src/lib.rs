@@ -21,6 +21,7 @@ use time::Duration;
 mod grants;
 mod key_tickets;
 mod lock;
+mod oidc_clients;
 mod purge;
 mod refresh;
 mod signing_keys;
@@ -30,6 +31,7 @@ pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
 };
 pub use lock::AdvisoryGuard;
+pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
@@ -215,6 +217,11 @@ impl PrivateStore {
     /// The grants and their consents.
     pub fn grants(&self) -> Grants<'_> {
         Grants::new(&self.pool)
+    }
+
+    /// The OIDC clients registered through Dynamic Client Registration (FEAT-018).
+    pub fn oidc_clients(&self) -> OidcClients<'_> {
+        OidcClients::new(&self.pool)
     }
 
     /// The OIDC provider's signing keys (FEAT-018).

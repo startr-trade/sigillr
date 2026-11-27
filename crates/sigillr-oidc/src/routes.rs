@@ -1,5 +1,5 @@
-//! The provider's routes. On the public host: `/.well-known/openid-configuration` and
-//! `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
+//! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
+//! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
 //! `Access-Control-Allow-Origin: *` (ADR-0023). The certificate host has none yet; the flow
 //! items add the authorisation endpoint and the mTLS aliases there.
 
@@ -9,7 +9,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use http::StatusCode;
 use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, HeaderValue};
 
@@ -27,13 +27,17 @@ struct PublicState {
 pub fn public_routes(p: Arc<Provider>) -> Router {
     let discovery = Discovery::new(&p.cfg);
     let state = Arc::new(PublicState {
-        provider: p,
+        provider: Arc::clone(&p),
         discovery,
     });
+    let register = Router::new()
+        .route("/oauth2/register", post(crate::dcr::register))
+        .with_state(p);
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
         .route("/oauth2/jwks.json", get(jwks))
         .with_state(state)
+        .merge(register)
 }
 
 /// The certificate host's routes: none yet.

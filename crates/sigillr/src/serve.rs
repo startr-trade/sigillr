@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use axum::Router;
 use sigillr_account::{LoginCheck, NoCaChecks, Scheduler};
-use sigillr_oidc::{KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys, rotation_job};
+use sigillr_oidc::{
+    ClientRegistry, KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys, rotation_job,
+};
 use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
@@ -84,11 +86,14 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
     })
 }
 
-/// The OpenID Connect provider over the service: the issuer from `SIGILLR_PUBLIC_ORIGIN`, the
-/// certificate host from `SIGILLR_CERT_ORIGIN` (the issuer in single-host mode), and the signing
-/// keys in the private store, sealed by the configured sealer under the configured lifetimes.
-pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
-    let config = &service.config;
+/// The provider's signing keys in `private`: sealed by the configured sealer
+/// (`SIGILLR_SEALER`, `SIGILLR_SEAL_KEY`) under the configured lifetimes. `sigillr oidc keys`
+/// uses it too.
+pub fn signing_keys(
+    config: &Config,
+    private: sigillr_private::PrivateStore,
+    clock: Arc<dyn sigillr_model::Clock>,
+) -> Result<SigningKeys, ServeError> {
     let o = &config.oidc;
     let sealer: Arc<dyn Sealer> = match o.sealer {
         SealerChoice::Local => {
@@ -113,13 +118,26 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
         overlap: lifetime("SIGILLR_OIDC_KEY_OVERLAP", o.key_overlap)?,
         rsa_bits: o.rsa_bits as usize,
     };
-    let keys = SigningKeys::new(
-        service.private.clone(),
-        sealer,
-        Arc::clone(&service.clock),
-        policy,
-    );
+    Ok(SigningKeys::new(private, sealer, clock, policy))
+}
+
+/// The OpenID Connect provider over the service: the issuer from `SIGILLR_PUBLIC_ORIGIN`, the
+/// certificate host from `SIGILLR_CERT_ORIGIN` (the issuer in single-host mode), and the signing
+/// keys in the private store, sealed by the configured sealer under the configured lifetimes,
+/// and the clients: the operator's from `SIGILLR_CLIENTS_FILE` (an invalid entry refuses the
+/// start) and those registered through DCR in the private store.
+pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
+    let config = &service.config;
+    let o = &config.oidc;
+    let keys = signing_keys(config, service.private.clone(), Arc::clone(&service.clock))?;
+    let operator = match &o.clients_file {
+        Some(path) => ClientRegistry::from_file(path)
+            .map_err(|e| ServeError::Oidc(format!("invalid setting SIGILLR_CLIENTS_FILE: {e}")))?,
+        None => ClientRegistry::empty(),
+    };
+    let clients = operator.with_store(service.private.clone(), Arc::clone(&service.clock));
     let cfg = OidcConfig {
+        dcr_initial_token_hashes: o.dcr_initial_token_hashes.clone(),
         issuer: config.public_origin.clone(),
         cert_origin: config
             .web
@@ -130,6 +148,7 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
     Ok(Arc::new(Provider {
         cfg: Arc::new(cfg),
         keys: Arc::new(keys),
+        clients: Arc::new(clients),
         account: Arc::clone(&service.account),
     }))
 }

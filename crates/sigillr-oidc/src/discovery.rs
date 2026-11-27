@@ -110,6 +110,7 @@ mod tests {
         OidcConfig {
             issuer: "https://sigillr.provr.dev".parse().unwrap(),
             cert_origin: "https://login.sigillr.provr.dev".parse().unwrap(),
+            dcr_initial_token_hashes: Vec::new(),
         }
     }
 

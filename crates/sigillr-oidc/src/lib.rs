@@ -3,7 +3,8 @@
 //! Compact JWS signing and verification, ES256 and RS256 only ([`jws`]), and public JSON Web
 //! Keys with their RFC 7638 thumbprints ([`jwks`]), the provider's signing keys with their
 //! rotation ([`keys`]), the discovery document ([`discovery`]) and the routes that serve it and
-//! the JWKS ([`routes`]). Every signature goes through `sigillr-pki::crypto`; this crate names no
+//! the JWKS ([`routes`]), and the client registry ([`clients`]) with Dynamic Client
+//! Registration ([`dcr`]). Every signature goes through `sigillr-pki::crypto`; this crate names no
 //! crypto backend.
 
 use std::sync::Arc;
@@ -11,12 +12,19 @@ use std::sync::Arc;
 use sigillr_account::AccountDeps;
 use url::Url;
 
+pub mod clients;
+pub mod dcr;
 pub mod discovery;
 pub mod jwks;
 pub mod jws;
 pub mod keys;
 pub mod routes;
 
+pub use clients::{
+    AuthMethod, Client, ClientFileError, ClientId, ClientMetadata, ClientRegistry, ClientSource,
+    ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate,
+};
+pub use dcr::{InitialToken, new_initial_token};
 pub use discovery::Discovery;
 pub use jwks::{Jwk, JwkError, JwkParams, JwkSet};
 pub use jws::{Alg, Header, JwsError, sign_compact, verify_compact};
@@ -31,6 +39,9 @@ pub struct OidcConfig {
     /// The certificate host's origin (`SIGILLR_CERT_ORIGIN`), where the authorisation endpoint
     /// and the mTLS endpoint aliases live; in single-host mode, the issuer.
     pub cert_origin: Url,
+    /// The SHA-256 hashes of the accepted initial access tokens
+    /// (`SIGILLR_DCR_INITIAL_TOKEN_HASHES`); empty: every registration is refused.
+    pub dcr_initial_token_hashes: Vec<[u8; 32]>,
 }
 
 impl OidcConfig {
@@ -50,13 +61,15 @@ impl OidcConfig {
     }
 }
 
-/// The provider: its configuration, its signing keys and the account dependencies. The flow
+/// The provider: its configuration, its signing keys, its clients and the account dependencies. The flow
 /// items add their handles.
 pub struct Provider {
     /// The configuration.
     pub cfg: Arc<OidcConfig>,
     /// The signing keys.
     pub keys: Arc<SigningKeys>,
+    /// The registered clients.
+    pub clients: Arc<ClientRegistry>,
     /// The private store, index, clock and audit sink.
     pub account: Arc<AccountDeps>,
 }
@@ -66,6 +79,7 @@ impl std::fmt::Debug for Provider {
         f.debug_struct("Provider")
             .field("cfg", &self.cfg)
             .field("keys", &self.keys)
+            .field("clients", &self.clients)
             .finish_non_exhaustive()
     }
 }
