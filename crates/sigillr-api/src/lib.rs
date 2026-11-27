@@ -10,6 +10,7 @@ pub mod answer;
 pub mod cache;
 pub mod docs;
 mod fresh;
+pub mod grpc;
 mod lookup;
 
 use std::time::Duration;
@@ -61,8 +62,10 @@ fn api() -> OpenApiRouter<ApiState> {
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
-/// and `/openapi.json` and `/docs`.
+/// `/openapi.json` and `/docs`; and the gRPC service `sigillr.lookup.v1.Lookup`, on the same
+/// router (its paths are `/sigillr.lookup.v1.Lookup/*`, requested as `application/grpc`).
 pub fn router(state: ApiState) -> Router {
+    let grpc = grpc::router(state.clone());
     let (v1, _) = api().split_for_parts();
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -80,6 +83,7 @@ pub fn router(state: ApiState) -> Router {
         )
         .with_state(state)
         .merge(docs::router())
+        .merge(grpc)
 }
 
 /// The OpenAPI description of [`router`]'s REST routes; needs no state.

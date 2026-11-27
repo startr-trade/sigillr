@@ -11,6 +11,8 @@ publish = false
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "matched-path", "query", "tokio", "tower-log", "tracing"] }
 http = "1"
+prost = "0.14"
+prost-types = "0.14"
 serde.workspace = true
 serde_json.workspace = true
 sigillr-index.workspace = true
@@ -18,12 +20,17 @@ sigillr-model.workspace = true
 sigillr-store.workspace = true
 time.workspace = true
 tokio.workspace = true
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router"] }
+tonic-prost = "0.14"
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "set-header", "trace"] }
 tracing.workspace = true
 utoipa = { version = "5", features = ["time", "uuid"] }
-
 utoipa-axum = "0.2"
+
+[build-dependencies]
+protox = "0.9"
+tonic-prost-build = "0.14"
 
 [dev-dependencies]
 http-body-util = "0.1"

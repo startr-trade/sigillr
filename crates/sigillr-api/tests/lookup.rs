@@ -10,6 +10,8 @@ use http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde_json::Value;
+use sigillr_api::grpc::pb;
+use sigillr_api::grpc::pb::lookup_client::LookupClient;
 use sigillr_api::{ApiState, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{
@@ -466,4 +468,191 @@ async fn lookup_logs_carry_no_identifiers() {
     ] {
         assert!(!lower.contains(&secret), "the logs carry {secret}:\n{logs}");
     }
+}
+
+fn pb_time(t: &Option<prost_types::Timestamp>) -> Value {
+    match t {
+        None => Value::Null,
+        Some(t) => {
+            let at = OffsetDateTime::from_unix_timestamp(t.seconds).expect("a time")
+                + time::Duration::nanoseconds(i64::from(t.nanos));
+            Value::String(rfc3339(at))
+        }
+    }
+}
+
+fn pb_identity(i: &pb::Identity) -> Value {
+    serde_json::json!({
+        "user_id": i.user_id,
+        "kind": i.kind,
+        "pseudonym": i.pseudonym,
+        "proofing": i.proofing,
+        "status": i.status,
+        "pending_recovery": if i.pending_recovery.is_some() { Value::Bool(true) } else { Value::Null },
+    })
+}
+
+fn pb_issuer(i: &Option<pb::Issuer>) -> Value {
+    match i.as_ref().and_then(|i| i.issuer.as_ref()) {
+        Some(pb::issuer::Issuer::SelfSigned(true)) => Value::String("self-signed".to_owned()),
+        Some(pb::issuer::Issuer::Ca(ca)) => serde_json::json!({ "dn": ca.dn }),
+        other => panic!("issuer {other:?}"),
+    }
+}
+
+fn pb_revoked(r: &Option<pb::Revocation>) -> Value {
+    match r {
+        None => Value::Null,
+        Some(r) => serde_json::json!({ "at": pb_time(&r.at), "by": r.by, "reason": r.reason }),
+    }
+}
+
+fn pb_key(k: &pb::Key) -> Value {
+    serde_json::json!({
+        "fingerprint": k.fingerprint,
+        "key_type": k.key_type,
+        "usage": k.usage,
+        "status": k.status,
+        "not_before": pb_time(&k.not_before),
+        "not_after": pb_time(&k.not_after),
+        "revoked": pb_revoked(&k.revoked),
+        "issuer": pb_issuer(&k.issuer),
+    })
+}
+
+fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
+    serde_json::json!({
+        "fingerprint": k.fingerprint,
+        "key_type": k.key_type,
+        "usage": k.usage,
+        "status": k.status,
+        "not_before": pb_time(&k.not_before),
+        "not_after": pb_time(&k.not_after),
+        "revoked": pb_revoked(&k.revoked),
+        "issuer": pb_issuer(&k.issuer),
+        "user_id": k.user_id,
+        "identity": pb_identity(k.identity.as_ref().expect("identity")),
+        "registry_commit": k.registry_commit,
+        "checked_at": pb_time(&k.checked_at),
+        "cache_max_age": k.cache_max_age_seconds,
+        "instance": k.instance,
+    })
+}
+
+fn pb_identity_lookup(i: &pb::IdentityLookup) -> Value {
+    serde_json::json!({
+        "identity": pb_identity(i.identity.as_ref().expect("identity")),
+        "keys": i.keys.iter().map(pb_key).collect::<Vec<_>>(),
+        "registry_commit": i.registry_commit,
+        "checked_at": pb_time(&i.checked_at),
+        "cache_max_age": i.cache_max_age_seconds,
+        "instance": i.instance,
+    })
+}
+
+/// The two answers, apart from `checked_at` (and `cache_max_age`, which counts down with it),
+/// are equal; those are at most a second apart.
+fn assert_same_answer(rest: Value, grpc: Value) {
+    let at = |v: &Value| {
+        OffsetDateTime::parse(
+            v["checked_at"].as_str().expect("checked_at"),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .expect("rfc3339")
+    };
+    assert!((at(&rest) - at(&grpc)).abs() <= time::Duration::seconds(1));
+    let strip = |mut v: Value| {
+        let o = v.as_object_mut().expect("an object");
+        o.remove("checked_at");
+        o.remove("cache_max_age");
+        v
+    };
+    assert_eq!(strip(grpc), strip(rest));
+}
+
+fn code_of(s: &tonic::Status) -> &str {
+    s.metadata()
+        .get("sigillr-code")
+        .expect("sigillr-code")
+        .to_str()
+        .expect("ascii")
+}
+
+/// The gRPC answers equal the REST bodies field for field, and its errors carry the same codes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn grpc_lookup_matches_rest() {
+    let e = env().await;
+    let a = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let b = bind(&e, "alice", new_key(Alg::P256, now())).await;
+    let c = e
+        .reg()
+        .revoke_key(&uid("alice"), &b, By::User, "user", None, now())
+        .expect("revoke");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    let mut client = LookupClient::new(e.app.clone());
+
+    for fp in [a, b] {
+        let (_, _, rest) = get(&e.app, &format!("/v1/keys/{fp}")).await;
+        let grpc = client
+            .get_key(pb::GetKeyRequest {
+                fingerprint: fp.hex(),
+            })
+            .await
+            .expect("GetKey")
+            .into_inner();
+        assert_same_answer(rest, pb_key_lookup(&grpc));
+    }
+    let (_, _, rest) = get(&e.app, "/v1/identities/alice").await;
+    let grpc = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "ALICE".to_owned(),
+        })
+        .await
+        .expect("GetIdentity")
+        .into_inner();
+    assert_same_answer(rest, pb_identity_lookup(&grpc));
+
+    let err = client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: "sha256:abc".to_owned(),
+        })
+        .await
+        .expect_err("invalid");
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    assert_eq!(code_of(&err), "invalid_fingerprint");
+    let err = client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: Fingerprint::of_spki(b"never registered").to_string(),
+        })
+        .await
+        .expect_err("unknown");
+    assert_eq!(err.code(), tonic::Code::NotFound);
+    assert_eq!(code_of(&err), "key_not_found");
+    let err = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "nobody".to_owned(),
+        })
+        .await
+        .expect_err("unknown");
+    assert_eq!(err.code(), tonic::Code::NotFound);
+    assert_eq!(code_of(&err), "identity_not_found");
+    let err = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "a b".to_owned(),
+        })
+        .await
+        .expect_err("invalid");
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    assert_eq!(code_of(&err), "invalid_user_id");
+
+    drop_live_schema(&e._db).await;
+    let err = client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: a.to_string(),
+        })
+        .await
+        .expect_err("unavailable");
+    assert_eq!(err.code(), tonic::Code::Unavailable);
+    assert_eq!(code_of(&err), "index_unavailable");
 }
