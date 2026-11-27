@@ -294,6 +294,24 @@ fn xml_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(xml[start..end].trim())
 }
 
+/// The texts of every `<tag>…</tag>` in `xml`, in order (S3 list responses carry no entities in
+/// the keys sigillr writes).
+pub(crate) fn xml_texts<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find(&open) {
+        let start = i + open.len();
+        let Some(len) = rest[start..].find(&close) else {
+            break;
+        };
+        out.push(rest[start..start + len].trim());
+        rest = &rest[start + len + close.len()..];
+    }
+    out
+}
+
 /// `Mode` and `RetainUntilDate` of a GetObjectRetention response.
 pub(crate) fn parse_retention(xml: &str) -> (Option<String>, Option<OffsetDateTime>) {
     let mode = xml_text(xml, "Mode").map(str::to_owned);

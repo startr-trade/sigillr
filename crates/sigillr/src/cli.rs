@@ -39,6 +39,11 @@ enum Command {
         #[command(subcommand)]
         command: crate::cmd::index::IndexCommand,
     },
+    /// Verify the stored audit events or inspect the local audit spool.
+    Audit {
+        #[command(subcommand)]
+        command: crate::cmd::audit::AuditCommand,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -69,6 +74,7 @@ pub fn run() -> ExitCode {
         }) => config_show(),
         Some(Command::Registry { command }) => crate::cmd::registry::run(command),
         Some(Command::Index { command }) => crate::cmd::index::run(command),
+        Some(Command::Audit { command }) => crate::cmd::audit::run(command),
     }
 }
 

@@ -450,3 +450,60 @@ async fn service_starts_when_private_store_unreachable() {
     assert!(r.ready(), "the private store is not required for ready");
     assert!(r.problems.iter().any(|p| p.starts_with("private store")));
 }
+
+/// FTR-001: without an endpoint there is no audit sink configuration (development); with one,
+/// the bucket, the writer credential and the spool directory are required, the secret is never
+/// shown, and the retention may only be lengthened.
+#[test]
+fn audit_settings_required_with_endpoint() {
+    let c = Config::from_map(&required()).expect("required settings suffice");
+    assert!(c.audit.is_none());
+
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_AUDIT_S3_ENDPOINT".into(),
+        "https://s3.example".into(),
+    );
+    let e = Config::from_map(&vars).expect_err("incomplete audit settings");
+    let missing: Vec<&str> = e.missing.iter().map(|s| s.env).collect();
+    for env in [
+        "SIGILLR_AUDIT_S3_BUCKET",
+        "SIGILLR_AUDIT_S3_ACCESS_KEY_ID",
+        "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY",
+        "SIGILLR_AUDIT_SPOOL_DIR",
+    ] {
+        assert!(missing.contains(&env), "{env} missing: {missing:?}");
+    }
+
+    for (k, v) in [
+        ("SIGILLR_AUDIT_S3_BUCKET", "sigillr-audit"),
+        ("SIGILLR_AUDIT_S3_ACCESS_KEY_ID", "writer"),
+        ("SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY", "s3cr3t"),
+        ("SIGILLR_AUDIT_SPOOL_DIR", "/var/lib/sigillr/audit"),
+    ] {
+        vars.insert(k.into(), v.into());
+    }
+    let c = Config::from_map(&vars).expect("complete audit settings");
+    let a = c.audit.as_ref().expect("the S3 sink is configured");
+    assert_eq!(a.bucket, "sigillr-audit");
+    assert_eq!(a.region, "us-east-1");
+    assert_eq!(a.retention, std::time::Duration::from_secs(2557 * 86_400));
+    assert_eq!(a.spool_max_bytes, 1 << 30);
+    assert_eq!(a.batch_max_bytes, 1 << 20);
+    assert_eq!(a.batch_max_age, std::time::Duration::from_secs(5));
+    let secret = setting("SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY").expect("in SETTINGS");
+    assert_eq!(c.shown(secret), "(set)");
+    assert!(
+        !format!("{a:?}").contains("s3cr3t"),
+        "Debug redacts the secret"
+    );
+
+    vars.insert("SIGILLR_AUDIT_RETENTION".into(), "365d".into());
+    let e = Config::from_map(&vars).expect_err("a shorter retention");
+    assert!(
+        e.invalid
+            .iter()
+            .any(|(s, why)| s.env == "SIGILLR_AUDIT_RETENTION" && why.contains("lengthened")),
+        "{e}"
+    );
+}

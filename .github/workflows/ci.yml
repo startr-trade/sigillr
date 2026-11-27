@@ -110,5 +110,9 @@ jobs:
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest
+      # FTR-001: the audit sink's object store; the harness (crates/sigillr-audit/tests/support/
+      # versitygw.rs) starts it with the docker CLI, by this digest (versitygw v1.11.0).
+      - name: docker pull versitygw
+        run: docker pull versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
       - name: make test-pg
         run: make test-pg

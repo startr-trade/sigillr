@@ -24,9 +24,14 @@ url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+criterion.workspace = true
 tempfile.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "fs", "macros"] }
+
+[[bench]]
+name = "spool"
+harness = false
 
 [lints]
 workspace = true

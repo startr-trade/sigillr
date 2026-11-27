@@ -387,6 +387,7 @@ async fn ca_revocation_moves_revocations_counter() {
         accepted_issuers: Some(TestCa::root_path()),
         start: Some(TestCa::epoch() + Duration::minutes(1)),
         metrics: Some(Metrics::new(&provider.meter("sigillr"))),
+        ..Options::default()
     })
     .await;
     let _ = bind_unchecked(&s, "ca_revoked", "revoked-by-ca").await;

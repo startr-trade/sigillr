@@ -151,6 +151,56 @@ fn parse_head(s: &str) -> Option<(u64, [u8; 32])> {
     Some((seq, out))
 }
 
+/// What `sigillr audit status` prints: read from the spool directory without taking its lock,
+/// so it works beside the running service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpoolStatus {
+    /// The instance id (`None` before the first start).
+    pub instance: Option<String>,
+    /// The segments waiting for upload (the open one included).
+    pub segments: usize,
+    /// Their bytes.
+    pub bytes: u64,
+    /// The first seq of the oldest waiting segment.
+    pub oldest_first_seq: Option<u64>,
+    /// The last seq the head file records (it is rewritten when a segment closes).
+    pub head_seq: Option<u64>,
+}
+
+/// Reads [`SpoolStatus`] of the spool in `dir`.
+pub fn inspect(dir: &Path) -> io::Result<SpoolStatus> {
+    let instance = match fs::read_to_string(dir.join(INSTANCE_FILE)) {
+        Ok(s) => Some(s.trim().to_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let head_seq = match fs::read_to_string(dir.join(HEAD_FILE)) {
+        Ok(s) => parse_head(&s).map(|(seq, _)| seq),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut segments = 0;
+    let mut bytes = 0;
+    let mut oldest: Option<u64> = None;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(first) = name.to_str().and_then(parse_seg_name) else {
+            continue;
+        };
+        segments += 1;
+        bytes += entry.metadata()?.len();
+        oldest = Some(oldest.map_or(first, |o: u64| o.min(first)));
+    }
+    Ok(SpoolStatus {
+        instance,
+        segments,
+        bytes,
+        oldest_first_seq: oldest,
+        head_seq,
+    })
+}
+
 impl Spool {
     /// Opens the spool in `dir` (creating it when new), or recovers it after a crash: takes the
     /// exclusive lock (a second process fails here), truncates a torn last line, re-derives the
@@ -360,8 +410,9 @@ impl Spool {
     }
 
     /// Appends `e` as the next line of the chain and fsyncs it before returning its seq, so an
-    /// event whose append returned survives a crash. Refuses (`AuditError::Spool` with
-    /// `StorageFull`) when the line would take the spool over its `max_bytes`.
+    /// event whose append returned survives a crash. Never refuses for size: an event is never
+    /// dropped (B-079), so a line that takes the spool over its `max_bytes` is still written
+    /// ([`Spool::over_limit`] then says so). It fails only on an I/O error.
     pub fn append(&self, e: &AuditEvent) -> Result<u64, AuditError> {
         let mut st = self.lock_state();
         if st.released {
@@ -370,15 +421,6 @@ impl Spool {
         let seq = st.head_seq + 1;
         let line = envelope(seq, &self.instance, st.head_hash.as_ref(), e);
         let len = line.len() as u64;
-        if st.total + len > self.max_bytes {
-            return Err(AuditError::Spool(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!(
-                    "the audit spool is full ({} of {} bytes)",
-                    st.total, self.max_bytes
-                ),
-            )));
-        }
         let batch_max = st.batch_max_bytes;
         if st
             .open
@@ -477,6 +519,16 @@ impl Spool {
     /// Bytes held in the spool, open segment included.
     pub fn spooled_bytes(&self) -> u64 {
         self.lock_state().total
+    }
+
+    /// The spool's limit (`SIGILLR_AUDIT_SPOOL_MAX`).
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+
+    /// Whether the spool holds more than its limit.
+    pub fn over_limit(&self) -> bool {
+        self.spooled_bytes() > self.max_bytes
     }
 
     /// The `at` of the oldest event not yet uploaded.
@@ -635,14 +687,26 @@ mod tests {
     }
 
     #[test]
-    fn append_refuses_past_max_bytes() {
+    fn inspect_reads_without_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = Spool::open(dir.path(), 1 << 20).unwrap();
+        spool.append(&ev(0)).unwrap();
+        spool.append(&ev(1)).unwrap();
+        let st = inspect(dir.path()).unwrap();
+        assert_eq!(st.instance.as_deref(), Some(spool.instance()));
+        assert_eq!(st.segments, 1);
+        assert_eq!(st.bytes, spool.spooled_bytes());
+        assert_eq!(st.oldest_first_seq, Some(1));
+    }
+
+    #[test]
+    fn append_writes_past_max_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let spool = Spool::open(dir.path(), 600).unwrap();
-        spool.append(&ev(0)).unwrap();
-        let err = spool.append(&ev(1)).and_then(|_| spool.append(&ev(2)));
-        match err {
-            Err(AuditError::Spool(e)) => assert_eq!(e.kind(), io::ErrorKind::StorageFull),
-            other => panic!("expected a full spool, got {other:?}"),
+        for i in 0..3 {
+            spool.append(&ev(i)).unwrap();
         }
+        assert!(spool.over_limit(), "past the limit, and nothing dropped");
+        assert_eq!(spool.head_seq(), 3);
     }
 }

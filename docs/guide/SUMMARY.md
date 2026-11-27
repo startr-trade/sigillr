@@ -7,6 +7,7 @@
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
 - [Verifying the registry](verifying-the-registry.md)
+- [Auditing](auditing.md)
 - [Release notes](releases/README.md)
   - [v0.1.1](releases/v0.1.1.md)
   - [v0.1.0](releases/v0.1.0.md)

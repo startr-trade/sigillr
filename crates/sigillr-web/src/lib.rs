@@ -19,6 +19,7 @@ use sigillr_model::Clock;
 use sigillr_telemetry::Metrics;
 
 pub mod api;
+pub mod audit_gate;
 pub mod auth;
 pub mod conn;
 pub mod csrf;
@@ -26,6 +27,7 @@ pub mod host_guard;
 pub mod pages;
 pub mod tls;
 
+pub use audit_gate::audit_gate;
 pub use auth::{CertSession, refusal_response};
 pub use conn::{ConnInfo, HostRole};
 pub use csrf::CsrfKey;
@@ -49,7 +51,10 @@ pub struct AppState {
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`), the key ticket pages, recovery (`/recover`, `/me/recoveries/{id}/cancel`) and the static
 /// assets, with the same-origin guard on every POST and the security headers on every response.
+/// The [`audit_gate`] wraps them all: while the audit sink cannot take events, every request but
+/// GET and HEAD is refused 503 `audit_unavailable`.
 pub fn cert_host_routes(state: AppState) -> Router {
+    let audit = Arc::clone(&state.account.audit);
     Router::new()
         .route("/", get(pages::home::index))
         .route(
@@ -82,6 +87,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route("/assets/{name}", get(asset))
         .merge(api::contract_router())
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
+        .layer(axum::middleware::from_fn_with_state(audit, audit_gate))
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)
 }

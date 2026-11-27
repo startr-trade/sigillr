@@ -1,6 +1,7 @@
-//! Ignored tests are the PostgreSQL suite and nothing else (FEAT-012, B-039): every ignore
-//! attribute in the workspace's Rust code gives a reason that names PostgreSQL, so
-//! `make test-pg` (which runs exactly the ignored tests) stays that suite. And the index's
+//! Ignored tests are the container suite and nothing else (FEAT-012, B-039): every ignore
+//! attribute in the workspace's Rust code gives a reason that names PostgreSQL, or is
+//! `needs docker: versitygw` (the audit sink's object store, FTR-001), so `make test-pg` (which
+//! runs exactly the ignored tests) stays that suite. And the index's
 //! migration files are append-only: each matches the hash `migrations/HASHES` records for it.
 
 mod archtest {
@@ -30,8 +31,11 @@ mod archtest {
         }
     }
 
-    /// The ignore attributes in `src` that do not give a reason naming PostgreSQL,
-    /// as `line: text`.
+    /// The reason of the audit sink's object-store tests (FTR-001).
+    const VERSITYGW: &str = "\"needs docker: versitygw\"";
+
+    /// The ignore attributes in `src` that do not give a reason naming PostgreSQL (or the
+    /// versitygw reason), as `line: text`.
     pub(super) fn offending(src: &str) -> Vec<String> {
         src.lines()
             .enumerate()
@@ -39,7 +43,8 @@ mod archtest {
             .filter(|(_, line)| {
                 let rest = &line[line.find(IGNORE).expect("contains") + IGNORE.len()..];
                 let rest = rest.trim_start();
-                !(rest.starts_with('=') && rest.contains("PostgreSQL"))
+                !(rest.starts_with('=')
+                    && (rest.contains("PostgreSQL") || rest.contains(VERSITYGW)))
             })
             .map(|(i, line)| format!("{}: {}", i + 1, line.trim()))
             .collect()
@@ -71,9 +76,29 @@ mod archtest {
         let bare = format!("{IGNORE}]\nfn a() {{}}");
         let other = format!("{IGNORE} = \"slow\"]\nfn b() {{}}");
         let good = format!("{IGNORE} = \"needs PostgreSQL: make test-pg\"]\nfn c() {{}}");
+        let vgw = format!("{IGNORE} = \"needs docker: versitygw\"]\nfn d() {{}}");
+        let minio = format!("{IGNORE} = \"needs docker: MinIO\"]\nfn e() {{}}");
         assert_eq!(offending(&bare).len(), 1);
         assert_eq!(offending(&other).len(), 1);
         assert!(offending(&good).is_empty());
+        assert!(offending(&vgw).is_empty());
+        assert_eq!(offending(&minio).len(), 1);
+    }
+
+    /// CI's `integration` job pulls the versitygw image by the digest the audit harness pins
+    /// (FTR-001 T3), so both change together.
+    #[test]
+    fn ci_pulls_the_versitygw_image_the_harness_pins() {
+        let root = repo_root();
+        let harness =
+            fs::read_to_string(root.join("crates/sigillr-audit/tests/support/versitygw.rs"))
+                .expect("the versitygw harness");
+        let image = harness
+            .split('"')
+            .find(|s| s.starts_with("versity/versitygw@sha256:"))
+            .expect("the harness pins versitygw by digest");
+        let ci = fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml");
+        assert!(ci.contains(image), "ci.yml must pull {image}");
     }
 
     /// `migrations/HASHES` lines (`<sha256 hex>  <file>`) as (file, hash).

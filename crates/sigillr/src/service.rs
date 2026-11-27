@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sigillr_account::{AccountConfig, AccountDeps};
+use sigillr_api::health::AuditReadiness;
+use sigillr_audit::{AuditError, S3AuditSink};
 use sigillr_index::{Index, IndexError};
 use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
 use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
@@ -21,6 +23,9 @@ use crate::config::{Config, ConfigError};
 /// How often the private store's ended grants are purged.
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How often the audit backlog gauges are refreshed.
+const AUDIT_METRICS_EVERY: Duration = Duration::from_secs(15);
+
 /// Why the service did not start.
 #[derive(Debug)]
 pub enum StartError {
@@ -34,6 +39,9 @@ pub enum StartError {
     Private(PrivateError),
     /// The CA revocation fetcher could not be built.
     Revocation(HttpFetchError),
+    /// The audit spool could not be opened or recovered (locked by another process, a broken
+    /// chain, an I/O error) or the audit sink could not be set up.
+    Audit(AuditError),
 }
 
 impl fmt::Display for StartError {
@@ -44,6 +52,7 @@ impl fmt::Display for StartError {
             StartError::Index(e) => write!(f, "cannot bring up the index: {e}"),
             StartError::Private(e) => write!(f, "cannot reach the private store: {e}"),
             StartError::Revocation(e) => write!(f, "{e}"),
+            StartError::Audit(e) => write!(f, "cannot start the audit sink: {e}"),
         }
     }
 }
@@ -63,7 +72,8 @@ pub fn exit_code(e: &StartError) -> i32 {
         StartError::Registry(_)
         | StartError::Index(_)
         | StartError::Private(_)
-        | StartError::Revocation(_) => 1,
+        | StartError::Revocation(_)
+        | StartError::Audit(_) => 1,
     }
 }
 
@@ -81,6 +91,20 @@ pub struct StartOptions {
     pub fetch: Option<Arc<dyn Fetch>>,
     /// The recorders; `None`: no-op.
     pub metrics: Option<Metrics>,
+    /// The audit sink; `None`: from the configuration, the S3 sink when
+    /// `SIGILLR_AUDIT_S3_ENDPOINT` is set, else the tracing sink (development only).
+    pub audit: Option<Arc<dyn AuditSink>>,
+}
+
+/// Which audit sink the service writes to.
+#[derive(Clone)]
+pub enum AuditSinkKind {
+    /// Events are only logged: a development instance without object storage.
+    Tracing,
+    /// The object-locked bucket, through the durable spool (FTR-001).
+    S3(Arc<S3AuditSink>),
+    /// A sink given in [`StartOptions::audit`].
+    Injected,
 }
 
 /// The composed service. Cheap to clone.
@@ -101,6 +125,8 @@ pub struct Service {
     pub account: Arc<AccountDeps>,
     /// The recorders (FEAT-024), shared with `account`.
     pub metrics: Metrics,
+    /// The audit sink `account.audit` writes to.
+    pub audit: AuditSinkKind,
 }
 
 impl Service {
@@ -127,9 +153,6 @@ impl Service {
     }
 
     /// [`Service::start`] with the given clock; tests pass a fixed one.
-    ///
-    /// The audit sink is the model crate's tracing sink, the stand-in until the S3 audit sink's
-    /// item lands.
     pub async fn start_with_clock(
         config: Config,
         clock: Arc<dyn Clock>,
@@ -218,7 +241,30 @@ impl Service {
             }
         });
 
-        let audit: Arc<dyn AuditSink> = Arc::new(TracingAuditSink);
+        let (audit, audit_kind): (Arc<dyn AuditSink>, AuditSinkKind) = match (
+            opts.audit,
+            &config.audit,
+        ) {
+            (Some(sink), _) => (sink, AuditSinkKind::Injected),
+            (None, Some(cfg)) => {
+                let sink = Arc::new(
+                    S3AuditSink::start(cfg.clone(), Arc::clone(&clock))
+                        .map_err(StartError::Audit)?,
+                );
+                tracing::info!(
+                    instance = sink.instance(),
+                    "audit events go to the object store"
+                );
+                spawn_audit_metrics(Arc::clone(&sink), Arc::clone(&clock), metrics.clone());
+                (sink.clone() as Arc<dyn AuditSink>, AuditSinkKind::S3(sink))
+            }
+            (None, None) => {
+                tracing::warn!(
+                    "SIGILLR_AUDIT_S3_ENDPOINT is unset: audit events are only logged (development only)"
+                );
+                (Arc::new(TracingAuditSink), AuditSinkKind::Tracing)
+            }
+        };
         let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
             .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
         // FEAT-032: TOTP secrets are sealed by the Transit engine when one is configured; without
@@ -330,7 +376,40 @@ impl Service {
             clock,
             account,
             metrics,
+            audit: audit_kind,
         })
+    }
+
+    /// Flushes the audit sink at shutdown: closes the open segment and uploads what it can
+    /// within `grace`; the rest stays spooled for the next start.
+    pub async fn shutdown_audit(&self, grace: Duration) {
+        if let AuditSinkKind::S3(sink) = &self.audit {
+            sink.shutdown(grace).await;
+        }
+    }
+
+    /// The audit detail of `/readyz`, and a problem line when audited actions are refused or
+    /// uploading has stopped. It never makes the service unready.
+    fn audit_readiness(&self, problems: &mut Vec<String>) -> AuditReadiness {
+        match &self.audit {
+            AuditSinkKind::Tracing => AuditReadiness::tracing(),
+            AuditSinkKind::Injected => AuditReadiness::s3(self.account.audit.accepting(), false),
+            AuditSinkKind::S3(sink) => {
+                let h = sink.health();
+                if !h.accepting {
+                    problems.push(
+                        "audit: the spool is short of room; audited actions are refused".to_owned(),
+                    );
+                }
+                if h.upload_halted {
+                    problems.push(
+                        "audit: upload stopped, an object with other contents holds a segment's key"
+                            .to_owned(),
+                    );
+                }
+                AuditReadiness::s3(h.accepting, h.upload_halted)
+            }
+        }
     }
 
     /// The one write path: commits `f`'s edit for `user_id` on a blocking thread at the
@@ -376,8 +455,28 @@ impl Service {
                 false
             }
         };
-        Readiness::new(registry, index, private, problems)
+        let audit = self.audit_readiness(&mut problems);
+        Readiness::new(registry, index, private, problems).with_audit(audit)
     }
+}
+
+/// Refreshes the audit backlog gauges (`sigillr.audit.spool_bytes`,
+/// `sigillr.audit.oldest_unuploaded_age`) every [`AUDIT_METRICS_EVERY`] while the sink lives.
+fn spawn_audit_metrics(sink: Arc<S3AuditSink>, clock: Arc<dyn Clock>, metrics: Metrics) {
+    let sink = Arc::downgrade(&sink);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(AUDIT_METRICS_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(sink) = sink.upgrade() else { return };
+            let h = sink.health();
+            let age = h
+                .oldest_unuploaded_at
+                .and_then(|t| Duration::try_from(clock.now() - t).ok());
+            metrics.audit_backlog(h.spooled_bytes, age);
+        }
+    });
 }
 
 /// Re-raises a blocking task's panic on the caller.

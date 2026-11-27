@@ -29,6 +29,10 @@ pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
 /// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_timestamp_seconds`).
 pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success";
+/// `sigillr.audit.spool_bytes` (`sigillr_audit_spool_bytes`), FTR-001.
+pub const AUDIT_SPOOL_BYTES: &str = "sigillr.audit.spool_bytes";
+/// `sigillr.audit.oldest_unuploaded_age` (`sigillr_audit_oldest_unuploaded_age_seconds`), FTR-001.
+pub const AUDIT_OLDEST_UNUPLOADED_AGE: &str = "sigillr.audit.oldest_unuploaded_age";
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -40,6 +44,8 @@ struct Instruments {
     introspection: Counter<u64>,
     token_revocations: Counter<u64>,
     second_factor_renewals: Counter<u64>,
+    audit_spool_bytes: Gauge<f64>,
+    audit_oldest_age: Gauge<f64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -134,6 +140,16 @@ impl Metrics {
                 .with_unit("{renewal}")
                 .with_description("Second factors renewed")
                 .build(),
+            audit_spool_bytes: meter
+                .f64_gauge(AUDIT_SPOOL_BYTES)
+                .with_unit("By")
+                .with_description("Audit event bytes in the local spool, not yet uploaded")
+                .build(),
+            audit_oldest_age: meter
+                .f64_gauge(AUDIT_OLDEST_UNUPLOADED_AGE)
+                .with_unit("s")
+                .with_description("Age of the oldest audit event not yet uploaded; 0 when none")
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -158,6 +174,8 @@ impl Metrics {
         i.second_factor_renewals.add(0, &[]);
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
+        i.audit_spool_bytes.record(0.0, &[]);
+        i.audit_oldest_age.record(0.0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -219,6 +237,17 @@ impl Metrics {
     pub fn token_revocation(&self, kind: TokenKind) {
         if let Some(i) = &self.inner {
             i.token_revocations.add(1, &token_attrs(kind));
+        }
+    }
+
+    /// The audit spool's backlog (FTR-001): its bytes and the age of its oldest event not yet
+    /// uploaded (`None`: nothing waits). Both gauges are replaced.
+    pub fn audit_backlog(&self, spool_bytes: u64, oldest_age: Option<Duration>) {
+        if let Some(i) = &self.inner {
+            #[allow(clippy::cast_precision_loss)]
+            i.audit_spool_bytes.record(spool_bytes as f64, &[]);
+            i.audit_oldest_age
+                .record(oldest_age.map_or(0.0, |d| d.as_secs_f64()), &[]);
         }
     }
 
@@ -362,6 +391,22 @@ mod tests {
         for s in [user_id, fingerprint, subject] {
             assert!(!dump.contains(s), "exported data contains {s}");
         }
+    }
+
+    #[test]
+    fn audit_backlog_gauges_report_the_spool() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let rm = last(&provider, &exporter);
+        assert_eq!(gauge(&rm, AUDIT_SPOOL_BYTES), 0.0);
+        assert_eq!(gauge(&rm, AUDIT_OLDEST_UNUPLOADED_AGE), 0.0);
+        m.audit_backlog(4096, Some(Duration::from_secs(90)));
+        let rm = last(&provider, &exporter);
+        assert_eq!(gauge(&rm, AUDIT_SPOOL_BYTES), 4096.0);
+        assert_eq!(gauge(&rm, AUDIT_OLDEST_UNUPLOADED_AGE), 90.0);
+        m.audit_backlog(0, None);
+        let rm = last(&provider, &exporter);
+        assert_eq!(gauge(&rm, AUDIT_OLDEST_UNUPLOADED_AGE), 0.0);
     }
 
     #[test]

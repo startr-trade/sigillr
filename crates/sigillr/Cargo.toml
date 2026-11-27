@@ -18,6 +18,7 @@ clap = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
 sigillr-api = { workspace = true }
+sigillr-audit = { workspace = true }
 sigillr-index = { workspace = true }
 sigillr-model = { workspace = true }
 sigillr-pki = { workspace = true }
@@ -40,7 +41,7 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 data-encoding = { workspace = true }
 hyper-util = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["http2"] }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 sigillr-pki = { workspace = true, features = ["test-support"] }

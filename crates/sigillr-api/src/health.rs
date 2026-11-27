@@ -26,6 +26,45 @@ pub struct Readiness {
     pub private: bool,
     /// One line per part that is not ready, saying why.
     pub problems: Vec<String>,
+    /// The audit sink (FTR-001), when the composing crate reports it. It never makes the
+    /// service unready: lookups and logins go on while the store or the spool is short.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit: Option<AuditReadiness>,
+}
+
+/// The audit detail of `/readyz`: `{"sink": "tracing"}` on a development instance without
+/// object storage; with it, `{"sink": "s3", "accepting": …, "upload_halted": …}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct AuditReadiness {
+    /// `tracing` (events are only logged) or `s3` (the object-locked bucket).
+    pub sink: &'static str,
+    /// New audited actions may start; when false they are answered 503 `audit_unavailable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepting: Option<bool>,
+    /// Uploading stopped because an object with other contents holds a segment's key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_halted: Option<bool>,
+}
+
+impl AuditReadiness {
+    /// A development instance: events are only logged.
+    pub fn tracing() -> AuditReadiness {
+        AuditReadiness {
+            sink: "tracing",
+            accepting: None,
+            upload_halted: None,
+        }
+    }
+
+    /// The S3 sink's state.
+    pub fn s3(accepting: bool, upload_halted: bool) -> AuditReadiness {
+        AuditReadiness {
+            sink: "s3",
+            accepting: Some(accepting),
+            upload_halted: Some(upload_halted),
+        }
+    }
 }
 
 impl Readiness {
@@ -36,7 +75,14 @@ impl Readiness {
             index,
             private,
             problems,
+            audit: None,
         }
+    }
+
+    /// The same readiness with the audit sink's detail.
+    pub fn with_audit(mut self, audit: AuditReadiness) -> Readiness {
+        self.audit = Some(audit);
+        self
     }
 
     /// Ready when the registry and the index are; the private store is not required.
@@ -129,5 +175,22 @@ mod tests {
 
         let (st, _) = get(behind, "/healthz").await;
         assert_eq!(st, StatusCode::OK);
+    }
+
+    /// FTR-001: the audit detail is reported and never makes the service unready.
+    #[tokio::test]
+    async fn readyz_reports_audit_detail() {
+        let r = Readiness::new(true, true, true, vec![]).with_audit(AuditReadiness::tracing());
+        let (st, body) = get(r, "/readyz").await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["audit"], serde_json::json!({"sink": "tracing"}));
+        let r =
+            Readiness::new(true, true, true, vec![]).with_audit(AuditReadiness::s3(false, true));
+        let (st, body) = get(r, "/readyz").await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            body["audit"],
+            serde_json::json!({"sink": "s3", "accepting": false, "upload_halted": true})
+        );
     }
 }

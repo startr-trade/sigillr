@@ -33,7 +33,7 @@ pub const CSRF_KEY: [u8; 32] = [7; 32];
 pub const START: OffsetDateTime = datetime!(2026-06-01 00:00 UTC);
 
 /// How a test server differs from the default.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Options {
     /// `SIGILLR_ACCEPTED_ISSUERS`; `None`: self-signed only.
     pub accepted_issuers: Option<PathBuf>,
@@ -41,6 +41,8 @@ pub struct Options {
     pub start: Option<OffsetDateTime>,
     /// The recorders the service runs with; `None`: no-op.
     pub metrics: Option<sigillr_telemetry::Metrics>,
+    /// The audit sink (FTR-001); `None`: from the configuration (the tracing sink here).
+    pub audit: Option<Arc<dyn sigillr_model::AuditSink>>,
 }
 
 /// A running server.
@@ -129,6 +131,7 @@ impl TestServer {
         start.clock = Some(clock.clone());
         start.fetch = Some(fetch.clone());
         start.metrics = opts.metrics.clone();
+        start.audit = opts.audit.clone();
         let service = Service::start_with(config, start)
             .await
             .expect("service starts");

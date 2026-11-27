@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -18,11 +18,13 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use url::Url;
 
+pub mod reader;
 pub mod s3;
 pub mod spool;
 mod uploader;
 pub mod verify;
 
+pub use reader::{S3Reader, Verified, VerifyError};
 pub use s3::{ObjectRetention, PutOutcome, S3Error, S3Writer, SignedRequest};
 pub use spool::{Segment, Spool};
 pub use verify::{ChainError, verify_chain};
@@ -63,8 +65,19 @@ pub struct AuditHealth {
     pub last_upload_ok_at: Option<OffsetDateTime>,
     /// Uploading stopped because an object with other contents holds a segment's key (R-3).
     pub upload_halted: bool,
-    /// The spool takes events; when false, new audited actions are refused (Q-6 (a)).
+    /// New audited actions may start; when false they are refused with 503 until the spool
+    /// drains (Q-6 (a)). Events are still written, into the reserve.
     pub accepting: bool,
+    /// Events written while the spool was over even its hard limit (never dropped, B-079).
+    pub over_limit_events: u64,
+}
+
+/// The part of `SIGILLR_AUDIT_SPOOL_MAX` kept back for the events of actions already past the
+/// [`AuditSink::accepting`] check: one sixteenth. At the 1 GiB default that is 64 MiB, about
+/// 160 000 events of 400 B, far more than the requests that can be in flight at once, while the
+/// soft limit keeps 15/16 of the Design's sizing (about 2.8 of its 3 days of backlog).
+pub fn spool_reserve(spool_max_bytes: u64) -> u64 {
+    spool_max_bytes / 16
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,16 +89,22 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Shared {
     /// Events the spool could not take yet, in order; appended before any newer event.
     pending: Mutex<VecDeque<AuditEvent>>,
+    /// No event is held in memory.
     accepting: AtomicBool,
+    /// New audited actions stop when the spool holds this many bytes.
+    soft_limit: u64,
+    over_limit_events: AtomicU64,
     pub(crate) halted: AtomicBool,
     pub(crate) last_upload_ok_at: Mutex<Option<OffsetDateTime>>,
 }
 
 impl Shared {
-    fn new() -> Shared {
+    fn new(spool_max_bytes: u64) -> Shared {
         Shared {
             pending: Mutex::new(VecDeque::new()),
             accepting: AtomicBool::new(true),
+            soft_limit: spool_max_bytes - spool_reserve(spool_max_bytes),
+            over_limit_events: AtomicU64::new(0),
             halted: AtomicBool::new(false),
             last_upload_ok_at: Mutex::new(None),
         }
@@ -101,6 +120,12 @@ impl Shared {
         self.accepting.store(pending.is_empty(), Ordering::SeqCst);
     }
 
+    /// No event is held in memory and the spool is below its soft limit (its limit less the
+    /// [`spool_reserve`]).
+    fn accepting(&self, spool: &Spool) -> bool {
+        self.accepting.load(Ordering::SeqCst) && spool.spooled_bytes() < self.soft_limit
+    }
+
     /// Appends the events held back while the spool could not take them.
     pub(crate) fn drain_pending(&self, spool: &Spool) {
         let mut pending = lock(&self.pending);
@@ -114,7 +139,19 @@ impl Shared {
         self.drain_locked(spool, &mut pending);
         if pending.is_empty() {
             match spool.append(&e) {
-                Ok(_) => return,
+                Ok(_) => {
+                    if spool.over_limit() {
+                        self.over_limit_events.fetch_add(1, Ordering::SeqCst);
+                        tracing::error!(
+                            target: "sigillr::audit",
+                            kind = e.kind,
+                            spooled_bytes = spool.spooled_bytes(),
+                            max_bytes = spool.max_bytes(),
+                            "the audit spool is over its limit; the event is kept anyway"
+                        );
+                    }
+                    return;
+                }
                 Err(err) => tracing::error!(
                     target: "sigillr::audit",
                     kind = e.kind,
@@ -133,7 +170,7 @@ impl Shared {
 pub struct S3AuditSink {
     spool: Arc<Spool>,
     shared: Arc<Shared>,
-    uploader: Option<JoinHandle<()>>,
+    uploader: Mutex<Option<JoinHandle<()>>>,
     stop: watch::Sender<bool>,
     #[allow(dead_code)]
     clock: Arc<dyn Clock>,
@@ -168,7 +205,7 @@ impl S3AuditSink {
         let spool = Arc::new(Spool::open(&cfg.spool_dir, cfg.spool_max_bytes)?);
         spool.set_batch_max_bytes(cfg.batch_max_bytes);
         let writer = S3Writer::new(&cfg, clock.clone())?;
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(cfg.spool_max_bytes));
         let (stop, stop_rx) = watch::channel(false);
         let up = uploader::Uploader {
             spool: spool.clone(),
@@ -183,17 +220,19 @@ impl S3AuditSink {
         Ok(S3AuditSink {
             spool,
             shared,
-            uploader: Some(uploader),
+            uploader: Mutex::new(Some(uploader)),
             stop,
             clock,
         })
     }
 
     /// Closes the open segment and uploads what it can within `grace`; the rest stays spooled
-    /// for the next start.
-    pub async fn shutdown(mut self, grace: Duration) {
+    /// for the next start. Takes `&self`, as the sink is shared with every account function; a
+    /// second call does nothing more.
+    pub async fn shutdown(&self, grace: Duration) {
         let _ = self.stop.send(true);
-        if let Some(mut h) = self.uploader.take()
+        let handle = lock(&self.uploader).take();
+        if let Some(mut h) = handle
             && tokio::time::timeout(grace, &mut h).await.is_err()
         {
             h.abort();
@@ -214,13 +253,14 @@ impl S3AuditSink {
             last_upload_ok_at: *lock(&self.shared.last_upload_ok_at),
             upload_halted: self.shared.halted.load(Ordering::SeqCst),
             accepting: self.accepting(),
+            over_limit_events: self.shared.over_limit_events.load(Ordering::SeqCst),
         }
     }
 
     /// Whether the spool takes events. When false, new audited actions are refused with 503
     /// `audit_unavailable` until it drains (Q-6 (a)); no event is ever dropped (B-079).
     pub fn accepting(&self) -> bool {
-        self.shared.accepting.load(Ordering::SeqCst)
+        self.shared.accepting(&self.spool)
     }
 
     /// This instance's id, which names its objects.
@@ -236,13 +276,17 @@ impl AuditSink for S3AuditSink {
     fn emit(&self, e: AuditEvent) {
         self.shared.emit(&self.spool, e);
     }
+
+    fn accepting(&self) -> bool {
+        S3AuditSink::accepting(self)
+    }
 }
 
 impl Drop for S3AuditSink {
     /// Without `shutdown` (as in a crash) the uploader stops and the spool is released at
     /// once; what was spooled is uploaded by the next start.
     fn drop(&mut self) {
-        if let Some(h) = self.uploader.take() {
+        if let Some(h) = lock(&self.uploader).take() {
             h.abort();
         }
         self.spool.release();
@@ -282,4 +326,55 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sigillr_model::{Actor, Subject, UserId};
+
+    fn ev() -> AuditEvent {
+        AuditEvent {
+            kind: "authorisation.revoked",
+            at: OffsetDateTime::UNIX_EPOCH,
+            actor: Actor::User(UserId::from_registry("alice").unwrap()),
+            subjects: vec![Subject::Client("koshr".into())],
+            correlation_id: None,
+        }
+    }
+
+    /// Q-6: once the spool reaches its soft limit new audited actions are refused, but an
+    /// event emitted after that (an action already past the check) is still written, into the
+    /// reserve, and so is one past even the hard limit (counted, never dropped).
+    #[test]
+    fn event_after_refusal_is_spooled_in_reserve() {
+        let dir = tempfile::tempdir().unwrap();
+        // About 16 lines of room; the reserve is one sixteenth.
+        let max = 16 * 300;
+        let spool = Spool::open(dir.path(), max).unwrap();
+        let shared = Shared::new(max);
+        let mut n = 0;
+        while shared.accepting(&spool) {
+            shared.emit(&spool, ev());
+            n += 1;
+            assert!(n < 100, "the soft limit is reached");
+        }
+        assert!(spool.spooled_bytes() >= max - spool_reserve(max));
+        assert!(!spool.over_limit());
+        shared.emit(&spool, ev());
+        assert_eq!(
+            spool.head_seq(),
+            n + 1,
+            "the event past the check is in the spool"
+        );
+        while !spool.over_limit() {
+            shared.emit(&spool, ev());
+        }
+        assert_eq!(shared.over_limit_events.load(Ordering::SeqCst), 1);
+        assert!(
+            spool.over_limit() && spool.head_seq() > n,
+            "past the hard limit it is still kept"
+        );
+        assert!(!shared.accepting(&spool));
+    }
 }
