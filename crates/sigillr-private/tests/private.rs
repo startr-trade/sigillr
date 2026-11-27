@@ -471,3 +471,84 @@ async fn rotate_refuses_idle_and_expired() {
     let mut conn = raw(&db).await;
     assert_eq!(token_count(&mut conn, &idle).await, 0);
 }
+
+/// A second `try_advisory_lock` on the same name is `None` until the guard drops.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn advisory_lock_excludes_second_holder() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let other = PrivateStore::connect(config(&db))
+        .await
+        .expect("second pool");
+
+    let held = s
+        .try_advisory_lock("job:test")
+        .await
+        .expect("try")
+        .expect("free at first");
+    assert_eq!(held.name(), "job:test");
+    assert!(
+        s.try_advisory_lock("job:test")
+            .await
+            .expect("try")
+            .is_none()
+    );
+    assert!(
+        other
+            .try_advisory_lock("job:test")
+            .await
+            .expect("try")
+            .is_none(),
+        "held across pools (cluster-wide)"
+    );
+    let unrelated = other
+        .try_advisory_lock("job:other")
+        .await
+        .expect("try")
+        .expect("another name is free");
+
+    // Dropping the guard unlocks (in the background).
+    drop(held);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let again = loop {
+        if let Some(g) = other.try_advisory_lock("job:test").await.expect("try") {
+            break g;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not unlocked after drop"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    // `release` unlocks at once.
+    again.release().await.expect("release");
+    let g = s
+        .try_advisory_lock("job:test")
+        .await
+        .expect("try")
+        .expect("free after release");
+    g.release().await.expect("release");
+    unrelated.release().await.expect("release");
+
+    // with_advisory_lock holds the lock while f runs, and unlocks after.
+    let inside = s
+        .with_advisory_lock("job:with", || async {
+            other
+                .try_advisory_lock("job:with")
+                .await
+                .expect("try")
+                .is_none()
+        })
+        .await
+        .expect("with");
+    assert!(inside, "held while f runs");
+    assert!(
+        other
+            .try_advisory_lock("job:with")
+            .await
+            .expect("try")
+            .is_some(),
+        "free after f"
+    );
+}

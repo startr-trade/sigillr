@@ -18,9 +18,11 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::Duration;
 
 mod grants;
+mod lock;
 mod refresh;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
+pub use lock::AdvisoryGuard;
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
