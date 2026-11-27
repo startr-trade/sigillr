@@ -1,3 +1,5 @@
+mod git;
+
 /// Sigillr: a public identity registry with nothing personal behind it.
 #[derive(clap::Parser)]
 #[command(name = "sigillr", version, about, long_about = None, after_help = PLANNED)]

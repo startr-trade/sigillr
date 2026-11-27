@@ -13,6 +13,13 @@ publish = true
 
 [dependencies]
 clap = { workspace = true }
+sigillr-client = { workspace = true }
+time = { workspace = true }
+thiserror = { workspace = true }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "ecdsa"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
