@@ -18,6 +18,7 @@ sigillr-web = { path = "crates/sigillr-web", version = "0.1.0" }
 sigillr-api = { path = "crates/sigillr-api", version = "0.1.0" }
 sigillr-store = { path = "crates/sigillr-store", version = "0.1.0" }
 sigillr-index = { path = "crates/sigillr-index", version = "0.1.0" }
+sigillr-private = { path = "crates/sigillr-private", version = "0.1.0" }
 sigillr-archtest = { path = "crates/sigillr-archtest", version = "0.1.0" }
 sigillr-model = { path = "crates/sigillr-model", version = "0.1.0" }
 sigillr-testkit = { path = "crates/sigillr-testkit", version = "0.1.0" }
@@ -67,3 +68,5 @@ async-trait = "0.1"
 askama = "0.14"
 hmac = "0.12"
 data-encoding = "2"
+uuid = { version = "1.18", features = ["v4"] }
+base64 = "0.22.1"
