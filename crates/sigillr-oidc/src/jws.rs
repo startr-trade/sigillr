@@ -5,7 +5,7 @@
 //! `alg: none`, every `HS*`, any algorithm not in the list, an unknown `kid`, a `typ` mismatch
 //! and any `crit` header.
 //!
-//! A token without a `kid` is accepted only when exactly one key in the set fits its algorithm.
+//! The key is selected by `kid` only: a token without one is refused like an unknown `kid`.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -70,7 +70,7 @@ pub enum JwsError {
     /// `none`, `HS*`, an unknown algorithm, or one not in the allow-list.
     #[error("algorithm {0:?} is not accepted")]
     AlgNotAllowed(String),
-    /// No key in the set matches the `kid` (or, without a `kid`, not exactly one key fits).
+    /// The header has no `kid`, or no key in the set has that `kid` and the token's algorithm.
     #[error("no matching key")]
     UnknownKid,
     /// The `typ` header is not the expected one.
@@ -178,20 +178,13 @@ pub fn verify_compact(
     Ok((Header { alg, kid, typ }, claims))
 }
 
-/// The key a token's header names: by `kid`, of the token's algorithm; without a `kid`, the only
-/// key of that algorithm.
+/// The key a token's header names by `kid`, which must be of the token's algorithm. A missing
+/// `kid` is refused: everything sigillr signs carries one.
 fn select_key<'a>(keys: &'a JwkSet, kid: Option<&str>, alg: Alg) -> Result<&'a Jwk, JwsError> {
     let fits = |k: &&Jwk| k.kty_alg() == alg && k.alg.as_deref().is_none_or(|a| a == alg.name());
-    match kid {
-        Some(kid) => keys.find(kid).filter(fits).ok_or(JwsError::UnknownKid),
-        None => {
-            let mut candidates = keys.keys.iter().filter(fits);
-            match (candidates.next(), candidates.next()) {
-                (Some(only), None) => Ok(only),
-                _ => Err(JwsError::UnknownKid),
-            }
-        }
-    }
+    kid.and_then(|kid| keys.find(kid))
+        .filter(fits)
+        .ok_or(JwsError::UnknownKid)
 }
 
 fn json_object(b64: &str) -> Result<serde_json::Map<String, serde_json::Value>, JwsError> {
@@ -259,27 +252,62 @@ mod tests {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap())
     }
 
+    /// Verifies a vector's signature directly with the facade: the RFC tokens carry no `kid`, so
+    /// `verify_compact` itself refuses them (`verify_refuses_missing_kid`).
+    fn vector_signature(token: &str, keys: &JwkSet) -> Result<(), CryptoError> {
+        let (input, sig) = token.rsplit_once('.').unwrap();
+        keys.keys[0]
+            .to_public_key()
+            .unwrap()
+            .verify(input.as_bytes(), &URL_SAFE_NO_PAD.decode(sig).unwrap())
+    }
+
+    fn vector_claims(token: &str) -> serde_json::Value {
+        serde_json::Value::Object(json_object(token.split('.').nth(1).unwrap()).unwrap())
+    }
+
     #[test]
     fn rfc7515_a2_rs256_vector_verifies() {
-        let (header, claims) = verify_compact(RFC7515_A2, &a2_key(), &[Alg::RS256], None).unwrap();
-        assert_eq!(header.alg, Alg::RS256);
-        assert_eq!(claims, joe());
+        vector_signature(RFC7515_A2, &a2_key()).unwrap();
+        assert_eq!(vector_claims(RFC7515_A2), joe());
         let tampered = RFC7515_A2.replace(".cC4hiUPo", ".cC4hiUPp");
         assert_eq!(
-            verify_compact(&tampered, &a2_key(), &[Alg::RS256], None),
-            Err(JwsError::BadSignature)
+            vector_signature(&tampered, &a2_key()),
+            Err(CryptoError::BadSignature)
         );
     }
 
     #[test]
     fn rfc7515_a3_es256_vector_verifies() {
-        let (header, claims) = verify_compact(RFC7515_A3, &a3_key(), &[Alg::ES256], None).unwrap();
-        assert_eq!(header.alg, Alg::ES256);
-        assert_eq!(claims, joe());
+        vector_signature(RFC7515_A3, &a3_key()).unwrap();
+        assert_eq!(vector_claims(RFC7515_A3), joe());
         // ES256 is not RS256: the allow-list decides, not the token.
         assert_eq!(
             verify_compact(RFC7515_A3, &a3_key(), &[Alg::RS256], None),
             Err(JwsError::AlgNotAllowed("ES256".into()))
+        );
+    }
+
+    #[test]
+    fn verify_refuses_missing_kid() {
+        // The RFC vectors are validly signed but name no kid: refused, even with a single key.
+        assert_eq!(
+            verify_compact(RFC7515_A3, &a3_key(), &[Alg::ES256], None),
+            Err(JwsError::UnknownKid)
+        );
+        assert_eq!(
+            verify_compact(RFC7515_A2, &a2_key(), &[Alg::RS256], None),
+            Err(JwsError::UnknownKid)
+        );
+        // A token sigillr signed, re-signed without its kid, against the set holding that key.
+        let key = PrivateKey::generate_p256().unwrap();
+        let jwk = Jwk::from_public(&key.public_key().unwrap(), Alg::ES256);
+        let keys = JwkSet { keys: vec![jwk] };
+        let input = format!("{}.{}", b64(&json!({"alg": "ES256"})), b64(&joe()));
+        let sig = URL_SAFE_NO_PAD.encode(key.sign(input.as_bytes()).unwrap());
+        assert_eq!(
+            verify_compact(&format!("{input}.{sig}"), &keys, &[Alg::ES256], None),
+            Err(JwsError::UnknownKid)
         );
     }
 
@@ -358,17 +386,16 @@ mod tests {
             verify_compact(&token, &keys, &[Alg::ES256], None),
             Err(JwsError::UnknownKid)
         );
-        // No kid with two candidate keys: refused rather than guessed.
-        let two = JwkSet {
-            keys: vec![a3_key().keys[0].clone(), a3_key().keys[0].clone()],
+        // A kid that exists, but on a key of another type.
+        let rsa = PrivateKey::generate_rsa(2048).unwrap();
+        let rsa_jwk = Jwk::from_public(&rsa.public_key().unwrap(), Alg::RS256);
+        let rsa_kid = rsa_jwk.kid.clone().unwrap();
+        let mixed = JwkSet {
+            keys: vec![rsa_jwk],
         };
+        let token = sign_compact(Alg::ES256, &rsa_kid, None, &joe(), &key).unwrap();
         assert_eq!(
-            verify_compact(RFC7515_A3, &two, &[Alg::ES256], None),
-            Err(JwsError::UnknownKid)
-        );
-        // An EC token against only an RSA key.
-        assert_eq!(
-            verify_compact(RFC7515_A3, &a2_key(), &[Alg::ES256], None),
+            verify_compact(&token, &mixed, &[Alg::ES256], None),
             Err(JwsError::UnknownKid)
         );
         let crit = format!(
