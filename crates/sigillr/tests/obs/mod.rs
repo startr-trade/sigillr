@@ -6,6 +6,7 @@ pub mod dashboards;
 pub mod finding;
 pub mod grafana;
 pub mod known_gaps;
+pub mod lgtm;
 pub mod promql;
 pub mod rules;
 pub mod selectors;
@@ -17,6 +18,7 @@ pub use grafana::{
     target_from_env,
 };
 pub use known_gaps::{Gap, GapKind, load_known_gaps};
+pub use lgtm::{IMAGE, Lgtm};
 pub use promql::{ExtractError, PromRefs, promql_refs};
 pub use rules::{AlertRule, load_rules};
 pub use selectors::{logql_selectors, traceql_attributes};
