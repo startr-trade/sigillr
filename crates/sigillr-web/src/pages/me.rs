@@ -15,6 +15,7 @@ use crate::AppState;
 use crate::auth::refusal_response;
 use crate::csrf;
 use crate::pages::keys::{FORM_CONFIRM, FORM_OPEN, session_of};
+use crate::pages::notice::{self, NoticeView};
 use crate::pages::page;
 
 /// One key as `/me` lists it.
@@ -46,6 +47,10 @@ struct MePage {
     second_factor_missing: bool,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+    /// The full permanence notice in each confirm form, while this identity has not
+    /// acknowledged the current version (FEAT-037).
+    notice: Option<NoticeView>,
+    permanence_line: &'static str,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -55,6 +60,17 @@ fn day(t: OffsetDateTime) -> String {
 
 /// `GET /me`.
 pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
+    render(&st, &who, StatusCode::OK, false).await
+}
+
+/// `/me` with `status`; `highlight` marks the permanence notice after a refused confirmation
+/// (FEAT-037), and always shows it.
+pub(crate) async fn render(
+    st: &AppState,
+    who: &LoggedIn,
+    status: StatusCode,
+    highlight: bool,
+) -> Response {
     let answer = match st.account.index.identity(&who.user_id).await {
         Ok((Some(a), _)) => a,
         Ok((None, _)) => return refusal_response(&Refusal::NotBound, false),
@@ -85,7 +101,7 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             return refusal_response(&Refusal::Unavailable, false);
         }
     };
-    let session = session_of(&who);
+    let session = session_of(who);
     let keys = answer
         .keys
         .iter()
@@ -107,8 +123,13 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
         })
         .collect();
     let record = &answer.identity.record;
+    let shown = if highlight || notice::needed(st, &who.user_id).await {
+        Some(NoticeView::current(highlight))
+    } else {
+        None
+    };
     page(
-        StatusCode::OK,
+        status,
         &MePage {
             user_id: record.user_id.as_str().to_owned(),
             pseudonym: record.pseudonym.as_ref().map(|p| p.as_str().to_owned()),
@@ -117,7 +138,9 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
             second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
-            recovery: crate::pages::recover::notice(&st, &who),
+            recovery: crate::pages::recover::notice(st, who),
+            notice: shown,
+            permanence_line: notice::line(),
         },
     )
 }

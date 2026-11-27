@@ -78,6 +78,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::recover::show).post(pages::recover::submit),
         )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
+        .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .merge(api::contract_router())
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

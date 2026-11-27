@@ -25,6 +25,7 @@ use crate::AppState;
 use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
 use crate::pages::keys::session_of;
+use crate::pages::notice::{self as permanence, NoticeView};
 use crate::pages::{page, presented, see_other};
 
 /// The recovery form.
@@ -80,6 +81,9 @@ struct RecoverPage {
     user_id: String,
     recovery_code: bool,
     error: Option<String>,
+    /// The full permanence notice, once a request came back needing it (FEAT-037).
+    notice: Option<NoticeView>,
+    permanence_line: &'static str,
 }
 
 #[derive(Template)]
@@ -98,6 +102,13 @@ struct RecoverForm {
     /// `totp` or `recovery_code`.
     #[serde(default)]
     factor: String,
+    /// The permanence notice checkbox and the notice shown (FEAT-037).
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
     #[serde(default)]
     code: String,
     #[serde(default)]
@@ -170,6 +181,7 @@ fn form_page(
     user_id: String,
     recovery_code: bool,
     error: Option<String>,
+    notice: Option<NoticeView>,
 ) -> Response {
     page(
         status,
@@ -179,6 +191,8 @@ fn form_page(
             user_id,
             recovery_code,
             error,
+            notice,
+            permanence_line: permanence::line(),
         },
     )
 }
@@ -188,9 +202,15 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, _) = req.into_parts();
     match ready(&st, &mut parts).await {
         Ready::Done(r) => r,
-        Ready::Go(session, _) => {
-            form_page(&st, &session, StatusCode::OK, String::new(), false, None)
-        }
+        Ready::Go(session, _) => form_page(
+            &st,
+            &session,
+            StatusCode::OK,
+            String::new(),
+            false,
+            None,
+            None,
+        ),
     }
 }
 
@@ -207,6 +227,8 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         Err(e) => return e.into_response(),
     };
     let recovery_code = f.factor == "recovery_code";
+    // The notice stays on the form once it was shown (FEAT-037).
+    let notice_shown = f.notice_version.is_some();
     if csrf::verify(&st.csrf, &session, FORM, &f.csrf, st.clock.now()).is_err() {
         return form_page(
             &st,
@@ -215,8 +237,14 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             f.user_id,
             recovery_code,
             Some("This form has expired. Please submit it again.".to_owned()),
+            notice_shown.then(|| NoticeView::current(false)),
         );
     }
+    let ack = permanence::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
     let factor = if recovery_code {
         Factor::RecoveryCode(f.code)
     } else {
@@ -226,6 +254,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     let req = RecoveryRequest {
         user_id: f.user_id,
         factor,
+        notice: ack,
     };
     match recovery::request(&st.account, checked, req).await {
         Ok(p) => page(
@@ -236,7 +265,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 deadline: when(p.effective_after),
             },
         ),
-        Err(e) => refused(&st, &session, e, typed, recovery_code),
+        Err(e) => refused(&st, &session, e, typed, recovery_code, notice_shown),
     }
 }
 
@@ -246,8 +275,23 @@ fn refused(
     e: RecoveryError,
     typed: String,
     recovery_code: bool,
+    notice_shown: bool,
 ) -> Response {
     let (status, text) = match e {
+        RecoveryError::NoticeRequired(_) => {
+            return form_page(
+                st,
+                session,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                typed,
+                recovery_code,
+                Some(
+                    "Nothing was published. Read the notice, tick the box to acknowledge it, and submit the form again."
+                        .to_owned(),
+                ),
+                Some(NoticeView::current(true)),
+            );
+        }
         RecoveryError::Refused(r) => return refusal_response(&r, false),
         RecoveryError::AlreadyBound => return see_other("/me"),
         RecoveryError::NoSuchIdentity => (
@@ -292,7 +336,15 @@ fn refused(
             return refusal_response(&Refusal::Unavailable, false);
         }
     };
-    form_page(st, session, status, typed, recovery_code, Some(text))
+    form_page(
+        st,
+        session,
+        status,
+        typed,
+        recovery_code,
+        Some(text),
+        notice_shown.then(|| NoticeView::current(false)),
+    )
 }
 
 /// `POST /me/recoveries/{id}/cancel`: cancels the pending recovery with a bound key of its

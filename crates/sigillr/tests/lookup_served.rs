@@ -43,7 +43,7 @@ async fn served_lookup_finds_registered_key() {
     let server = TestServer::start().await;
     let res = server
         .client(Some("s1"))
-        .post_json("/signup", json!({"user_id": "alice-1"}))
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-1"})))
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
 
@@ -92,7 +92,7 @@ async fn served_lookup_reports_ca_status() {
     let fp = TestCa::fingerprint("ca_good");
     let res = server
         .client(Some("ca_good"))
-        .post_json("/signup", json!({"user_id": "erika-ca"}))
+        .post_json("/signup", support::with_ack(json!({"user_id": "erika-ca"})))
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
     // The sign-up check ran before the key had its revocation inputs, so it left no `ca_status`

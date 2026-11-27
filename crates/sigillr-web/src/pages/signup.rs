@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use crate::AppState;
 use crate::auth::{CertSession, ocsp_staple, refusal_response, wants_json};
 use crate::csrf;
+use crate::pages::notice::{self, NoticeRequiredBody, NoticeView};
 use crate::pages::{page, presented, see_other, sends_json};
 
 /// The form name the CSRF token is bound to.
@@ -27,6 +28,9 @@ struct SignupPage {
     user_id: String,
     pseudonym: String,
     error: Option<String>,
+    /// The full permanence notice and its checkbox (FEAT-037).
+    notice: NoticeView,
+    permanence_line: &'static str,
 }
 
 /// The browser form.
@@ -37,6 +41,13 @@ struct SignupForm {
     pseudonym: Option<String>,
     #[serde(default)]
     csrf: String,
+    /// The permanence notice checkbox and the notice shown (FEAT-037).
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
 }
 
 /// The JSON body a command-line client sends.
@@ -47,6 +58,13 @@ pub struct SignupJson {
     /// An optional display pseudonym, checked like the user_id.
     #[serde(default)]
     pseudonym: Option<String>,
+    /// The version of the permanence notice the person acknowledged
+    /// (`GET /notice/permanence`); required with `notice_sha256`.
+    #[serde(default)]
+    notice_version: Option<u32>,
+    /// The `sha256` of the acknowledged notice's text, from `GET /notice/permanence`.
+    #[serde(default)]
+    notice_sha256: Option<String>,
 }
 
 /// The `201` body of a JSON sign-up.
@@ -69,6 +87,17 @@ pub struct ErrorBody {
     /// The presented key's status, for certificate refusals.
     #[serde(skip_serializing_if = "Option::is_none")]
     key_status: Option<String>,
+}
+
+/// The `422` body of a refused JSON sign-up: a refused name ([`ErrorBody`]) or the notice to
+/// acknowledge ([`NoticeRequiredBody`], FEAT-037).
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum SignupRefused {
+    /// The user_id or pseudonym is refused.
+    Name(ErrorBody),
+    /// The current permanence notice was not acknowledged.
+    Notice(NoticeRequiredBody),
 }
 
 /// What GET and POST share: the presented certificate, checked, and not bound yet.
@@ -112,6 +141,7 @@ fn form_page(
     user_id: String,
     pseudonym: String,
     error: Option<String>,
+    highlight: bool,
 ) -> Response {
     let p = SignupPage {
         fingerprint: short(&session.key_fingerprint),
@@ -119,6 +149,8 @@ fn form_page(
         user_id,
         pseudonym,
         error,
+        notice: NoticeView::current(highlight),
+        permanence_line: notice::line(),
     };
     page(status, &p)
 }
@@ -135,13 +167,16 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
             String::new(),
             String::new(),
             None,
+            false,
         ),
     }
 }
 
 /// `POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a
-/// JSON body (`{"user_id": …, "pseudonym": …}`). Success is `303` to `/me` for the form and
-/// `201 {"user_id", "commit"}` for JSON.
+/// JSON body (`{"user_id": …, "pseudonym": …, "notice_version": …, "notice_sha256": …}`).
+/// Either must carry the acknowledgement of the current permanence notice (FEAT-037), else
+/// `422`: the form re-rendered with the notice highlighted, or `{"error": "notice_required"}`.
+/// Success is `303` to `/me/2fa` for the form and `201 {"user_id", "commit"}` for JSON.
 #[utoipa::path(
     post,
     path = "/signup",
@@ -152,7 +187,7 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
         (status = 201, description = "Registered: the key of the presented certificate is bound to the user_id", body = SignupDone),
         (status = 403, description = "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)", body = ErrorBody),
         (status = 409, description = "`already_registered` or `user_id_taken`", body = ErrorBody),
-        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code)", body = ErrorBody),
+        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`); nothing is published", body = SignupRefused),
         (status = 503, description = "The registry or index is unavailable", body = ErrorBody)
     )
 )]
@@ -167,6 +202,12 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     let form = if json {
         match Json::<SignupJson>::from_request(req, &st).await {
             Ok(Json(b)) => SignUp {
+                notice: match (b.notice_version, b.notice_sha256) {
+                    (Some(version), Some(sha256)) => {
+                        Some(sigillr_account::NoticeAck { version, sha256 })
+                    }
+                    _ => None,
+                },
                 user_id: b.user_id,
                 pseudonym: b.pseudonym,
             },
@@ -185,9 +226,15 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 f.user_id,
                 f.pseudonym.unwrap_or_default(),
                 Some("This form has expired. Please submit it again.".to_owned()),
+                false,
             );
         }
         SignUp {
+            notice: notice::form_ack(
+                f.notice_ack.as_deref(),
+                f.notice_version,
+                f.notice_sha256.as_deref(),
+            ),
             user_id: f.user_id,
             pseudonym: f.pseudonym,
         }
@@ -231,6 +278,21 @@ fn refused(
             tracing::warn!(error = %err, "registry write failed: sign-up refused");
             return refusal_response(&Refusal::Unavailable, json);
         }
+        SignUpError::NoticeRequired(_) if json => return notice::required_json(),
+        SignUpError::NoticeRequired(_) => {
+            return form_page(
+                st,
+                session,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                typed.user_id,
+                typed.pseudonym.unwrap_or_default(),
+                Some(
+                    "Nothing was published. Read the notice and tick the box to acknowledge it."
+                        .to_owned(),
+                ),
+                true,
+            );
+        }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
         SignUpError::AlreadyBound { .. } => (
             StatusCode::CONFLICT,
@@ -262,6 +324,7 @@ fn refused(
             typed.user_id,
             typed.pseudonym.unwrap_or_default(),
             Some(message),
+            false,
         )
     }
 }

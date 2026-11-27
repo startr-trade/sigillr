@@ -15,6 +15,7 @@ use crate::conn::ConnInfo;
 pub mod home;
 pub mod keys;
 pub mod me;
+pub mod notice;
 pub mod recover;
 pub mod signup;
 pub mod two_factor;

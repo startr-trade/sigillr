@@ -14,3 +14,12 @@ pub use ca::TestCa;
 pub use client::CertClient;
 #[allow(unused_imports)]
 pub use server::{Options, TestServer};
+
+/// `body` with the acknowledgement of the current permanence notice added (FEAT-037), as a
+/// client sends it to `POST /signup` after reading `GET /notice/permanence`.
+pub fn with_ack(mut body: serde_json::Value) -> serde_json::Value {
+    use sigillr_account::notice::{CURRENT, sha256_hex};
+    body["notice_version"] = CURRENT.version.into();
+    body["notice_sha256"] = sha256_hex(&CURRENT).into();
+    body
+}
