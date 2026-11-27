@@ -11,6 +11,7 @@ use sigillr_pki::PresentedChain;
 
 use crate::conn::ConnInfo;
 
+pub mod authorize;
 pub mod home;
 pub mod keys;
 pub mod me;

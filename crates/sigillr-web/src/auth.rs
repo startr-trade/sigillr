@@ -103,7 +103,7 @@ pub(crate) struct RefusalPage<'a> {
 }
 
 /// The title, the reason and the next step shown for a refusal, and an optional link.
-fn wording(
+pub(crate) fn wording(
     r: &Refusal,
 ) -> (
     &'static str,

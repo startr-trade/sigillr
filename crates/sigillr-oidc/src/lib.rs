@@ -13,6 +13,7 @@ use sigillr_account::AccountDeps;
 use sigillr_pki::TrustAnchors;
 use url::Url;
 
+pub mod authorize;
 pub mod client_auth;
 pub mod clients;
 pub mod dcr;
