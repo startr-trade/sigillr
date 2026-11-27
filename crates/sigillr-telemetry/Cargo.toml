@@ -28,5 +28,9 @@ tonic = { version = "0.14", features = ["router", "server"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "metrics"] }
 criterion = { version = "0.7", default-features = false }
 
+[[bench]]
+name = "record"
+harness = false
+
 [lints]
 workspace = true
