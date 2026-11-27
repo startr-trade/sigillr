@@ -12,21 +12,30 @@ categories = ["command-line-utilities", "authentication", "cryptography"]
 publish = true
 
 [dependencies]
+axum = { workspace = true }
 clap = { workspace = true }
 secrecy = { workspace = true }
+sigillr-account = { workspace = true }
 sigillr-index = { workspace = true }
 sigillr-model = { workspace = true }
+sigillr-pki = { workspace = true }
 sigillr-private = { workspace = true }
 sigillr-store = { workspace = true }
+sigillr-web = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+data-encoding = { workspace = true }
+reqwest = { workspace = true }
+rustls = { workspace = true }
+serde_json = { workspace = true }
 sigillr-testkit = { workspace = true }
 tempfile = { workspace = true }
+time = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

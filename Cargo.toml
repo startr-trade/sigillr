@@ -40,6 +40,7 @@ tracing = "0.1.44"
 ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519", "std", "alloc"] }
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "parallel"] }
 tempfile = "3.20.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }

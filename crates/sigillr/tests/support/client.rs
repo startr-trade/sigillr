@@ -1,0 +1,152 @@
+//! An HTTPS client of the certificate host presenting one fixture certificate, or none. It
+//! trusts only the test root, resolves the test hosts to the server's port, uses Sigillr's own
+//! crypto provider, and never follows redirects.
+
+use std::net::SocketAddr;
+
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
+use rustls::{ClientConfig, RootCertStore};
+
+use super::TestCa;
+
+/// The public host's name (the test registry's origin).
+pub const PUBLIC_HOST: &str = "sigillr.test";
+/// The certificate host's name.
+pub const CERT_HOST: &str = "login.sigillr.test";
+
+/// One answer, read whole.
+#[derive(Debug)]
+pub struct Answer {
+    /// The status.
+    pub status: StatusCode,
+    /// The `Location` header, if any.
+    pub location: Option<String>,
+    /// The body.
+    pub body: String,
+}
+
+impl Answer {
+    /// The body as JSON.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("not JSON ({e}): {}", self.body))
+    }
+
+    /// The `error` code of a JSON refusal.
+    pub fn error(&self) -> String {
+        self.json()["error"].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+/// A client presenting one certificate (or none) to the certificate host.
+pub struct CertClient {
+    http: reqwest::Client,
+    base: String,
+}
+
+impl CertClient {
+    /// A client of the server at `addr` presenting fixture `identity`'s chain, or no certificate.
+    pub fn new(addr: SocketAddr, identity: Option<&str>) -> CertClient {
+        let mut roots = RootCertStore::empty();
+        roots.add(TestCa::root()).expect("root");
+        let builder = ClientConfig::builder_with_provider(sigillr_pki::provider::provider())
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_root_certificates(roots);
+        let tls = match identity {
+            Some(name) => builder
+                .with_client_auth_cert(TestCa::chain(name), TestCa::key(name))
+                .expect("client identity"),
+            None => builder.with_no_client_auth(),
+        };
+        let http = reqwest::Client::builder()
+            .use_preconfigured_tls(tls)
+            .resolve(PUBLIC_HOST, addr)
+            .resolve(CERT_HOST, addr)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client");
+        CertClient {
+            http,
+            base: format!("https://{CERT_HOST}:{}", addr.port()),
+        }
+    }
+
+    async fn send(&self, req: reqwest::RequestBuilder) -> Answer {
+        let res = req.send().await.expect("request");
+        let status = res.status();
+        let location = res
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let body = res.text().await.expect("body");
+        Answer {
+            status,
+            location,
+            body,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// `GET path`, asking for HTML.
+    pub async fn get(&self, path: &str) -> Answer {
+        self.send(self.http.get(self.url(path))).await
+    }
+
+    /// `GET path`, asking for JSON.
+    pub async fn get_json(&self, path: &str) -> Answer {
+        self.send(
+            self.http
+                .get(self.url(path))
+                .header(ACCEPT, "application/json"),
+        )
+        .await
+    }
+
+    /// `POST path` with a JSON body, asking for JSON.
+    pub async fn post_json(&self, path: &str, body: serde_json::Value) -> Answer {
+        self.send(
+            self.http
+                .post(self.url(path))
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json")
+                .body(body.to_string()),
+        )
+        .await
+    }
+
+    /// `POST path` with an urlencoded form body (already encoded), as the browser's same-origin
+    /// form post; with `json` it asks for a JSON answer.
+    pub async fn post_form(&self, path: &str, form: &str, json: bool) -> Answer {
+        let mut req = self
+            .http
+            .post(self.url(path))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("sec-fetch-site", "same-origin")
+            .body(form.to_owned());
+        if json {
+            req = req.header(ACCEPT, "application/json");
+        }
+        self.send(req).await
+    }
+}
+
+/// The value of the hidden `csrf` field of the form posting to `action` in `html`.
+pub fn csrf_for(html: &str, action: &str) -> String {
+    let form = html
+        .find(&format!("action=\"{action}\""))
+        .unwrap_or_else(|| panic!("no form posting to {action}: {html}"));
+    let rest = &html[form..];
+    let at = rest.find("name=\"csrf\" value=\"").expect("csrf field") + 19;
+    rest[at..].split('"').next().expect("token").to_owned()
+}
+
+/// The value of the first hidden `csrf` field in `html`.
+pub fn first_csrf(html: &str) -> String {
+    let at = html.find("name=\"csrf\" value=\"").expect("csrf field") + 19;
+    html[at..].split('"').next().expect("token").to_owned()
+}

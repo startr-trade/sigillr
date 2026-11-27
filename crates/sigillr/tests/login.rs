@@ -1,0 +1,151 @@
+//! FEAT-016 R-2 to R-4: login by the registered certificate, over the real listener (two hosts
+//! on one port, mTLS), the binary's service and a fixed clock. Needs PostgreSQL: `make test-pg`.
+
+mod support;
+
+use serde_json::json;
+use sigillr_model::UserId;
+use support::client::{csrf_for, first_csrf};
+use support::{CertClient, Options, TestCa, TestServer};
+use time::macros::datetime;
+
+/// The form name of the confirm and reject forms on `/me`.
+const FORM_CONFIRM: &str = "key_confirm";
+
+async fn sign_up(client: &CertClient, user_id: &str) {
+    let res = client
+        .post_json("/signup", json!({ "user_id": user_id }))
+        .await;
+    assert_eq!(res.status, 201, "sign-up of {user_id}: {}", res.body);
+}
+
+/// The text of the element after `marker` up to the next `<`.
+fn text_after<'a>(html: &'a str, marker: &str) -> &'a str {
+    let at = html
+        .find(marker)
+        .unwrap_or_else(|| panic!("{marker} not in {html}"))
+        + marker.len();
+    html[at..].split('<').next().expect("text").trim()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn login_without_client_cert_refused() {
+    let server = TestServer::start().await;
+    let head = server.head();
+    let anonymous = server.client(None);
+
+    for path in ["/", "/me"] {
+        let res = anonymous.get_json(path).await;
+        assert_eq!(res.status, 403, "GET {path}: {}", res.body);
+        assert_eq!(res.error(), "no_certificate", "GET {path}");
+    }
+    let res = anonymous
+        .post_json("/signup", json!({"user_id": "nobody-1"}))
+        .await;
+    assert_eq!(res.status, 403, "POST /signup: {}", res.body);
+    assert_eq!(res.error(), "no_certificate");
+    // The HTML pages refuse too.
+    assert_eq!(anonymous.get("/me").await.status, 403);
+
+    assert_eq!(server.head(), head, "nothing was committed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn add_key_with_unrelated_cert_refused() {
+    let server = TestServer::start().await;
+    let (s1, s2, s3, s4) = (
+        server.client(Some("s1")),
+        server.client(Some("s2")),
+        server.client(Some("s3")),
+        server.client(Some("s4")),
+    );
+    sign_up(&s1, "ident-x").await;
+    sign_up(&s3, "ident-y").await;
+
+    // X opens a ticket with s1.
+    let me = s1.get("/me").await;
+    assert_eq!(me.status, 200, "{}", me.body);
+    let token = csrf_for(&me.body, "/me/keys/tickets");
+    let opened = s1
+        .post_form("/me/keys/tickets", &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let ticket = text_after(
+        &opened.body,
+        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd class=\"font-mono\">",
+    )
+    .to_owned();
+    let code = text_after(
+        &opened.body,
+        "<dd class=\"font-mono text-2xl tracking-widest\">",
+    )
+    .to_owned();
+
+    // s2 claims it.
+    let form = s2.get(&format!("/keys/claim?ticket={ticket}")).await;
+    assert_eq!(form.status, 200, "{}", form.body);
+    let token = first_csrf(&form.body);
+    let claimed = s2
+        .post_form(
+            "/keys/claim",
+            &format!("ticket={ticket}&code={code}&csrf={token}"),
+            false,
+        )
+        .await;
+    assert_eq!(claimed.status, 200, "{}", claimed.body);
+    let head = server.head();
+    let s2_fp = TestCa::fingerprint("s2");
+    let confirm = format!("/me/keys/tickets/{ticket}/confirm");
+
+    // s3, bound to Y, posts the confirm with its own valid form token.
+    let token = server.csrf_token("s3", FORM_CONFIRM);
+    let res = s3.post_form(&confirm, &format!("csrf={token}"), true).await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "wrong_identity");
+
+    // An unbound s4 posts it.
+    let token = server.csrf_token("s4", FORM_CONFIRM);
+    let res = s4.post_form(&confirm, &format!("csrf={token}"), true).await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "not_registered");
+
+    assert_eq!(server.head(), head, "nothing was committed");
+    assert_eq!(server.owner_of(&s2_fp), None, "s2 is unbound");
+
+    // s1 confirms: s2 is bound to X, so the refusals were specific.
+    let me = s1.get("/me").await;
+    let token = csrf_for(&me.body, &confirm);
+    let res = s1
+        .post_form(&confirm, &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    assert_eq!(res.location.as_deref(), Some("/me"));
+    assert_eq!(
+        server.owner_of(&s2_fp),
+        Some(UserId::from_registry("ident-x").expect("user id"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn expired_cert_login_refused() {
+    // `expired` is valid from 2026-01-01 to 2026-02-01.
+    let server = TestServer::start_with(Options {
+        accepted_issuers: None,
+        start: Some(datetime!(2026-01-15 00:00 UTC)),
+    })
+    .await;
+    let expired = server.client(Some("expired"));
+    sign_up(&expired, "expiring-1").await;
+    assert_eq!(expired.get("/me").await.status, 200, "logs in while valid");
+
+    server.clock.set(datetime!(2026-03-01 00:00 UTC));
+    let res = expired.get("/me").await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    let res = expired.get_json("/me").await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "certificate_expired");
+    assert_eq!(res.json()["key_status"], "expired");
+}

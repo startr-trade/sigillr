@@ -28,6 +28,14 @@ or file). Secrets are printed as `(set)`, never their value.
 | ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
 | public origin (OIDC issuer) | `SIGILLR_PUBLIC_ORIGIN` | required | read |
 | listen address | `SIGILLR_LISTEN` | `0.0.0.0:8443` | read |
+| certificate host origin | `SIGILLR_CERT_ORIGIN` | unset | read |
+| public host TLS certificate | `SIGILLR_TLS_CERT_FILE` | required | read |
+| public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
+| certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
+| certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
+| key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
+| shutdown grace | `SIGILLR_SHUTDOWN_GRACE` | `25s` | read |
 | log filter | `SIGILLR_LOG` | `info` | read |
 | log format | `SIGILLR_LOG_FORMAT` | json when stdout is not a terminal, else text | read |
 | lookup cache lifetime | `SIGILLR_LOOKUP_CACHE_MAX_AGE` | `60s` | read |
@@ -38,7 +46,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
-| accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | reserved |
+| accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
@@ -68,7 +76,19 @@ OCSP/CRL cache limit.
   CRL answer, a login is refused.
 - The housekeeping interval, connection counts and index intervals are starting values, to be
   tuned by benchmark.
-- Which issuers' certificates are accepted is an open question; `SIGILLR_ACCEPTED_ISSUERS` is
-  reserved for it.
+- `SIGILLR_ACCEPTED_ISSUERS` is the path of a PEM bundle of the certificate authorities whose
+  certificates may log in. Unset, no CA is accepted: only self-signed certificates log in. Which
+  issuers the public instance accepts is an open question.
+- With `SIGILLR_CERT_ORIGIN` unset, one host serves both the public pages and the certificate
+  login (single-host development mode). When it is set, its host is the certificate host's TLS
+  name, and `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` become
+  required: that host's own server certificate and key.
+- `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
+  certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
+  without a restart.
+- `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
+  signs the form tokens.
+- On SIGTERM the service stops accepting connections and gives requests in flight
+  `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
 - The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.

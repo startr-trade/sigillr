@@ -15,7 +15,12 @@ struct Cli {
 #[derive(clap::Subcommand)]
 enum Command {
     /// Run an instance: read the configuration, open the registry, the index and the private
-    /// store. Refuses to start (exit 78) when a setting is missing or invalid.
+    /// store, then serve the public host and the certificate host on SIGILLR_LISTEN until
+    /// SIGTERM. Refuses to start (exit 78) when a setting is missing or invalid. Required:
+    /// SIGILLR_REGISTRY_PATH, SIGILLR_REGISTRY_SIGNING_KEY_FILE, SIGILLR_INDEX_DATABASE_URL,
+    /// SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_PUBLIC_ORIGIN, SIGILLR_TLS_CERT_FILE,
+    /// SIGILLR_TLS_KEY_FILE and SIGILLR_CSRF_KEY; with SIGILLR_CERT_ORIGIN set, also
+    /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE.
     Serve,
     /// Inspect the configuration read from the environment.
     Config {
@@ -104,10 +109,21 @@ fn serve() -> ExitCode {
     };
     runtime.block_on(async {
         match crate::service::Service::start(config).await {
-            Ok(_service) => {
-                // 4. FEAT-016's listener mounts here once it is merged.
-                println!("ready; no listener in this build");
-                ExitCode::SUCCESS
+            Ok(service) => {
+                // 4. The listener: both hosts on the one port, until SIGTERM.
+                let served = match crate::serve::bind(&service.config).await {
+                    Ok(listener) => {
+                        crate::serve::run(&service, listener, crate::serve::shutdown_signal()).await
+                    }
+                    Err(e) => Err(e),
+                };
+                match served {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::from(crate::serve::exit_code(&e))
+                    }
+                }
             }
             Err(e) => {
                 eprintln!("{e}");

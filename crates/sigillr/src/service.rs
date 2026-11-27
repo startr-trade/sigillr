@@ -1,12 +1,14 @@
 //! The running service's composition (FEAT-022): the registry, the index and the private store,
-//! opened from a [`Config`] in order, with the one write path every item mounts on.
+//! opened from a [`Config`] in order, with the one write path every item mounts on: the
+//! [`AccountDeps`] it builds (FEAT-016), which every account function takes.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sigillr_account::{AccountConfig, AccountDeps};
 use sigillr_index::{Index, IndexError};
-use sigillr_model::UserId;
+use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
 use time::OffsetDateTime;
@@ -87,6 +89,11 @@ pub struct Service {
     pub index: Index,
     /// The private store.
     pub private: PrivateStore,
+    /// The clock every account function and the login check read.
+    pub clock: Arc<dyn Clock>,
+    /// The account dependencies over the same registry, index and private store; its
+    /// `commit_and_index` is the one write path.
+    pub account: Arc<AccountDeps>,
 }
 
 impl Service {
@@ -94,6 +101,17 @@ impl Service {
     /// registry's head, prepares the private store without connecting and checks its migrations (an
     /// unreachable or unmigrated store is logged, not fatal), then spawns the index follower and the daily purge.
     pub async fn start(config: Config) -> Result<Service, StartError> {
+        Service::start_with_clock(config, Arc::new(SystemClock)).await
+    }
+
+    /// [`Service::start`] with the given clock; tests pass a fixed one.
+    ///
+    /// The audit sink is the model crate's tracing sink, the stand-in until the S3 audit sink's
+    /// item lands.
+    pub async fn start_with_clock(
+        config: Config,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Service, StartError> {
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
             .await
@@ -135,35 +153,37 @@ impl Service {
             }
         });
 
+        let audit: Arc<dyn AuditSink> = Arc::new(TracingAuditSink);
+        let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
+            .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
+        let account = Arc::new(AccountDeps {
+            reader: registry.reader().clone(),
+            registry: Arc::clone(&registry),
+            index: index.clone(),
+            private: private.clone(),
+            clock: Arc::clone(&clock),
+            audit,
+            cfg: Arc::new(AccountConfig { key_ticket_ttl }),
+        });
+
         Ok(Service {
             config: Arc::new(config),
             registry,
             index,
             private,
+            clock,
+            account,
         })
     }
 
-    /// The one write path: commits `f`'s edit for `user_id` on a blocking thread, then applies
-    /// the new head to the index. An apply failure is logged and left to the follower.
+    /// The one write path: commits `f`'s edit for `user_id` on a blocking thread at the
+    /// service clock's time, then applies the new head to the index. An apply failure is logged
+    /// and left to the follower. Delegates to [`AccountDeps::commit_and_index`].
     pub async fn commit_and_index<F>(&self, user_id: &UserId, f: F) -> Result<Committed, StoreError>
     where
         F: FnOnce(&mut Edit<'_>) -> Result<(), StoreError> + Send + 'static,
     {
-        let registry = Arc::clone(&self.registry);
-        let user_id = user_id.clone();
-        let committed = tokio::task::spawn_blocking(move || {
-            registry.commit(&user_id, OffsetDateTime::now_utc(), f)
-        })
-        .await
-        .unwrap_or_else(|e| rethrow(e))?;
-        if let Err(e) = self
-            .index
-            .apply(self.registry.reader(), committed.commit)
-            .await
-        {
-            tracing::warn!(error = %e, commit = %committed.commit, "index apply after commit failed; the follower retries");
-        }
-        Ok(committed)
+        self.account.commit_and_index(user_id, f).await
     }
 
     /// The registry open and readable; the index reachable and no more than the catch-up
