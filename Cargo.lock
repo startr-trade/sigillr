@@ -3557,6 +3557,7 @@ dependencies = [
  "sigillr-model",
  "sigillr-testkit",
  "sqlx",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",

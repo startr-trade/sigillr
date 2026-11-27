@@ -19,6 +19,7 @@ sqlx = { workspace = true, features = ["migrate", "macros", "uuid"] }
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -27,6 +28,7 @@ uuid.workspace = true
 criterion.workspace = true
 gix.workspace = true
 sigillr-testkit.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
 [[bench]]

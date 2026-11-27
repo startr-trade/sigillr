@@ -5,6 +5,7 @@
 - [Configuration](configuration.md)
 - [Choosing a user_id and pseudonym](choosing-a-user-id.md)
 - [Verifying the registry](verifying-the-registry.md)
+- [Backup and restore](backup-and-restore.md)
 - [Release notes](releases/README.md)
   - [v0.1.1](releases/v0.1.1.md)
   - [v0.1.0](releases/v0.1.0.md)

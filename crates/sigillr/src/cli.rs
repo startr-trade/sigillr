@@ -32,6 +32,8 @@ enum Command {
         #[command(subcommand)]
         command: crate::cmd::index::IndexCommand,
     },
+    /// The migration job: apply the private-store migrations, then prepare the index.
+    Migrate,
 }
 
 #[derive(clap::Subcommand)]
@@ -58,6 +60,7 @@ pub fn run() -> ExitCode {
         }) => config_show(),
         Some(Command::Registry { command }) => crate::cmd::registry::run(command),
         Some(Command::Index { command }) => crate::cmd::index::run(command),
+        Some(Command::Migrate) => crate::cmd::migrate::run(),
     }
 }
 
