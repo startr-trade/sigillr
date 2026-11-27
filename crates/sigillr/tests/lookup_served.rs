@@ -95,6 +95,23 @@ async fn served_lookup_reports_ca_status() {
         .post_json("/signup", json!({"user_id": "erika-ca"}))
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
+    // The sign-up check ran before the key had its revocation inputs, so it left no `ca_status`
+    // row (the login item stores the inputs at sign-up; here they are stored by hand); the next
+    // login's check writes it.
+    let checked = TestCa::checked("ca_good", server.service.clock.now());
+    let issuer = checked.issuer.expect("CA-issued");
+    let user = sigillr_model::UserId::from_registry("erika-ca").expect("user id");
+    sigillr_account::record_revocation_inputs(
+        &server.service.account,
+        &user,
+        &checked.cert,
+        &issuer,
+    )
+    .await
+    .expect("inputs stored");
+    server.clock.advance(time::Duration::minutes(61));
+    let me = server.client(Some("ca_good")).get("/me").await;
+    assert_eq!(me.status, 200, "{}", me.body);
     let c = anonymous(&server);
     let (status, body) = get(&c, &server, &format!("/v1/keys/{fp}")).await;
     assert_eq!(status, 200, "{body}");

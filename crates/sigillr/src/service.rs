@@ -118,9 +118,11 @@ impl Service {
         clock: Arc<dyn Clock>,
         metrics: Metrics,
     ) -> Result<Service, StartError> {
-        let mut o = StartOptions::default();
-        o.clock = Some(clock);
-        o.metrics = Some(metrics);
+        let o = StartOptions {
+            clock: Some(clock),
+            metrics: Some(metrics),
+            ..StartOptions::default()
+        };
         Service::start_with(config, o).await
     }
 
@@ -132,8 +134,10 @@ impl Service {
         config: Config,
         clock: Arc<dyn Clock>,
     ) -> Result<Service, StartError> {
-        let mut o = StartOptions::default();
-        o.clock = Some(clock);
+        let o = StartOptions {
+            clock: Some(clock),
+            ..StartOptions::default()
+        };
         Service::start_with(config, o).await
     }
 
@@ -144,9 +148,11 @@ impl Service {
         clock: Arc<dyn Clock>,
         fetch: Option<Arc<dyn Fetch>>,
     ) -> Result<Service, StartError> {
-        let mut o = StartOptions::default();
-        o.clock = Some(clock);
-        o.fetch = fetch;
+        let o = StartOptions {
+            clock: Some(clock),
+            fetch,
+            ..StartOptions::default()
+        };
         Service::start_with(config, o).await
     }
 
