@@ -154,10 +154,10 @@ mod tests {
         time::Duration::minutes(m)
     }
 
-    /// R-1, the freshness rule. The checker half (one fetch for two checks 30 minutes apart, two
-    /// for checks 61 minutes apart) is in `revocation::tests` with the checker.
-    #[test]
-    fn cached_answer_reused_within_next_update_max_1h() {
+    /// R-1, the freshness rule, then the checker over a counting `FixtureFetch`: one fetch for
+    /// two checks 30 minutes apart, two for checks 61 minutes apart.
+    #[tokio::test]
+    async fn cached_answer_reused_within_next_update_max_1h() {
         // nextUpdate 7 days out: the 1 h bound wins.
         let f = fresh_until(T0, Some(T0 + time::Duration::days(7)), HOUR);
         assert_eq!(f, Some(T0 + min(60)));
@@ -173,6 +173,24 @@ mod tests {
         assert!(!reusable(f, T0));
         // A nextUpdate already past is not reusable.
         assert!(!reusable(fresh_until(T0, Some(T0 - min(1)), HOUR), T0));
+
+        // The checker (the fixture responses' nextUpdate is 7 days out).
+        use crate::revocation::tests::{checker_at, serving, subject};
+        use crate::revocation::{CaStatus, NoSharedStatus};
+        let s = subject("ca_good");
+        let f = serving();
+        let (c, clock) = checker_at(f.clone(), Arc::new(NoSharedStatus));
+        assert!(matches!(c.check(&s, None).await, CaStatus::Good { .. }));
+        clock.advance(min(30));
+        assert!(matches!(c.check(&s, None).await, CaStatus::Good { .. }));
+        assert_eq!(f.calls().len(), 1, "two checks 30 min apart: one fetch");
+
+        let f = serving();
+        let (c, clock) = checker_at(f.clone(), Arc::new(NoSharedStatus));
+        assert!(matches!(c.check(&s, None).await, CaStatus::Good { .. }));
+        clock.advance(min(61));
+        assert!(matches!(c.check(&s, None).await, CaStatus::Good { .. }));
+        assert_eq!(f.calls().len(), 2, "two checks 61 min apart: two fetches");
     }
 
     #[tokio::test]

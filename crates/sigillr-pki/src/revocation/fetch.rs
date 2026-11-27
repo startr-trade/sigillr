@@ -326,6 +326,10 @@ mod fixture {
         format!("{}{}", url.host_str().unwrap_or(""), url.path())
     }
 
+    fn serial_key(url: &Url, serial: &[u8]) -> String {
+        format!("{}#{}", key(url), sigillr_model::id::to_hex(serial))
+    }
+
     fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         m.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -341,6 +345,19 @@ mod fixture {
         pub fn serve(&self, url: &str, body: Vec<u8>) {
             let url = Url::parse(url).expect("fixture URL");
             lock(&self.routes).insert(key(&url), body);
+        }
+
+        /// Serves `body` at `url` only to OCSP requests for `serial`, ahead of what [`Self::serve`]
+        /// put there (one responder URL answering for several certificates).
+        pub fn serve_ocsp_for(&self, url: &str, serial: &[u8], body: Vec<u8>) {
+            let url = Url::parse(url).expect("fixture URL");
+            lock(&self.routes).insert(serial_key(&url, serial), body);
+        }
+
+        /// Stops serving `url` to OCSP requests for `serial`.
+        pub fn unserve_ocsp_for(&self, url: &str, serial: &[u8]) {
+            let url = Url::parse(url).expect("fixture URL");
+            lock(&self.routes).remove(&serial_key(&url, serial));
         }
 
         /// Serves the file at `path`.
@@ -379,7 +396,12 @@ mod fixture {
             lock(&self.calls).clear();
         }
 
-        fn answer(&self, kind: FetchKind, url: &Url) -> Result<Vec<u8>, FetchError> {
+        fn answer(
+            &self,
+            kind: FetchKind,
+            url: &Url,
+            serial: Option<Vec<u8>>,
+        ) -> Result<Vec<u8>, FetchError> {
             lock(&self.calls).push(FetchCall {
                 kind,
                 url: url.clone(),
@@ -387,8 +409,10 @@ mod fixture {
             if lock(&self.down).contains(url.host_str().unwrap_or("")) {
                 return Err(FetchError::Unreachable);
             }
-            lock(&self.routes)
-                .get(&key(url))
+            let routes = lock(&self.routes);
+            serial
+                .and_then(|s| routes.get(&serial_key(url, &s)))
+                .or_else(|| routes.get(&key(url)))
                 .cloned()
                 .ok_or(FetchError::Unreachable)
         }
@@ -396,12 +420,13 @@ mod fixture {
 
     #[async_trait]
     impl Fetch for FixtureFetch {
-        async fn post_ocsp(&self, url: &Url, _body: Vec<u8>) -> Result<Vec<u8>, FetchError> {
-            self.answer(FetchKind::Ocsp, url)
+        async fn post_ocsp(&self, url: &Url, body: Vec<u8>) -> Result<Vec<u8>, FetchError> {
+            let serial = crate::revocation::ocsp::request_serial(&body);
+            self.answer(FetchKind::Ocsp, url, serial)
         }
 
         async fn get_crl(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
-            self.answer(FetchKind::Crl, url)
+            self.answer(FetchKind::Crl, url, None)
         }
     }
 }
