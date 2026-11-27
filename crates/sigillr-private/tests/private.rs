@@ -170,6 +170,19 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 
 /// Migrations are additive and safe to run twice; `check_migrated` names what is pending.
 #[tokio::test]
+async fn connect_lazy_makes_no_connection() {
+    // Nothing listens on port 1: a connecting constructor would fail.
+    let cfg = PrivateConfig::new(SecretString::from(
+        "postgres://u:p@127.0.0.1:1/none".to_owned(),
+    ));
+    let s = PrivateStore::connect_lazy(cfg).expect("lazy connect makes no connection");
+    assert!(
+        s.check_migrated().await.is_err(),
+        "first use finds it unreachable"
+    );
+}
+
+#[tokio::test]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn migrations_run_twice() {
     let db = TestDb::new();

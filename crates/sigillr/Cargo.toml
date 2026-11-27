@@ -13,6 +13,20 @@ publish = true
 
 [dependencies]
 clap = { workspace = true }
+secrecy = { workspace = true }
+sigillr-index = { workspace = true }
+sigillr-model = { workspace = true }
+sigillr-private = { workspace = true }
+sigillr-store = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+sigillr-testkit = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

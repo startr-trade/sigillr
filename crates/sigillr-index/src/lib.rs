@@ -16,11 +16,12 @@ mod schema;
 
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use secrecy::{ExposeSecret, SecretString};
-use sigillr_model::{CommitId, IdentityRecord, KeyRecord, UserId};
+use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
 use sigillr_store::{Reader, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use time::OffsetDateTime;
 
@@ -64,6 +65,17 @@ pub struct IndexState {
     pub build_seconds: f64,
     /// When `commit` was applied.
     pub applied_at: OffsetDateTime,
+}
+
+/// What `sigillr index status` shows: the schemas present and where the live one stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexStatus {
+    /// The schema hash of the live schema, if one was built.
+    pub live_hash: Option<String>,
+    /// The schema hash of a prepared next schema, if one exists.
+    pub next_hash: Option<String>,
+    /// The live index's state, if one was built.
+    pub state: Option<IndexState>,
 }
 
 /// What a full build did.
@@ -181,6 +193,7 @@ struct Inner {
     pool: RwLock<PgPool>,
     apply: tokio::sync::Mutex<()>,
     applied: Mutex<Option<CommitId>>,
+    metrics: Mutex<Metrics>,
 }
 
 impl std::fmt::Debug for Index {
@@ -213,8 +226,26 @@ impl Index {
                 pool: RwLock::new(pool),
                 apply: tokio::sync::Mutex::new(()),
                 applied: Mutex::new(None),
+                metrics: Mutex::new(Metrics::noop()),
             }),
         })
+    }
+
+    /// Records each finished full build on `metrics` (default: nothing).
+    #[must_use]
+    pub fn with_metrics(self, metrics: Metrics) -> Index {
+        *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
+        self
+    }
+
+    fn built(&self, report: &RebuildReport) {
+        let m = self
+            .inner
+            .metrics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        m.index_rebuild_finished(Duration::from_secs_f64(report.seconds), SystemTime::now());
     }
 
     /// The pool in use now.
@@ -290,7 +321,9 @@ impl Index {
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
         reader.verify_chain(None, at)?;
-        schema::build(&self.pool(), reader, at).await
+        let report = schema::build(&self.pool(), reader, at).await?;
+        self.built(&report);
+        Ok(report)
     }
 
     /// A full build at `at` and the swap, in this process. The open registry has already
@@ -311,6 +344,7 @@ impl Index {
     ) -> Result<RebuildReport, IndexError> {
         let pool = self.pool();
         let report = schema::build(&pool, reader, at).await?;
+        self.built(&report);
         schema::swap(&pool).await?;
         self.reopen().await?;
         self.set_applied(at);
@@ -367,6 +401,23 @@ impl Index {
         Ok(state)
     }
 
+    /// The live and next schema hashes and the live state, without requiring them to be this
+    /// binary's (for `sigillr index status`).
+    pub async fn status(&self) -> Result<IndexStatus, IndexError> {
+        let pool = self.pool();
+        let live_hash = schema::schema_hash_of(&pool, schema::LIVE).await?;
+        let next_hash = schema::schema_hash_of(&pool, schema::NEXT).await?;
+        let state = match live_hash {
+            Some(_) => Some(schema::read_meta(&pool).await?.1),
+            None => None,
+        };
+        Ok(IndexStatus {
+            live_hash,
+            next_hash,
+            state,
+        })
+    }
+
     /// In the background: every `follow_interval`, apply the registry's head if it moved.
     pub fn follow(&self, registry: Arc<Registry>) -> tokio::task::JoinHandle<()> {
         let ix = self.clone();
@@ -398,6 +449,12 @@ impl Index {
         fp: &sigillr_model::Fingerprint,
     ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
         query::key(&self.pool(), fp).await
+    }
+
+    /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered
+    /// by fingerprint (for the revocation sweep).
+    pub async fn active_ca_keys(&self) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
+        query::active_ca_keys(&self.pool()).await
     }
 
     /// The identity `id` with its keys, and the commit read at (also when absent).
