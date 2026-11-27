@@ -107,6 +107,17 @@ impl CertClient {
         .await
     }
 
+    /// `GET path`, asking for JSON, with one extra request header.
+    pub async fn get_json_with(&self, path: &str, name: &str, value: &str) -> Answer {
+        self.send(
+            self.http
+                .get(self.url(path))
+                .header(ACCEPT, "application/json")
+                .header(name, value),
+        )
+        .await
+    }
+
     /// `POST path` with a JSON body, asking for JSON.
     pub async fn post_json(&self, path: &str, body: serde_json::Value) -> Answer {
         self.send(
