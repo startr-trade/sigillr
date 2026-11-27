@@ -8,6 +8,7 @@
 
 pub mod answer;
 pub mod cache;
+pub mod docs;
 mod fresh;
 mod lookup;
 
@@ -59,7 +60,8 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_identity))
 }
 
-/// The REST API: the lookup routes, any origin without credentials, logged by route template.
+/// The REST API: the lookup routes, any origin without credentials, logged by route template;
+/// and `/openapi.json` and `/docs`.
 pub fn router(state: ApiState) -> Router {
     let (v1, _) = api().split_for_parts();
     let cors = CorsLayer::new()
@@ -77,11 +79,19 @@ pub fn router(state: ApiState) -> Router {
             }),
         )
         .with_state(state)
+        .merge(docs::router())
 }
 
 /// The OpenAPI description of [`router`]'s REST routes; needs no state.
 pub fn openapi() -> utoipa::openapi::OpenApi {
     api().split_for_parts().1
+}
+
+/// [`openapi`] as the committed `openapi.json` holds it: pretty-printed, with a final newline.
+pub fn openapi_json() -> String {
+    let mut s = openapi().to_pretty_json().unwrap_or_default();
+    s.push('\n');
+    s
 }
 
 /// Every REST route [`router`] registers, for the contract test.

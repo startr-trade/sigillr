@@ -143,13 +143,14 @@ pub struct Identity {
     /// Person or organisation.
     pub kind: IdentityKind,
     /// The pseudonym; null once blanked by a retire or disable.
+    #[schema(required = true)]
     pub pseudonym: Option<String>,
     /// The proofing level.
     pub proofing: Proofing,
     /// The lifecycle status.
     pub status: IdentityStatus,
     /// A pending or recent recovery; null until recovery exists.
-    #[schema(value_type = Option<Object>)]
+    #[schema(value_type = Option<Object>, required = true)]
     pub pending_recovery: Option<serde_json::Value>,
 }
 
@@ -169,8 +170,10 @@ pub struct Key {
     pub not_before: OffsetDateTime,
     /// End of validity; null when the key does not expire.
     #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
     pub not_after: Option<OffsetDateTime>,
     /// The revocation, or null.
+    #[schema(required = true)]
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
@@ -192,8 +195,10 @@ pub struct KeyLookup {
     pub not_before: OffsetDateTime,
     /// End of validity; null when the key does not expire.
     #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
     pub not_after: Option<OffsetDateTime>,
     /// The revocation, or null.
+    #[schema(required = true)]
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,

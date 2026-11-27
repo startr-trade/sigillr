@@ -28,6 +28,7 @@ utoipa-axum = "0.2"
 [dev-dependencies]
 http-body-util = "0.1"
 secrecy.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 sigillr-testkit.workspace = true
 tower = { version = "0.5", features = ["util"] }
