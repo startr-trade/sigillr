@@ -174,6 +174,20 @@ impl TestServer {
         jobs.run_once(SWEEP_JOB).await
     }
 
+    /// Runs the recovery finaliser once, as its scheduler tick does (FEAT-033).
+    pub async fn run_finaliser(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::finaliser_job(
+            Arc::clone(&self.service.account),
+            self.service.config.recovery.finaliser_interval,
+        ));
+        jobs.run_once(sigillr_account::recovery::FINALISER_JOB)
+            .await
+    }
+
     /// The registry's head commit.
     pub fn head(&self) -> CommitId {
         self.service.registry.head()

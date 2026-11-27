@@ -38,6 +38,8 @@ struct StatePage {
     enrolled_on: Option<String>,
     codes_left: u32,
     csrf: String,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 #[derive(Template)]
@@ -47,12 +49,16 @@ struct EnrolPage<'a> {
     secret_b32: &'a str,
     csrf: String,
     error: Option<&'static str>,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 #[derive(Template)]
 #[template(path = "two_factor_codes.html")]
 struct CodesPage<'a> {
     codes: &'a [String],
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 /// A form carrying only its CSRF token.
@@ -171,6 +177,7 @@ fn enrol_page(
             secret_b32: &e.secret_b32,
             csrf,
             error,
+            recovery: crate::pages::recover::notice(st, who),
         },
     )
 }
@@ -191,6 +198,7 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             enrolled_on: s.enrolled_at.map(day),
             codes_left: s.codes_left,
             csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_ENROL, now),
+            recovery: crate::pages::recover::notice(&st, &who),
         },
     )
 }
@@ -226,6 +234,7 @@ pub async fn confirm(
             StatusCode::OK,
             &CodesPage {
                 codes: codes.as_slice(),
+                recovery: crate::pages::recover::notice(&st, &who),
             },
         ),
         Err(FactorError::WrongCode) => match pending_enrolment(&st.account, &who.user_id).await {

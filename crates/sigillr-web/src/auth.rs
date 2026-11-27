@@ -104,7 +104,8 @@ impl FromRequestParts<AppState> for LoggedIn {
             .login(chain.as_deref(), staple.as_deref())
             .await
             .map_err(|refusal| RefusalResponse { refusal, json })?;
-        who.notices = sigillr_account::login_notices(&state.account, &who.user_id).await;
+        who.notices
+            .extend(sigillr_account::login_notices(&state.account, &who.user_id).await);
         Ok(who)
     }
 }

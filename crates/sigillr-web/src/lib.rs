@@ -43,7 +43,7 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
 }
 
-/// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`), the key ticket pages and the static
+/// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`), the key ticket pages, recovery (`/recover`, `/me/recoveries/{id}/cancel`) and the static
 /// assets, with the same-origin guard on every POST and the security headers on every response.
 pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
@@ -69,6 +69,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/keys/claim",
             get(pages::keys::claim_form).post(pages::keys::claim_submit),
         )
+        .route(
+            "/recover",
+            get(pages::recover::show).post(pages::recover::submit),
+        )
+        .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn(csrf::security_headers))

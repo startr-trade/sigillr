@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Two-factor{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Two-factor</h1>
 {% if let Some(on) = enrolled_on %}

@@ -44,6 +44,8 @@ struct MePage {
     confirm_csrf: String,
     /// The banner offering two-factor enrolment (FEAT-032).
     second_factor_missing: bool,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -115,6 +117,7 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
             second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+            recovery: crate::pages::recover::notice(&st, &who),
         },
     )
 }

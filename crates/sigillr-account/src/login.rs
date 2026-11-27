@@ -132,6 +132,8 @@ pub struct CheckedCert {
 pub enum LoginNotice {
     /// The identity has no second factor; `/me` offers enrolment (FEAT-032, Q-34).
     SecondFactorMissing,
+    /// A recovery is pending: every logged-in page shows it with a Cancel button (FEAT-033).
+    PendingRecovery(crate::recovery::PendingRecovery),
 }
 
 /// The notices for a login of `user`: [`LoginNotice::SecondFactorMissing`] while no second
@@ -309,6 +311,16 @@ impl LoginCheck {
         let answer = self.bound(&fp).await?;
         let now = self.clock.now();
         key_and_identity_usable(&answer, now)?;
+        // FEAT-033: a `LoggedIn` exists only for a bound, valid, unrevoked key, so every login
+        // that sees the pending recovery can cancel it.
+        let notices = answer
+            .identity
+            .pending_recovery
+            .as_ref()
+            .and_then(crate::recovery::PendingRecovery::from_index)
+            .map(LoginNotice::PendingRecovery)
+            .into_iter()
+            .collect();
         Ok(LoggedIn {
             user_id: answer.identity.record.user_id.clone(),
             key_fingerprint: fp,
@@ -316,7 +328,7 @@ impl LoginCheck {
             cert_not_after: checked.cert.not_after,
             proofing: answer.identity.record.proofing,
             auth_time: now,
-            notices: Vec::new(),
+            notices,
         })
     }
 
