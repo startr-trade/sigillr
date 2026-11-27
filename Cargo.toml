@@ -80,5 +80,5 @@ argon2 = { version = "0.5", features = ["std"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 data-encoding = "2"
 subtle = "2"
-askama = { version = "0.14", features = ["derive", "std"] }
+askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }
