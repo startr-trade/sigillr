@@ -245,6 +245,12 @@ impl Service {
             cfg: Arc::new(AccountConfig {
                 key_ticket_ttl,
                 second_factor,
+                recovery: sigillr_account::RecoveryConfig {
+                    waiting_window: time::Duration::try_from(config.lifetimes.waiting_window)
+                        .unwrap_or(sigillr_account::recovery::DEFAULT_WAITING_WINDOW),
+                    finaliser_interval: config.recovery.finaliser_interval,
+                    max_failures_per_day: config.recovery.max_failures_per_day,
+                },
             }),
             sealer,
             slow_hash,

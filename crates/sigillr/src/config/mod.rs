@@ -126,6 +126,16 @@ pub struct SecondFactorSettings {
     pub slow_hash_concurrency: u32,
 }
 
+/// Recovery (FEAT-033); the waiting window is [`Lifetimes::waiting_window`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverySettings {
+    /// How often the finaliser runs (`SIGILLR_RECOVERY_FINALISER_INTERVAL`, 60 s).
+    pub finaliser_interval: Duration,
+    /// Failed recovery checks a day before the form locks for an identity
+    /// (`SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY`, 20).
+    pub max_failures_per_day: u32,
+}
+
 /// The CA revocation checks (FEAT-017); the cache bound is [`Lifetimes::revocation_cache_max`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevocationSettings {
@@ -169,6 +179,8 @@ pub struct Config {
     pub second_factor: SecondFactorSettings,
     /// The CA revocation checks (FEAT-017).
     pub revocation: RevocationSettings,
+    /// Recovery (FEAT-033).
+    pub recovery: RecoverySettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -457,6 +469,8 @@ impl Config {
         let keep_ended = raw.duration("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS");
         let lookup = raw.duration("SIGILLR_LOOKUP_CACHE_MAX_AGE");
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
+        let finaliser = raw.duration("SIGILLR_RECOVERY_FINALISER_INTERVAL");
+        let recovery_failures = raw.parse("SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", parse::count);
         let auth_code = raw.duration("SIGILLR_AUTH_CODE_LIFETIME");
         let id_token = raw.duration("SIGILLR_ID_TOKEN_LIFETIME");
         let access = raw.duration("SIGILLR_ACCESS_TOKEN_LIFETIME");
@@ -584,6 +598,10 @@ impl Config {
                 sweep_interval: rev_sweep?,
                 crl_cache_bytes: rev_crl_bytes?,
                 allow_private_addresses: rev_private?,
+            },
+            recovery: RecoverySettings {
+                finaliser_interval: finaliser?,
+                max_failures_per_day: recovery_failures?,
             },
             web: WebSettings {
                 cert_origin: cert_origin?,

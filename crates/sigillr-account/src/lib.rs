@@ -18,6 +18,7 @@ pub mod ca_revocation;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
+pub mod recovery;
 pub mod register;
 pub mod second_factor;
 pub mod totp;
@@ -28,6 +29,10 @@ pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_tic
 pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal,
     RevocationCheck, login_notices,
+};
+pub use recovery::{
+    Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
+    RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
 pub use second_factor::SecondFactorConfig;
@@ -43,6 +48,8 @@ pub struct AccountConfig {
     pub key_ticket_ttl: Duration,
     /// The second factor's settings and the TOTP sealer's key reference (FEAT-032).
     pub second_factor: SecondFactorConfig,
+    /// The recovery settings (FEAT-033).
+    pub recovery: RecoveryConfig,
 }
 
 impl Default for AccountConfig {
@@ -50,6 +57,7 @@ impl Default for AccountConfig {
         AccountConfig {
             key_ticket_ttl: DEFAULT_KEY_TICKET_TTL,
             second_factor: SecondFactorConfig::default(),
+            recovery: RecoveryConfig::default(),
         }
     }
 }

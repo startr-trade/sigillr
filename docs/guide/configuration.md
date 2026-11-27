@@ -68,10 +68,12 @@ or file). Secrets are printed as `(set)`, never their value.
 | recovery-code hash passes | `SIGILLR_ARGON2_T` | `2` | read |
 | recovery-code hash lanes | `SIGILLR_ARGON2_P` | `1` | read |
 | concurrent slow hashes | `SIGILLR_SLOW_HASH_CONCURRENCY` | `2` | read |
+| recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
+| recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
-only by a later release: the waiting window, the code, token and refresh lifetimes, and the
+only by a later release: the code, token and refresh lifetimes, and the
 OCSP/CRL cache limit.
 
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
