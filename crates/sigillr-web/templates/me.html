@@ -16,4 +16,21 @@
 </li>
 {% endfor %}
 </ul>
+{% if !claims.is_empty() %}
+<h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">Keys waiting for confirmation</h2>
+<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+{% for c in claims %}
+<li class="flex flex-wrap items-center gap-2 px-4 py-3">
+<code class="font-mono">{{ c.fingerprint }}</code>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/confirm" class="ml-auto inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Confirm</button></form>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md border border-gray-300 px-3 py-1 text-sm">Reject</button></form>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<form method="post" action="/me/keys/tickets" class="mt-6">
+<input type="hidden" name="csrf" value="{{ open_csrf }}">
+<button type="submit" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Add a key</button>
+<span class="ml-2 text-sm text-muted">Opens a ticket that a new certificate claims.</span>
+</form>
 {% endblock %}

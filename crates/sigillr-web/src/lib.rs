@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use http::{StatusCode, header};
 use sigillr_account::{AccountDeps, LoginCheck};
 use sigillr_model::Clock;
@@ -43,8 +43,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
 }
 
-/// The certificate host's routes: `/`, `/signup`, `/me` and the static assets, with the
-/// same-origin guard on every POST and the security headers on every response.
+/// The certificate host's routes: `/`, `/signup`, `/me`, the key ticket pages and the static
+/// assets, with the same-origin guard on every POST and the security headers on every response.
 pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::home::index))
@@ -53,6 +53,19 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::signup::show).post(pages::signup::submit),
         )
         .route("/me", get(pages::me::show))
+        .route("/me/keys/tickets", post(pages::keys::open))
+        .route(
+            "/me/keys/tickets/{id}/confirm",
+            post(pages::keys::confirm_ticket),
+        )
+        .route(
+            "/me/keys/tickets/{id}/reject",
+            post(pages::keys::reject_ticket),
+        )
+        .route(
+            "/keys/claim",
+            get(pages::keys::claim_form).post(pages::keys::claim_submit),
+        )
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn(csrf::security_headers))

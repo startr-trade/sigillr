@@ -95,11 +95,11 @@ impl FromRequestParts<AppState> for LoggedIn {
 
 #[derive(Template)]
 #[template(path = "refusal.html")]
-struct RefusalPage<'a> {
-    title: &'a str,
-    reason: &'a str,
-    next: &'a str,
-    link: Option<(&'a str, &'a str)>,
+pub(crate) struct RefusalPage<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) reason: &'a str,
+    pub(crate) next: &'a str,
+    pub(crate) link: Option<(&'a str, &'a str)>,
 }
 
 /// The title, the reason and the next step shown for a refusal, and an optional link.

@@ -19,11 +19,15 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::Duration;
 
 mod grants;
+mod key_tickets;
 mod lock;
 mod purge;
 mod refresh;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
+pub use key_tickets::{
+    ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
+};
 pub use lock::AdvisoryGuard;
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
@@ -236,6 +240,11 @@ impl PrivateStore {
         tx.commit().await?;
         tracing::info!(rows = deleted, "deleted a user's private data");
         Ok(deleted)
+    }
+
+    /// The key tickets (FEAT-016), codes stored only as hashes.
+    pub fn key_tickets(&self) -> KeyTickets<'_> {
+        KeyTickets::new(&self.pool)
     }
 
     /// The refresh tokens, stored only as hashes.

@@ -1,4 +1,5 @@
-//! The certificate host's pages: home (`/`), sign-up (`/signup`) and the account page (`/me`).
+//! The certificate host's pages: home (`/`), sign-up (`/signup`), the account page (`/me`) and
+//! adding a key (`/me/keys/tickets`, `/keys/claim`).
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use sigillr_pki::PresentedChain;
 use crate::conn::ConnInfo;
 
 pub mod home;
+pub mod keys;
 pub mod me;
 pub mod signup;
 
