@@ -1381,6 +1381,36 @@ mod tests {
         ));
     }
 
+    /// FEAT-033 R-5: a code verifies once and fails the second time with `WrongCode`; two
+    /// concurrent verifies of one code give exactly one success; a released code verifies again.
+    #[tokio::test]
+    async fn recovery_code_single_use() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let (_, codes) = rig.enrol(&u).await;
+        let sf = rig.sf();
+        sf.verify_recovery_code(&u, AttemptScope::Recovery, &codes[0])
+            .await
+            .unwrap();
+        assert!(matches!(
+            sf.verify_recovery_code(&u, AttemptScope::Recovery, &codes[0])
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+
+        let (a, b) = tokio::join!(
+            sf.verify_recovery_code(&u, AttemptScope::Recovery, &codes[1]),
+            sf.verify_recovery_code(&u, AttemptScope::Recovery, &codes[1]),
+        );
+        let ok: Vec<RecoveryCodeUse> = [a, b].into_iter().filter_map(Result::ok).collect();
+        assert_eq!(ok.len(), 1, "exactly one of two concurrent uses succeeds");
+
+        sf.release_recovery_code(ok[0].clone()).await.unwrap();
+        sf.verify_recovery_code(&u, AttemptScope::Recovery, &codes[1])
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn totp_and_recovery_share_one_counter() {
         let rig = Rig::new(true);
