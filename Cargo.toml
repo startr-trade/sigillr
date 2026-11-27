@@ -25,6 +25,7 @@ sigillr-testkit = { path = "crates/sigillr-testkit", version = "0.1.0" }
 sigillr-pki = { path = "crates/sigillr-pki", version = "0.1.0" }
 sigillr-oidc = { path = "crates/sigillr-oidc", version = "0.1.0" }
 sigillr-account = { path = "crates/sigillr-account", version = "0.1.0" }
+sigillr-telemetry = { path = "crates/sigillr-telemetry", version = "0.1.0" }
 toml = "0.9"
 clap = { version = "4.5", features = ["derive", "env"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
@@ -40,6 +41,7 @@ tracing = "0.1.44"
 ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519", "std", "alloc"] }
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "parallel"] }
 tempfile = "3.20.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
@@ -54,7 +56,7 @@ const-oid = { version = "0.9", features = ["db"] }
 async-trait = "0.1"
 base64 = "0.23"
 zeroize = "1"
-url = "2"
+url = "2.5"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12"] }
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful", "service"] }
@@ -71,7 +73,6 @@ regex = "1.13.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 uuid = { version = "1.18", features = ["v4"] }
 # FEAT-032: the second factor (pure Rust; reqwest with rustls and the graviola provider, no C).
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
 rustls-native-certs = "0.8"
 hmac = "0.12"
 sha1 = "0.10"
@@ -79,4 +80,5 @@ argon2 = { version = "0.5", features = ["std"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 data-encoding = "2"
 subtle = "2"
-askama = "0.14"
+askama = { version = "0.14", features = ["derive", "std"] }
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }

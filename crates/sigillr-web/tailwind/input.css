@@ -1,5 +1,13 @@
-/* Input of `make css`: the Tailwind layers. Every style is a utility class in the templates
-   (ADR-0026); this file adds nothing of its own. */
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Input of `make css` (Tailwind standalone CLI v4). Every style is a utility class in the
+   templates (ADR-0026); this file adds only the brand theme. The output, assets/app.css, is
+   committed and embedded in the binary, so neither cargo nor `make ci` needs this tool.
+   Colours and fonts follow the brand assets in assets/brand/ (the Sigillr mark and lockups). */
+@import "tailwindcss" source(none);
+@source "../templates/**/*.html";
+
+@theme {
+  --color-seal: #26317E;    /* lockup navy */
+  --color-saffron: #E8871E; /* lockup arrow */
+  --color-muted: #8A8FA8;   /* lockup origin word */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+}

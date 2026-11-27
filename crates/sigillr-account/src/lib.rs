@@ -13,11 +13,13 @@ use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
+pub mod key_ticket;
 pub mod login;
 pub mod register;
 pub mod second_factor;
 pub mod totp;
 
+pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
 };
