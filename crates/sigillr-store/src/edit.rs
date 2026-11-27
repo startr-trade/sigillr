@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use sigillr_model::id::sha256;
 use sigillr_model::{
-    By, Fingerprint, IdentityRecord, KeyRecord, Mapping, OpKind, OpRecord, OpSeq, UserId, to_yaml,
+    By, Fingerprint, IdentityRecord, IdentityStatus, KeyRecord, Mapping, OpKind, OpRecord, OpSeq,
+    UserId, to_yaml,
 };
 use time::OffsetDateTime;
 
@@ -32,7 +33,23 @@ pub const EDIT_OPERATIONS: &[&str] = &[
     "push_op",
     "ops",
     "ops_head",
+    "require",
 ];
+
+/// A condition a write depends on, checked inside `Registry::commit`'s closure: under the write
+/// mutex, against head, at the fast-forward point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Precondition {
+    /// Optimistic concurrency: the plan was made from a read whose last op was this.
+    OpsHeadIs(Option<OpSeq>),
+    /// The key was never bound to any identity, in any status (fingerprint files are never
+    /// removed, so a revoked key is never bound again).
+    KeyUnbound(Fingerprint),
+    /// The identity's status is this.
+    IdentityStatusIs(IdentityStatus),
+    /// No identity directory at head.
+    IdentityAbsent,
+}
 
 /// The staged change of one commit, for one identity.
 pub struct Edit<'a> {
@@ -214,6 +231,27 @@ impl<'a> Edit<'a> {
     /// The seq of the last op at head (`None` for a new identity).
     pub fn ops_head(&self) -> Option<OpSeq> {
         self.ops_head
+    }
+
+    /// Checks `p`; `PreconditionFailed(p.clone())` when it does not hold.
+    pub fn require(&self, p: &Precondition) -> Result<(), StoreError> {
+        let holds = match p {
+            Precondition::OpsHeadIs(seq) => self.ops_head == *seq,
+            Precondition::KeyUnbound(fp) => {
+                !self.claimed.contains(fp) && self.snap.owner_of(fp)?.is_none()
+            }
+            Precondition::IdentityStatusIs(st) => {
+                self.identity.as_ref().map(|r| r.status) == Some(*st)
+            }
+            Precondition::IdentityAbsent => {
+                !self.snap.exists(&layout::identity_dir(&self.user_id))?
+            }
+        };
+        if holds {
+            Ok(())
+        } else {
+            Err(StoreError::PreconditionFailed(p.clone()))
+        }
     }
 
     /// The kinds pushed in this edit, in order.

@@ -541,3 +541,71 @@ fn registry_refuses_other_instance_origin() {
         Err(StoreError::AlreadyInitialised)
     ));
 }
+
+#[test]
+fn preconditions_checked_at_fast_forward() {
+    use sigillr_model::Mapping;
+    use sigillr_store::Precondition;
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let a = register_request(1, NOW);
+    let b = register_request(2, NOW);
+    let (alice, bob_fp) = (a.user_id.clone(), b.key.fingerprint);
+    let bob = b.user_id.clone();
+    reg.register(a, NOW).unwrap();
+    reg.register(b, NOW).unwrap();
+    let edit_op = OpKind::new_static("edit");
+
+    let attempt = |id: &UserId, p: Precondition| {
+        reg.commit(id, NOW, |e| {
+            e.require(&p)?;
+            e.push_op(edit_op.clone(), By::User, None, Mapping::new())?;
+            Ok(())
+        })
+    };
+    let refused = |id: &UserId, p: Precondition| {
+        let head = reg.head();
+        match attempt(id, p.clone()) {
+            Err(StoreError::PreconditionFailed(q)) => assert_eq!(q, p),
+            other => panic!("{p:?}: {other:?}"),
+        }
+        assert_eq!(reg.head(), head, "{p:?} moved head");
+        assert_eq!(reg.reader().head().unwrap(), head);
+    };
+
+    // stale or false values fail and leave head unchanged
+    refused(&alice, Precondition::OpsHeadIs(None));
+    refused(&alice, Precondition::OpsHeadIs(Some(OpSeq::new(2))));
+    refused(&alice, Precondition::KeyUnbound(bob_fp));
+    refused(
+        &alice,
+        Precondition::IdentityStatusIs(IdentityStatus::Disabled),
+    );
+    refused(&alice, Precondition::IdentityAbsent);
+    // a revoked key on another identity is still bound
+    reg.revoke_key(&bob, &bob_fp, By::User, "user", None, NOW)
+        .unwrap();
+    refused(&alice, Precondition::KeyUnbound(bob_fp));
+
+    // fresh values go through
+    let fresh = new_key(Alg::P256, NOW).fingerprint;
+    for p in [
+        Precondition::OpsHeadIs(Some(OpSeq::FIRST)),
+        Precondition::KeyUnbound(fresh),
+        Precondition::IdentityStatusIs(IdentityStatus::Active),
+    ] {
+        let head = reg.head();
+        let c = attempt(&alice, p.clone()).unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
+        assert_eq!(c.parent, head);
+        // the next attempt sees the op just pushed
+        if let Precondition::OpsHeadIs(_) = p {
+            refused(&alice, p);
+        }
+    }
+    let carol = user_id(3);
+    let c = reg
+        .commit(&carol, NOW, |e| e.require(&Precondition::IdentityAbsent))
+        .unwrap();
+    assert_eq!(reg.head(), c.commit);
+}

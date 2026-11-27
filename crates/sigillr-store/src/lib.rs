@@ -13,7 +13,7 @@ pub mod sign;
 
 #[doc(hidden)]
 pub use edit::EDIT_OPERATIONS;
-pub use edit::Edit;
+pub use edit::{Edit, Precondition};
 pub use error::StoreError;
 pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{
