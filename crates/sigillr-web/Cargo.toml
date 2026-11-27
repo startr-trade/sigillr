@@ -9,6 +9,14 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+askama.workspace = true
+data-encoding.workspace = true
+hmac.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sigillr-account.workspace = true
+sigillr-model.workspace = true
+time.workspace = true
 axum.workspace = true
 http.workspace = true
 hyper.workspace = true
@@ -22,6 +30,7 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 tempfile.workspace = true
 
 [lints]

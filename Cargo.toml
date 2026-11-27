@@ -64,3 +64,6 @@ unicode-security = "0.1.3"
 regex = "1.13.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 async-trait = "0.1"
+askama = "0.14"
+hmac = "0.12"
+data-encoding = "2"
