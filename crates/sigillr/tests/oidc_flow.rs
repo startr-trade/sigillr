@@ -6,7 +6,9 @@ mod support;
 use serde_json::json;
 use sigillr_account::record_revocation_inputs;
 use sigillr_model::UserId;
-use support::oidc::{PUBLIC_CLIENT, authorize_path, clients_file, redirect_params, verifier};
+use support::oidc::{
+    OidcTestClient, PUBLIC_CLIENT, RpKind, authorize_path, clients_file, redirect_params, verifier,
+};
 use support::{CertClient, Options, TestCa, TestServer};
 use time::Duration;
 use time::macros::datetime;
@@ -148,4 +150,57 @@ async fn login_refused_without_bound_valid_cert() {
     check(expired.get_json(&path).await, 403, "certificate_expired");
     assert_eq!(silent_error(expired.get(&silent).await), "login_required");
     assert_eq!(codes_of(&s, "expired-person").await, 0);
+}
+
+/// The server clock's now, in seconds (for DPoP `iat`).
+fn now_of(s: &TestServer) -> i64 {
+    sigillr_model::Clock::now(&*s.clock).unix_timestamp()
+}
+
+/// R-2: a code exchanged 61 s after it was issued is `invalid_grant`; another exchanged at
+/// +59 s succeeds.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn code_older_than_60s_refused() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "slow-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+
+    let v = verifier(3);
+    let code = rp.authorize(&person, &v, "n1").await;
+    s.clock.advance(Duration::seconds(61));
+    let res = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(res.status, 400, "{}", res.body);
+    assert_eq!(res.json()["error"], "invalid_grant");
+
+    let code = rp.authorize(&person, &v, "n2").await;
+    s.clock.advance(Duration::seconds(59));
+    let res = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(res.json()["token_type"], "DPoP");
+}
+
+/// R-4: userinfo answers a JSON object whose only member is `sub`, the user_id.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn userinfo_returns_only_sub() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "info-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(4);
+    let code = rp.authorize(&person, &v, "n").await;
+    let tokens = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let at = tokens.json()["access_token"].as_str().unwrap().to_owned();
+
+    let ep = rp.userinfo_endpoint();
+    let proof = rp.proof("GET", &ep, Some(&at), None, now_of(&s));
+    let res = rp.call(&ep, &format!("DPoP {at}"), Some(&proof)).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let body = res.json();
+    let members: Vec<&String> = body.as_object().expect("an object").keys().collect();
+    assert_eq!(members, vec!["sub"]);
+    assert_eq!(body["sub"], "info-person");
 }

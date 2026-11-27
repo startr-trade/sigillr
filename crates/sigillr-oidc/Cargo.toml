@@ -26,6 +26,7 @@ time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+utoipa = { version = "6", features = ["time", "uuid"] }
 
 [dev-dependencies]
 criterion.workspace = true

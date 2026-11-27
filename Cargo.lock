@@ -3944,6 +3944,7 @@ dependencies = [
  "axum",
  "clap",
  "data-encoding",
+ "http",
  "opentelemetry",
  "opentelemetry_sdk",
  "reqwest",
@@ -4110,6 +4111,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "utoipa",
 ]
 
 [[package]]

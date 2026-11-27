@@ -22,7 +22,7 @@ enum Command {
     /// SIGILLR_TLS_KEY_FILE, SIGILLR_CSRF_KEY and SIGILLR_SEAL_KEY; with SIGILLR_CERT_ORIGIN set, also
     /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE.
     Serve,
-    /// Print the contract (lookup API and certificate-host JSON routes) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
+    /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
     /// Inspect the configuration read from the environment.
     Config {
@@ -66,7 +66,7 @@ pub fn run() -> ExitCode {
         None => ExitCode::SUCCESS,
         Some(Command::Serve) => serve(),
         Some(Command::Openapi) => {
-            print!("{}", sigillr_web::api::openapi_json());
+            print!("{}", crate::contract::openapi_json());
             ExitCode::SUCCESS
         }
         Some(Command::Config {

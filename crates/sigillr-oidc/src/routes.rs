@@ -1,7 +1,8 @@
 //! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
 //! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
-//! `Access-Control-Allow-Origin: *` (ADR-0023). The certificate host has none yet; the flow
-//! items add the authorisation endpoint and the mTLS aliases there.
+//! `Access-Control-Allow-Origin: *` (ADR-0023); `/oauth2/token` and `/oauth2/userinfo`
+//! (FEAT-019). On the certificate host: `/oauth2/authorize` with its decision, and the mTLS
+//! aliases of the token endpoint and userinfo.
 
 use std::sync::Arc;
 
@@ -35,18 +36,34 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
     });
     let register = Router::new()
         .route("/oauth2/register", post(crate::dcr::register))
-        .with_state(p);
+        .with_state(Arc::clone(&p));
+    let flow = Router::new()
+        .route("/oauth2/token", post(crate::token::token))
+        .route(
+            "/oauth2/userinfo",
+            get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
+        )
+        .with_state(Arc::clone(&p));
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
         .route("/oauth2/jwks.json", get(jwks))
         .with_state(state)
         .merge(register)
+        .merge(flow)
 }
 
 /// The certificate host's routes: the authorisation endpoint (`GET` and `POST
 /// /oauth2/authorize`) and the consent decision (`POST /oauth2/authorize/decision`, behind the
 /// same-origin guard), with the security headers (`frame-ancestors 'none'`, `no-store`).
 pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
+    // The mTLS endpoint aliases (RFC 8705 §5).
+    let aliases = Router::new()
+        .route("/oauth2/token", post(crate::token::token))
+        .route(
+            "/oauth2/userinfo",
+            get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
+        )
+        .with_state(Arc::clone(&p));
     let state = CertState { app, provider: p };
     let decision = Router::new()
         .route("/oauth2/authorize/decision", post(authorize::decision))
@@ -59,6 +76,7 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
         .merge(decision)
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)
+        .merge(aliases)
 }
 
 /// A cacheable answer any origin may read.

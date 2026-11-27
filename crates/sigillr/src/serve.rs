@@ -296,7 +296,7 @@ pub fn public_routes(service: &Service) -> axum::Router {
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
     });
-    sigillr_web::api::contract_router().fallback_service(api)
+    crate::contract::contract_router().fallback_service(api)
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
@@ -315,7 +315,8 @@ pub async fn run(
     bootstrap_keys(service, &provider).await;
     let public = public_routes(service).merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
     let cert_host = sigillr_web::cert_host_routes(state.clone())
-        .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state));
+        .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
+        .merge(crate::contract::contract_router());
     // Periodic jobs are added to this one scheduler.
     let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
     jobs.add(sweep_job(

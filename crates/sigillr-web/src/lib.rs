@@ -71,7 +71,6 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::keys::claim_form).post(pages::keys::claim_submit),
         )
         .route("/assets/{name}", get(asset))
-        .merge(api::contract_router())
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)

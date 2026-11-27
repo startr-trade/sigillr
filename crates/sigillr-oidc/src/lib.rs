@@ -25,7 +25,10 @@ pub mod jws;
 pub mod keys;
 pub mod pkce;
 pub mod routes;
+pub mod rs;
+pub mod token;
 pub mod tokens;
+pub mod userinfo;
 
 pub use client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, authenticate};
 pub use clients::{
@@ -41,6 +44,25 @@ pub use jws::{Alg, Header, JwsError, peek_header, sign_compact, verify_compact, 
 pub use keys::{KeyError, KeyPolicy, ROTATION_LOCK, RotationReport, SigningKeys, rotation_job};
 pub use routes::{cert_host_routes, public_routes};
 pub use tokens::{Acr, Amr, LifetimeError, Scope, TokenLifetimes};
+
+/// The OpenAPI description of the provider's JSON endpoints that the contract carries:
+/// the token endpoint and userinfo (B-035, B-057), from the real handlers' annotations.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(token::token, userinfo::userinfo_get, userinfo::userinfo_post))]
+    struct Doc;
+    <Doc as utoipa::OpenApi>::openapi()
+}
+
+/// Every method and path [`openapi`] describes, as the routers mount them (on the public host,
+/// and again as the certificate host's mTLS aliases), for the contract test.
+pub fn route_table() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("POST", "/oauth2/token"),
+        ("GET", "/oauth2/userinfo"),
+        ("POST", "/oauth2/userinfo"),
+    ]
+}
 
 /// What the provider is configured with.
 #[derive(Debug, Clone)]

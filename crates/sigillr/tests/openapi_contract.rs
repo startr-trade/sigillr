@@ -1,5 +1,6 @@
 //! The committed contract (`crates/sigillr-api/openapi.json`) is the merged one: the lookup API
-//! and the certificate host's JSON routes (FEAT-016 T13).
+//! and the certificate host's JSON routes (FEAT-016 T13), and the OIDC token endpoint and
+//! userinfo (FEAT-019), assembled by `sigillr::contract::openapi()`.
 
 use std::collections::BTreeSet;
 
@@ -21,11 +22,12 @@ fn described(doc: &utoipa::openapi::OpenApi) -> BTreeSet<(String, String)> {
     out
 }
 
-/// R-1: every route of `sigillr_web::api::routes()` and of the lookup API's router is in the
-/// committed contract, which equals `sigillr_web::api::openapi()`.
+/// R-1: every route of `sigillr_web::api::routes()`, of the lookup API's router and of the OIDC
+/// provider's described routes is in the committed contract, which equals
+/// `sigillr::contract::openapi()`.
 #[test]
 fn cert_host_routes_in_contract() {
-    let merged = sigillr_web::api::openapi();
+    let merged = sigillr::contract::openapi();
     let in_contract = described(&merged);
     let routed: BTreeSet<(String, String)> = sigillr_web::api::route_table()
         .into_iter()
@@ -35,9 +37,15 @@ fn cert_host_routes_in_contract() {
                 .into_iter()
                 .map(|(m, p)| (m.as_str().to_owned(), p.to_owned())),
         )
+        .chain(
+            sigillr_oidc::route_table()
+                .into_iter()
+                .map(|(m, p)| (m.to_owned(), p.to_owned())),
+        )
         .collect();
     assert_eq!(in_contract, routed, "the contract and the routes differ");
     assert!(in_contract.contains(&("POST".to_owned(), "/signup".to_owned())));
+    assert!(in_contract.contains(&("POST".to_owned(), "/oauth2/token".to_owned())));
 
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sigillr-api/openapi.json");
     let committed: serde_json::Value =
