@@ -7,6 +7,7 @@
 pub mod ca;
 pub mod client;
 pub mod server;
+pub mod transit;
 
 pub use ca::TestCa;
 #[allow(unused_imports)]

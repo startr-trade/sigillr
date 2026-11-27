@@ -1,7 +1,14 @@
 {% extends "layout.html" %}
 {% block title %}{{ user_id }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">{{ user_id }}</h1>
+{% if second_factor_missing %}
+<div class="mt-4 rounded-md border border-gray-300 px-4 py-3">
+<p>Two-factor is not set up for this identity.</p>
+<p class="mt-1"><a class="text-seal underline" href="/me/2fa">Set up two-factor</a></p>
+</div>
+{% endif %}
 <dl class="mt-4 space-y-1">
 <div><dt class="inline font-semibold">user_id</dt> <dd class="inline font-mono">{{ user_id }}</dd></div>
 {% if let Some(p) = pseudonym %}<div><dt class="inline font-semibold">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div>{% endif %}

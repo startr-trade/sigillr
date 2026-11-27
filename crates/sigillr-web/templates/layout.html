@@ -13,6 +13,8 @@
 <a href="/"><img src="/assets/sigillr-lockup-light.svg" alt="Sigillr" width="144" height="40" class="h-10 w-auto"></a>
 </div>
 </header>
+{#- The notices slot: logged-in pages include partials/notices.html (FEAT-033). -#}
+{% block notices %}{% endblock %}
 <main class="mx-auto max-w-3xl px-4 py-8">
 {% block content %}{% endblock %}
 </main>

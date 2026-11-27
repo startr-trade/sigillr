@@ -114,6 +114,18 @@ pub async fn register(
             return Err(SignUpError::Refused(Refusal::Unavailable));
         }
     }
+    // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
+    // addresses) in the private store only; the key file names just the issuer's DN. It is
+    // stored before the commit, so a bound CA-issued key always has its inputs: if the write
+    // fails the sign-up is refused with nothing committed. If the commit then fails, the row
+    // stays: it holds no public data, names a key that is not bound (the sweep reads only bound
+    // keys) and `PrivateStore::delete_user` removes it with the user's other private data.
+    if let Some(issuer) = &cert.issuer
+        && let Err(e) = record_revocation_inputs(deps, &user_id, &cert.cert, issuer).await
+    {
+        tracing::error!(error = %e, "revocation inputs not stored: sign-up refused");
+        return Err(SignUpError::Refused(Refusal::Unavailable));
+    }
     let req = Register {
         user_id: user_id.clone(),
         kind: Kind::Person,
@@ -133,14 +145,6 @@ pub async fn register(
             other => SignUpError::Store(other),
         })?;
     deps.index_to(&committed).await;
-    // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
-    // addresses) in the private store only; the key file names just the issuer's DN. The key is
-    // bound already, so a failed write is logged, not turned into a refusal.
-    if let Some(issuer) = &cert.issuer
-        && let Err(e) = record_revocation_inputs(deps, &user_id, &cert.cert, issuer).await
-    {
-        tracing::error!(error = %e, "revocation inputs not stored for a CA-issued key");
-    }
     Ok(RegisteredIdentity {
         user_id,
         commit: committed.commit,

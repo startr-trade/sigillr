@@ -67,6 +67,13 @@ impl Env {
             audit: Arc::new(MemoryAuditSink::new()),
             metrics: sigillr_telemetry::Metrics::noop(),
             cfg: Arc::new(AccountConfig::default()),
+            sealer: Arc::new(
+                sigillr_pki::LocalSealer::from_base64(
+                    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+                )
+                .unwrap(),
+            ),
+            slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
         };
         let login = LoginCheck::new(

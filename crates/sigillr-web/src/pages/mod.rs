@@ -1,5 +1,6 @@
 //! The certificate host's pages: home (`/`), sign-up (`/signup`), the account page (`/me`) and
-//! adding a key (`/me/keys/tickets`, `/keys/claim`).
+//! adding a key (`/me/keys/tickets`, `/keys/claim`), two-factor (`/me/2fa`) and recovery
+//! (`/recover`, `/me/recoveries/{id}/cancel`).
 
 use std::sync::Arc;
 
@@ -14,7 +15,9 @@ use crate::conn::ConnInfo;
 pub mod home;
 pub mod keys;
 pub mod me;
+pub mod recover;
 pub mod signup;
+pub mod two_factor;
 
 /// The chain the connection presented, if any.
 pub(crate) fn presented(parts: &Parts) -> Option<Arc<PresentedChain>> {

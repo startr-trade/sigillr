@@ -174,9 +174,49 @@ pub struct Identity {
     pub proofing: Proofing,
     /// The lifecycle status.
     pub status: IdentityStatus,
-    /// A pending or recent recovery; null until recovery exists.
-    #[schema(value_type = Option<Object>, required = true)]
-    pub pending_recovery: Option<serde_json::Value>,
+    /// The recovery waiting for its deadline; null when none is pending.
+    #[schema(required = true)]
+    pub pending_recovery: Option<PendingRecovery>,
+}
+
+/// The second factor that authorised a recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryFactor {
+    /// A code from an authenticator app.
+    Totp,
+    /// One of the identity's recovery codes.
+    RecoveryCode,
+}
+
+/// A recovery waiting for its deadline: the key it will bind, the second factor that
+/// authorised it, and when it takes effect unless one of the identity's bound keys cancels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PendingRecovery {
+    /// The recovery's id: 26 Crockford base32 characters.
+    pub recovery_id: String,
+    /// The fingerprint of the key it will bind.
+    pub new_key: String,
+    /// The second factor that authorised it.
+    pub authorised_by: RecoveryFactor,
+    /// When it was requested.
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: OffsetDateTime,
+    /// When it takes effect unless cancelled.
+    #[serde(with = "time::serde::rfc3339")]
+    pub effective_after: OffsetDateTime,
+}
+
+impl PendingRecovery {
+    /// The pending recovery in the index's `pending_recovery` JSON; `None` (logged) when it does
+    /// not read.
+    fn from_index(v: &serde_json::Value) -> Option<PendingRecovery> {
+        let p = serde_json::from_value(v.clone());
+        if let Err(e) = &p {
+            tracing::warn!(error = %e, "unreadable pending recovery in the index");
+        }
+        p.ok()
+    }
 }
 
 /// A key, as listed in an identity lookup.
@@ -434,7 +474,7 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<serde_json::Value>) -> Identity {
+fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -458,7 +498,12 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<serde_json::Valu
 
 impl From<&IdentityView> for Identity {
     fn from(v: &IdentityView) -> Identity {
-        identity_record(&v.record, v.pending_recovery.clone())
+        identity_record(
+            &v.record,
+            v.pending_recovery
+                .as_ref()
+                .and_then(PendingRecovery::from_index),
+        )
     }
 }
 

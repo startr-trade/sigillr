@@ -47,7 +47,7 @@ pub struct AppState {
     pub metrics: Metrics,
 }
 
-/// The certificate host's routes: `/`, `/signup`, `/me`, the key ticket pages and the static
+/// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`), the key ticket pages, recovery (`/recover`, `/me/recoveries/{id}/cancel`) and the static
 /// assets, with the same-origin guard on every POST and the security headers on every response.
 pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
@@ -57,6 +57,9 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::signup::show).post(pages::signup::submit),
         )
         .route("/me", get(pages::me::show))
+        .route("/me/2fa", get(pages::two_factor::show))
+        .route("/me/2fa/enrol", post(pages::two_factor::enrol))
+        .route("/me/2fa/confirm", post(pages::two_factor::confirm))
         .route("/me/keys/tickets", post(pages::keys::open))
         .route(
             "/me/keys/tickets/{id}/confirm",
@@ -70,6 +73,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/keys/claim",
             get(pages::keys::claim_form).post(pages::keys::claim_submit),
         )
+        .route(
+            "/recover",
+            get(pages::recover::show).post(pages::recover::submit),
+        )
+        .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route("/assets/{name}", get(asset))
         .merge(api::contract_router())
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

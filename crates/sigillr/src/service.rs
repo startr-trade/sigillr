@@ -221,6 +221,64 @@ impl Service {
         let audit: Arc<dyn AuditSink> = Arc::new(TracingAuditSink);
         let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
             .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
+        // FEAT-032: TOTP secrets are sealed by the Transit engine when one is configured; without
+        // one the local sealer stands in (with a key that lives only in this process) and
+        // enrolment refuses with `KmsRequired`, as only a KMS may seal them.
+        let sf = &config.second_factor;
+        // A Transit engine that cannot be set up is logged, not fatal: two-factor answers 503
+        // and certificate login continues.
+        let transit = sf
+            .transit
+            .clone()
+            .map(sigillr_pki::TransitSealer::new)
+            .transpose()
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %e, "the TOTP key service cannot be used; two-factor is unavailable");
+                None
+            });
+        let (sealer, key_ref): (Arc<dyn sigillr_pki::Sealer>, String) = match transit {
+            Some(transit) => {
+                let key_ref = transit.key_ref().to_owned();
+                (Arc::new(transit), key_ref)
+            }
+            None => {
+                let key = sigillr_pki::crypto::random_bytes::<32>();
+                let local = sigillr_pki::LocalSealer::from_base64(&base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    key,
+                ))
+                .expect("32 random bytes make a local sealing key");
+                (
+                    Arc::new(local),
+                    sigillr_account::second_factor::DEFAULT_TOTP_KEY_REF.to_owned(),
+                )
+            }
+        };
+        let dur = |d: std::time::Duration, dflt: time::Duration| {
+            time::Duration::try_from(d).unwrap_or(dflt)
+        };
+        let second_factor = sigillr_account::SecondFactorConfig {
+            policy: sigillr_account::second_factor::AttemptPolicy {
+                max_failures: sf.max_failures,
+                window: dur(sf.window, sigillr_account::second_factor::DEFAULT_WINDOW),
+                lockout: dur(sf.lockout, sigillr_account::second_factor::DEFAULT_LOCKOUT),
+            },
+            enrol_ttl: dur(
+                sf.enrol_ttl,
+                sigillr_account::second_factor::DEFAULT_ENROL_TTL,
+            ),
+            issuer: sf.issuer.clone(),
+            hash: sigillr_account::second_factor::RecoveryHashParams {
+                m_kib: sf.argon2_m_kib,
+                t: sf.argon2_t,
+                p: sf.argon2_p,
+            },
+            key_ref,
+        };
+        let slow_hash = Arc::new(tokio::sync::Semaphore::new(
+            usize::try_from(sf.slow_hash_concurrency)
+                .unwrap_or(sigillr_account::second_factor::DEFAULT_SLOW_HASH_CONCURRENCY),
+        ));
         let rev = &config.revocation;
         let rev_cfg = RevocationConfig {
             max_cache_age: config.lifetimes.revocation_cache_max,
@@ -249,7 +307,18 @@ impl Service {
             clock: Arc::clone(&clock),
             audit,
             metrics: metrics.clone(),
-            cfg: Arc::new(AccountConfig { key_ticket_ttl }),
+            cfg: Arc::new(AccountConfig {
+                key_ticket_ttl,
+                second_factor,
+                recovery: sigillr_account::RecoveryConfig {
+                    waiting_window: time::Duration::try_from(config.lifetimes.waiting_window)
+                        .unwrap_or(sigillr_account::recovery::DEFAULT_WAITING_WINDOW),
+                    finaliser_interval: config.recovery.finaliser_interval,
+                    max_failures_per_day: config.recovery.max_failures_per_day,
+                },
+            }),
+            sealer,
+            slow_hash,
             ca_checks: Some(ca_checks),
         });
 

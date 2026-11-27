@@ -5,7 +5,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
-use sigillr_account::{LoggedIn, Refusal};
+use sigillr_account::{LoggedIn, LoginNotice, Refusal};
 use sigillr_model::{EffectiveKeyStatus, Issuer};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
@@ -42,6 +42,10 @@ struct MePage {
     claims: Vec<ClaimRow>,
     open_csrf: String,
     confirm_csrf: String,
+    /// The banner offering two-factor enrolment (FEAT-032).
+    second_factor_missing: bool,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -112,6 +116,8 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             claims,
             open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
+            second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+            recovery: crate::pages::recover::notice(&st, &who),
         },
     )
 }

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use sigillr_index::Index;
 use sigillr_model::{AuditSink, Clock, UserId};
+use sigillr_pki::Sealer;
 use sigillr_pki::revocation::RevocationChecker;
 use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
@@ -19,15 +20,24 @@ pub mod jobs;
 pub mod key_ticket;
 pub mod login;
 pub mod notice;
+pub mod recovery;
 pub mod register;
+pub mod second_factor;
+pub mod totp;
 
 pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
 pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
-    CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
+    CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal,
+    RevocationCheck, login_notices,
+};
+pub use recovery::{
+    Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
+    RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use second_factor::SecondFactorConfig;
 
 /// The default of `SIGILLR_KEY_TICKET_TTL`: time to switch browser profile, set without a
 /// benchmark.
@@ -38,12 +48,18 @@ pub const DEFAULT_KEY_TICKET_TTL: Duration = Duration::minutes(10);
 pub struct AccountConfig {
     /// How long a key ticket stays open (`SIGILLR_KEY_TICKET_TTL`).
     pub key_ticket_ttl: Duration,
+    /// The second factor's settings and the TOTP sealer's key reference (FEAT-032).
+    pub second_factor: SecondFactorConfig,
+    /// The recovery settings (FEAT-033).
+    pub recovery: RecoveryConfig,
 }
 
 impl Default for AccountConfig {
     fn default() -> Self {
         AccountConfig {
             key_ticket_ttl: DEFAULT_KEY_TICKET_TTL,
+            second_factor: SecondFactorConfig::default(),
+            recovery: RecoveryConfig::default(),
         }
     }
 }
@@ -67,6 +83,10 @@ pub struct AccountDeps {
     pub metrics: Metrics,
     /// The account settings.
     pub cfg: Arc<AccountConfig>,
+    /// The TOTP sealer; enrolment needs it to be a KMS (FEAT-032).
+    pub sealer: Arc<dyn Sealer>,
+    /// The limit on concurrent slow hashes (`SIGILLR_SLOW_HASH_CONCURRENCY`, FEAT-032).
+    pub slow_hash: Arc<tokio::sync::Semaphore>,
     /// The CA revocation checker (FEAT-017); `None`: no CA source, so every CA-issued
     /// certificate's status is unknown and it cannot log in.
     pub ca_checks: Option<Arc<RevocationChecker>>,

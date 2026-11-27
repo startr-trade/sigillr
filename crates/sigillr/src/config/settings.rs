@@ -128,6 +128,23 @@ pub static SETTINGS: &[Setting] = &[
     s("CRL cache size", "SIGILLR_REVOCATION_CRL_CACHE_BYTES", Kind::Text, Value("64MiB"), false, "FEAT-017"),
     s("revocation fetches to private addresses", "SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES", Kind::Text, Value("false"), false, "FEAT-017"),
     s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Path, Unset, false, "FEAT-016, FEAT-017"),
+    s("TOTP key service address", "SIGILLR_TRANSIT_ADDR", Kind::Url, Unset, false, "FEAT-032"),
+    s("TOTP key service mount", "SIGILLR_TRANSIT_MOUNT", Kind::Text, Value("transit"), false, "FEAT-032"),
+    s("TOTP key name", "SIGILLR_TRANSIT_TOTP_KEY", Kind::Text, Value("sigillr-totp"), false, "FEAT-032"),
+    s("TOTP key service token file", "SIGILLR_TRANSIT_TOKEN_FILE", Kind::SecretFile, Unset, false, "FEAT-032"),
+    s("TOTP key service CA certificates", "SIGILLR_TRANSIT_CA_FILE", Kind::Path, Unset, false, "FEAT-032"),
+    s("TOTP key service timeout", "SIGILLR_TRANSIT_TIMEOUT", Kind::Duration, Value("2s"), false, "FEAT-032"),
+    s("second-factor failures before lockout", "SIGILLR_2FA_MAX_FAILURES", Kind::Count, Value("5"), false, "FEAT-032"),
+    s("second-factor failure window", "SIGILLR_2FA_WINDOW", Kind::Duration, Value("15m"), false, "FEAT-032"),
+    s("second-factor lockout", "SIGILLR_2FA_LOCKOUT", Kind::Duration, Value("15m"), false, "FEAT-032"),
+    s("two-factor set-up lifetime", "SIGILLR_2FA_ENROL_TTL", Kind::Duration, Value("10m"), false, "FEAT-032"),
+    s("name shown by authenticator apps", "SIGILLR_TOTP_ISSUER", Kind::Text, Value("Sigillr"), false, "FEAT-032"),
+    s("recovery-code hash memory (KiB)", "SIGILLR_ARGON2_M_KIB", Kind::Count, Value("19456"), false, "FEAT-032"),
+    s("recovery-code hash passes", "SIGILLR_ARGON2_T", Kind::Count, Value("2"), false, "FEAT-032"),
+    s("recovery-code hash lanes", "SIGILLR_ARGON2_P", Kind::Count, Value("1"), false, "FEAT-032"),
+    s("concurrent slow hashes", "SIGILLR_SLOW_HASH_CONCURRENCY", Kind::Count, Value("2"), false, "FEAT-032"),
+    s("recovery finaliser interval", "SIGILLR_RECOVERY_FINALISER_INTERVAL", Kind::Duration, Value("60s"), false, "FEAT-033"),
+    s("recovery failures a day before lockout", "SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", Kind::Count, Value("20"), false, "FEAT-033"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).
