@@ -257,7 +257,7 @@ fn children_first(
         let ready = left.iter().position(|t| {
             !edges
                 .iter()
-                .any(|(child, parent)| parent == *t && left.iter().any(|l| *l == child))
+                .any(|(child, parent)| parent == *t && left.contains(&child))
         });
         let Some(i) = ready else {
             return Err(PrivateError::Corrupt(format!(
