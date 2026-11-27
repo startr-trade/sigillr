@@ -260,7 +260,8 @@ impl SigningKeys {
         Ok(report)
     }
 
-    /// Marks `kid` compromised, which drops it from JWKS at once; revokes every live grant that
+    /// Marks `kid` compromised, which drops it from JWKS at once and erases its sealed private
+    /// half in the same statement (the public half and the row stay); revokes every live grant that
     /// obtained tokens while it signed; then rotates under [`ROTATION_LOCK`], which makes a
     /// replacement active at once. Returns the grants revoked.
     pub async fn mark_compromised(&self, kid: &str) -> Result<Vec<GrantId>, KeyError> {
@@ -570,5 +571,56 @@ mod tests {
                 assert!(row.private_sealed.is_some(), "{}: live key kept", row.kid);
             }
         }
+    }
+
+    /// T9: marking a key compromised erases its private half, unpublishes it, makes tokens it
+    /// signed unverifiable, and a restart (fresh key set on the same store) loads cleanly.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn compromised_key_private_half_erased() {
+        let db = TestDb::new();
+        let store = store(&db).await;
+        let clock = FixedClock::new(datetime!(2026-01-01 00:00 UTC));
+        let keys = SigningKeys::new(store.clone(), sealer(), clock.clone(), KeyPolicy::default());
+        keys.rotate().await.expect("rotate");
+        let claims = serde_json::json!({"iss": "https://sigillr.test", "sub": "u"});
+        let token = keys
+            .sign(Alg::ES256, Some("JWT"), &claims)
+            .await
+            .expect("sign");
+        let jwks = keys.jwks().await.expect("jwks");
+        let (header, _) =
+            verify_compact(&token, &jwks, &[Alg::ES256], Some("JWT")).expect("verifies before");
+        let kid = header.kid.expect("kid");
+
+        keys.mark_compromised(&kid).await.expect("compromise");
+
+        let row = store
+            .signing_keys()
+            .get(&kid)
+            .await
+            .expect("get")
+            .expect("row stays");
+        assert!(row.private_sealed.is_none() && row.seal_scheme.is_none());
+        assert!(row.compromised_at.is_some());
+        let set = keys.jwks().await.expect("jwks");
+        assert!(
+            set.keys
+                .iter()
+                .all(|k| k.kid.as_deref() != Some(kid.as_str()))
+        );
+        assert!(keys.verify_own(&token, "JWT").await.is_err(), "refused");
+
+        let restarted = SigningKeys::new(store, sealer(), clock, KeyPolicy::default());
+        let set = restarted.jwks().await.expect("jwks after restart");
+        assert!(
+            set.keys
+                .iter()
+                .all(|k| k.kid.as_deref() != Some(kid.as_str()))
+        );
+        restarted
+            .sign(Alg::ES256, Some("JWT"), &claims)
+            .await
+            .expect("replacement signs after restart");
     }
 }
