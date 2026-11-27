@@ -156,6 +156,22 @@ impl Service {
         Service::start_with(config, o).await
     }
 
+    /// Both: the given recorders and the CA revocation fetcher.
+    pub async fn start_with_metrics_and_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+        fetch: Option<Arc<dyn Fetch>>,
+    ) -> Result<Service, StartError> {
+        let o = StartOptions {
+            clock: Some(clock),
+            metrics: Some(metrics),
+            fetch,
+            ..StartOptions::default()
+        };
+        Service::start_with(config, o).await
+    }
+
     /// The one start-up body; every other constructor fills a field of `opts` and calls this.
     pub async fn start_with(config: Config, opts: StartOptions) -> Result<Service, StartError> {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
