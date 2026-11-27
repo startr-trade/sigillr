@@ -2722,6 +2722,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sigillr-oidc"
+version = "0.1.1"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sigillr-pki",
+ "thiserror",
+]
+
+[[package]]
 name = "sigillr-pki"
 version = "0.1.1"
 dependencies = [
