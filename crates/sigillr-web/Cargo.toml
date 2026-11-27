@@ -8,5 +8,21 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+axum.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustls.workspace = true
+sigillr-pki.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

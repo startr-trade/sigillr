@@ -10,6 +10,8 @@ pub mod fingerprint;
 pub mod provider;
 pub mod trust;
 
-pub use cert::{CertError, CertKind, ClientCert, KeyAlg, PresentedChain, parse_client_cert};
+pub use cert::{
+    CertError, CertKind, ClientCert, KeyAlg, PresentedChain, is_x509_v3, parse_client_cert,
+};
 pub use crypto::CryptoError;
 pub use trust::{TrustAnchors, TrustError, VerifiedIssuer};

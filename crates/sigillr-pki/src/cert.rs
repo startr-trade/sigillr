@@ -114,6 +114,12 @@ pub enum CertError {
     BadSelfSignature,
 }
 
+/// True when `der` parses as an X.509 v3 certificate: all the TLS layer asks of a client
+/// certificate. Validity, issuer and binding are the login check's.
+pub fn is_x509_v3(der: &[u8]) -> bool {
+    Certificate::from_der(der).is_ok_and(|c| c.tbs_certificate.version == Version::V3)
+}
+
 /// Parses and classifies the leaf of `chain`.
 ///
 /// Reads only the key, validity, serial, issuer, AIA, CDP, and the subject's DER for the
@@ -361,6 +367,12 @@ pub(crate) mod tests {
         let s = parse_client_cert(&chain("s_rsa")).unwrap();
         assert_eq!(s.key_alg, KeyAlg::Rsa { bits: 2048 });
         assert_eq!(s.kind, CertKind::SelfSigned);
+    }
+
+    #[test]
+    fn only_v3_certificates_pass_the_tls_check() {
+        assert!(is_x509_v3(cert_der("s1").as_ref()));
+        assert!(!is_x509_v3(b"not a certificate"));
     }
 
     #[test]
