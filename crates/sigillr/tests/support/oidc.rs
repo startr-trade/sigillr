@@ -293,15 +293,14 @@ impl OidcTestClient {
     /// Exchanges `code` with `verifier`; a public client sends a DPoP proof made at `iat`.
     pub async fn exchange(&self, code: &str, verifier: &str, iat: i64) -> OidcAnswer {
         let ep = self.token_endpoint();
-        let mut form = vec![
+        let form = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
             ("code_verifier", verifier),
             ("redirect_uri", REDIRECT),
+            // Public clients and mTLS clients name themselves (RFC 6749 §3.2.1, RFC 8705 §2).
+            ("client_id", self.client_id),
         ];
-        if matches!(self.kind, RpKind::Public) {
-            form.push(("client_id", self.client_id));
-        }
         let body = Url::parse_with_params("https://x.invalid/", &form)
             .unwrap()
             .query()

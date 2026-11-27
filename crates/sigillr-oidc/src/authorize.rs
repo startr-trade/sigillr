@@ -26,6 +26,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http::{HeaderMap, StatusCode, header};
 use serde_json::{Value, json};
+use sigillr_account::second_factor::{AttemptScope, FactorError, verify_totp};
 use sigillr_account::{LoggedIn, Refusal};
 use sigillr_pki::crypto::{random_bytes, sha256};
 use sigillr_private::{AuthTxn, NewCode};
@@ -788,15 +789,18 @@ pub async fn decision(
             None,
         );
     }
-    let txn = match p
-        .account
-        .private
-        .auth_txns()
-        .take(&form.txn, &who.key_fingerprint, now)
-        .await
-    {
-        Ok(Some(t)) => t,
-        Ok(None) => {
+    // The row must be this certificate's, unused and unexpired; it is marked used only once
+    // the decision is made (after the second factor verified), so a mistyped code can be
+    // corrected on the same screen.
+    let txn = match p.account.private.auth_txns().get(&form.txn).await {
+        Ok(Some(t))
+            if t.key_fingerprint == who.key_fingerprint
+                && t.used_at.is_none()
+                && now < t.expires_at =>
+        {
+            t
+        }
+        Ok(_) => {
             return error_page(
                 StatusCode::BAD_REQUEST,
                 "Login expired",
@@ -824,19 +828,88 @@ pub async fn decision(
             description,
         ))
     };
+    let mut amr = vec![Amr::Mtls];
+    if form.decision == "approve" && txn.needs_otp {
+        let code = form.otp.as_deref().unwrap_or_default().trim();
+        match verify_totp(&p.account, &who.user_id, AttemptScope::Signed, code).await {
+            Ok(()) => amr.push(Amr::Otp),
+            Err(FactorError::WrongCode) => {
+                return error_page(
+                    StatusCode::BAD_REQUEST,
+                    "Code not accepted",
+                    "The code from your authenticator app was not accepted.",
+                    "Go back, enter the current code and approve again.",
+                    None,
+                );
+            }
+            Err(FactorError::Locked { .. }) => {
+                return error_page(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Too many attempts",
+                    "Too many wrong codes were entered for this identity.",
+                    "Wait a quarter of an hour, then log in again.",
+                    None,
+                );
+            }
+            Err(FactorError::NotEnrolled) => {
+                // Pending the coordinator's decision on an RP asking for a factor the person
+                // has not set up: fail closed.
+                take_txn(p, &txn.id, &who, now).await;
+                return redirect(
+                    "access_denied",
+                    "a second factor is required and none is set up",
+                );
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "second factor unavailable");
+                return unavailable_page();
+            }
+        }
+    }
+    match p
+        .account
+        .private
+        .auth_txns()
+        .take(&txn.id, &who.key_fingerprint, now)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return error_page(
+                StatusCode::BAD_REQUEST,
+                "Login expired",
+                "This login was already decided.",
+                "Go back to the application and log in again.",
+                None,
+            );
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "authorisation transaction unavailable");
+            return unavailable_page();
+        }
+    }
     if form.decision != "approve" {
         return redirect("access_denied", "the person denied the request");
     }
-    if txn.needs_otp {
-        // The second factor's check (FEAT-032 `verify_totp`) is not on this branch: fail closed.
-        return redirect("access_denied", "the second factor cannot be checked");
-    }
-    match issue_code(p, &req, &who, &[Amr::Mtls]).await {
+    match issue_code(p, &req, &who, &amr).await {
         Ok(to) => {
             count("code_issued");
             see_other(&to)
         }
         Err(OidcError::Unavailable) => unavailable_page(),
+    }
+}
+
+/// Marks the transaction decided, ignoring a failure (the row expires anyway).
+async fn take_txn(p: &Provider, id: &str, who: &LoggedIn, now: time::OffsetDateTime) {
+    if let Err(e) = p
+        .account
+        .private
+        .auth_txns()
+        .take(id, &who.key_fingerprint, now)
+        .await
+    {
+        tracing::warn!(error = %e, "authorisation transaction not marked decided");
     }
 }
 

@@ -5,7 +5,7 @@ mod support;
 
 use serde_json::json;
 use sigillr_account::record_revocation_inputs;
-use sigillr_model::UserId;
+use sigillr_model::{Clock as _, UserId};
 use support::oidc::{
     OidcTestClient, PUBLIC_CLIENT, RpKind, authorize_path, clients_file, redirect_params, verifier,
 };
@@ -203,4 +203,240 @@ async fn userinfo_returns_only_sub() {
     let members: Vec<&String> = body.as_object().expect("an object").keys().collect();
     assert_eq!(members, vec!["sub"]);
     assert_eq!(body["sub"], "info-person");
+}
+
+/// Q-29 (a): a request asking for `amr` `otp` as essential shows the 6-digit field; a wrong code
+/// is refused on the same screen (counted by FEAT-032), the right one issues a code whose ID
+/// token's `amr` is `["mtls", "otp"]`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn second_factor_at_decision_adds_otp() {
+    use sigillr_account::totp::{hotp, matching_step, step};
+    use support::client::csrf_for;
+    use support::oidc::hidden;
+    use support::transit::FakeTransit;
+
+    let kms = FakeTransit::start().await;
+    let (_dir, file) = clients_file(None);
+    let env = vec![
+        (
+            "SIGILLR_CLIENTS_FILE",
+            file.to_str().expect("utf-8").to_owned(),
+        ),
+        ("SIGILLR_TRANSIT_ADDR", kms.addr.to_string()),
+        (
+            "SIGILLR_TRANSIT_TOKEN_FILE",
+            kms.token_file.to_str().expect("utf-8").to_owned(),
+        ),
+        (
+            "SIGILLR_TRANSIT_CA_FILE",
+            kms.ca_file.to_str().expect("utf-8").to_owned(),
+        ),
+    ];
+    let s = TestServer::start_with_env(Options::default(), &env).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "otp-person").await;
+
+    // Enrol (FEAT-032's pages).
+    let page = person.get("/me/2fa").await;
+    let token = csrf_for(&page.body, "/me/2fa/enrol");
+    let shown = person
+        .post_form("/me/2fa/enrol", &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+    let at = shown
+        .body
+        .find("Or enter this secret by hand")
+        .expect("secret");
+    let rest = &shown.body[at..];
+    let start = rest.find("font-mono\">").expect("secret") + 11;
+    let b32 = rest[start..].split('<').next().expect("secret");
+    let secret = data_encoding::BASE32_NOPAD
+        .decode(b32.as_bytes())
+        .expect("base32");
+    let code_at = |t: time::OffsetDateTime| format!("{:06}", hotp(&secret, step(t)));
+    let token = csrf_for(&shown.body, "/me/2fa/confirm");
+    let done = person
+        .post_form(
+            "/me/2fa/confirm",
+            &format!("csrf={token}&code={}", code_at(s.clock.now())),
+            false,
+        )
+        .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    s.clock.advance(Duration::seconds(31));
+
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(9);
+    let claims = r#"{"id_token":{"amr":{"essential":true,"values":["otp"]}}}"#;
+    let screen = person
+        .get(&rp.authorize_path(&v, "n-otp", &[("claims", claims)]))
+        .await;
+    assert_eq!(screen.status, 200, "{}", screen.body);
+    assert!(screen.body.contains("name=\"otp\""), "the 6-digit field");
+    let (txn, csrf) = (hidden(&screen.body, "txn"), hidden(&screen.body, "csrf"));
+    let now = s.clock.now();
+    let wrong = (0u32..)
+        .map(|n| format!("{n:06}"))
+        .find(|c| matching_step(&secret, c, now).is_none())
+        .expect("a wrong code");
+    let post = |otp: String| {
+        let form = format!("txn={txn}&csrf={csrf}&decision=approve&otp={otp}");
+        let person = &person;
+        async move {
+            person
+                .post_form("/oauth2/authorize/decision", &form, false)
+                .await
+        }
+    };
+    let refused = post(wrong).await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    let ok = post(code_at(now)).await;
+    assert_eq!(ok.status, 303, "{}", ok.body);
+    let q = redirect_params(ok.location.as_deref().expect("Location"));
+    let tokens = rp.exchange(&q["code"], &v, now_of(&s)).await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let id = rp
+        .validate_id_token(
+            tokens.json()["id_token"].as_str().unwrap(),
+            "n-otp",
+            now_of(&s),
+        )
+        .await;
+    assert_eq!(id["amr"], json!(["mtls", "otp"]));
+}
+
+/// A server with both test clients (the confidential one keyed by fixture `s3`).
+async fn server_with_both() -> (TestServer, tempfile::TempDir) {
+    let jwks = support::oidc::jwks_of("s3");
+    let (dir, file) = clients_file(Some(&jwks));
+    let s = TestServer::start_with_env(
+        Options::default(),
+        &[("SIGILLR_CLIENTS_FILE", file.to_str().expect("utf-8"))],
+    )
+    .await;
+    (s, dir)
+}
+
+/// R-1: for a public (DPoP) and a confidential (mTLS on the alias) client, the ID token's claim
+/// names are exactly `{iss, sub, aud, exp, iat, auth_time, nonce, acr, amr}`, `sub` is the
+/// user_id, `acr` self-asserted, `amr` `["mtls"]`; the access token's claim names are within
+/// RFC 9068's; `scope=openid profile email` is `invalid_scope`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn conformance_client_login_gets_only_iss_and_sub() {
+    use std::collections::BTreeSet;
+    let (s, _dir) = server_with_both().await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "conformance-person").await;
+    for kind in [RpKind::Public, RpKind::Confidential("s3")] {
+        let rp = OidcTestClient::new(s.addr, kind).await;
+        let v = verifier(5);
+        let code = rp.authorize(&person, &v, "n-conf").await;
+        let tokens = rp.exchange(&code, &v, now_of(&s)).await;
+        assert_eq!(tokens.status, 200, "({kind:?}) {}", tokens.body);
+        let t = tokens.json();
+        let expected_type = match kind {
+            RpKind::Public => "DPoP",
+            RpKind::Confidential(_) => "Bearer",
+        };
+        assert_eq!(t["token_type"], expected_type);
+        assert_eq!(t["expires_in"], 600);
+        let id = rp
+            .validate_id_token(t["id_token"].as_str().unwrap(), "n-conf", now_of(&s))
+            .await;
+        let names: BTreeSet<&str> = id.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            BTreeSet::from([
+                "iss",
+                "sub",
+                "aud",
+                "exp",
+                "iat",
+                "auth_time",
+                "nonce",
+                "acr",
+                "amr"
+            ]),
+            "({kind:?})"
+        );
+        assert_eq!(id["sub"], "conformance-person");
+        assert_eq!(id["iss"], rp.discovery["issuer"]);
+        assert_eq!(id["acr"], "urn:sigillr:acr:self-asserted");
+        assert_eq!(id["amr"], json!(["mtls"]));
+        assert_eq!(
+            id["exp"].as_i64().unwrap() - id["iat"].as_i64().unwrap(),
+            300
+        );
+        let at = support::oidc::jwt_claims(t["access_token"].as_str().unwrap());
+        let allowed = BTreeSet::from([
+            "iss",
+            "sub",
+            "aud",
+            "client_id",
+            "scope",
+            "jti",
+            "exp",
+            "iat",
+            "cnf",
+        ]);
+        for name in at.as_object().unwrap().keys() {
+            assert!(
+                allowed.contains(name.as_str()),
+                "({kind:?}) access token claim {name}"
+            );
+        }
+        let res = person
+            .get(&rp.authorize_path(&v, "n", &[("scope", "openid profile email")]))
+            .await;
+        assert_eq!(res.status, 303, "{}", res.body);
+        let q = redirect_params(res.location.as_deref().expect("Location"));
+        assert_eq!(q["error"], "invalid_scope");
+    }
+}
+
+/// R-2: a second exchange of a code is `invalid_grant`, and the grant made by the first is
+/// revoked as `token_reuse`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn code_reuse_refused() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "reuse-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(6);
+    let code = rp.authorize(&person, &v, "n").await;
+    let first = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    let second = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(second.status, 400, "{}", second.body);
+    assert_eq!(second.json()["error"], "invalid_grant");
+
+    let at = first.json()["access_token"].as_str().unwrap().to_owned();
+    let jti = support::oidc::jwt_claims(&at)["jti"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let row = s
+        .service
+        .private
+        .access_tokens()
+        .get(&jti)
+        .await
+        .expect("readable")
+        .expect("the access token's row");
+    assert!(row.grant_revoked);
+    let grant = s
+        .service
+        .private
+        .grants()
+        .get(row.grant_id)
+        .await
+        .expect("readable")
+        .expect("the grant");
+    assert_eq!(
+        grant.revoked.map(|(_, r)| r),
+        Some(sigillr_private::RevokeReason::TokenReuse)
+    );
 }
