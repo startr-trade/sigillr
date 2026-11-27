@@ -5,3 +5,5 @@
 # OpenTofu state of the local kind env (B-070) and provider caches
 deploy/tofu/envs/kind/*.tfstate*
 deploy/tofu/**/.terraform/
+# The local Sigstore test's state, logs and pinned tools (FEAT-025)
+.sigstore/

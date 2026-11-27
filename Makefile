@@ -34,7 +34,7 @@ HEAVY_DOCKER := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes
 endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg actionlint docs no-c css image kind-up kind-test kind-down
+.PHONY: help ci fmt lint deny cross test test-pg actionlint docs no-c css image kind-up kind-test kind-down sigstore-up sigstore-test sigstore-down
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -138,3 +138,14 @@ kind-test: ## Deploy the dev image to kind with OpenTofu and run scripts/kind-sm
 kind-down: ## Delete the local kind cluster and the kind env's local state.
 	kind delete cluster --name sigillr
 	rm -f deploy/tofu/envs/kind/terraform.tfstate deploy/tofu/envs/kind/terraform.tfstate.backup
+
+# The local Sigstore test (FEAT-025): cosign signs through a local Fulcio and Rekor that trust a
+# local Sigillr. Heavy, on demand and nightly, never part of `make ci`. Needs `make image` first.
+sigstore-up: ## Start the local Sigstore stack and Sigillr on kind (scripts/sigstore/up.sh).
+	$(HEAVY_DOCKER) scripts/sigstore/up.sh
+
+sigstore-test: sigstore-up ## Run the local Sigstore test against the stack sigstore-up starts.
+	$(HEAVY) cargo test -p sigillr --test sigstore_local -- --ignored --nocapture
+
+sigstore-down: ## Stop the port-forwards and delete the local Sigstore kind cluster.
+	scripts/sigstore/down.sh
