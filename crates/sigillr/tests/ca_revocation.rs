@@ -278,3 +278,64 @@ async fn stapled_ocsp_accepted() {
     assert_eq!(res.status, 200, "{}", res.body);
     assert_eq!(s.fetch.calls(), Vec::new());
 }
+
+/// The lookup API over the test server's service, with the CA status from the private store.
+fn lookup_api(s: &TestServer) -> axum::Router {
+    sigillr_api::router(sigillr_api::ApiState {
+        index: s.service.index.clone(),
+        reader: s.service.registry.reader().clone(),
+        cache_max_age: std::time::Duration::from_secs(60),
+        catchup_timeout: std::time::Duration::from_secs(2),
+        metrics: sigillr_telemetry::Metrics::noop(),
+        readiness: std::sync::Arc::new(s.service.clone()),
+        ca_status: Some(sigillr::serve::ca_status_source(&s.service)),
+    })
+}
+
+async fn lookup(api: &axum::Router, path: &str) -> serde_json::Value {
+    use tower::ServiceExt;
+    let req = axum::http::Request::get(path)
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let res = api.clone().oneshot(req).await.expect("answer");
+    assert_eq!(res.status(), 200, "GET {path}");
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    serde_json::from_slice(&body).expect("JSON")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_reports_ca_status_unknown_when_unchecked() {
+    let s = server().await;
+    let (user, fp) = bind_unchecked(&s, "ca_good", "lookup-ca").await;
+    sign_up(&s.client(Some("s1")), "lookup-self").await;
+    let api = lookup_api(&s);
+    let key_path = format!("/v1/keys/{fp}");
+
+    // Never checked: unknown, never good.
+    let key = lookup(&api, &key_path).await;
+    assert_eq!(key["ca_status"], "unknown", "{key}");
+    assert!(key.get("ca_checked_at").is_none(), "{key}");
+
+    // A fresh good answer (a login checks it): good, with when it was checked.
+    TestCa::serve_all(&s.fetch);
+    let me = s.client(Some("ca_good")).get("/me").await;
+    assert_eq!(me.status, 200, "{}", me.body);
+    let key = lookup(&api, &key_path).await;
+    assert_eq!(key["ca_status"], "good", "{key}");
+    assert!(key["ca_checked_at"].is_string(), "{key}");
+    let listed = lookup(&api, &format!("/v1/identities/{user}")).await;
+    assert_eq!(listed["keys"][0]["ca_status"], "good", "{listed}");
+
+    // Stale: unknown again.
+    past_cache(&s);
+    let key = lookup(&api, &key_path).await;
+    assert_eq!(key["ca_status"], "unknown", "{key}");
+
+    // A self-signed key carries no CA status.
+    let own = lookup(&api, &format!("/v1/keys/{}", TestCa::fingerprint("s1"))).await;
+    assert!(own.get("ca_status").is_none(), "{own}");
+    assert!(own.get("ca_checked_at").is_none(), "{own}");
+}

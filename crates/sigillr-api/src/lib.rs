@@ -7,6 +7,7 @@
 //! without its description.
 
 pub mod answer;
+pub mod ca;
 pub mod cache;
 pub mod docs;
 mod fresh;
@@ -45,6 +46,8 @@ pub struct ApiState {
     pub metrics: Metrics,
     /// Where `/readyz` gets its answer (`sigillr`'s `Service`).
     pub readiness: health::ReadyState,
+    /// Where CA-issued keys' CA status comes from (FEAT-017); `None`: every one is `unknown`.
+    pub ca_status: Option<std::sync::Arc<dyn ca::CaStatusSource>>,
 }
 
 /// The contract's fixed part: its title and version.

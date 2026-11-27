@@ -149,6 +149,8 @@ fn key(k: Key) -> pb::Key {
         not_after: k.not_after.map(ts),
         revoked: k.revoked.map(revocation),
         issuer: Some(issuer(k.issuer)),
+        ca_status: k.ca_status.map(|c| word(&c)),
+        ca_checked_at: k.ca_checked_at.map(ts),
     }
 }
 
@@ -162,6 +164,8 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         not_after: k.not_after.map(ts),
         revoked: k.revoked.map(revocation),
         issuer: Some(issuer(k.issuer)),
+        ca_status: k.ca_status.map(|c| word(&c)),
+        ca_checked_at: k.ca_checked_at.map(ts),
         user_id: k.user_id,
         identity: Some(identity(k.identity)),
         registry_commit: k.registry_commit,

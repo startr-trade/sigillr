@@ -12,7 +12,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use sigillr_account::{CaChecks, LoginCheck, Scheduler, sweep_job};
+use sigillr_api::ca::{CaStatusSource, CaVerdict, async_trait};
+use sigillr_model::{Clock, Fingerprint};
+use sigillr_pki::revocation::RowStatus;
 use sigillr_pki::{TrustAnchors, TrustError};
+use sigillr_private::CaStatusTable;
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -73,6 +77,41 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
         login: Arc::new(login),
         account: Arc::clone(&service.account),
         csrf: Arc::new(web.csrf_key.clone()),
+        clock: Arc::clone(&service.clock),
+    })
+}
+
+/// The lookup API's CA status over the private `ca_status` table (FEAT-017 T10): a fresh row's
+/// status; no row, a stale row or the private store down is unknown, never good.
+pub struct PrivateCaStatus {
+    table: CaStatusTable,
+    clock: Arc<dyn Clock>,
+}
+
+#[async_trait]
+impl CaStatusSource for PrivateCaStatus {
+    async fn status(&self, fp: &Fingerprint) -> CaVerdict {
+        match self.table.fresh(fp, self.clock.now()).await {
+            Ok(Some(row)) => match row.status {
+                RowStatus::Good => CaVerdict::Good {
+                    checked_at: row.checked_at,
+                },
+                RowStatus::Revoked => CaVerdict::Revoked,
+                RowStatus::Unknown => CaVerdict::Unknown,
+            },
+            Ok(None) => CaVerdict::Unknown,
+            Err(e) => {
+                tracing::warn!(error = %e, "ca_status unreadable: CA status unknown");
+                CaVerdict::Unknown
+            }
+        }
+    }
+}
+
+/// The `ApiState.ca_status` of the lookup API mounted on the service.
+pub fn ca_status_source(service: &Service) -> Arc<dyn CaStatusSource> {
+    Arc::new(PrivateCaStatus {
+        table: service.private.ca_status(),
         clock: Arc::clone(&service.clock),
     })
 }

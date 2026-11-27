@@ -36,9 +36,11 @@ reqwest = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 sigillr-pki = { workspace = true, features = ["test-support"] }
+sigillr-telemetry = { workspace = true }
 sigillr-testkit = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true, features = ["macros"] }
+tower = { workspace = true }
 
 [lints]
 workspace = true

@@ -7,6 +7,7 @@ use sigillr_pki::revocation::{
     CaStatusRow, CrlReason, RowStatus, SharedStatus, SharedStatusError, Source,
 };
 use sqlx::{PgPool, Row};
+use time::OffsetDateTime;
 
 use crate::PrivateError;
 
@@ -20,6 +21,19 @@ pub struct CaStatusTable {
 impl CaStatusTable {
     pub(crate) fn new(pool: PgPool) -> Self {
         CaStatusTable { pool }
+    }
+
+    /// The last answer recorded for `fp` if it is still fresh at `now` (the freshness rule of
+    /// the checker); a stale row is `None`. The lookup API's CA status reads this (T10).
+    pub async fn fresh(
+        &self,
+        fp: &Fingerprint,
+        now: OffsetDateTime,
+    ) -> Result<Option<CaStatusRow>, PrivateError> {
+        Ok(self
+            .get(fp)
+            .await?
+            .filter(|row| sigillr_pki::revocation::cache::reusable(row.fresh_until, now)))
     }
 
     /// The last answer recorded for `fp`.

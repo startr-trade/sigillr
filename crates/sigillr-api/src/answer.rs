@@ -13,6 +13,8 @@ use sigillr_model::{
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::ca::CaVerdict;
+
 /// The kind of public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum KeyType {
@@ -101,6 +103,29 @@ pub enum Issuer {
     Ca(CaIssuer),
 }
 
+/// A CA-issued key's status at its issuing CA, as the last revocation check found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaStatus {
+    /// Not revoked, by an answer that is still fresh (at most 1 hour old).
+    Good,
+    /// Revoked by the issuing CA.
+    Revoked,
+    /// No fresh answer; treat the key as not valid.
+    Unknown,
+}
+
+impl CaStatus {
+    /// The answer fields for `v`: the status, and for a good one when it was checked.
+    pub fn fields(v: CaVerdict) -> (Option<CaStatus>, Option<OffsetDateTime>) {
+        match v {
+            CaVerdict::Good { checked_at } => (Some(CaStatus::Good), Some(checked_at)),
+            CaVerdict::Revoked => (Some(CaStatus::Revoked), None),
+            CaVerdict::Unknown => (Some(CaStatus::Unknown), None),
+        }
+    }
+}
+
 /// A person or an organisation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -177,6 +202,18 @@ pub struct Key {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
+    /// CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
+    /// check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// treat any value but `good` as not valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; absent otherwise.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ca_checked_at: Option<OffsetDateTime>,
 }
 
 /// The answer to `GET /v1/keys/{fingerprint}`.
@@ -202,6 +239,18 @@ pub struct KeyLookup {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
+    /// CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
+    /// check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// treat any value but `good` as not valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; absent otherwise.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ca_checked_at: Option<OffsetDateTime>,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -433,6 +482,8 @@ impl Key {
                 reason: r.reason.clone(),
             }),
             issuer: issuer(&k.issuer),
+            ca_status: None,
+            ca_checked_at: None,
         }
     }
 }
@@ -457,6 +508,8 @@ impl KeyLookup {
             not_after: k.not_after,
             revoked: k.revoked,
             issuer: k.issuer,
+            ca_status: k.ca_status,
+            ca_checked_at: k.ca_checked_at,
             user_id: a.identity.record.user_id.as_str().to_owned(),
             identity: Identity::from(&a.identity),
             registry_commit: a.commit.to_string(),
