@@ -70,3 +70,9 @@ base64 = "0.22.1"
 # FEAT-017: revocation checks and the job scheduler (pure Rust).
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 tokio-util = { version = "0.7", default-features = false }
+moka = { version = "0.12", default-features = false, features = ["future"] }
+# rustls without a bundled provider: HttpFetch hands it a config built on graviola (Q-2).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
+rustls-native-certs = "0.8"
+x509-ocsp = { version = "0.2", default-features = false }
+sha1 = { version = "0.10", default-features = false }
