@@ -39,6 +39,7 @@ mod cache;
 pub mod clock;
 mod error;
 mod fetch;
+mod pin;
 pub mod transport;
 pub mod wire;
 

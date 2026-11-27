@@ -9,6 +9,7 @@ use rustls_pki_types::pem::PemObject;
 use crate::Client;
 use crate::answer::Source;
 use crate::clock::{Clock, SystemClock};
+use crate::pin::{Pin, parse_pin};
 use crate::transport::{HttpTransport, Transport};
 
 /// The default and highest cache lifetime cap: a caller can lower it, never raise it.
@@ -43,6 +44,15 @@ pub enum ConfigError {
     /// The PEM holds no certificate, or one that does not parse.
     #[error("bad root certificate: {0}")]
     BadRootCertificate(String),
+    /// A server key pin is not `sha256//` followed by the standard base64 of 32 bytes, or
+    /// [`ClientBuilder::pin_server_keys`] was given no pin.
+    #[error("{pin:?} is not a server key pin (sha256//<base64>): {why}")]
+    BadPin {
+        /// The pin as given.
+        pin: String,
+        /// What is wrong with it.
+        why: &'static str,
+    },
     /// The TLS configuration could not be built.
     #[error("TLS configuration failed: {0}")]
     Tls(String),
@@ -74,6 +84,7 @@ pub struct ClientBuilder {
     total_timeout: Duration,
     accept_stale_mirror: bool,
     extra_roots: Vec<CertificateDer<'static>>,
+    pins: Vec<Pin>,
     transport: Option<Arc<dyn Transport>>,
     clock: Option<Arc<dyn Clock>>,
 }
@@ -90,6 +101,7 @@ impl ClientBuilder {
             total_timeout: DEFAULT_TOTAL_TIMEOUT,
             accept_stale_mirror: true,
             extra_roots: Vec::new(),
+            pins: Vec::new(),
             transport: None,
             clock: None,
         }
@@ -151,7 +163,29 @@ impl ClientBuilder {
         Ok(self)
     }
 
-    /// Use this transport instead of [`HttpTransport`]; the TLS settings are then unused.
+    /// Pin the server's TLS key (R-5), for the online service and a mirror alike. Each pin is
+    /// `sha256//` followed by the standard base64 of the SHA-256 of the server certificate's
+    /// SubjectPublicKeyInfo, the form `curl --pinnedpubkey` takes. A handshake must first pass
+    /// the usual checks (the chain to the trust roots and the host name) and is then refused
+    /// unless the server's key is one of the pins: no lookup is sent and the lookup fails with
+    /// [`crate::Error::ServerKeyNotPinned`]. There is no fallback. Several pins may be set, so
+    /// the next key can be pinned before a certificate is renewed; calls add to the pins.
+    ///
+    /// A pin of another form, or an empty list, is [`ConfigError::BadPin`].
+    pub fn pin_server_keys(mut self, pins: &[&str]) -> Result<Self, ConfigError> {
+        if pins.is_empty() {
+            return Err(ConfigError::BadPin {
+                pin: String::new(),
+                why: "no pin was given",
+            });
+        }
+        for p in pins {
+            self.pins.push(parse_pin(p)?);
+        }
+        Ok(self)
+    }
+
+    /// Use this transport instead of [`HttpTransport`]; the TLS settings and pins are then unused.
     pub fn transport(mut self, t: Arc<dyn Transport>) -> Self {
         self.transport = Some(t);
         self
@@ -173,7 +207,11 @@ impl ClientBuilder {
         };
         let transport: Arc<dyn Transport> = match self.transport {
             Some(t) => t,
-            None => Arc::new(HttpTransport::new(self.connect_timeout, &self.extra_roots)),
+            None => Arc::new(HttpTransport::new(
+                self.connect_timeout,
+                &self.extra_roots,
+                &self.pins,
+            )?),
         };
         let clock: Arc<dyn Clock> = self.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let cfg = Config {

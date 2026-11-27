@@ -273,7 +273,12 @@ fn fetch<T: Wire>(inner: &Inner, url: &str) -> Result<(Fetched<T>, usize, Durati
         let resp = inner
             .transport
             .get(url, remaining, MAX_BODY)
-            .map_err(|cause| Error::Unreachable { cause })?;
+            .map_err(|cause| match cause.kind {
+                crate::transport::TransportErrorKind::ServerKeyNotPinned => {
+                    Error::ServerKeyNotPinned
+                }
+                _ => Error::Unreachable { cause },
+            })?;
         if resp.status == 503 {
             let Some(p) = problem(&resp) else {
                 return Err(protocol("503 without a problem body"));

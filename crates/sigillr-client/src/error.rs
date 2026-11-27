@@ -66,6 +66,10 @@ pub enum Error {
         /// When the mirror last synced.
         synced_at: OffsetDateTime,
     },
+    /// Server keys are pinned and the server's TLS key is not one of them (R-5). No lookup was
+    /// sent, and there is no fallback.
+    #[error("the server's TLS key is not one of the pinned keys")]
+    ServerKeyNotPinned,
     /// Bad JSON, a bad commit id, or an unexpected status.
     #[error("protocol error: {detail}")]
     Protocol {
