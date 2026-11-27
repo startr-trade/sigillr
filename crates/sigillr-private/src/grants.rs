@@ -231,6 +231,48 @@ pub(crate) async fn end_grants(
     Ok(ended)
 }
 
+/// Creates a grant in the caller's transaction, revoking any live grant of the same (user,
+/// client) as `Superseded` (Q-8). [`Grants::create`] and the code exchange (FEAT-019) use it.
+pub(crate) async fn create_grant(
+    tx: &mut PgConnection,
+    g: NewGrant,
+    now: OffsetDateTime,
+) -> Result<Grant, PrivateError> {
+    // Serialise concurrent logins of the same person to the same client.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('grant:' || $1 || ':' || $2))")
+        .bind(g.user_id.as_str())
+        .bind(&g.client_id)
+        .execute(&mut *tx)
+        .await?;
+    let earlier: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
+         AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
+    )
+    .bind(g.user_id.as_str())
+    .bind(&g.client_id)
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    let earlier: Vec<GrantId> = earlier.into_iter().map(GrantId).collect();
+    end_grants(&mut *tx, &earlier, RevokeReason::Superseded, now).await?;
+    let sql = format!(
+        "INSERT INTO grants (id, user_id, client_id, scopes, login_key, consented_at, \
+         last_used_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7) \
+         RETURNING {GRANT_COLUMNS}"
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(Uuid::new_v4())
+        .bind(g.user_id.as_str())
+        .bind(&g.client_id)
+        .bind(&g.scopes)
+        .bind(g.login_key.to_string())
+        .bind(now)
+        .bind(g.expires_at)
+        .fetch_one(&mut *tx)
+        .await?;
+    grant_from_row(&row)
+}
+
 /// Locks the live grants matching `filter` (a SQL condition over `$1`) and ends them.
 async fn end_matching(
     pool: &PgPool,
@@ -270,39 +312,7 @@ impl<'a> Grants<'a> {
     /// `Superseded` in the same transaction, so at most one is live (Q-8).
     pub async fn create(&self, g: NewGrant, now: OffsetDateTime) -> Result<Grant, PrivateError> {
         let mut tx = self.pool.begin().await?;
-        // Serialise concurrent logins of the same person to the same client.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('grant:' || $1 || ':' || $2))")
-            .bind(g.user_id.as_str())
-            .bind(&g.client_id)
-            .execute(&mut *tx)
-            .await?;
-        let earlier: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
-             AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
-        )
-        .bind(g.user_id.as_str())
-        .bind(&g.client_id)
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await?;
-        let earlier: Vec<GrantId> = earlier.into_iter().map(GrantId).collect();
-        end_grants(&mut tx, &earlier, RevokeReason::Superseded, now).await?;
-        let sql = format!(
-            "INSERT INTO grants (id, user_id, client_id, scopes, login_key, consented_at, \
-             last_used_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7) \
-             RETURNING {GRANT_COLUMNS}"
-        );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(Uuid::new_v4())
-            .bind(g.user_id.as_str())
-            .bind(&g.client_id)
-            .bind(&g.scopes)
-            .bind(g.login_key.to_string())
-            .bind(now)
-            .bind(g.expires_at)
-            .fetch_one(&mut *tx)
-            .await?;
-        let grant = grant_from_row(&row)?;
+        let grant = create_grant(&mut tx, g, now).await?;
         tx.commit().await?;
         tracing::info!(grant_id = %grant.id, "grant created");
         Ok(grant)

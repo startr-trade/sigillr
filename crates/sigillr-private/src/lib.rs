@@ -16,16 +16,23 @@ use sigillr_model::UserId;
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
+mod access_tokens;
+mod auth_txns;
+mod codes;
 mod grants;
 mod key_tickets;
 mod lock;
 mod oidc_clients;
 mod purge;
 mod refresh;
+mod replay;
 mod signing_keys;
 
+pub use access_tokens::{AccessTokenRow, AccessTokens, NewAccessToken};
+pub use auth_txns::{AuthTxn, AuthTxns};
+pub use codes::{CodeRow, Codes, NewCode, Redemption};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
@@ -36,6 +43,7 @@ pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
 };
+pub use replay::{Replay, ReplayKind};
 pub use signing_keys::{SigningKeyRow, SigningKeyStore};
 
 /// The schema every private table lives in.
@@ -272,6 +280,51 @@ impl PrivateStore {
         tx.commit().await?;
         tracing::info!(rows = deleted, "deleted a user's private data");
         Ok(deleted)
+    }
+
+    /// The interactive authorisations awaiting a decision (FEAT-019).
+    pub fn auth_txns(&self) -> AuthTxns<'_> {
+        AuthTxns::new(&self.pool)
+    }
+
+    /// The authorisation codes, stored only as hashes (FEAT-019).
+    pub fn codes(&self) -> Codes<'_> {
+        Codes::new(&self.pool)
+    }
+
+    /// The access tokens issued (FEAT-019).
+    pub fn access_tokens(&self) -> AccessTokens<'_> {
+        AccessTokens::new(&self.pool)
+    }
+
+    /// The single-use DPoP proof and client-assertion ids (FEAT-019).
+    pub fn replay(&self) -> Replay<'_> {
+        Replay::new(&self.pool)
+    }
+
+    /// The hourly `oidc-gc` job's work: deletes expired codes, authorisation transactions and
+    /// replay entries, and access-token rows that expired more than a day before `now`.
+    /// Idempotent. Returns how many rows it deleted.
+    pub async fn oidc_gc(&self, now: OffsetDateTime) -> Result<u64, PrivateError> {
+        let mut n = 0;
+        for sql in [
+            "DELETE FROM oidc_codes WHERE expires_at < $1",
+            "DELETE FROM oidc_auth_txns WHERE expires_at < $1",
+            "DELETE FROM oauth_replay WHERE expires_at < $1",
+        ] {
+            n += sqlx::query(sql)
+                .bind(now)
+                .execute(&self.pool)
+                .await?
+                .rows_affected();
+        }
+        n += sqlx::query("DELETE FROM access_tokens WHERE expires_at < $1")
+            .bind(now - Duration::days(1))
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        tracing::info!(rows = n, "oidc-gc deleted expired flow rows");
+        Ok(n)
     }
 
     /// The key tickets (FEAT-016), codes stored only as hashes.

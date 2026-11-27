@@ -16,6 +16,7 @@ pub mod client_auth;
 pub mod clients;
 pub mod dcr;
 pub mod discovery;
+pub mod gc;
 pub mod jwks;
 pub mod jws;
 pub mod keys;
@@ -30,6 +31,7 @@ pub use clients::{
 };
 pub use dcr::{InitialToken, new_initial_token};
 pub use discovery::Discovery;
+pub use gc::{GC_JOB, gc_job};
 pub use jwks::{Jwk, JwkError, JwkParams, JwkSet};
 pub use jws::{Alg, Header, JwsError, sign_compact, verify_compact};
 pub use keys::{KeyError, KeyPolicy, ROTATION_LOCK, RotationReport, SigningKeys, rotation_job};
