@@ -227,7 +227,20 @@ impl OidcTestClient {
     /// Drives the authorisation with `person` (the browser and its certificate): approves the
     /// screen if shown, and returns the code from the `303` without following it.
     pub async fn authorize(&self, person: &CertClient, verifier: &str, nonce: &str) -> String {
-        let res = person.get(&self.authorize_path(verifier, nonce, &[])).await;
+        self.authorize_with(person, verifier, nonce, &[]).await
+    }
+
+    /// [`Self::authorize`] with `extra` request parameters (FEAT-020: `scope`).
+    pub async fn authorize_with(
+        &self,
+        person: &CertClient,
+        verifier: &str,
+        nonce: &str,
+        extra: &[(&str, &str)],
+    ) -> String {
+        let res = person
+            .get(&self.authorize_path(verifier, nonce, extra))
+            .await;
         let res = if res.status == 200 {
             let txn = hidden(&res.body, "txn");
             let csrf = hidden(&res.body, "csrf");
@@ -313,6 +326,40 @@ impl OidcTestClient {
             .body(body);
         if matches!(self.kind, RpKind::Public) {
             req = req.header("DPoP", self.proof("POST", &ep, None, None, iat));
+        }
+        Self::answer(req).await
+    }
+
+    /// Refreshes with `refresh_token` (FEAT-020) and, if given, `scope`; a public client sends a
+    /// DPoP proof made at `iat` with its key, or with `key`.
+    pub async fn refresh(
+        &self,
+        refresh_token: &str,
+        scope: Option<&str>,
+        key: Option<&PrivateKey>,
+        iat: i64,
+    ) -> OidcAnswer {
+        let ep = self.token_endpoint();
+        let mut form = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", self.client_id),
+        ];
+        if let Some(scope) = scope {
+            form.push(("scope", scope));
+        }
+        let body = Url::parse_with_params("https://x.invalid/", &form)
+            .unwrap()
+            .query()
+            .unwrap()
+            .to_owned();
+        let mut req = self
+            .http
+            .post(self.reach(&ep))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body);
+        if matches!(self.kind, RpKind::Public) {
+            req = req.header("DPoP", self.proof("POST", &ep, None, key, iat));
         }
         Self::answer(req).await
     }

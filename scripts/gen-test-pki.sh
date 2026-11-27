@@ -1,6 +1,8 @@
 #!/bin/sh
-# Test PKI fixtures for FEAT-016 and FEAT-017. Usage: scripts/gen-test-pki.sh [--revocation-only]
+# Test PKI fixtures for FEAT-016, FEAT-017 and FEAT-020.
+# Usage: scripts/gen-test-pki.sh [--revocation-only | --s-short-only]
 # --revocation-only remakes only FEAT-017's OCSP responses and CRLs over the committed CA files.
+# --s-short-only makes only FEAT-020's s_short, leaving every other file as committed.
 # Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/fixtures/pki/ is committed.
 # Every key here is a test-only key, named *.test-key.pem, and excluded from secret scanning by path.
 #
@@ -12,6 +14,8 @@
 #   s1 .. s4             self-signed client certificates
 #   s_rsa, rsa1024       self-signed RSA-2048 and RSA-1024 (the latter must be refused as WeakRsa)
 #   expired              self-signed, valid for one month only
+#   s_short              self-signed, valid 20 days (31 May to 20 June 2026), around the tests'
+#                        clock start of 1 June 2026: a grant made with it ends with it (FEAT-020)
 #   server_public        server certificate for sigillr.test, localhost and 127.0.0.1
 #   server_login         server certificate for login.sigillr.test
 #   ocsp_responder       delegated OCSP responder, issued by int, EKU OCSPSigning (FEAT-017)
@@ -37,9 +41,12 @@ CA_END=20450101000000Z
 START=20260101000000Z
 END=20360101000000Z
 EXPIRED_END=20260201000000Z
+S_SHORT_START=20260531000000Z
+S_SHORT_END=20260620000000Z
 
 MODE=all
 [ "${1:-}" = "--revocation-only" ] && MODE=revocation
+[ "${1:-}" = "--s-short-only" ] && MODE=s_short
 
 if [ "$MODE" = all ]; then
 rm -rf "$OUT"
@@ -163,15 +170,24 @@ openssl ca -config "$CNF" -gencrl -crl_lastupdate "$START" -crl_nextupdate "$END
 openssl crl -in "$OUT/int.crl.pem" -outform DER -out "$OUT/int.crl"
 rm -f "$OUT/ca/"*.old "$OUT/ca/index.txt.attr"
 
-# A self-signed client certificate: selfsigned NAME KEYKIND NOT_AFTER SUBJECT
+fi
+
+# A self-signed client certificate: selfsigned NAME KEYKIND NOT_AFTER SUBJECT [NOT_BEFORE]
 selfsigned() {
   case "$2" in
     p256) p256 "$OUT/$1.test-key.pem" ;;
     rsa*) rsa "$OUT/$1.test-key.pem" "${2#rsa}" ;;
   esac
   openssl req -config "$CNF" -new -x509 -key "$OUT/$1.test-key.pem" -subj "$4" \
-    -not_before "$START" -not_after "$3" -extensions self_ext -sha256 -out "$OUT/$1.cert.pem"
+    -not_before "${5:-$START}" -not_after "$3" -extensions self_ext -sha256 -out "$OUT/$1.cert.pem"
 }
+
+if [ "$MODE" = all ] || [ "$MODE" = s_short ]; then
+selfsigned s_short p256 "$S_SHORT_END" "/CN=Sigillr Fixture Person Short" "$S_SHORT_START"
+fi
+[ "$MODE" = s_short ] && exit 0
+
+if [ "$MODE" = all ]; then
 
 selfsigned s1 p256 "$END" "/CN=Sigillr Fixture Person One"
 selfsigned s2 p256 "$END" "/CN=Sigillr Fixture Person Two"
