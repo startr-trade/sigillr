@@ -79,3 +79,4 @@ argon2 = { version = "0.5", features = ["std"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 data-encoding = "2"
 subtle = "2"
+askama = "0.14"

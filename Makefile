@@ -24,7 +24,11 @@ HEAVY :=
 endif
 endif
 
-.PHONY: help ci fmt lint deny cross test actionlint docs no-c
+.PHONY: help ci fmt lint deny cross test actionlint docs no-c css
+
+# The Tailwind standalone CLI (v3), for `make css` only; never needed by cargo or `make ci`.
+TAILWIND ?= tailwindcss
+WEB := crates/sigillr-web
 
 help: ## List the targets.
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -85,3 +89,6 @@ NO_C_CHANGED = $(shell { git diff --name-only $(NO_C_BASE)...HEAD -- $(NO_C_PATH
 # on artifacts a C compiler built.
 no-c: ## Build everything, tests included, with no C compiler available (the build is the proof).
 	CC=/bin/false CXX=/bin/false CARGO_TARGET_DIR=target/no-c $(HEAVY) cargo build --workspace --all-targets --locked -j$(CARGO_JOBS)
+
+css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the templates (Tailwind standalone CLI; not part of ci).
+	$(TAILWIND) -c $(WEB)/tailwind/tailwind.config.js -i $(WEB)/tailwind/input.css -o $(WEB)/assets/app.css --minify
