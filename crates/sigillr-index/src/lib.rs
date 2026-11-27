@@ -67,6 +67,17 @@ pub struct IndexState {
     pub applied_at: OffsetDateTime,
 }
 
+/// What `sigillr index status` shows: the schemas present and where the live one stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexStatus {
+    /// The schema hash of the live schema, if one was built.
+    pub live_hash: Option<String>,
+    /// The schema hash of a prepared next schema, if one exists.
+    pub next_hash: Option<String>,
+    /// The live index's state, if one was built.
+    pub state: Option<IndexState>,
+}
+
 /// What a full build did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RebuildReport {
@@ -388,6 +399,23 @@ impl Index {
             });
         }
         Ok(state)
+    }
+
+    /// The live and next schema hashes and the live state, without requiring them to be this
+    /// binary's (for `sigillr index status`).
+    pub async fn status(&self) -> Result<IndexStatus, IndexError> {
+        let pool = self.pool();
+        let live_hash = schema::schema_hash_of(&pool, schema::LIVE).await?;
+        let next_hash = schema::schema_hash_of(&pool, schema::NEXT).await?;
+        let state = match live_hash {
+            Some(_) => Some(schema::read_meta(&pool).await?.1),
+            None => None,
+        };
+        Ok(IndexStatus {
+            live_hash,
+            next_hash,
+            state,
+        })
     }
 
     /// In the background: every `follow_interval`, apply the registry's head if it moved.

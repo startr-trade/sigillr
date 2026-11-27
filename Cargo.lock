@@ -3507,12 +3507,16 @@ dependencies = [
 name = "sigillr-index"
 version = "0.1.1"
 dependencies = [
+ "criterion 0.5.1",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sigillr-model",
  "sigillr-store",
+ "sigillr-telemetry",
  "sigillr-testkit",
  "sqlx",
  "thiserror",
