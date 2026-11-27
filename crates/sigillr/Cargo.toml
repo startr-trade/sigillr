@@ -22,6 +22,7 @@ sigillr-model = { workspace = true }
 sigillr-pki = { workspace = true }
 sigillr-private = { workspace = true }
 sigillr-store = { workspace = true }
+sigillr-telemetry = { workspace = true }
 sigillr-web = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
@@ -30,6 +31,8 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 data-encoding = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }

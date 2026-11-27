@@ -72,6 +72,7 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
         account: Arc::clone(&service.account),
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
+        metrics: service.metrics.clone(),
     })
 }
 

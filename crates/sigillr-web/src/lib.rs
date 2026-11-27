@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use http::{StatusCode, header};
 use sigillr_account::{AccountDeps, LoginCheck};
 use sigillr_model::Clock;
+use sigillr_telemetry::Metrics;
 
 pub mod api;
 pub mod auth;
@@ -42,6 +43,8 @@ pub struct AppState {
     pub csrf: Arc<CsrfKey>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// The recorders (FEAT-024).
+    pub metrics: Metrics,
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, the key ticket pages and the static

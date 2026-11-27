@@ -4,6 +4,7 @@
 //! the second factor, recovery and the permanence notice join them in later items. Every
 //! account function takes [`AccountDeps`].
 
+use sigillr_telemetry::Metrics;
 use std::sync::Arc;
 
 use sigillr_index::Index;
@@ -41,7 +42,7 @@ impl Default for AccountConfig {
     }
 }
 
-/// The dependencies every account function takes. `Metrics` joins it with FEAT-024 (T14).
+/// The dependencies every account function takes.
 #[derive(Clone)]
 pub struct AccountDeps {
     /// The registry writer.
@@ -56,6 +57,8 @@ pub struct AccountDeps {
     pub clock: Arc<dyn Clock>,
     /// Where audit events go.
     pub audit: Arc<dyn AuditSink>,
+    /// The recorders (FEAT-024); [`Metrics::noop`] records nothing.
+    pub metrics: Metrics,
     /// The account settings.
     pub cfg: Arc<AccountConfig>,
 }

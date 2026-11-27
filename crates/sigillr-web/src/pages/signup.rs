@@ -8,6 +8,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, register};
 use sigillr_pki::fingerprint::short;
+use sigillr_telemetry::RegistrationOutcome;
 use utoipa::ToSchema;
 
 use crate::AppState;
@@ -188,7 +189,17 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         }
     };
     let typed = form.clone();
-    match register(&st.account, checked, form).await {
+    let result = register(&st.account, checked, form).await;
+    // Accepted after the commit; refused at the decision point (a name, a taken user_id or a
+    // bound key), not for a certificate problem or a store failure.
+    match &result {
+        Ok(_) => st.metrics.registration(RegistrationOutcome::Accepted),
+        Err(SignUpError::Name(_) | SignUpError::UserIdTaken | SignUpError::AlreadyBound { .. }) => {
+            st.metrics.registration(RegistrationOutcome::Refused)
+        }
+        Err(_) => {}
+    }
+    match result {
         Ok(done) if json => (
             StatusCode::CREATED,
             Json(serde_json::json!({

@@ -135,6 +135,7 @@ async fn expired_cert_login_refused() {
     let server = TestServer::start_with(Options {
         accepted_issuers: None,
         start: Some(datetime!(2026-01-15 00:00 UTC)),
+        ..Options::default()
     })
     .await;
     let expired = server.client(Some("expired"));

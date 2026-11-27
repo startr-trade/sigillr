@@ -34,6 +34,8 @@ pub struct Options {
     pub accepted_issuers: Option<PathBuf>,
     /// Where the clock starts; `None`: [`START`].
     pub start: Option<OffsetDateTime>,
+    /// The recorders the service runs with; `None`: no-op.
+    pub metrics: Option<sigillr_telemetry::Metrics>,
 }
 
 /// A running server.
@@ -108,9 +110,15 @@ impl TestServer {
         }
         let config = Config::from_map(&vars).expect("test configuration");
         let clock = FixedClock::new(opts.start.unwrap_or(START));
-        let service = Service::start_with_clock(config, clock.clone())
-            .await
-            .expect("service starts");
+        let service = Service::start_with_metrics(
+            config,
+            clock.clone(),
+            opts.metrics
+                .clone()
+                .unwrap_or_else(sigillr_telemetry::Metrics::noop),
+        )
+        .await
+        .expect("service starts");
         service
             .private
             .migrate()

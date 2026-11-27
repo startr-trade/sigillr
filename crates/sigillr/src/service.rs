@@ -11,6 +11,7 @@ use sigillr_index::{Index, IndexError};
 use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
 use crate::config::{Config, ConfigError};
@@ -77,6 +78,8 @@ pub struct Service {
     /// The account dependencies over the same registry, index and private store; its
     /// `commit_and_index` is the one write path.
     pub account: Arc<AccountDeps>,
+    /// The recorders (FEAT-024), shared with `account`.
+    pub metrics: Metrics,
 }
 
 impl Service {
@@ -87,6 +90,16 @@ impl Service {
         Service::start_with_clock(config, Arc::new(SystemClock)).await
     }
 
+    /// [`Service::start_with_clock`] with the given recorders; the exporter's own start-up
+    /// (FEAT-024) hands its `Metrics` in here.
+    pub async fn start_with_metrics(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+    ) -> Result<Service, StartError> {
+        Service::start_inner(config, clock, metrics).await
+    }
+
     /// [`Service::start`] with the given clock; tests pass a fixed one.
     ///
     /// The audit sink is the model crate's tracing sink, the stand-in until the S3 audit sink's
@@ -94,6 +107,14 @@ impl Service {
     pub async fn start_with_clock(
         config: Config,
         clock: Arc<dyn Clock>,
+    ) -> Result<Service, StartError> {
+        Service::start_inner(config, clock, Metrics::noop()).await
+    }
+
+    async fn start_inner(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
     ) -> Result<Service, StartError> {
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
@@ -146,6 +167,7 @@ impl Service {
             private: private.clone(),
             clock: Arc::clone(&clock),
             audit,
+            metrics: metrics.clone(),
             cfg: Arc::new(AccountConfig { key_ticket_ttl }),
         });
 
@@ -156,6 +178,7 @@ impl Service {
             private,
             clock,
             account,
+            metrics,
         })
     }
 
