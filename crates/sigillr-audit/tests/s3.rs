@@ -1,4 +1,4 @@
-//! The audit sink against MinIO with object lock (R-1 to R-4). Each test starts its own server;
+//! The audit sink against versitygw with object lock (R-1 to R-4). Each test starts its own server;
 //! they need docker and run with `--ignored` (`make test-pg`, CI's `integration` job).
 
 mod support;
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sigillr_audit::{S3AuditSink, Spool, s3::object_key, verify_chain};
 use sigillr_model::{Actor, AuditEvent, AuditSink, Subject, SystemClock, UserId};
-use support::minio::{Minio, RETENTION_DAYS, xml_text};
+use support::versitygw::{RETENTION_DAYS, Versitygw, xml_text};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -44,7 +44,7 @@ async fn drained(sink: &S3AuditSink, limit: Duration) {
 }
 
 /// Every line of every object of `instance`, in key order, read as the audit role.
-async fn stored_lines(m: &Minio, instance: &str) -> Vec<Vec<u8>> {
+async fn stored_lines(m: &Versitygw, instance: &str) -> Vec<Vec<u8>> {
     let auditor = m.auditor();
     let keys: Vec<String> = auditor
         .list("events/")
@@ -63,9 +63,9 @@ async fn stored_lines(m: &Minio, instance: &str) -> Vec<Vec<u8>> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs docker: MinIO"]
+#[ignore = "needs docker: versitygw"]
 async fn audit_event_stored_with_object_lock() {
-    let m = Minio::start().await;
+    let m = Versitygw::start().await;
     let dir = tempfile::tempdir().unwrap();
     let sink = S3AuditSink::start(m.config(dir.path()), Arc::new(SystemClock)).unwrap();
     let started = OffsetDateTime::now_utc();
@@ -109,9 +109,9 @@ async fn audit_event_stored_with_object_lock() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs docker: MinIO"]
+#[ignore = "needs docker: versitygw"]
 async fn events_survive_store_outage_and_restart() {
-    let m = Minio::start().await;
+    let m = Versitygw::start().await;
     let dir = tempfile::tempdir().unwrap();
     m.pause().await;
 
@@ -149,9 +149,9 @@ async fn events_survive_store_outage_and_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs docker: MinIO"]
+#[ignore = "needs docker: versitygw"]
 async fn upload_never_overwrites() {
-    let m = Minio::start().await;
+    let m = Versitygw::start().await;
     let dir = tempfile::tempdir().unwrap();
     let instance = Spool::open(dir.path(), 1 << 30)
         .unwrap()
@@ -190,9 +190,9 @@ async fn upload_never_overwrites() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs docker: MinIO"]
+#[ignore = "needs docker: versitygw"]
 async fn writer_credential_cannot_read_or_delete() {
-    let m = Minio::start().await;
+    let m = Versitygw::start().await;
     let dir = tempfile::tempdir().unwrap();
     let sink = S3AuditSink::start(m.config(dir.path()), Arc::new(SystemClock)).unwrap();
     sink.emit(ev(0, OffsetDateTime::now_utc()));
@@ -219,15 +219,13 @@ async fn writer_credential_cannot_read_or_delete() {
         .unwrap()
         .format(&Rfc3339)
         .unwrap();
-    // The writer policy allows s3:PutObjectRetention (a PUT with lock headers needs it), so the
-    // refusal comes from compliance mode: AWS answers 403 AccessDenied, MinIO 400 InvalidRequest
-    // "Object is WORM protected".
+    // The writer policy allows s3:PutObjectRetention (a PUT with lock headers needs it), so
+    // the refusal must come from compliance mode.
     let r = w.put_retention(&key, &shorter).await;
-    let worm = r.status == 400 && r.text().contains("WORM protected");
-    assert!(
-        r.status == 403 || worm,
-        "shortening the retention as the writer: {} {}",
+    assert_eq!(
         r.status,
+        403,
+        "shortening the retention as the writer: {}",
         r.text()
     );
     assert_eq!(m.root().get_retention(&key).await.text(), before);

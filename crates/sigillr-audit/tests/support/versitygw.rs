@@ -1,14 +1,12 @@
-//! A MinIO server with object lock in a docker container, set up as the deployment sets up
-//! Provr's bucket: versioning and object lock on, a compliance-mode default retention as the
-//! second guard, a writer user with only the writer policy and an audit user with only the
-//! auditor policy (`crates/sigillr-audit/policy/`).
+//! A versitygw S3 gateway (posix backend, versioning on) in a docker container, set up as the
+//! deployment sets up Provr's bucket: object lock on, a compliance-mode default retention as
+//! the second guard, and a bucket policy that grants a writer user only the writer policy and
+//! an audit user only the auditor policy (`crates/sigillr-audit/policy/`). The person chose
+//! versitygw on 2026-11-23 (design/questions-2026-11-22.md, "Decisions taken during build").
 //!
 //! The container is driven with the `docker` CLI rather than `testcontainers`: testcontainers
 //! 0.28 needs `astral-tokio-tar`, which is unmaintained (RUSTSEC-2026-0440) and fails
 //! `cargo deny` (B-024).
-//!
-//! The image is pinned by digest (B-039). MinIO stopped publishing `minio/minio` images on
-//! Docker Hub in 2025; `pgsty/minio` is a build of the same AGPL server with the `mc` client.
 
 #![allow(dead_code)]
 
@@ -25,13 +23,13 @@ use sigillr_audit::s3::{AUDITOR_POLICY, WRITER_POLICY};
 use sigillr_model::Clock;
 use url::Url;
 
-/// The image, pinned by digest.
+/// versitygw v1.11.0 (Apache-2.0), pinned by digest (B-039).
 pub const IMAGE: &str =
-    "pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372";
+    "versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5";
 
 pub const BUCKET: &str = "sigillr-audit";
-pub const ROOT_USER: &str = "minioroot";
-pub const ROOT_PASSWORD: &str = "minioroot-secret";
+pub const ROOT_USER: &str = "vgwroot";
+pub const ROOT_PASSWORD: &str = "vgwroot-secret";
 pub const WRITER_KEY: &str = "sigillr-writer";
 pub const WRITER_SECRET: &str = "sigillr-writer-secret";
 pub const AUDITOR_KEY: &str = "sigillr-auditor";
@@ -42,8 +40,13 @@ pub const RETENTION_DAYS: u64 = 2557;
 
 const PRESIGN_FOR: Duration = Duration::from_secs(300);
 
-/// A running MinIO; the container is removed on drop.
-pub struct Minio {
+/// The gateway's start inside the container: data, versions and IAM under `/vgw`, the S3 API
+/// on 7070 and the admin API on 7080 (inside the container only).
+const START: &str = "mkdir -p /vgw/data /vgw/versions /vgw/iam && exec versitygw \
+    --iam-dir /vgw/iam --admin-port 127.0.0.1:7080 posix --versioning-dir /vgw/versions /vgw/data";
+
+/// A running versitygw; the container is removed on drop.
+pub struct Versitygw {
     id: String,
     /// `http://127.0.0.1:<port>`.
     pub endpoint: Url,
@@ -66,20 +69,21 @@ fn docker(args: &[&str], stdin: Option<&[u8]>) -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run docker (the MinIO tests need docker)");
+        .expect("run docker (the versitygw tests need docker)");
     if let Some(input) = stdin {
         child.stdin.take().unwrap().write_all(input).unwrap();
     }
     let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
-        "docker {args:?}: {}",
+        "docker {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-impl Drop for Minio {
+impl Drop for Versitygw {
     fn drop(&mut self) {
         let _ = Command::new("docker")
             .args(["rm", "-f", "-v", &self.id])
@@ -89,13 +93,27 @@ impl Drop for Minio {
     }
 }
 
-impl Minio {
-    /// Starts MinIO and creates the bucket, its default retention, the two users and their
-    /// policies.
-    pub async fn start() -> Minio {
+/// The bucket policy: each policy file's statements, granted to its user.
+fn bucket_policy() -> String {
+    let mut statements = Vec::new();
+    for (policy, user) in [(WRITER_POLICY, WRITER_KEY), (AUDITOR_POLICY, AUDITOR_KEY)] {
+        let v: serde_json::Value =
+            serde_json::from_str(&policy.replace("BUCKET", BUCKET)).expect("policy JSON");
+        for mut st in v["Statement"].as_array().expect("Statement").clone() {
+            st["Principal"] = serde_json::json!({ "AWS": [user] });
+            statements.push(st);
+        }
+    }
+    serde_json::json!({ "Version": "2012-10-17", "Statement": statements }).to_string()
+}
+
+impl Versitygw {
+    /// Starts versitygw and creates the two users, the bucket with object lock, its default
+    /// retention and its policy.
+    pub async fn start() -> Versitygw {
         install_crypto_provider();
-        let user = format!("MINIO_ROOT_USER={ROOT_USER}");
-        let password = format!("MINIO_ROOT_PASSWORD={ROOT_PASSWORD}");
+        let user = format!("ROOT_ACCESS_KEY={ROOT_USER}");
+        let password = format!("ROOT_SECRET_KEY={ROOT_PASSWORD}");
         let id = docker(
             &[
                 "run",
@@ -103,85 +121,105 @@ impl Minio {
                 "--label",
                 "sigillr-test=sigillr-audit",
                 "-p",
-                "127.0.0.1::9000",
+                "127.0.0.1::7070",
                 "-e",
                 &user,
                 "-e",
                 &password,
+                "--entrypoint",
+                "sh",
                 IMAGE,
-                "server",
-                "/data",
+                "-c",
+                START,
             ],
             None,
         );
-        let port = docker(&["port", &id, "9000/tcp"], None);
+        let port = docker(&["port", &id, "7070/tcp"], None);
         let port = port
             .lines()
             .next()
             .and_then(|l| l.rsplit(':').next())
             .unwrap()
             .to_owned();
-        let m = Minio {
+        let g = Versitygw {
             endpoint: Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
             id,
         };
-        m.wait_live().await;
-        let writer = WRITER_POLICY.replace("BUCKET", BUCKET);
-        let auditor = AUDITOR_POLICY.replace("BUCKET", BUCKET);
-        m.exec(
-            &["sh", "-c", "cat > /tmp/writer.json"],
-            Some(writer.as_bytes()),
-        );
-        m.exec(
-            &["sh", "-c", "cat > /tmp/auditor.json"],
-            Some(auditor.as_bytes()),
-        );
-        let alias = format!("mc alias set local http://127.0.0.1:9000 {ROOT_USER} {ROOT_PASSWORD}");
-        let steps = [
-            alias,
-            format!("mc mb --with-lock local/{BUCKET}"),
-            format!("mc retention set --default compliance {RETENTION_DAYS}d local/{BUCKET}"),
-            "mc admin policy create local sigillr-audit-writer /tmp/writer.json".to_owned(),
-            "mc admin policy create local sigillr-audit-auditor /tmp/auditor.json".to_owned(),
-            format!("mc admin user add local {WRITER_KEY} {WRITER_SECRET}"),
-            format!("mc admin user add local {AUDITOR_KEY} {AUDITOR_SECRET}"),
-            format!("mc admin policy attach local sigillr-audit-writer --user {WRITER_KEY}"),
-            format!("mc admin policy attach local sigillr-audit-auditor --user {AUDITOR_KEY}"),
-        ];
-        for step in &steps {
-            let argv: Vec<&str> = step.split_whitespace().collect();
-            m.exec(&argv, None);
+        g.wait_live().await;
+        for (key, secret) in [(WRITER_KEY, WRITER_SECRET), (AUDITOR_KEY, AUDITOR_SECRET)] {
+            g.exec(&[
+                "versitygw",
+                "admin",
+                "--access",
+                ROOT_USER,
+                "--secret",
+                ROOT_PASSWORD,
+                "--endpoint-url",
+                "http://127.0.0.1:7080",
+                "create-user",
+                "--access",
+                key,
+                "--secret",
+                secret,
+                "--role",
+                "user",
+            ]);
         }
-        m
+        let root = g.root();
+        let r = root
+            .bucket_put(None, &[("x-amz-bucket-object-lock-enabled", "true")], "")
+            .await;
+        assert!(
+            r.status.is_success(),
+            "create the bucket: {} {}",
+            r.status,
+            r.text()
+        );
+        let lock = format!(
+            "<ObjectLockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>{RETENTION_DAYS}</Days></DefaultRetention></Rule></ObjectLockConfiguration>"
+        );
+        let r = root.bucket_put(Some("object-lock"), &[], &lock).await;
+        assert!(
+            r.status.is_success(),
+            "default retention: {} {}",
+            r.status,
+            r.text()
+        );
+        let r = root.bucket_put(Some("policy"), &[], &bucket_policy()).await;
+        assert!(
+            r.status.is_success(),
+            "bucket policy: {} {}",
+            r.status,
+            r.text()
+        );
+        g
     }
 
     /// Runs `cmd` in the container and panics unless it exits 0.
-    fn exec(&self, cmd: &[&str], stdin: Option<&[u8]>) {
-        let mut args = vec!["exec", "-i", self.id.as_str()];
+    fn exec(&self, cmd: &[&str]) {
+        let mut args = vec!["exec", self.id.as_str()];
         args.extend_from_slice(cmd);
-        docker(&args, stdin);
+        docker(&args, None);
     }
 
+    /// Waits until the S3 port answers (any HTTP status).
     async fn wait_live(&self) {
         let http = reqwest::Client::new();
-        let url = self.endpoint.join("/minio/health/live").unwrap();
         for _ in 0..240 {
-            if let Ok(r) = http.get(url.clone()).send().await
-                && r.status().is_success()
-            {
+            if http.get(self.endpoint.clone()).send().await.is_ok() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        panic!("MinIO did not become live");
+        panic!("versitygw did not start");
     }
 
-    /// Freezes the server (an outage: connections hang).
+    /// Freezes the gateway (an outage: connections hang).
     pub async fn pause(&self) {
         docker(&["pause", &self.id], None);
     }
 
-    /// Resumes the server.
+    /// Resumes the gateway.
     pub async fn unpause(&self) {
         docker(&["unpause", &self.id], None);
     }
@@ -259,6 +297,31 @@ impl Client {
         Reply { status, body }
     }
 
+    /// A bucket-level `PUT` (`?<sub>` when given) with `headers` and `body`, with its
+    /// checksum.
+    pub async fn bucket_put(
+        &self,
+        sub: Option<&str>,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Reply {
+        let sum = checksum(body.as_bytes());
+        let mut a = self.bucket.create_bucket(&self.creds);
+        if let Some(sub) = sub {
+            a.query_mut().insert(sub.to_owned(), "");
+        }
+        a.headers_mut().insert("x-amz-checksum-sha256", sum.clone());
+        for (k, v) in headers {
+            a.headers_mut().insert((*k).to_owned(), (*v).to_owned());
+        }
+        let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
+        let mut b = self.http.put(url).header("x-amz-checksum-sha256", sum);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        self.send(b.body(body.to_owned())).await
+    }
+
     /// `GetObject`.
     pub async fn get(&self, key: &str) -> Reply {
         let url = self
@@ -287,11 +350,18 @@ impl Client {
 
     /// `PutObject` with no lock headers (the bucket's default retention applies).
     pub async fn put(&self, key: &str, body: Vec<u8>) -> Reply {
-        let url = self
-            .bucket
-            .put_object(Some(&self.creds), key)
-            .sign_with_time(PRESIGN_FOR, &self.clock.now());
-        self.send(self.http.put(url).body(body)).await
+        // A PUT into a bucket with a default retention needs a checksum.
+        let sum = checksum(&body);
+        let mut a = self.bucket.put_object(Some(&self.creds), key);
+        a.headers_mut().insert("x-amz-checksum-sha256", sum.clone());
+        let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
+        self.send(
+            self.http
+                .put(url)
+                .header("x-amz-checksum-sha256", sum)
+                .body(body),
+        )
+        .await
     }
 
     /// `PutObjectRetention`: compliance mode until `until` (RFC 3339).
@@ -299,13 +369,18 @@ impl Client {
         let body = format!(
             "<Retention xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Mode>COMPLIANCE</Mode><RetainUntilDate>{until}</RetainUntilDate></Retention>"
         );
-        let md5 = content_md5(body.as_bytes());
+        let sum = checksum(body.as_bytes());
         let mut a = self.bucket.put_object(Some(&self.creds), key);
         a.query_mut().insert("retention", "");
-        a.headers_mut().insert("content-md5", md5.clone());
+        a.headers_mut().insert("x-amz-checksum-sha256", sum.clone());
         let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
-        self.send(self.http.put(url).header("content-md5", md5).body(body))
-            .await
+        self.send(
+            self.http
+                .put(url)
+                .header("x-amz-checksum-sha256", sum)
+                .body(body),
+        )
+        .await
     }
 
     /// `GetObjectRetention`.
@@ -360,28 +435,8 @@ pub fn xml_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(xml[start..end].trim())
 }
 
-/// Base64 of the body's MD5, which `PutObjectRetention` requires as `Content-MD5` (the S3
-/// API's demand, never used for integrity here).
-fn content_md5(body: &[u8]) -> String {
-    use md5::Digest;
-    base64(&md5::Md5::digest(body))
-}
-
-/// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            if i <= c.len() {
-                out.push(A[((n >> shift) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+/// The body's `x-amz-checksum-sha256`, which S3 requires (or `Content-MD5`) on the
+/// lock-configuration, policy and retention calls and on a PUT into a locked bucket.
+fn checksum(body: &[u8]) -> String {
+    sigillr_audit::s3::checksum_sha256(body)
 }

@@ -26,7 +26,6 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-md-5.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "fs", "macros"] }
 
