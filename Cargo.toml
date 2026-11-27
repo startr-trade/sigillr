@@ -38,3 +38,6 @@ criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
 getrandom = "0.2.16"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "time", "json"] }
+tokio = { version = "1.48", features = ["rt-multi-thread", "sync", "time", "macros"] }
+testcontainers = { version = "0.28.0", default-features = false, features = ["blocking"] }
