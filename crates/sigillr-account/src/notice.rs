@@ -45,6 +45,16 @@ pub struct NoticeAck {
     pub sha256: String,
 }
 
+impl NoticeAck {
+    /// The acknowledgement of `n` as shown: its version and the hash of its text.
+    pub fn of(n: &Notice) -> NoticeAck {
+        NoticeAck {
+            version: n.version,
+            sha256: sha256_hex(n),
+        }
+    }
+}
+
 /// Why publishing is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeRequired {

@@ -51,6 +51,7 @@ async fn bind_unchecked(s: &TestServer, name: &str, user_id: &str) -> (UserId, F
     let form = SignUp {
         user_id: user_id.to_owned(),
         pseudonym: None,
+        notice: Some(sigillr_account::NoticeAck::of(&sigillr_account::notice::CURRENT)),
     };
     let done = register(deps, checked, form).await.expect("registered");
     record_revocation_inputs(deps, &done.user_id, &cert, &issuer)
@@ -419,6 +420,7 @@ async fn ca_key_without_revocation_inputs_is_unknown() {
     let form = SignUp {
         user_id: "no-inputs".to_owned(),
         pseudonym: None,
+        notice: Some(sigillr_account::NoticeAck::of(&sigillr_account::notice::CURRENT)),
     };
     register(&s.service.account, checked, form)
         .await

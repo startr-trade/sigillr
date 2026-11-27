@@ -17,6 +17,9 @@ async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
         SignUp {
             user_id: user_id.to_owned(),
             pseudonym: None,
+            notice: Some(sigillr_account::NoticeAck::of(
+                &sigillr_account::notice::CURRENT,
+            )),
         },
     )
     .await
@@ -48,7 +51,7 @@ async fn ticket_claim_and_confirm_binds_new_key() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].claimed_fp, Some(b_fp));
 
-    let commit = confirm(&env.deps, &a, id).await.expect("confirm");
+    let commit = confirm(&env.deps, &a, id, None).await.expect("confirm");
     assert_eq!(env.deps.registry.head(), commit);
     let (answer, _) = env.deps.index.key(&b_fp).await.expect("index");
     assert_eq!(answer.expect("bound").identity.record.user_id, a.user_id);
@@ -59,7 +62,7 @@ async fn ticket_claim_and_confirm_binds_new_key() {
         .expect("new key logs in");
     assert_eq!(b_login.user_id, a.user_id);
     // single use
-    let again = confirm(&env.deps, &a, id).await.expect_err("used");
+    let again = confirm(&env.deps, &a, id, None).await.expect_err("used");
     assert!(matches!(again, TicketError::NotFound), "{again:?}");
 }
 
@@ -124,14 +127,18 @@ async fn ticket_confirm_by_other_identity_refused() {
         .await
         .expect("claim");
     let head = env.deps.registry.head();
-    let e = confirm(&env.deps, &other, id).await.expect_err("other");
+    let e = confirm(&env.deps, &other, id, None)
+        .await
+        .expect_err("other");
     assert!(matches!(e, TicketError::WrongIdentity), "{e:?}");
     let e = reject(&env.deps, &other, id).await.expect_err("other");
     assert!(matches!(e, TicketError::WrongIdentity), "{e:?}");
     assert_eq!(env.deps.registry.head(), head);
     // the rightful owner may still reject it, and then nothing can confirm it
     reject(&env.deps, &a, id).await.expect("reject");
-    let e = confirm(&env.deps, &a, id).await.expect_err("rejected");
+    let e = confirm(&env.deps, &a, id, None)
+        .await
+        .expect_err("rejected");
     assert!(matches!(e, TicketError::NotFound), "{e:?}");
     assert_eq!(env.deps.registry.head(), head);
 }

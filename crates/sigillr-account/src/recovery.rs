@@ -24,6 +24,8 @@ use time::{Duration, OffsetDateTime};
 pub use sigillr_index::RecoveryId;
 
 use crate::login::{CheckedCert, LoggedIn, Refusal, RevocationCheck};
+use crate::notice::{NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
 use crate::second_factor::{
     self, AttemptPolicy, AttemptScope, FactorError, RecoveryCodeUse, SecondFactor,
     SecondFactorConfig,
@@ -122,6 +124,9 @@ pub struct RecoveryRequest {
     pub user_id: String,
     /// The second factor.
     pub factor: Factor,
+    /// The permanence notice acknowledgement the form sent back, if the identity needs one
+    /// (FEAT-037).
+    pub notice: Option<NoticeAck>,
 }
 
 /// A pending recovery, as the index and the notices show it.
@@ -186,6 +191,9 @@ pub enum RecoveryError {
     /// The second factor was refused.
     #[error("the second factor was refused: {0}")]
     Factor(FactorError),
+    /// The current permanence notice was not acknowledged; nothing was committed (FEAT-037).
+    #[error("the permanence notice must be acknowledged first")]
+    NoticeRequired(NoticeRequired),
     /// The registry could not be written.
     #[error("the registry failed: {0}")]
     Store(StoreError),
@@ -425,7 +433,9 @@ pub async fn request(
     let lock = lock_name(&user);
     let result = d
         .private
-        .with_advisory_lock(&lock, || commit_pending(d, &user, &key, &id, kind))
+        .with_advisory_lock(&lock, || {
+            commit_pending(d, &user, &key, &id, kind, req.notice.as_ref())
+        })
         .await
         .map_err(|e| RecoveryError::Store(lock_error(&lock, e)))
         .and_then(|r| r);
@@ -463,6 +473,7 @@ async fn commit_pending(
     key: &NewKey,
     id: &RecoveryId,
     kind: FactorKind,
+    ack: Option<&NoticeAck>,
 ) -> Result<PendingRecovery, RecoveryError> {
     let ops = ops_at_head(d, user)
         .await
@@ -481,16 +492,18 @@ async fn commit_pending(
     detail.insert("requested_at", ts(now));
     detail.insert("effective_after", ts(effective_after));
     let fp = key.fingerprint;
-    d.commit_and_index(user, move |edit| {
+    publish(d, PublishTarget::Existing(user.clone()), ack, move |edit| {
         edit.require(&sigillr_store::Precondition::KeyUnbound(fp))?;
         edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
     })
     .await
     .map_err(|e| match e {
-        StoreError::PreconditionFailed(_) | StoreError::KeyAlreadyBound { .. } => {
-            RecoveryError::AlreadyBound
-        }
-        other => RecoveryError::Store(other),
+        PublishError::NoticeRequired(n) => RecoveryError::NoticeRequired(n),
+        PublishError::Store(
+            StoreError::PreconditionFailed(sigillr_store::Precondition::KeyUnbound(_))
+            | StoreError::KeyAlreadyBound { .. },
+        ) => RecoveryError::AlreadyBound,
+        PublishError::Store(other) => RecoveryError::Store(other),
     })?;
     Ok(PendingRecovery {
         recovery_id: id.clone(),

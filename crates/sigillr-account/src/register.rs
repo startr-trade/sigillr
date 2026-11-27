@@ -9,9 +9,11 @@ use sigillr_model::{CommitId, Issuer, KeyType, KeyUsage, Kind, UserId, format};
 use sigillr_pki::{CertKind, ClientCert, KeyAlg};
 use sigillr_store::{NewKey, Register, StoreError};
 
+use crate::AccountDeps;
 use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, Refusal};
-use crate::{AccountDeps, blocking};
+use crate::notice::{self, NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, publish_new};
 
 /// The sign-up form: what the person types.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct SignUp {
     pub user_id: String,
     /// The pseudonym, if any; an empty or blank one counts as none.
     pub pseudonym: Option<String>,
+    /// The permanence notice acknowledgement the form sent back (FEAT-037).
+    pub notice: Option<NoticeAck>,
 }
 
 /// A registered identity.
@@ -46,6 +50,9 @@ pub enum SignUpError {
     /// The user_id or pseudonym breaks the naming rules.
     #[error("{0}")]
     Name(NameError),
+    /// The current permanence notice was not acknowledged; nothing was stored or committed.
+    #[error("the permanence notice must be acknowledged first")]
+    NoticeRequired(NoticeRequired),
     /// The user_id is taken.
     #[error("the user_id is taken")]
     UserIdTaken,
@@ -90,7 +97,9 @@ fn algorithm_name(alg: KeyAlg) -> String {
 /// Names are checked first (FEAT-013), then the index says whether the key is bound (an
 /// unreachable index refuses with [`Refusal::Unavailable`]), then one registry commit, which
 /// itself refuses a taken user_id or a bound key if a racing sign-up got there first. The
-/// index is brought up to the commit before this returns.
+/// form must carry the acknowledgement of the current permanence notice; the commit goes
+/// through [`publish_new`], which records it first. The index is brought up to the commit
+/// before this returns.
 pub async fn register(
     deps: &AccountDeps,
     cert: CheckedCert,
@@ -114,6 +123,9 @@ pub async fn register(
             return Err(SignUpError::Refused(Refusal::Unavailable));
         }
     }
+    // The acknowledgement is checked before anything is stored or committed (FEAT-037);
+    // `publish_new` checks it again at the commit.
+    notice::require(None, form.notice.as_ref()).map_err(SignUpError::NoticeRequired)?;
     // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
     // addresses) in the private store only; the key file names just the issuer's DN. It is
     // stored before the commit, so a bound CA-issued key always has its inputs: if the write
@@ -134,17 +146,17 @@ pub async fn register(
         key,
         notice_version: None,
     };
-    let registry = std::sync::Arc::clone(&deps.registry);
-    let now = deps.clock.now();
-    let committed = blocking(move || registry.register(req, now))
+    let committed = publish_new(deps, req, form.notice.as_ref())
         .await
         .map_err(|e| match e {
-            StoreError::UserIdTaken(_) => SignUpError::UserIdTaken,
-            StoreError::KeyAlreadyBound { owner } => SignUpError::AlreadyBound { user_id: owner },
-            StoreError::NameRefused(r) => SignUpError::Name(r),
-            other => SignUpError::Store(other),
+            PublishError::NoticeRequired(n) => SignUpError::NoticeRequired(n),
+            PublishError::Store(StoreError::UserIdTaken(_)) => SignUpError::UserIdTaken,
+            PublishError::Store(StoreError::KeyAlreadyBound { owner }) => {
+                SignUpError::AlreadyBound { user_id: owner }
+            }
+            PublishError::Store(StoreError::NameRefused(r)) => SignUpError::Name(r),
+            PublishError::Store(other) => SignUpError::Store(other),
         })?;
-    deps.index_to(&committed).await;
     Ok(RegisteredIdentity {
         user_id,
         commit: committed.commit,
