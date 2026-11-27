@@ -1,0 +1,135 @@
+//! The one table of settings that the loader, `sigillr config show` and the guide's
+//! configuration page are all checked against (FEAT-022 R-1).
+
+/// How a setting's text is parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A filesystem path.
+    Path,
+    /// A URL (not secret).
+    Url,
+    /// A `postgres://` or `postgresql://` URL that carries a password; never printed.
+    SecretUrl,
+    /// A path to a file whose content is secret (the content is never printed).
+    SecretFile,
+    /// An `https://host[:port]` origin with no path.
+    Origin,
+    /// A socket address such as `0.0.0.0:8443`.
+    SocketAddr,
+    /// A duration in the `humantime` notation (`60s`, `5m`, `48h`, `7d`).
+    Duration,
+    /// A decimal `u32` of at least 1.
+    Count,
+    /// Free text.
+    Text,
+}
+
+/// A setting's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Default {
+    /// No default: the service refuses to start without it (R-2).
+    Required,
+    /// Optional, and nothing when not given.
+    Unset,
+    /// This text, parsed by the setting's [`Kind`].
+    Value(&'static str),
+}
+
+/// Whether this release's binary reads a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Parsed and checked by this release.
+    Read,
+    /// Documented, accepted by the unknown-variable check, and not read yet.
+    Reserved,
+}
+
+/// One setting.
+#[derive(Debug)]
+pub struct Setting {
+    /// The guide's "Setting" column, e.g. "index database".
+    pub name: &'static str,
+    /// The environment variable, e.g. `SIGILLR_INDEX_DATABASE_URL`.
+    pub env: &'static str,
+    /// How its text is parsed.
+    pub kind: Kind,
+    /// Its default.
+    pub default: Default,
+    /// Accepts `<env>_FILE`; its value is never printed.
+    pub secret: bool,
+    /// The item that reads it.
+    pub owner: &'static str,
+    /// Whether this release reads it.
+    pub status: Status,
+}
+
+const fn s(
+    name: &'static str,
+    env: &'static str,
+    kind: Kind,
+    default: Default,
+    secret: bool,
+    owner: &'static str,
+) -> Setting {
+    Setting {
+        name,
+        env,
+        kind,
+        default,
+        secret,
+        owner,
+        status: Status::Read,
+    }
+}
+
+use self::Default::{Required, Unset, Value};
+
+/// The default text of `SIGILLR_LOG_FORMAT`: chosen by whether stdout is a terminal.
+pub const LOG_FORMAT_DEFAULT: &str = "json when stdout is not a terminal, else text";
+
+/// Every setting, in the guide's order.
+#[rustfmt::skip]
+pub static SETTINGS: &[Setting] = &[
+    s("registry repository location", "SIGILLR_REGISTRY_PATH", Kind::Path, Required, false, "FEAT-011"),
+    s("registry signing key", "SIGILLR_REGISTRY_SIGNING_KEY_FILE", Kind::SecretFile, Required, false, "FEAT-011"),
+    s("extra trusted registry signers", "SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE", Kind::Path, Unset, false, "FEAT-011"),
+    s("registry housekeeping interval", "SIGILLR_REGISTRY_GC_EVERY", Kind::Count, Value("1000"), false, "FEAT-011"),
+    s("index database", "SIGILLR_INDEX_DATABASE_URL", Kind::SecretUrl, Required, true, "FEAT-012"),
+    s("index connections", "SIGILLR_INDEX_MAX_CONNECTIONS", Kind::Count, Value("10"), false, "FEAT-012"),
+    s("index follow interval", "SIGILLR_INDEX_FOLLOW_INTERVAL", Kind::Duration, Value("5s"), false, "FEAT-012"),
+    s("index catch-up timeout", "SIGILLR_INDEX_CATCHUP_TIMEOUT", Kind::Duration, Value("2s"), false, "FEAT-012"),
+    s("private store database", "SIGILLR_PRIVATE_DATABASE_URL", Kind::SecretUrl, Required, true, "FEAT-014"),
+    s("private store connections", "SIGILLR_PRIVATE_MAX_CONNECTIONS", Kind::Count, Value("5"), false, "FEAT-014"),
+    s("ended authorisations kept", "SIGILLR_PRIVATE_KEEP_ENDED_GRANTS", Kind::Duration, Value("30d"), false, "FEAT-014"),
+    s("public origin (OIDC issuer)", "SIGILLR_PUBLIC_ORIGIN", Kind::Origin, Required, false, "FEAT-018"),
+    s("listen address", "SIGILLR_LISTEN", Kind::SocketAddr, Value("0.0.0.0:8443"), false, "FEAT-016"),
+    s("log filter", "SIGILLR_LOG", Kind::Text, Value("info"), false, "FEAT-022"),
+    s("log format", "SIGILLR_LOG_FORMAT", Kind::Text, Value(LOG_FORMAT_DEFAULT), false, "FEAT-022"),
+    s("lookup cache lifetime", "SIGILLR_LOOKUP_CACHE_MAX_AGE", Kind::Duration, Value("60s"), false, "FEAT-021"),
+    s("waiting window for recovery and disable", "SIGILLR_WAITING_WINDOW", Kind::Duration, Value("48h"), false, "FEAT-033"),
+    s("authorisation code lifetime", "SIGILLR_AUTH_CODE_LIFETIME", Kind::Duration, Value("60s"), false, "FEAT-019"),
+    s("ID token lifetime", "SIGILLR_ID_TOKEN_LIFETIME", Kind::Duration, Value("5m"), false, "FEAT-019"),
+    s("access token lifetime", "SIGILLR_ACCESS_TOKEN_LIFETIME", Kind::Duration, Value("10m"), false, "FEAT-019"),
+    s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
+    s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
+    s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
+    Setting {
+        status: Status::Reserved,
+        ..s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Text, Unset, false, "FEAT-016, FEAT-017")
+    },
+];
+
+/// The settings that may only be shortened from their default (security lifetimes, pending Q-28).
+pub const SHORTEN_ONLY: &[&str] = &[
+    "SIGILLR_AUTH_CODE_LIFETIME",
+    "SIGILLR_ID_TOKEN_LIFETIME",
+    "SIGILLR_ACCESS_TOKEN_LIFETIME",
+    "SIGILLR_REFRESH_IDLE",
+    "SIGILLR_REFRESH_ABSOLUTE",
+    "SIGILLR_REVOCATION_CACHE_MAX",
+];
+
+/// The setting whose variable is `env`.
+pub fn setting(env: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.env == env)
+}
