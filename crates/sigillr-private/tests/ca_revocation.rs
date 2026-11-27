@@ -1,0 +1,219 @@
+//! FEAT-017 at the private-store level: `revocation_inputs` and `ca_status` against PostgreSQL,
+//! and a `RevocationChecker` sharing its answers through `ca_status`. The login-level tests
+//! (`GET /me` answering 503) are in `crates/sigillr/tests/ca_revocation.rs` (T6).
+//! Every test here needs PostgreSQL (`make test-pg`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
+use secrecy::SecretString;
+use sigillr_model::{Clock, FixedClock, UserId};
+use sigillr_pki::cert::PresentedChain;
+use sigillr_pki::parse_client_cert;
+use sigillr_pki::revocation::fetch::FixtureFetch;
+use sigillr_pki::revocation::{
+    CaStatus, CaStatusRow, CrlReason, RevocationChecker, RevocationConfig, RevocationInputs,
+    RevocationSubject, RowStatus, SharedStatus, Source,
+};
+use sigillr_private::{PrivateConfig, PrivateStore};
+use sigillr_testkit::pg::TestDb;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+const OCSP_URL: &str = "http://ocsp.sigillr-test.invalid/";
+const CRL_URL: &str = "http://crl.sigillr-test.invalid/int.crl";
+const OCSP_HOST: &str = "ocsp.sigillr-test.invalid";
+const CRL_HOST: &str = "crl.sigillr-test.invalid";
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../sigillr/tests/fixtures/pki")
+        .join(name)
+}
+
+fn cert_der(name: &str) -> Vec<u8> {
+    CertificateDer::from_pem_file(fixture(&format!("{name}.cert.pem")))
+        .expect("fixture")
+        .to_vec()
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    std::fs::read(fixture(name)).expect("fixture")
+}
+
+/// The fixture epoch: the OCSP responses' thisUpdate.
+fn epoch() -> OffsetDateTime {
+    let text = std::fs::read_to_string(fixture("revocation.epoch")).expect("epoch");
+    OffsetDateTime::parse(text.trim(), &Rfc3339).expect("RFC 3339 epoch")
+}
+
+/// The stored inputs of a fixture leaf issued by `int`, bound to `user`.
+fn inputs(leaf: &str, user: &str) -> RevocationInputs {
+    let chain = PresentedChain {
+        leaf: CertificateDer::from(cert_der(leaf)),
+        intermediates: Vec::new(),
+    };
+    let cert = parse_client_cert(&chain).expect("leaf parses");
+    RevocationInputs {
+        fingerprint: cert.fingerprint,
+        user_id: UserId::from_registry(user).expect("user id"),
+        serial: cert.serial.clone(),
+        issuer_der: cert_der("int"),
+        ocsp_urls: cert.ocsp_urls.iter().map(|u| u.to_string()).collect(),
+        crl_urls: cert.crl_urls.iter().map(|u| u.to_string()).collect(),
+        cert_not_after: epoch() + time::Duration::days(365),
+        created_at: epoch(),
+    }
+}
+
+async fn store(db: &TestDb) -> PrivateStore {
+    let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
+        .await
+        .expect("connect");
+    s.migrate().await.expect("migrate");
+    s
+}
+
+fn checker(fetch: Arc<FixtureFetch>, store: &PrivateStore) -> RevocationChecker {
+    let clock = FixedClock::new(epoch() + time::Duration::minutes(1));
+    RevocationChecker::new(
+        RevocationConfig::default(),
+        fetch,
+        Arc::new(store.ca_status()),
+        clock as Arc<dyn Clock>,
+    )
+}
+
+/// R-2 at this level: with no fresh answer from OCSP or the CRL, the check of a bound key (from
+/// its `revocation_inputs`, as the sweep and `check_bound` build it) is `Unknown`, and the shared
+/// `ca_status` row says `unknown`. (a) both hosts down; (b) OCSP down and only a stale CRL;
+/// (c) a response signed by an unrelated key. The refusal (`503 certificate_status_unknown`) and
+/// "no registry commit" are checked at login level in T6.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn no_fresh_answer_refuses_and_reports_unknown() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let row = inputs("ca_good", "alice");
+    s.revocation_inputs().put(&row).await.expect("put inputs");
+    let stored = s
+        .revocation_inputs()
+        .get(&row.fingerprint)
+        .await
+        .expect("get inputs")
+        .expect("a row");
+    assert_eq!(stored, row);
+    let subject = RevocationSubject::from_inputs(&stored).expect("subject");
+
+    let both_down = FixtureFetch::new();
+    both_down.set_down(OCSP_HOST, true);
+    both_down.set_down(CRL_HOST, true);
+
+    let stale_crl = FixtureFetch::new();
+    stale_crl.set_down(OCSP_HOST, true);
+    stale_crl.serve(CRL_URL, bytes("int_stale.crl"));
+
+    let unrelated = FixtureFetch::new();
+    unrelated.serve_ocsp_for(
+        OCSP_URL,
+        &row.serial,
+        bytes("ocsp_good_ca_good_unrelated.der"),
+    );
+    unrelated.set_down(CRL_HOST, true);
+
+    for (case, fetch) in [("a", both_down), ("b", stale_crl), ("c", unrelated)] {
+        let status = checker(fetch, &s).check(&subject, None).await;
+        assert!(
+            matches!(status, CaStatus::Unknown { .. }),
+            "case {case}: {status:?}"
+        );
+        let shared = s
+            .ca_status()
+            .get(&row.fingerprint)
+            .await
+            .expect("load")
+            .expect("a ca_status row");
+        assert_eq!(shared.status, RowStatus::Unknown, "case {case}");
+        assert_eq!(shared.fresh_until, None, "case {case}: never reusable");
+        assert_eq!(shared.source, None, "case {case}");
+    }
+}
+
+/// `ca_status` stores each answer, takes `user_id` from `revocation_inputs`, writes nothing for
+/// a key with no inputs, and both tables go with `delete_user`.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_status_round_trips_and_goes_with_delete_user() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let alice = inputs("ca_revoked", "alice");
+    let bob = inputs("ca_good", "bob");
+    s.revocation_inputs().put(&alice).await.expect("put");
+    s.revocation_inputs().put(&bob).await.expect("put");
+    assert_eq!(
+        s.revocation_inputs()
+            .get_many(&[alice.fingerprint, bob.fingerprint])
+            .await
+            .expect("get_many")
+            .len(),
+        2
+    );
+
+    let t = epoch();
+    let revoked = CaStatusRow {
+        status: RowStatus::Revoked,
+        source: Some(Source::Ocsp),
+        checked_at: t,
+        fresh_until: Some(t + time::Duration::hours(1)),
+        revoked_at: Some(t - time::Duration::days(1)),
+        reason: Some(CrlReason::KeyCompromise),
+    };
+    let table = s.ca_status();
+    table
+        .save(&alice.fingerprint, &revoked)
+        .await
+        .expect("save");
+    assert_eq!(
+        table.load(&alice.fingerprint).await.expect("load"),
+        Some(revoked.clone())
+    );
+    let good = CaStatusRow {
+        status: RowStatus::Good,
+        source: Some(Source::Crl),
+        checked_at: t,
+        fresh_until: Some(t + time::Duration::minutes(30)),
+        revoked_at: None,
+        reason: None,
+    };
+    table.save(&bob.fingerprint, &good).await.expect("save");
+    // Replacing the row keeps one row per key.
+    table.save(&bob.fingerprint, &good).await.expect("again");
+    assert_eq!(
+        table.load(&bob.fingerprint).await.expect("load"),
+        Some(good)
+    );
+
+    // No inputs row: nothing written, and no error.
+    let unbound = inputs("ca_unknown", "carol");
+    assert!(
+        !table
+            .put(&unbound.fingerprint, &revoked)
+            .await
+            .expect("put")
+    );
+    assert_eq!(table.load(&unbound.fingerprint).await.expect("load"), None);
+
+    // delete_user finds both tables by their user_id column.
+    assert_eq!(s.delete_user(&alice.user_id).await.expect("delete_user"), 2);
+    assert_eq!(
+        s.revocation_inputs()
+            .get(&alice.fingerprint)
+            .await
+            .expect("get"),
+        None
+    );
+    assert_eq!(table.load(&alice.fingerprint).await.expect("load"), None);
+    assert!(table.load(&bob.fingerprint).await.expect("load").is_some());
+}

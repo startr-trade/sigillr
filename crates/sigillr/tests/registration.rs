@@ -69,18 +69,17 @@ async fn register_with_self_signed_cert_binds_key() {
     assert!(me.body.contains(">active<"), "{}", me.body);
 }
 
-/// T10's test: a CA-issued sign-up stores the revocation inputs of FEAT-017. With this build's
-/// `NoCaChecks` every CA-issued certificate's status is unknown, so the sign-up is refused
-/// (`certificate_status_unknown`) until FEAT-017's checker and its OCSP fixture land.
+/// T10's test: a CA-issued sign-up (the fixture responders answer `good`) binds the key and stores
+/// the revocation inputs of FEAT-017 in the private store.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs PostgreSQL: make test-pg; also FEAT-017's revocation checker and OCSP fixture (FEAT-016 T10)"]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn register_with_ca_issued_cert_binds_key() {
     let server = TestServer::start_with(Options {
         accepted_issuers: Some(TestCa::root_path()),
         ..Options::default()
     })
     .await;
-    // The OCSP fixture answering `good` for ca_good is FEAT-017's (T5); it is not wired here.
+    TestCa::serve_all(&server.fetch);
     let client = server.client(Some("ca_good"));
     let res = client
         .post_json("/signup", json!({"user_id": "erika-ca"}))

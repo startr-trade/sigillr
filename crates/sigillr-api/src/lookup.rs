@@ -17,7 +17,8 @@ use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
-use crate::answer::{IdentityLookup, KeyLookup, Problem};
+use crate::answer::{CaStatus, IdentityLookup, KeyLookup, Problem};
+use crate::ca::CaVerdict;
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
 
@@ -86,6 +87,18 @@ fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
         })
 }
 
+/// The CA status of a CA-issued key (`None` for any other): from the configured source, else
+/// unknown.
+async fn ca_verdict(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaVerdict> {
+    if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
+        return None;
+    }
+    Some(match &s.ca_status {
+        Some(source) => source.status(&k.fingerprint).await,
+        None => CaVerdict::Unknown,
+    })
+}
+
 /// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
 /// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
 pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
@@ -107,7 +120,11 @@ pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32
             let inst = instance(s, commit)?;
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::Found);
-            Ok((KeyLookup::from_answer(&a, now, n, &inst), n))
+            let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
+            if let Some(v) = ca_verdict(s, &a.key).await {
+                (answer.ca_status, answer.ca_checked_at) = CaStatus::fields(v);
+            }
+            Ok((answer, n))
         }
     }
 }
@@ -134,7 +151,13 @@ pub(crate) async fn lookup_identity(
             let n = max_age(s.cache_max_age, now, &keys);
             let inst = instance(s, commit)?;
             s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
-            Ok((IdentityLookup::from_answer(&a, now, n, &inst), n))
+            let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
+            for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
+                if let Some(v) = ca_verdict(s, record).await {
+                    (wire.ca_status, wire.ca_checked_at) = CaStatus::fields(v);
+                }
+            }
+            Ok((answer, n))
         }
     }
 }

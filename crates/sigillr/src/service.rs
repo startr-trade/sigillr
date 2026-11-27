@@ -9,6 +9,8 @@ use std::time::Duration;
 use sigillr_account::{AccountConfig, AccountDeps};
 use sigillr_index::{Index, IndexError};
 use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
+use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
+use sigillr_pki::revocation::{RevocationChecker, RevocationConfig};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
 use sigillr_telemetry::Metrics;
@@ -30,6 +32,8 @@ pub enum StartError {
     Index(IndexError),
     /// The private store's connection settings were refused (exit 1).
     Private(PrivateError),
+    /// The CA revocation fetcher could not be built.
+    Revocation(HttpFetchError),
 }
 
 impl fmt::Display for StartError {
@@ -39,6 +43,7 @@ impl fmt::Display for StartError {
             StartError::Registry(e) => write!(f, "cannot open the registry: {e}"),
             StartError::Index(e) => write!(f, "cannot bring up the index: {e}"),
             StartError::Private(e) => write!(f, "cannot reach the private store: {e}"),
+            StartError::Revocation(e) => write!(f, "{e}"),
         }
     }
 }
@@ -55,7 +60,10 @@ impl From<ConfigError> for StartError {
 pub fn exit_code(e: &StartError) -> i32 {
     match e {
         StartError::Config(_) => 78,
-        StartError::Registry(_) | StartError::Index(_) | StartError::Private(_) => 1,
+        StartError::Registry(_)
+        | StartError::Index(_)
+        | StartError::Private(_)
+        | StartError::Revocation(_) => 1,
     }
 }
 
@@ -97,7 +105,7 @@ impl Service {
         clock: Arc<dyn Clock>,
         metrics: Metrics,
     ) -> Result<Service, StartError> {
-        Service::start_inner(config, clock, metrics).await
+        Service::start_inner(config, clock, metrics, None).await
     }
 
     /// [`Service::start`] with the given clock; tests pass a fixed one.
@@ -108,13 +116,34 @@ impl Service {
         config: Config,
         clock: Arc<dyn Clock>,
     ) -> Result<Service, StartError> {
-        Service::start_inner(config, clock, Metrics::noop()).await
+        Service::start_inner(config, clock, Metrics::noop(), None).await
+    }
+
+    /// [`Service::start_with_clock`] with the CA revocation fetcher; `None`: over HTTP
+    /// ([`HttpFetch`]). Tests pass a fixture fetcher.
+    pub async fn start_with_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        fetch: Option<Arc<dyn Fetch>>,
+    ) -> Result<Service, StartError> {
+        Service::start_inner(config, clock, Metrics::noop(), fetch).await
+    }
+
+    /// Both: the given recorders and the CA revocation fetcher.
+    pub async fn start_with_metrics_and_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+        fetch: Option<Arc<dyn Fetch>>,
+    ) -> Result<Service, StartError> {
+        Service::start_inner(config, clock, metrics, fetch).await
     }
 
     async fn start_inner(
         config: Config,
         clock: Arc<dyn Clock>,
         metrics: Metrics,
+        fetch: Option<Arc<dyn Fetch>>,
     ) -> Result<Service, StartError> {
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
@@ -160,6 +189,26 @@ impl Service {
         let audit: Arc<dyn AuditSink> = Arc::new(TracingAuditSink);
         let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
             .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
+        let rev = &config.revocation;
+        let rev_cfg = RevocationConfig {
+            max_cache_age: config.lifetimes.revocation_cache_max,
+            skew: rev.skew,
+            fetch_timeout: rev.fetch_timeout,
+            total_timeout: rev.total_timeout,
+            crl_cache_bytes: rev.crl_cache_bytes,
+            allow_private_addresses: rev.allow_private_addresses,
+            ..RevocationConfig::default()
+        };
+        let fetch: Arc<dyn Fetch> = match fetch {
+            Some(f) => f,
+            None => Arc::new(HttpFetch::new(&rev_cfg).map_err(StartError::Revocation)?),
+        };
+        let ca_checks = Arc::new(RevocationChecker::new(
+            rev_cfg,
+            fetch,
+            Arc::new(private.ca_status()),
+            Arc::clone(&clock),
+        ));
         let account = Arc::new(AccountDeps {
             reader: registry.reader().clone(),
             registry: Arc::clone(&registry),
@@ -169,6 +218,7 @@ impl Service {
             audit,
             metrics: metrics.clone(),
             cfg: Arc::new(AccountConfig { key_ticket_ttl }),
+            ca_checks: Some(ca_checks),
         });
 
         Ok(Service {

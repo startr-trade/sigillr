@@ -12,7 +12,7 @@ use sigillr_telemetry::RegistrationOutcome;
 use utoipa::ToSchema;
 
 use crate::AppState;
-use crate::auth::{CertSession, refusal_response, wants_json};
+use crate::auth::{CertSession, ocsp_staple, refusal_response, wants_json};
 use crate::csrf;
 use crate::pages::{page, presented, see_other, sends_json};
 
@@ -87,7 +87,11 @@ async fn ready(st: &AppState, parts: &mut http::request::Parts) -> Ready {
         }
     };
     let chain = presented(parts);
-    let checked = match st.login.certificate(chain.as_deref(), None).await {
+    let checked = match st
+        .login
+        .certificate(chain.as_deref(), ocsp_staple(parts).as_deref())
+        .await
+    {
         Ok(c) => c,
         Err(r) => return Ready::Done(refusal_response(&r, json)),
     };

@@ -8,21 +8,40 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# FixtureFetch: serves fixture OCSP responses and CRLs in-process, for tests.
+test-support = []
+
 [dependencies]
+async-trait.workspace = true
+moka.workspace = true
+reqwest.workspace = true
+rustls-native-certs.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 const-oid.workspace = true
 der.workspace = true
 graviola.workspace = true
 rustls.workspace = true
 rustls-graviola.workspace = true
 rustls-webpki.workspace = true
+sha1.workspace = true
 sigillr-model.workspace = true
 thiserror.workspace = true
 time.workspace = true
 url.workspace = true
 x509-cert.workspace = true
+x509-ocsp.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 time = { workspace = true, features = ["macros"] }
+
+[[bench]]
+name = "revocation"
+harness = false
+required-features = ["test-support"]
 
 [lints]
 workspace = true

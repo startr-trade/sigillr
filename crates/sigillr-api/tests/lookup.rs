@@ -84,6 +84,7 @@ async fn env_with(metrics: Metrics) -> Env {
         catchup_timeout: Duration::from_secs(2),
         metrics,
         readiness: std::sync::Arc::new(Ready),
+        ca_status: None,
     });
     Env {
         tr,

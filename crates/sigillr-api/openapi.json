@@ -372,6 +372,15 @@
           }
         }
       },
+      "CaStatus": {
+        "type": "string",
+        "description": "A CA-issued key's status at its issuing CA, as the last revocation check found it.",
+        "enum": [
+          "good",
+          "revoked",
+          "unknown"
+        ]
+      },
       "ClaimDone": {
         "type": "object",
         "description": "The `200` body of a JSON claim.",
@@ -563,6 +572,25 @@
           "issuer"
         ],
         "properties": {
+          "ca_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the CA's `good` answer was checked; absent otherwise."
+          },
+          "ca_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaStatus",
+                "description": "CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last\ncheck; `good` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fingerprint": {
             "type": "string",
             "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
@@ -629,6 +657,25 @@
           "instance"
         ],
         "properties": {
+          "ca_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the CA's `good` answer was checked; absent otherwise."
+          },
+          "ca_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaStatus",
+                "description": "CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last\ncheck; `good` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cache_max_age": {
             "type": "integer",
             "format": "int32",

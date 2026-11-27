@@ -9,14 +9,19 @@ use std::sync::Arc;
 
 use sigillr_index::Index;
 use sigillr_model::{AuditSink, Clock, UserId};
+use sigillr_pki::revocation::RevocationChecker;
 use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
+pub mod ca_revocation;
+pub mod jobs;
 pub mod key_ticket;
 pub mod login;
 pub mod register;
 
+pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
+pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
@@ -61,6 +66,9 @@ pub struct AccountDeps {
     pub metrics: Metrics,
     /// The account settings.
     pub cfg: Arc<AccountConfig>,
+    /// The CA revocation checker (FEAT-017); `None`: no CA source, so every CA-issued
+    /// certificate's status is unknown and it cannot log in.
+    pub ca_checks: Option<Arc<RevocationChecker>>,
 }
 
 impl std::fmt::Debug for AccountDeps {

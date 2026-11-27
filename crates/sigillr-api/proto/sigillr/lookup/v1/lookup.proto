@@ -86,6 +86,12 @@ message Key {
   // Absent unless revoked.
   Revocation revoked = 7;
   Issuer issuer = 8;
+  // CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
+  // check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+  // treat any value but `good` as not valid.
+  optional string ca_status = 9;
+  // When the CA's `good` answer was checked; absent otherwise.
+  google.protobuf.Timestamp ca_checked_at = 10;
 }
 
 // The answer to GetKey.
@@ -108,6 +114,10 @@ message KeyLookup {
   uint32 cache_max_age_seconds = 13;
   // The instance that answered: its origin, the same value as its OpenID Connect `iss`.
   string instance = 14;
+  // As in Key.
+  optional string ca_status = 15;
+  // As in Key.
+  google.protobuf.Timestamp ca_checked_at = 16;
 }
 
 // The answer to GetIdentity.
