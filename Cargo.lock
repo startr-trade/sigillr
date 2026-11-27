@@ -3481,6 +3481,7 @@ dependencies = [
  "sigillr-model",
  "sigillr-private",
  "sigillr-store",
+ "sigillr-testkit",
  "tempfile",
  "time",
  "tokio",
