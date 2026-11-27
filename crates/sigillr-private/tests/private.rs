@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use secrecy::SecretString;
 use sigillr_model::{Fingerprint, UserId};
 use sigillr_private::{
@@ -10,7 +12,7 @@ use sigillr_private::{
     RevokeReason, RotateOutcome, TokenHash,
 };
 use sigillr_testkit::TempRegistry;
-use sigillr_testkit::fixtures::{register_n, user_id};
+use sigillr_testkit::fixtures::{register_n, register_request, user_id};
 use sigillr_testkit::keys::{Alg, random_spki};
 use sigillr_testkit::pg::TestDb;
 use time::{Duration, OffsetDateTime};
@@ -69,33 +71,96 @@ async fn grants_never_written_to_registry() {
     let t = now();
     let users = register_n(reg.registry(), 5, t);
 
+    // 1. A grant for a fresh client, a token rotated twice, then revoked.
     let client = format!("client-{}", uuid::Uuid::new_v4());
     let grant = store
         .grants()
         .create(new_grant(&users[0], &client, key(), t), t)
         .await
         .expect("create");
+    let mut tokens = vec![
+        store
+            .refresh_tokens()
+            .issue(grant.id, t)
+            .await
+            .expect("issue"),
+    ];
+    for i in 1..=2 {
+        let at = t + Duration::minutes(i);
+        let (next, _) = rotated(
+            store
+                .refresh_tokens()
+                .rotate(tokens.last().expect("a token").expose(), &POLICY, at)
+                .await
+                .expect("rotate"),
+        );
+        tokens.push(next);
+    }
     assert!(
         store
             .grants()
-            .revoke(grant.id, RevokeReason::User, t)
+            .revoke(grant.id, RevokeReason::User, t + Duration::minutes(3))
             .await
             .expect("revoke")
     );
+    // The registry keeps working while the private store holds data.
+    reg.registry()
+        .register(register_request(6, t), t)
+        .expect("register after the grant");
 
-    let needles = [grant.id.to_string(), client.clone()];
+    let mut needles = vec![
+        grant.id.to_string(),
+        grant.id.as_uuid().simple().to_string(),
+        client,
+    ];
+    for tok in &tokens {
+        let plain = tok.expose();
+        needles.push(plain.to_owned());
+        needles.push(plain.strip_prefix("srt_").expect("prefix").to_owned());
+        let h = TokenHash::of(plain);
+        needles.push(h.as_bytes().iter().map(|b| format!("{b:02x}")).collect());
+        needles.push(STANDARD.encode(h.as_bytes()));
+        needles.push(URL_SAFE_NO_PAD.encode(h.as_bytes()));
+    }
+    let mut raw_hashes: Vec<Vec<u8>> = tokens
+        .iter()
+        .map(|t| TokenHash::of(t.expose()).as_bytes().to_vec())
+        .collect();
+    raw_hashes.push(grant.id.as_uuid().as_bytes().to_vec());
+
+    let check = |what: &str, bytes: &[u8]| {
+        for needle in &needles {
+            assert!(
+                !contains(bytes, needle.as_bytes()),
+                "{what} contains {needle}"
+            );
+        }
+        for h in &raw_hashes {
+            assert!(
+                !contains(bytes, h),
+                "{what} contains a raw hash or grant id"
+            );
+        }
+    };
+
+    // 2a. Every object in the object database, loose and packed, decompressed.
+    let repo = gix::open(reg.path()).expect("open the registry repository");
+    let mut objects = 0;
+    for id in repo.objects.iter().expect("iterate objects") {
+        let id = id.expect("an object id");
+        let obj = repo.find_object(id).expect("read an object");
+        check(&format!("object {id}"), &obj.data);
+        objects += 1;
+    }
+    assert!(objects > 5, "the registry has objects ({objects})");
+
+    // 2b. Every file under the repository directory.
     let mut files = Vec::new();
     files_under(reg.path(), &mut files);
     assert!(!files.is_empty(), "the registry has files");
     for file in &files {
         let bytes = std::fs::read(file).expect("read");
-        for needle in &needles {
-            assert!(
-                !contains(&bytes, needle.as_bytes()),
-                "{} contains {needle}",
-                file.display()
-            );
-        }
+        check(&file.display().to_string(), &bytes);
     }
 }
 
@@ -597,4 +662,114 @@ async fn grant_of_reads_without_rotating() {
         .expect("grant_of")
         .expect("found");
     assert_eq!(found.last_used_at, later);
+}
+
+/// After `delete_user`, no table with a `user_id` column holds a row of the user, and the
+/// user's tokens are gone; other users are untouched.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn delete_user_leaves_nothing() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let (gone, kept) = (user_id(1), user_id(2));
+    let mut gone_grants = Vec::new();
+    for client in ["client-a", "client-b", "client-c"] {
+        let g = s
+            .grants()
+            .create(new_grant(&gone, client, key(), t), t)
+            .await
+            .expect("create");
+        s.refresh_tokens().issue(g.id, t).await.expect("issue");
+        gone_grants.push(g);
+    }
+    // One ended grant too.
+    s.grants()
+        .revoke(gone_grants[2].id, RevokeReason::User, t)
+        .await
+        .expect("revoke");
+    let other = s
+        .grants()
+        .create(new_grant(&kept, "client-a", key(), t), t)
+        .await
+        .expect("other");
+    s.refresh_tokens().issue(other.id, t).await.expect("issue");
+
+    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 3);
+
+    let mut conn = raw(&db).await;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.columns \
+         WHERE table_schema = 'sigillr_private' AND column_name = 'user_id'",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .expect("tables");
+    assert!(tables.contains(&"grants".to_owned()), "{tables:?}");
+    for table in &tables {
+        let sql = format!("SELECT count(*) FROM \"{table}\" WHERE user_id = $1");
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(gone.as_str())
+            .fetch_one(&mut conn)
+            .await
+            .expect("count");
+        assert_eq!(n, 0, "{table} still holds rows of the deleted user");
+    }
+    for g in &gone_grants {
+        assert_eq!(token_count(&mut conn, g).await, 0);
+    }
+    assert_eq!(token_count(&mut conn, &other).await, 1);
+    assert!(s.grants().get(other.id).await.expect("get").is_some());
+    assert_eq!(s.delete_user(&gone).await.expect("again"), 0);
+}
+
+/// `purge` deletes grants ended longer ago than the retention, and nothing else.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn purge_deletes_grants_ended_past_retention() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let keep = sigillr_private::DEFAULT_KEEP_ENDED_GRANTS;
+    let revoked_old = s
+        .grants()
+        .create(new_grant(&user_id(1), "client-a", key(), t), t)
+        .await
+        .expect("create");
+    s.grants()
+        .revoke(revoked_old.id, RevokeReason::User, t)
+        .await
+        .expect("revoke");
+    let revoked_new = s
+        .grants()
+        .create(new_grant(&user_id(1), "client-b", key(), t), t)
+        .await
+        .expect("create");
+    s.grants()
+        .revoke(revoked_new.id, RevokeReason::User, t + keep)
+        .await
+        .expect("revoke");
+    let mut short = new_grant(&user_id(2), "client-a", key(), t);
+    short.expires_at = t + Duration::hours(1);
+    let expired_old = s.grants().create(short, t).await.expect("create");
+    s.refresh_tokens()
+        .issue(expired_old.id, t)
+        .await
+        .expect("issue");
+    let mut long = new_grant(&user_id(2), "client-b", key(), t);
+    long.expires_at = t + keep + Duration::days(10);
+    let live = s.grants().create(long, t).await.expect("create");
+
+    let at = t + keep + Duration::days(1);
+    assert_eq!(s.purge(at).await.expect("purge"), 2);
+    assert!(s.grants().get(revoked_old.id).await.expect("get").is_none());
+    assert!(s.grants().get(expired_old.id).await.expect("get").is_none());
+    assert!(s.grants().get(revoked_new.id).await.expect("get").is_some());
+    assert!(s.grants().get(live.id).await.expect("get").is_some());
+    let mut conn = raw(&db).await;
+    assert_eq!(
+        token_count(&mut conn, &expired_old).await,
+        0,
+        "tokens cascade"
+    );
 }

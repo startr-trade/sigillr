@@ -24,8 +24,14 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
+gix.workspace = true
 sigillr-testkit.workspace = true
 tokio.workspace = true
+
+[[bench]]
+name = "rotate"
+harness = false
 
 [lints]
 workspace = true

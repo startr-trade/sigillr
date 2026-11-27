@@ -12,6 +12,7 @@
 use std::str::FromStr;
 
 use secrecy::{ExposeSecret, SecretString};
+use sigillr_model::UserId;
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -19,6 +20,7 @@ use time::Duration;
 
 mod grants;
 mod lock;
+mod purge;
 mod refresh;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
@@ -116,6 +118,7 @@ impl From<MigrateError> for PrivateError {
 #[derive(Debug, Clone)]
 pub struct PrivateStore {
     pool: PgPool,
+    keep_ended_grants: Duration,
 }
 
 impl PrivateStore {
@@ -131,7 +134,10 @@ impl PrivateStore {
         sqlx::query("CREATE SCHEMA IF NOT EXISTS sigillr_private")
             .execute(&pool)
             .await?;
-        Ok(PrivateStore { pool })
+        Ok(PrivateStore {
+            pool,
+            keep_ended_grants: cfg.keep_ended_grants,
+        })
     }
 
     /// Applies every embedded migration not yet applied. The migration job calls it.
@@ -187,8 +193,107 @@ impl PrivateStore {
         Grants::new(&self.pool)
     }
 
+    /// Deletes every row of the user in every private table, in one transaction, and returns
+    /// how many it deleted (rows removed by `ON DELETE CASCADE` are not counted). Used when an
+    /// identity's disable becomes irrevocable (FEAT-036).
+    ///
+    /// It finds the tables itself: every table of `sigillr_private` with a `user_id` column,
+    /// children first by their foreign keys. A later item adds no line here; it gives its table
+    /// a `user_id` column, or `ON DELETE CASCADE` from a table that has one.
+    pub async fn delete_user(&self, user_id: &UserId) -> Result<u64, PrivateError> {
+        let mut tx = self.pool.begin().await?;
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT c.table_name::text FROM information_schema.columns c \
+             JOIN information_schema.tables t \
+               ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
+             WHERE c.table_schema = 'sigillr_private' AND c.column_name = 'user_id' \
+               AND t.table_type = 'BASE TABLE' ORDER BY 1",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        // (child, parent): child has a foreign key referencing parent.
+        let edges: Vec<(String, String)> = sqlx::query_as(
+            "SELECT ch.relname::text, pa.relname::text FROM pg_constraint k \
+             JOIN pg_class ch ON ch.oid = k.conrelid \
+             JOIN pg_class pa ON pa.oid = k.confrelid \
+             JOIN pg_namespace n ON n.oid = ch.relnamespace \
+             WHERE k.contype = 'f' AND n.nspname = 'sigillr_private' AND ch.oid <> pa.oid",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut deleted = 0u64;
+        for table in children_first(&tables, &edges)? {
+            let sql = format!(
+                "DELETE FROM \"{}\" WHERE user_id = $1",
+                table.replace('"', "\"\"")
+            );
+            deleted += sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(user_id.as_str())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        }
+        tx.commit().await?;
+        tracing::info!(rows = deleted, "deleted a user's private data");
+        Ok(deleted)
+    }
+
     /// The refresh tokens, stored only as hashes.
     pub fn refresh_tokens(&self) -> RefreshTokens<'_> {
         RefreshTokens::new(&self.pool)
+    }
+}
+
+/// `tables` ordered so a table comes before every table it references (children first), using
+/// the `(child, parent)` foreign-key `edges`. `Corrupt` on a cycle among them.
+fn children_first(
+    tables: &[String],
+    edges: &[(String, String)],
+) -> Result<Vec<String>, PrivateError> {
+    let mut left: Vec<&String> = tables.iter().collect();
+    let mut out = Vec::with_capacity(tables.len());
+    while !left.is_empty() {
+        // A table is ready when no table still left references it.
+        let ready = left.iter().position(|t| {
+            !edges
+                .iter()
+                .any(|(child, parent)| parent == *t && left.iter().any(|l| *l == child))
+        });
+        let Some(i) = ready else {
+            return Err(PrivateError::Corrupt(format!(
+                "foreign-key cycle among private tables {left:?}"
+            )));
+        };
+        out.push(left.remove(i).clone());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::children_first;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn children_first_orders_referencing_tables_first() {
+        let tables = s(&["a", "b", "c"]);
+        // c references b, b references a.
+        let edges = vec![
+            ("c".to_owned(), "b".to_owned()),
+            ("b".to_owned(), "a".to_owned()),
+            ("x".to_owned(), "a".to_owned()),
+        ];
+        assert_eq!(
+            children_first(&tables, &edges).unwrap(),
+            s(&["c", "b", "a"])
+        );
+        let cycle = vec![
+            ("a".to_owned(), "b".to_owned()),
+            ("b".to_owned(), "a".to_owned()),
+        ];
+        assert!(children_first(&tables, &cycle).is_err());
     }
 }
