@@ -25,8 +25,8 @@ tonic-prost = "0.14"
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "set-header", "trace"] }
 tracing.workspace = true
-utoipa = { version = "5", features = ["time", "uuid"] }
-utoipa-axum = "0.2"
+utoipa = { version = "6", features = ["time", "uuid"] }
+utoipa-axum = "0.3"
 
 [build-dependencies]
 protox = "0.9"

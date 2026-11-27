@@ -401,11 +401,11 @@
           "revoked": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/Revocation",
                 "description": "The revocation, or null."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -490,11 +490,11 @@
           "revoked": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/Revocation",
                 "description": "The revocation, or null."
+              },
+              {
+                "type": "null"
               }
             ]
           },
