@@ -1,7 +1,10 @@
 //! Ignored tests are the container suite and nothing else (FEAT-012, B-039): every ignore
 //! attribute in the workspace's Rust code gives a reason that names PostgreSQL, or is
 //! `needs docker: versitygw` (the audit sink's object store, FTR-001), so `make test-pg` (which
-//! runs exactly the ignored tests) stays that suite. And the index's
+//! runs the ignored tests except the observability binary) stays that suite. Only
+//! `crates/sigillr/tests/observability.rs` may also give `needs docker: otel-lgtm` or
+//! `needs a Grafana: SIGILLR_OBS_GRAFANA_URL` (FTR-007; `make obs-check` and
+//! `make obs-check-remote` run those). And the index's
 //! migration files are append-only: each matches the hash `migrations/HASHES` records for it.
 
 mod archtest {
@@ -34,17 +37,32 @@ mod archtest {
     /// The reason of the audit sink's object-store tests (FTR-001).
     const VERSITYGW: &str = "\"needs docker: versitygw\"";
 
+    /// The reasons only the observability check's binary may give (FTR-007).
+    const OBSERVABILITY: [&str; 2] = [
+        "\"needs docker: otel-lgtm\"",
+        "\"needs a Grafana: SIGILLR_OBS_GRAFANA_URL\"",
+    ];
+
+    /// The file allowed the [`OBSERVABILITY`] reasons.
+    const OBSERVABILITY_FILE: &str = "crates/sigillr/tests/observability.rs";
+
     /// The ignore attributes in `src` that do not give a reason naming PostgreSQL (or the
     /// versitygw reason), as `line: text`.
     pub(super) fn offending(src: &str) -> Vec<String> {
+        offending_in(src, false)
+    }
+
+    /// [`offending`], where `observability` allows the observability check's reasons too.
+    pub(super) fn offending_in(src: &str, observability: bool) -> Vec<String> {
         src.lines()
             .enumerate()
             .filter(|(_, line)| line.contains(IGNORE))
             .filter(|(_, line)| {
                 let rest = &line[line.find(IGNORE).expect("contains") + IGNORE.len()..];
                 let rest = rest.trim_start();
+                let obs = observability && OBSERVABILITY.iter().any(|r| rest.contains(r));
                 !(rest.starts_with('=')
-                    && (rest.contains("PostgreSQL") || rest.contains(VERSITYGW)))
+                    && (rest.contains("PostgreSQL") || rest.contains(VERSITYGW) || obs))
             })
             .map(|(i, line)| format!("{}: {}", i + 1, line.trim()))
             .collect()
@@ -57,9 +75,10 @@ mod archtest {
         files.sort();
         assert!(!files.is_empty(), "no Rust files found under crates/");
         let mut bad = Vec::new();
+        let obs_file = repo_root().join(OBSERVABILITY_FILE);
         for file in &files {
             let src = fs::read_to_string(file).expect("read a Rust file");
-            for hit in offending(&src) {
+            for hit in offending_in(&src, *file == obs_file) {
                 bad.push(format!("{}:{hit}", file.display()));
             }
         }
@@ -83,6 +102,17 @@ mod archtest {
         assert!(offending(&good).is_empty());
         assert!(offending(&vgw).is_empty());
         assert_eq!(offending(&minio).len(), 1);
+        let lgtm = format!("{IGNORE} = \"needs docker: otel-lgtm\"]\nfn f() {{}}");
+        let grafana =
+            format!("{IGNORE} = \"needs a Grafana: SIGILLR_OBS_GRAFANA_URL\"]\nfn g() {{}}");
+        assert_eq!(offending(&lgtm).len(), 1, "only the observability binary");
+        assert_eq!(
+            offending(&grafana).len(),
+            1,
+            "only the observability binary"
+        );
+        assert!(offending_in(&lgtm, true).is_empty());
+        assert!(offending_in(&grafana, true).is_empty());
     }
 
     /// CI's `integration` job pulls the versitygw image by the digest the audit harness pins
