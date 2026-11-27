@@ -17,6 +17,7 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
 tonic = "0.14"
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "metrics"] }
