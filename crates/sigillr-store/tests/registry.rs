@@ -332,16 +332,19 @@ fn write_outside_service_refused() {
 
 #[test]
 fn store_only_fast_forwards_head() {
-    let tr = Arc::new(TempRegistry::new());
+    // housekeeping runs every 7 commits, alongside the writers
+    let mut tr = TempRegistry::new();
+    tr.close();
+    let mut cfg = tr.config().clone();
+    cfg.gc_every = 7;
+    let reg = Arc::new(Registry::open(&cfg).unwrap());
     let root = tr.root();
     let threads: Vec<_> = (0..8)
         .map(|t| {
-            let tr = Arc::clone(&tr);
+            let reg = Arc::clone(&reg);
             std::thread::spawn(move || {
                 for i in (1..=50).filter(|i| i % 8 == t) {
-                    tr.registry()
-                        .register(register_request(i, NOW), NOW)
-                        .unwrap();
+                    reg.register(register_request(i, NOW), NOW).unwrap();
                 }
             })
         })
@@ -349,7 +352,11 @@ fn store_only_fast_forwards_head() {
     for t in threads {
         t.join().unwrap();
     }
-    let reg = tr.registry();
+    reg.wait_for_housekeeping();
+    assert!(
+        tr.path().join("info/refs").exists(),
+        "update-server-info ran"
+    );
     let repo = repo(&tr);
 
     // linear: 50 commits, each the parent of the next, down to the root

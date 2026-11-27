@@ -21,6 +21,7 @@ use time::OffsetDateTime;
 
 use crate::edit::Edit;
 use crate::error::{StoreError, git};
+use crate::housekeeping::Housekeeping;
 use crate::layout;
 use crate::reader::{MAIN, Reader};
 use crate::sign::{AllowedSigners, SignError, Signer};
@@ -110,6 +111,7 @@ pub struct Registry {
     signer: Signer,
     write: Mutex<WriteState>,
     head: RwLock<CommitId>,
+    housekeeping: Housekeeping,
     _lock: File,
 }
 
@@ -332,6 +334,7 @@ impl Registry {
             signer,
             write: Mutex::new(WriteState { head }),
             head: RwLock::new(head),
+            housekeeping: Housekeeping::new(&cfg.path, cfg.gc_every),
             _lock: lock,
         })
     }
@@ -339,6 +342,11 @@ impl Registry {
     /// The head this registry last verified or wrote.
     pub fn head(&self) -> CommitId {
         *self.head.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Waits for a housekeeping pass in progress, if any.
+    pub fn wait_for_housekeeping(&self) {
+        self.housekeeping.wait();
     }
 
     /// The verifying reader over the same repository.
@@ -554,6 +562,8 @@ impl Registry {
         state.head = new;
         *self.head.write().unwrap_or_else(|p| p.into_inner()) = new;
         write_marker(&self.cfg.path, new)?;
+        // 10. housekeeping, in the background and outside this mutex's work
+        self.housekeeping.committed();
         Ok(Committed {
             commit: new,
             parent: old,

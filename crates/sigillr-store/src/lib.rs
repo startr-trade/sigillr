@@ -5,6 +5,7 @@
 
 mod edit;
 mod error;
+pub mod housekeeping;
 pub mod layout;
 mod reader;
 mod registry;
