@@ -22,6 +22,7 @@ mod grants;
 mod lock;
 mod purge;
 mod refresh;
+mod signing_keys;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use lock::AdvisoryGuard;
@@ -29,6 +30,7 @@ pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
 };
+pub use signing_keys::{SigningKeyRow, SigningKeyStore};
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";
@@ -191,6 +193,11 @@ impl PrivateStore {
     /// The grants and their consents.
     pub fn grants(&self) -> Grants<'_> {
         Grants::new(&self.pool)
+    }
+
+    /// The OIDC provider's signing keys (FEAT-018).
+    pub fn signing_keys(&self) -> SigningKeyStore<'_> {
+        SigningKeyStore::new(&self.pool)
     }
 
     /// Deletes every row of the user in every private table, in one transaction, and returns

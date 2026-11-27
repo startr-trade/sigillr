@@ -3478,10 +3478,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "sigillr-oidc"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sigillr-account",
+ "sigillr-model",
+ "sigillr-pki",
+ "sigillr-private",
+ "sigillr-testkit",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sigillr-pki"
 version = "0.1.1"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "const-oid 0.9.6",
  "der 0.7.10",
  "graviola",
@@ -3500,17 +3520,19 @@ dependencies = [
  "url",
  "x509-cert",
  "x509-ocsp",
+ "zeroize",
 ]
 
 [[package]]
 name = "sigillr-private"
 version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "criterion",
  "getrandom 0.2.17",
  "gix",
  "secrecy",
+ "serde_json",
  "sha2 0.10.9",
  "sigillr-model",
  "sigillr-testkit",
