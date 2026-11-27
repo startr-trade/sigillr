@@ -59,6 +59,19 @@ impl<'a> RevocationInputsTable<'a> {
         row.as_ref().map(inputs_from_row).transpose()
     }
 
+    /// Deletes the inputs recorded for `fp` on behalf of `user`, if any (a recovery's new key
+    /// that was cancelled or lapsed, FEAT-033). A row another identity has since stored for the
+    /// same key is kept. Returns whether a row was deleted.
+    pub async fn delete(&self, fp: &Fingerprint, user: &UserId) -> Result<bool, PrivateError> {
+        let done =
+            sqlx::query("DELETE FROM revocation_inputs WHERE fingerprint = $1 AND user_id = $2")
+                .bind(fp.to_string())
+                .bind(user.as_str())
+                .execute(self.pool)
+                .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// The inputs recorded for every fingerprint in `fps` that has a row, in fingerprint order
     /// (the sweep joins the index's active CA-issued keys with this).
     pub async fn get_many(

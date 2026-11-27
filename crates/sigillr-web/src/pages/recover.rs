@@ -48,8 +48,10 @@ fn factor_words(k: FactorKind) -> &'static str {
     }
 }
 
-/// The pending-recovery banner of `partials/notices.html`.
-pub(crate) struct RecoveryNotice {
+/// The pending-recovery banner of `partials/notices.html`, which the OIDC consent screen also
+/// shows (FEAT-033 R-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryNotice {
     pub(crate) id: String,
     pub(crate) requested: String,
     pub(crate) factor: &'static str,
@@ -59,7 +61,7 @@ pub(crate) struct RecoveryNotice {
 }
 
 /// The banner for `who`'s login, if a recovery is pending.
-pub(crate) fn notice(st: &AppState, who: &LoggedIn) -> Option<RecoveryNotice> {
+pub fn notice(st: &AppState, who: &LoggedIn) -> Option<RecoveryNotice> {
     who.notices.iter().find_map(|n| match n {
         LoginNotice::PendingRecovery(p) => Some(RecoveryNotice {
             id: p.recovery_id.to_string(),

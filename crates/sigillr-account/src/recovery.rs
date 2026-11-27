@@ -337,6 +337,19 @@ async fn ops_at_head(d: &AccountDeps, user: &UserId) -> Result<Option<Vec<OpReco
     .await
 }
 
+/// Deletes the revocation inputs stored for a cancelled or lapsed recovery's new key, which
+/// stays unbound. A failure is logged: the row names no bound key, so the sweep never reads it.
+async fn forget_revocation_inputs(
+    d: &AccountDeps,
+    user: &UserId,
+    fp: &Fingerprint,
+    id: &RecoveryId,
+) {
+    if let Err(e) = d.private.revocation_inputs().delete(fp, user).await {
+        tracing::warn!(error = %e, recovery = %id, "revocation inputs of the new key not deleted");
+    }
+}
+
 fn lock_error(lock: &str, e: impl std::fmt::Display) -> StoreError {
     StoreError::Io(std::io::Error::other(format!("lock {lock}: {e}")))
 }
@@ -539,21 +552,27 @@ pub async fn cancel(
             if !ours {
                 return Err(RecoveryError::NotAllowed);
             }
-            match pending_op(&ops) {
-                Some(p) if text(&p.detail, "recovery_id") == Some(id.as_str()) => {}
+            let new_key = match pending_op(&ops) {
+                Some(p) if text(&p.detail, "recovery_id") == Some(id.as_str()) => {
+                    pending_of_op(p).map(|p| p.new_key)
+                }
                 _ => return Err(RecoveryError::NotPending),
-            }
+            };
             let mut detail = state_detail("cancelled", id.as_str());
             detail.insert("cancelled_by", by.to_string());
             d.commit_and_index(&user, move |edit| {
                 edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
             })
             .await
-            .map(|c| c.commit)
+            .map(|c| (c.commit, new_key))
             .map_err(RecoveryError::Store)
         })
         .await
         .map_err(|e| RecoveryError::Store(lock_error(&lock, e)))??;
+    let (commit, new_key) = commit;
+    if let Some(fp) = new_key {
+        forget_revocation_inputs(d, &user, &fp, id).await;
+    }
     tracing::info!(recovery = %id, "recovery cancelled");
     audit(
         d,
@@ -705,6 +724,7 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
             );
         }
         _ => {
+            forget_revocation_inputs(d, user, &p.new_key, &p.recovery_id).await;
             tracing::info!(recovery = %p.recovery_id, "recovery lapsed");
             audit(
                 d,
