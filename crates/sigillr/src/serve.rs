@@ -2,24 +2,29 @@
 //! [`AppState`] from the service, bind the one port, serve both hosts on it, and shut down
 //! gracefully.
 //!
-//! The OpenID Connect provider (FEAT-018) mounts its discovery and JWKS on the public host; its
-//! signing keys are bootstrapped before the listener accepts, and rotated hourly by the scheduler.
+//! The OpenID Connect provider (FEAT-018, FEAT-019) mounts its discovery, JWKS, token and
+//! userinfo on the public host and the authorisation endpoint and mTLS aliases on the
+//! certificate host; its signing keys are bootstrapped before the listener accepts, and the one
+//! scheduler rotates them hourly and runs `oidc-gc`.
 //!
-//! The CA revocation check is [`NoCaChecks`] (every CA-issued certificate's status is unknown, so
-//! it cannot log in) until the revocation item's checker lands.
+//! The CA revocation check is [`CaChecks`] over the service's checker (FEAT-017), and the CA
+//! revocation sweep runs on the [`Scheduler`] for as long as the server does.
 
 use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::Router;
-use sigillr_account::{LoginCheck, NoCaChecks, Scheduler};
+use sigillr_account::{CaChecks, LoginCheck, Scheduler, sweep_job};
+use sigillr_api::ca::{CaStatusSource, CaVerdict, async_trait};
+use sigillr_model::{Clock, Fingerprint};
 use sigillr_oidc::{
     ClientRegistry, FlowConfig, KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys,
     TokenLifetimes, rotation_job,
 };
+use sigillr_pki::revocation::RowStatus;
 use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
+use sigillr_private::CaStatusTable;
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -72,13 +77,49 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
     let login = LoginCheck::new(
         service.index.clone(),
         trust_anchors(service)?,
-        Arc::new(NoCaChecks),
+        Arc::new(CaChecks::new(Arc::clone(&service.account))),
         Arc::clone(&service.clock),
     );
     Ok(AppState {
         login: Arc::new(login),
         account: Arc::clone(&service.account),
         csrf: Arc::new(web.csrf_key.clone()),
+        clock: Arc::clone(&service.clock),
+        metrics: service.metrics.clone(),
+    })
+}
+
+/// The lookup API's CA status over the private `ca_status` table (FEAT-017 T10): a fresh row's
+/// status; no row, a stale row or the private store down is unknown, never good.
+pub struct PrivateCaStatus {
+    table: CaStatusTable,
+    clock: Arc<dyn Clock>,
+}
+
+#[async_trait]
+impl CaStatusSource for PrivateCaStatus {
+    async fn status(&self, fp: &Fingerprint) -> CaVerdict {
+        match self.table.fresh(fp, self.clock.now()).await {
+            Ok(Some(row)) => match row.status {
+                RowStatus::Good => CaVerdict::Good {
+                    checked_at: row.checked_at,
+                },
+                RowStatus::Revoked => CaVerdict::Revoked,
+                RowStatus::Unknown => CaVerdict::Unknown,
+            },
+            Ok(None) => CaVerdict::Unknown,
+            Err(e) => {
+                tracing::warn!(error = %e, "ca_status unreadable: CA status unknown");
+                CaVerdict::Unknown
+            }
+        }
+    }
+}
+
+/// The `ApiState.ca_status` of the lookup API mounted on the service.
+pub fn ca_status_source(service: &Service) -> Arc<dyn CaStatusSource> {
+    Arc::new(PrivateCaStatus {
+        table: service.private.ca_status(),
         clock: Arc::clone(&service.clock),
     })
 }
@@ -239,10 +280,30 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
         .map_err(|e| ServeError::Bind(config.listen, e))
 }
 
+/// The public host's routes: `/openapi.json` (the merged contract), then the lookup API's two
+/// `/v1` routes, `/docs`, `/healthz` and `/readyz` as the fallback. None asks for a client
+/// certificate, and none is mounted on the certificate host.
+///
+/// The CA status source stays unset until the revocation item (FEAT-017) provides it.
+// The read-only `/registry.git` route (the store item) is merged in here.
+pub fn public_routes(service: &Service) -> axum::Router {
+    let api = sigillr_api::router(sigillr_api::ApiState {
+        index: service.index.clone(),
+        reader: service.registry.reader().clone(),
+        cache_max_age: service.config.lookup_cache_max_age,
+        catchup_timeout: service.config.index.catchup_timeout,
+        metrics: service.metrics.clone(),
+        readiness: Arc::new(service.clone()),
+        ca_status: Some(ca_status_source(service)),
+    });
+    sigillr_web::api::contract_router().fallback_service(api)
+}
+
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
-/// `SIGILLR_SHUTDOWN_GRACE`. The public host serves the OIDC discovery and JWKS (the lookup API
-/// mounts there too); in single-host mode the certificate host serves both. The signing keys are
-/// bootstrapped first, and the scheduler rotates them hourly until shutdown.
+/// `SIGILLR_SHUTDOWN_GRACE`. The public host serves the merged `/openapi.json`, the lookup API
+/// and the OIDC discovery, JWKS, token and userinfo; in single-host mode the certificate host
+/// serves both. The signing keys are bootstrapped first, and the one scheduler rotates them
+/// hourly until shutdown.
 pub async fn run(
     service: &Service,
     listener: TcpListener,
@@ -252,24 +313,23 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let provider = oidc_provider(service)?;
     bootstrap_keys(service, &provider).await;
-    let jobs_stop = CancellationToken::new();
-    let mut scheduler = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
-    scheduler.add(rotation_job(Arc::clone(&provider.keys)));
-    scheduler.add(sigillr_oidc::gc_job(
+    let public = public_routes(service).merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
+    let cert_host = sigillr_web::cert_host_routes(state.clone())
+        .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state));
+    // Periodic jobs are added to this one scheduler.
+    let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
+    jobs.add(sweep_job(
+        Arc::clone(&service.account),
+        service.config.revocation.sweep_interval,
+    ));
+    // Under its lock `job:oidc-key-rotation` (ROTATION_LOCK).
+    jobs.add(rotation_job(Arc::clone(&provider.keys)));
+    jobs.add(sigillr_oidc::gc_job(
         service.private.clone(),
         Arc::clone(&service.clock),
     ));
-    let jobs = scheduler.spawn(jobs_stop.clone());
-    let shutdown = {
-        let jobs_stop = jobs_stop.clone();
-        async move {
-            shutdown.await;
-            jobs_stop.cancel();
-        }
-    };
-    let public = Router::new().merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
-    let cert_host = sigillr_web::cert_host_routes(state)
-        .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider)));
+    let stop_jobs = CancellationToken::new();
+    let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {
         tracing::info!(%addr, single_host = tls.cert_host.is_none(), "listening");
     }
@@ -283,7 +343,7 @@ pub async fn run(
     )
     .await
     .map_err(ServeError::Io);
-    jobs_stop.cancel();
+    stop_jobs.cancel();
     if let Err(e) = jobs.await {
         tracing::warn!(error = %e, "the job scheduler did not stop cleanly");
     }

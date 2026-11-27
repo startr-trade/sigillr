@@ -9,6 +9,7 @@ use sigillr_model::{CommitId, Issuer, KeyType, KeyUsage, Kind, UserId, format};
 use sigillr_pki::{CertKind, ClientCert, KeyAlg};
 use sigillr_store::{NewKey, Register, StoreError};
 
+use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, Refusal};
 use crate::{AccountDeps, blocking};
 
@@ -112,6 +113,18 @@ pub async fn register(
             tracing::warn!(error = %e, "index unavailable: sign-up refused");
             return Err(SignUpError::Refused(Refusal::Unavailable));
         }
+    }
+    // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
+    // addresses) in the private store only; the key file names just the issuer's DN. It is
+    // stored before the commit, so a bound CA-issued key always has its inputs: if the write
+    // fails the sign-up is refused with nothing committed. If the commit then fails, the row
+    // stays: it holds no public data, names a key that is not bound (the sweep reads only bound
+    // keys) and `PrivateStore::delete_user` removes it with the user's other private data.
+    if let Some(issuer) = &cert.issuer
+        && let Err(e) = record_revocation_inputs(deps, &user_id, &cert.cert, issuer).await
+    {
+        tracing::error!(error = %e, "revocation inputs not stored: sign-up refused");
+        return Err(SignUpError::Refused(Refusal::Unavailable));
     }
     let req = Register {
         user_id: user_id.clone(),

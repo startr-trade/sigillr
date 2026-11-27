@@ -36,8 +36,14 @@ zeroize.workspace = true
 x509-ocsp.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt"] }
 time = { workspace = true, features = ["macros"] }
+
+[[bench]]
+name = "revocation"
+harness = false
+required-features = ["test-support"]
 
 [lints]
 workspace = true

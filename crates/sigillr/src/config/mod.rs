@@ -155,6 +155,24 @@ fn token_hashes(text: &str) -> Result<Vec<[u8; 32]>, String> {
         .collect()
 }
 
+/// The CA revocation checks (FEAT-017); the cache bound is [`Lifetimes::revocation_cache_max`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevocationSettings {
+    /// Clock skew allowed on OCSP and CRL times (`SIGILLR_REVOCATION_SKEW`, 5 min).
+    pub skew: Duration,
+    /// One OCSP or CRL request (`SIGILLR_REVOCATION_FETCH_TIMEOUT`, 3 s).
+    pub fetch_timeout: Duration,
+    /// One whole check (`SIGILLR_REVOCATION_TOTAL_TIMEOUT`, 6 s).
+    pub total_timeout: Duration,
+    /// How often the sweep runs (`SIGILLR_REVOCATION_SWEEP_INTERVAL`, 1 h).
+    pub sweep_interval: Duration,
+    /// The parsed-CRL cache's size in bytes (`SIGILLR_REVOCATION_CRL_CACHE_BYTES`, 64 MiB).
+    pub crl_cache_bytes: u64,
+    /// Whether responder URLs may reach private addresses
+    /// (`SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES`, false).
+    pub allow_private_addresses: bool,
+}
+
 /// The whole configuration.
 #[derive(Debug)]
 pub struct Config {
@@ -178,6 +196,8 @@ pub struct Config {
     pub lookup_cache_max_age: Duration,
     /// The OpenID Connect provider (FEAT-018).
     pub oidc: OidcSettings,
+    /// The CA revocation checks (FEAT-017).
+    pub revocation: RevocationSettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -482,6 +502,12 @@ impl Config {
             }
             Ok(n)
         });
+        let rev_skew = raw.duration("SIGILLR_REVOCATION_SKEW");
+        let rev_fetch = raw.duration("SIGILLR_REVOCATION_FETCH_TIMEOUT");
+        let rev_total = raw.duration("SIGILLR_REVOCATION_TOTAL_TIMEOUT");
+        let rev_sweep = raw.duration("SIGILLR_REVOCATION_SWEEP_INTERVAL");
+        let rev_crl_bytes = raw.parse("SIGILLR_REVOCATION_CRL_CACHE_BYTES", parse::bytes);
+        let rev_private = raw.parse("SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES", parse::boolean);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -559,6 +585,14 @@ impl Config {
                 dpop_max_age: dpop_max_age?,
                 dpop_skew: dpop_skew?,
                 client_assertion_max_lifetime: assertion_max?,
+            },
+            revocation: RevocationSettings {
+                skew: rev_skew?,
+                fetch_timeout: rev_fetch?,
+                total_timeout: rev_total?,
+                sweep_interval: rev_sweep?,
+                crl_cache_bytes: rev_crl_bytes?,
+                allow_private_addresses: rev_private?,
             },
             web: WebSettings {
                 cert_origin: cert_origin?,

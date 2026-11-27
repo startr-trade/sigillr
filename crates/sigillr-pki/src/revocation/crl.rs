@@ -117,6 +117,30 @@ pub fn verify(der: &[u8], issuer: &Issuer, fresh: Freshness) -> Result<ParsedCrl
     })
 }
 
+/// A serial set built directly, never from a CA: for benchmarks (`benches/revocation.rs`) and
+/// tests. The weight follows [`verify`]'s.
+#[cfg(any(test, feature = "test-support"))]
+impl ParsedCrl {
+    /// The parsed CRL listing `entries`, valid from `this_update` to `next_update`.
+    pub fn from_entries(
+        entries: impl IntoIterator<Item = (Vec<u8>, RevokedEntry)>,
+        this_update: OffsetDateTime,
+        next_update: OffsetDateTime,
+    ) -> ParsedCrl {
+        let mut weight: usize = 64;
+        let revoked: HashMap<Vec<u8>, RevokedEntry> = entries
+            .into_iter()
+            .inspect(|(serial, _)| weight += serial.len() + 48)
+            .collect();
+        ParsedCrl {
+            revoked,
+            this_update,
+            next_update,
+            weight: u32::try_from(weight).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 fn check_crl_extension(ext: &Extension) -> Result<(), NoAnswer> {
     if ext.extn_id == ID_CE_DELTA_CRL_INDICATOR {
         return Err(NoAnswer::NotCovered);

@@ -1,6 +1,8 @@
 //! `TestServer`: the binary's own `Service::start` and `serve::run` on an ephemeral port, in two-
 //! host mode (`sigillr.test` and `login.sigillr.test`, both resolved by the client to the port),
 //! over a temporary registry, a PostgreSQL database from the shared fixture and a fixed clock.
+//! CA revocation answers come from an in-process [`FixtureFetch`] (FEAT-017), never the
+//! network; it serves nothing until a test tells it to, so CA-issued certificates are unknown.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -10,7 +12,10 @@ use std::sync::Arc;
 
 use sigillr::config::Config;
 use sigillr::service::Service;
+use sigillr_account::ca_revocation::SWEEP_JOB;
+use sigillr_account::{JobError, Scheduler, sweep_job};
 use sigillr_model::{CommitId, Fingerprint, FixedClock, UserId};
+use sigillr_pki::revocation::fetch::FixtureFetch;
 use sigillr_testkit::pg::TestDb;
 use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
 use time::OffsetDateTime;
@@ -37,6 +42,8 @@ pub struct Options {
     pub accepted_issuers: Option<PathBuf>,
     /// Where the clock starts; `None`: [`START`].
     pub start: Option<OffsetDateTime>,
+    /// The recorders the service runs with; `None`: no-op.
+    pub metrics: Option<sigillr_telemetry::Metrics>,
 }
 
 /// A running server.
@@ -45,6 +52,8 @@ pub struct TestServer {
     pub service: Service,
     /// The service's clock.
     pub clock: Arc<FixedClock>,
+    /// The CA revocation fetcher the service asks (FEAT-017).
+    pub fetch: Arc<FixtureFetch>,
     /// The address the server listens on.
     pub addr: SocketAddr,
     stop: Option<oneshot::Sender<()>>,
@@ -119,7 +128,12 @@ impl TestServer {
         vars.extend(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
         let config = Config::from_map(&vars).expect("test configuration");
         let clock = FixedClock::new(opts.start.unwrap_or(START));
-        let service = Service::start_with_clock(config, clock.clone())
+        let fetch = FixtureFetch::new();
+        let mut start = sigillr::service::StartOptions::default();
+        start.clock = Some(clock.clone());
+        start.fetch = Some(fetch.clone());
+        start.metrics = opts.metrics.clone();
+        let service = Service::start_with(config, start)
             .await
             .expect("service starts");
         service
@@ -142,6 +156,7 @@ impl TestServer {
         TestServer {
             service,
             clock,
+            fetch,
             addr,
             stop: Some(stop),
             task: Some(task),
@@ -156,9 +171,27 @@ impl TestServer {
         super::PublicClient::new(self.addr)
     }
 
+    /// The test database (shared by the index and the private store).
+    pub fn db(&self) -> &TestDb {
+        &self._db
+    }
+
     /// A client presenting fixture `identity`, or no certificate.
     pub fn client(&self, identity: Option<&str>) -> CertClient {
         CertClient::new(self.addr, identity)
+    }
+
+    /// Runs the CA revocation sweep once, as `sigillr jobs run ca-revocation-sweep` does.
+    pub async fn run_sweep(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sweep_job(
+            Arc::clone(&self.service.account),
+            self.service.config.revocation.sweep_interval,
+        ));
+        jobs.run_once(SWEEP_JOB).await
     }
 
     /// The registry's head commit.

@@ -21,11 +21,13 @@ sigillr-model.workspace = true
 sigillr-pki.workspace = true
 sigillr-private.workspace = true
 sigillr-store.workspace = true
+sigillr-telemetry.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio.workspace = true
 tokio-util.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

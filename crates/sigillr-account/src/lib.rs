@@ -4,19 +4,23 @@
 //! the second factor, recovery and the permanence notice join them in later items. Every
 //! account function takes [`AccountDeps`].
 
+use sigillr_telemetry::Metrics;
 use std::sync::Arc;
 
 use sigillr_index::Index;
 use sigillr_model::{AuditSink, Clock, UserId};
+use sigillr_pki::revocation::RevocationChecker;
 use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
+pub mod ca_revocation;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
 pub mod register;
 
+pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
 pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
@@ -43,7 +47,7 @@ impl Default for AccountConfig {
     }
 }
 
-/// The dependencies every account function takes. `Metrics` joins it with FEAT-024 (T14).
+/// The dependencies every account function takes.
 #[derive(Clone)]
 pub struct AccountDeps {
     /// The registry writer.
@@ -58,8 +62,13 @@ pub struct AccountDeps {
     pub clock: Arc<dyn Clock>,
     /// Where audit events go.
     pub audit: Arc<dyn AuditSink>,
+    /// The recorders (FEAT-024); [`Metrics::noop`] records nothing.
+    pub metrics: Metrics,
     /// The account settings.
     pub cfg: Arc<AccountConfig>,
+    /// The CA revocation checker (FEAT-017); `None`: no CA source, so every CA-issued
+    /// certificate's status is unknown and it cannot log in.
+    pub ca_checks: Option<Arc<RevocationChecker>>,
 }
 
 impl std::fmt::Debug for AccountDeps {

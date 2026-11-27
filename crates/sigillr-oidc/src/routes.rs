@@ -13,6 +13,9 @@ use axum::routing::{get, post};
 use http::StatusCode;
 use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, HeaderValue};
 
+use sigillr_web::{AppState, csrf};
+
+use crate::authorize::{self, CertState};
 use crate::{Discovery, Provider};
 
 /// How long discovery and the JWKS may be cached.
@@ -40,9 +43,22 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
         .merge(register)
 }
 
-/// The certificate host's routes: none yet.
-pub fn cert_host_routes(_p: Arc<Provider>) -> Router {
+/// The certificate host's routes: the authorisation endpoint (`GET` and `POST
+/// /oauth2/authorize`) and the consent decision (`POST /oauth2/authorize/decision`, behind the
+/// same-origin guard), with the security headers (`frame-ancestors 'none'`, `no-store`).
+pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
+    let state = CertState { app, provider: p };
+    let decision = Router::new()
+        .route("/oauth2/authorize/decision", post(authorize::decision))
+        .layer(axum::middleware::from_fn(csrf::same_origin_guard));
     Router::new()
+        .route(
+            "/oauth2/authorize",
+            get(authorize::authorize_get).post(authorize::authorize_post),
+        )
+        .merge(decision)
+        .layer(axum::middleware::from_fn(csrf::security_headers))
+        .with_state(state)
 }
 
 /// A cacheable answer any origin may read.

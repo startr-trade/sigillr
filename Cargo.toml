@@ -80,6 +80,7 @@ moka = { version = "0.12", default-features = false, features = ["future"] }
 rustls-native-certs = "0.8"
 x509-ocsp = { version = "0.2", default-features = false }
 sha1 = { version = "0.10", default-features = false }
+humantime = "2.3"
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 hmac = "0.12"
 data-encoding = "2"

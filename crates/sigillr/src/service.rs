@@ -9,8 +9,11 @@ use std::time::Duration;
 use sigillr_account::{AccountConfig, AccountDeps};
 use sigillr_index::{Index, IndexError};
 use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
+use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
+use sigillr_pki::revocation::{RevocationChecker, RevocationConfig};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
 use crate::config::{Config, ConfigError};
@@ -29,6 +32,8 @@ pub enum StartError {
     Index(IndexError),
     /// The private store's connection settings were refused (exit 1).
     Private(PrivateError),
+    /// The CA revocation fetcher could not be built.
+    Revocation(HttpFetchError),
 }
 
 impl fmt::Display for StartError {
@@ -38,6 +43,7 @@ impl fmt::Display for StartError {
             StartError::Registry(e) => write!(f, "cannot open the registry: {e}"),
             StartError::Index(e) => write!(f, "cannot bring up the index: {e}"),
             StartError::Private(e) => write!(f, "cannot reach the private store: {e}"),
+            StartError::Revocation(e) => write!(f, "{e}"),
         }
     }
 }
@@ -54,28 +60,27 @@ impl From<ConfigError> for StartError {
 pub fn exit_code(e: &StartError) -> i32 {
     match e {
         StartError::Config(_) => 78,
-        StartError::Registry(_) | StartError::Index(_) | StartError::Private(_) => 1,
+        StartError::Registry(_)
+        | StartError::Index(_)
+        | StartError::Private(_)
+        | StartError::Revocation(_) => 1,
     }
 }
 
-/// Whether the service can answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Readiness {
-    /// The registry is open and its head readable.
-    pub registry: bool,
-    /// The index is reachable and caught up to the registry's head within the catch-up timeout.
-    pub index: bool,
-    /// The private store is reachable and migrated (reported; not required).
-    pub private: bool,
-    /// One line per part that is not ready, saying why.
-    pub problems: Vec<String>,
-}
+/// Whether the service can answer: the `/readyz` body, defined where the route is.
+pub use sigillr_api::health::Readiness;
 
-impl Readiness {
-    /// Ready when the registry and the index are; the private store is not required.
-    pub fn ready(&self) -> bool {
-        self.registry && self.index
-    }
+/// What a caller may inject into [`Service::start_with`]; every field `None` is the production
+/// default. Later items add a field, so build it from `StartOptions::default()` and set fields.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct StartOptions {
+    /// The clock; `None`: the system clock.
+    pub clock: Option<Arc<dyn Clock>>,
+    /// The CA revocation fetcher; `None`: over HTTP ([`HttpFetch`]).
+    pub fetch: Option<Arc<dyn Fetch>>,
+    /// The recorders; `None`: no-op.
+    pub metrics: Option<Metrics>,
 }
 
 /// The composed service. Cheap to clone.
@@ -94,6 +99,8 @@ pub struct Service {
     /// The account dependencies over the same registry, index and private store; its
     /// `commit_and_index` is the one write path.
     pub account: Arc<AccountDeps>,
+    /// The recorders (FEAT-024), shared with `account`.
+    pub metrics: Metrics,
 }
 
 impl Service {
@@ -101,7 +108,22 @@ impl Service {
     /// registry's head, prepares the private store without connecting and checks its migrations (an
     /// unreachable or unmigrated store is logged, not fatal), then spawns the index follower and the daily purge.
     pub async fn start(config: Config) -> Result<Service, StartError> {
-        Service::start_with_clock(config, Arc::new(SystemClock)).await
+        Service::start_with(config, StartOptions::default()).await
+    }
+
+    /// [`Service::start`] with the given recorders; the exporter's own start-up
+    /// (FEAT-024) hands its `Metrics` in here.
+    pub async fn start_with_metrics(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+    ) -> Result<Service, StartError> {
+        let o = StartOptions {
+            clock: Some(clock),
+            metrics: Some(metrics),
+            ..StartOptions::default()
+        };
+        Service::start_with(config, o).await
     }
 
     /// [`Service::start`] with the given clock; tests pass a fixed one.
@@ -112,6 +134,49 @@ impl Service {
         config: Config,
         clock: Arc<dyn Clock>,
     ) -> Result<Service, StartError> {
+        let o = StartOptions {
+            clock: Some(clock),
+            ..StartOptions::default()
+        };
+        Service::start_with(config, o).await
+    }
+
+    /// [`Service::start_with_clock`] with the CA revocation fetcher; `None`: over HTTP
+    /// ([`HttpFetch`]). Tests pass a fixture fetcher.
+    pub async fn start_with_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        fetch: Option<Arc<dyn Fetch>>,
+    ) -> Result<Service, StartError> {
+        let o = StartOptions {
+            clock: Some(clock),
+            fetch,
+            ..StartOptions::default()
+        };
+        Service::start_with(config, o).await
+    }
+
+    /// Both: the given recorders and the CA revocation fetcher.
+    pub async fn start_with_metrics_and_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+        fetch: Option<Arc<dyn Fetch>>,
+    ) -> Result<Service, StartError> {
+        let o = StartOptions {
+            clock: Some(clock),
+            metrics: Some(metrics),
+            fetch,
+            ..StartOptions::default()
+        };
+        Service::start_with(config, o).await
+    }
+
+    /// The one start-up body; every other constructor fills a field of `opts` and calls this.
+    pub async fn start_with(config: Config, opts: StartOptions) -> Result<Service, StartError> {
+        let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
+        let fetch = opts.fetch;
+        let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
             .await
@@ -156,6 +221,26 @@ impl Service {
         let audit: Arc<dyn AuditSink> = Arc::new(TracingAuditSink);
         let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
             .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
+        let rev = &config.revocation;
+        let rev_cfg = RevocationConfig {
+            max_cache_age: config.lifetimes.revocation_cache_max,
+            skew: rev.skew,
+            fetch_timeout: rev.fetch_timeout,
+            total_timeout: rev.total_timeout,
+            crl_cache_bytes: rev.crl_cache_bytes,
+            allow_private_addresses: rev.allow_private_addresses,
+            ..RevocationConfig::default()
+        };
+        let fetch: Arc<dyn Fetch> = match fetch {
+            Some(f) => f,
+            None => Arc::new(HttpFetch::new(&rev_cfg).map_err(StartError::Revocation)?),
+        };
+        let ca_checks = Arc::new(RevocationChecker::new(
+            rev_cfg,
+            fetch,
+            Arc::new(private.ca_status()),
+            Arc::clone(&clock),
+        ));
         let account = Arc::new(AccountDeps {
             reader: registry.reader().clone(),
             registry: Arc::clone(&registry),
@@ -163,7 +248,9 @@ impl Service {
             private: private.clone(),
             clock: Arc::clone(&clock),
             audit,
+            metrics: metrics.clone(),
             cfg: Arc::new(AccountConfig { key_ticket_ttl }),
+            ca_checks: Some(ca_checks),
         });
 
         Ok(Service {
@@ -173,6 +260,7 @@ impl Service {
             private,
             clock,
             account,
+            metrics,
         })
     }
 
@@ -219,12 +307,7 @@ impl Service {
                 false
             }
         };
-        Readiness {
-            registry,
-            index,
-            private,
-            problems,
-        }
+        Readiness::new(registry, index, private, problems)
     }
 }
 

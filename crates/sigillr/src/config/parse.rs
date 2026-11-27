@@ -58,6 +58,29 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     Ok(total)
 }
 
+/// A size in bytes: a whole number, optionally followed by `KiB`, `MiB` or `GiB` (`64MiB`).
+pub fn bytes(text: &str) -> Result<u64, String> {
+    let t = text.trim();
+    let (num, mul) = [("GiB", 1u64 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)]
+        .iter()
+        .find_map(|(unit, mul)| t.strip_suffix(unit).map(|n| (n.trim(), *mul)))
+        .unwrap_or((t, 1));
+    num.parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(mul))
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "must be a size such as 64MiB, greater than zero".into())
+}
+
+/// `true` or `false`.
+pub fn boolean(text: &str) -> Result<bool, String> {
+    match text.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("must be true or false".into()),
+    }
+}
+
 /// A decimal `u32` of at least 1.
 pub fn count(text: &str) -> Result<u32, String> {
     match text.parse::<u32>() {

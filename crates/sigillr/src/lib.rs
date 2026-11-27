@@ -7,5 +7,6 @@ pub mod cli;
 pub mod cmd;
 pub mod config;
 pub mod oidc_cmd;
+mod readiness;
 pub mod serve;
 pub mod service;
