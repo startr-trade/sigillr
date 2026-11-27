@@ -700,8 +700,8 @@ mod tests {
             &[],
         ),
         (
-            "time() - max(sigillr_index_rebuild_last_success_timestamp_seconds)",
-            &["sigillr_index_rebuild_last_success_timestamp_seconds"],
+            "time() - max(sigillr_index_rebuild_last_success_seconds)",
+            &["sigillr_index_rebuild_last_success_seconds"],
             &[],
         ),
         (

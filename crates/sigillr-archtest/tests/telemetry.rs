@@ -118,7 +118,7 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_revocations_total",
     "sigillr_lookups_total",
     "sigillr_index_rebuild_duration_seconds",
-    "sigillr_index_rebuild_last_success_timestamp_seconds",
+    "sigillr_index_rebuild_last_success_seconds",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.
