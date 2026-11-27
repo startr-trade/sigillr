@@ -14,9 +14,13 @@ base64.workspace = true
 const-oid.workspace = true
 der = { workspace = true, features = ["derive"] }
 graviola.workspace = true
+reqwest.workspace = true
 rustls.workspace = true
 rustls-graviola.workspace = true
+rustls-native-certs.workspace = true
 rustls-webpki.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sigillr-model.workspace = true
 thiserror.workspace = true
 time.workspace = true
