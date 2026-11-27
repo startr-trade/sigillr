@@ -259,6 +259,40 @@ pub enum PublicKey {
 }
 
 impl PublicKey {
+    /// The key in a SubjectPublicKeyInfo DER: a P-256 or RSA key (FEAT-019, to compare a TLS
+    /// client certificate's key with a client's registered JWKs). Every other key is
+    /// `UnsupportedAlgorithm`.
+    pub fn from_spki_der(der: &[u8]) -> Result<Self, CryptoError> {
+        const EC: &str = "1.2.840.10045.2.1";
+        const P256: &str = "1.2.840.10045.3.1.7";
+        const RSA: &str = "1.2.840.113549.1.1.1";
+        let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|_| CryptoError::Malformed)?;
+        let oid = spki.algorithm.oid.to_string();
+        if oid == EC {
+            let curve = spki
+                .algorithm
+                .parameters
+                .and_then(|p| p.decode_as::<der::asn1::ObjectIdentifier>().ok())
+                .map(|c| c.to_string());
+            if curve.as_deref() != Some(P256) {
+                return Err(CryptoError::UnsupportedAlgorithm);
+            }
+            Self::p256_from_uncompressed(spki.subject_public_key.raw_bytes())
+        } else if oid == RSA {
+            let bits = spki
+                .subject_public_key
+                .as_bytes()
+                .ok_or(CryptoError::Malformed)?;
+            let pk = RsaPublicKeyDer::from_der(bits).map_err(|_| CryptoError::Malformed)?;
+            Ok(Self::Rsa {
+                n: strip_leading_zeros(pk.n.as_bytes()),
+                e: strip_leading_zeros(pk.e.as_bytes()),
+            })
+        } else {
+            Err(CryptoError::UnsupportedAlgorithm)
+        }
+    }
+
     fn p256_from_uncompressed(point: &[u8]) -> Result<Self, CryptoError> {
         if point.len() != 65 || point[0] != 0x04 {
             return Err(CryptoError::Malformed);
@@ -322,6 +356,15 @@ impl PublicKey {
             }
         }
     }
+}
+
+/// `b` without leading zero bytes (JOSE's unsigned big-endian form); one zero for zero.
+fn strip_leading_zeros(b: &[u8]) -> Vec<u8> {
+    let start = b
+        .iter()
+        .position(|&x| x != 0)
+        .unwrap_or(b.len().saturating_sub(1));
+    b[start..].to_vec()
 }
 
 /// PKCS#1 RSAPublicKey (RFC 8017 appendix A.1.1).

@@ -122,6 +122,13 @@ pub fn is_x509_v3(der: &[u8]) -> bool {
 
 /// Parses and classifies the leaf of `chain`.
 ///
+/// The subject distinguished name (RFC 4514) of a certificate DER, for `tls_client_auth`
+/// (RFC 8705 §2.1): compared with the registered DN, never stored.
+pub fn subject_dn(der: &[u8]) -> Result<String, CertError> {
+    let cert = Certificate::from_der(der).map_err(|_| CertError::Malformed)?;
+    Ok(cert.tbs_certificate.subject.to_string())
+}
+
 /// Reads only the key, validity, serial, issuer, AIA, CDP, and the subject's DER for the
 /// self-signed comparison (compared, then dropped).
 pub fn parse_client_cert(chain: &PresentedChain) -> Result<ClientCert, CertError> {

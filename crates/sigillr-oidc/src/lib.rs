@@ -10,12 +10,14 @@
 use std::sync::Arc;
 
 use sigillr_account::AccountDeps;
+use sigillr_pki::TrustAnchors;
 use url::Url;
 
 pub mod client_auth;
 pub mod clients;
 pub mod dcr;
 pub mod discovery;
+pub mod dpop;
 pub mod gc;
 pub mod jwks;
 pub mod jws;
@@ -24,16 +26,17 @@ pub mod pkce;
 pub mod routes;
 pub mod tokens;
 
-pub use client_auth::Binding;
+pub use client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, authenticate};
 pub use clients::{
     AuthMethod, Client, ClientFileError, ClientId, ClientMetadata, ClientRegistry, ClientSource,
     ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate,
 };
 pub use dcr::{InitialToken, new_initial_token};
 pub use discovery::Discovery;
+pub use dpop::{DpopError, DpopProof, verify_proof};
 pub use gc::{GC_JOB, gc_job};
 pub use jwks::{Jwk, JwkError, JwkParams, JwkSet};
-pub use jws::{Alg, Header, JwsError, sign_compact, verify_compact};
+pub use jws::{Alg, Header, JwsError, peek_header, sign_compact, verify_compact, verify_with_jwk};
 pub use keys::{KeyError, KeyPolicy, ROTATION_LOCK, RotationReport, SigningKeys, rotation_job};
 pub use routes::{cert_host_routes, public_routes};
 pub use tokens::{Acr, Amr, LifetimeError, Scope, TokenLifetimes};
@@ -49,6 +52,36 @@ pub struct OidcConfig {
     /// The SHA-256 hashes of the accepted initial access tokens
     /// (`SIGILLR_DCR_INITIAL_TOKEN_HASHES`); empty: every registration is refused.
     pub dcr_initial_token_hashes: Vec<[u8; 32]>,
+    /// The authorisation code flow's lifetimes and bounds (FEAT-019).
+    pub flow: FlowConfig,
+}
+
+/// The authorisation code flow's settings (FEAT-019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlowConfig {
+    /// The code, ID token and access token lifetimes.
+    pub lifetimes: TokenLifetimes,
+    /// How long the consent screen's transaction is accepted (`SIGILLR_AUTHORIZE_TXN_TTL`).
+    pub txn_ttl: time::Duration,
+    /// The oldest DPoP proof accepted (`SIGILLR_DPOP_MAX_AGE`).
+    pub dpop_max_age: time::Duration,
+    /// How far ahead of the clock a DPoP proof may be (`SIGILLR_DPOP_SKEW`).
+    pub dpop_skew: time::Duration,
+    /// The longest a client assertion may live (`SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME`).
+    pub assertion_max_lifetime: time::Duration,
+}
+
+impl Default for FlowConfig {
+    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min.
+    fn default() -> Self {
+        Self {
+            lifetimes: TokenLifetimes::default(),
+            txn_ttl: time::Duration::minutes(10),
+            dpop_max_age: time::Duration::seconds(60),
+            dpop_skew: time::Duration::seconds(5),
+            assertion_max_lifetime: time::Duration::minutes(5),
+        }
+    }
 }
 
 impl OidcConfig {
@@ -79,6 +112,8 @@ pub struct Provider {
     pub clients: Arc<ClientRegistry>,
     /// The private store, index, clock and audit sink.
     pub account: Arc<AccountDeps>,
+    /// The accepted certificate issuers (`SIGILLR_ACCEPTED_ISSUERS`), for `tls_client_auth`.
+    pub trust: Arc<TrustAnchors>,
 }
 
 impl std::fmt::Debug for Provider {

@@ -20,6 +20,7 @@ sigillr-account.workspace = true
 sigillr-model.workspace = true
 sigillr-pki.workspace = true
 sigillr-private.workspace = true
+sigillr-web.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true

@@ -16,7 +16,8 @@ use std::sync::Arc;
 use axum::Router;
 use sigillr_account::{LoginCheck, NoCaChecks, Scheduler};
 use sigillr_oidc::{
-    ClientRegistry, KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys, rotation_job,
+    ClientRegistry, FlowConfig, KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys,
+    TokenLifetimes, rotation_job,
 };
 use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
@@ -68,13 +69,9 @@ pub fn exit_code(e: &ServeError) -> u8 {
 /// the service clock.
 pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
     let web = &service.config.web;
-    let trust = match &web.accepted_issuers {
-        Some(path) => TrustAnchors::from_pem_file(path).map_err(ServeError::AcceptedIssuers)?,
-        None => TrustAnchors::empty(),
-    };
     let login = LoginCheck::new(
         service.index.clone(),
-        Arc::new(trust),
+        trust_anchors(service)?,
         Arc::new(NoCaChecks),
         Arc::clone(&service.clock),
     );
@@ -83,6 +80,41 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
         account: Arc::clone(&service.account),
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
+    })
+}
+
+/// The accepted certificate issuers (`SIGILLR_ACCEPTED_ISSUERS`); none when unset.
+fn trust_anchors(service: &Service) -> Result<Arc<TrustAnchors>, ServeError> {
+    Ok(Arc::new(match &service.config.web.accepted_issuers {
+        Some(path) => TrustAnchors::from_pem_file(path).map_err(ServeError::AcceptedIssuers)?,
+        None => TrustAnchors::empty(),
+    }))
+}
+
+/// The authorisation code flow's settings (FEAT-019): the lifetimes, refused above their
+/// decided bounds, and the screen, DPoP and assertion limits.
+pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
+    let d = |env: &str, d: std::time::Duration| {
+        time::Duration::try_from(d)
+            .map_err(|_| ServeError::Oidc(format!("invalid setting {env}: is too long")))
+    };
+    let l = &config.lifetimes;
+    let lifetimes = TokenLifetimes::new(
+        d("SIGILLR_AUTH_CODE_LIFETIME", l.auth_code)?,
+        d("SIGILLR_ID_TOKEN_LIFETIME", l.id_token)?,
+        d("SIGILLR_ACCESS_TOKEN_LIFETIME", l.access_token)?,
+    )
+    .map_err(|e| ServeError::Oidc(format!("invalid setting {e}")))?;
+    let o = &config.oidc;
+    Ok(FlowConfig {
+        lifetimes,
+        txn_ttl: d("SIGILLR_AUTHORIZE_TXN_TTL", o.authorize_txn_ttl)?,
+        dpop_max_age: d("SIGILLR_DPOP_MAX_AGE", o.dpop_max_age)?,
+        dpop_skew: d("SIGILLR_DPOP_SKEW", o.dpop_skew)?,
+        assertion_max_lifetime: d(
+            "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME",
+            o.client_assertion_max_lifetime,
+        )?,
     })
 }
 
@@ -144,12 +176,14 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
             .cert_origin
             .clone()
             .unwrap_or_else(|| config.public_origin.clone()),
+        flow: flow_config(config)?,
     };
     Ok(Arc::new(Provider {
         cfg: Arc::new(cfg),
         keys: Arc::new(keys),
         clients: Arc::new(clients),
         account: Arc::clone(&service.account),
+        trust: trust_anchors(service)?,
     }))
 }
 
@@ -221,6 +255,10 @@ pub async fn run(
     let jobs_stop = CancellationToken::new();
     let mut scheduler = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
     scheduler.add(rotation_job(Arc::clone(&provider.keys)));
+    scheduler.add(sigillr_oidc::gc_job(
+        service.private.clone(),
+        Arc::clone(&service.clock),
+    ));
     let jobs = scheduler.spawn(jobs_stop.clone());
     let shutdown = {
         let jobs_stop = jobs_stop.clone();

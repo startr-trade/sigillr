@@ -128,6 +128,14 @@ pub struct OidcSettings {
     pub key_overlap: Duration,
     /// The RSA modulus size (`SIGILLR_OIDC_RSA_BITS`).
     pub rsa_bits: u32,
+    /// How long the consent screen's transaction is accepted (`SIGILLR_AUTHORIZE_TXN_TTL`).
+    pub authorize_txn_ttl: Duration,
+    /// The oldest DPoP proof accepted (`SIGILLR_DPOP_MAX_AGE`).
+    pub dpop_max_age: Duration,
+    /// How far ahead a DPoP proof's `iat` may be (`SIGILLR_DPOP_SKEW`).
+    pub dpop_skew: Duration,
+    /// The longest a client assertion may live (`SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME`).
+    pub client_assertion_max_lifetime: Duration,
 }
 
 /// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
@@ -463,6 +471,10 @@ impl Config {
         let key_lifetime = raw.duration("SIGILLR_OIDC_KEY_LIFETIME");
         let key_prepublish = raw.duration("SIGILLR_OIDC_KEY_PREPUBLISH");
         let key_overlap = raw.duration("SIGILLR_OIDC_KEY_OVERLAP");
+        let txn_ttl = raw.duration("SIGILLR_AUTHORIZE_TXN_TTL");
+        let dpop_max_age = raw.duration("SIGILLR_DPOP_MAX_AGE");
+        let dpop_skew = raw.duration("SIGILLR_DPOP_SKEW");
+        let assertion_max = raw.duration("SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME");
         let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
             let n = parse::count(t)?;
             if n < 2048 {
@@ -543,6 +555,10 @@ impl Config {
                 key_prepublish: key_prepublish?,
                 key_overlap: key_overlap?,
                 rsa_bits: rsa_bits?,
+                authorize_txn_ttl: txn_ttl?,
+                dpop_max_age: dpop_max_age?,
+                dpop_skew: dpop_skew?,
+                client_assertion_max_lifetime: assertion_max?,
             },
             web: WebSettings {
                 cert_origin: cert_origin?,

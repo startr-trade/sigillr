@@ -15,6 +15,7 @@ pub mod trust;
 
 pub use cert::{
     CertError, CertKind, ClientCert, KeyAlg, PresentedChain, is_x509_v3, parse_client_cert,
+    subject_dn,
 };
 pub use crypto::{CryptoError, PrivateKey, PublicKey, SignatureAlg};
 pub use seal::{LocalSealer, SealError, SealPurpose, Sealed, Sealer, SealerKind};

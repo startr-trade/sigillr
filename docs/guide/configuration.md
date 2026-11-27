@@ -43,6 +43,10 @@ or file). Secrets are printed as `(set)`, never their value.
 | authorisation code lifetime | `SIGILLR_AUTH_CODE_LIFETIME` | `60s` | read |
 | ID token lifetime | `SIGILLR_ID_TOKEN_LIFETIME` | `5m` | read |
 | access token lifetime | `SIGILLR_ACCESS_TOKEN_LIFETIME` | `10m` | read |
+| authorisation screen lifetime | `SIGILLR_AUTHORIZE_TXN_TTL` | `10m` | read |
+| oldest DPoP proof accepted | `SIGILLR_DPOP_MAX_AGE` | `60s` | read |
+| DPoP clock skew | `SIGILLR_DPOP_SKEW` | `5s` | read |
+| client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |

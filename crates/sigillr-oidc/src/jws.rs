@@ -164,6 +164,68 @@ pub fn verify_compact(
         return Err(JwsError::TypMismatch);
     }
     let jwk = select_key(keys, kid.as_deref(), alg)?;
+    check_signature(token, h64, p64, s64, jwk)?;
+    let claims = serde_json::Value::Object(json_object(p64)?);
+    Ok((Header { alg, kid, typ }, claims))
+}
+
+/// The protected header of a compact JWS, unverified: for a token that carries its own key
+/// (a DPoP proof's `jwk`) or names one by something other than a set's `kid`.
+pub fn peek_header(token: &str) -> Result<serde_json::Map<String, serde_json::Value>, JwsError> {
+    let h64 = token.split('.').next().ok_or(JwsError::Malformed)?;
+    json_object(h64)
+}
+
+/// Verifies a compact JWS under the one key `jwk`, accepting only the algorithms in `allowed`
+/// (and the key's own type), and, when `expected_typ` is given, only that `typ`. The header need
+/// not carry a `kid`. Returns the header and the claims.
+pub fn verify_with_jwk(
+    token: &str,
+    jwk: &Jwk,
+    allowed: &[Alg],
+    expected_typ: Option<&str>,
+) -> Result<(Header, serde_json::Value), JwsError> {
+    let mut parts = token.split('.');
+    let (Some(h64), Some(p64), Some(s64), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(JwsError::Malformed);
+    };
+    let header = json_object(h64)?;
+    if header.contains_key("crit") {
+        return Err(JwsError::Crit);
+    }
+    let alg_name = header
+        .get("alg")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(JwsError::Malformed)?;
+    let alg = Alg::from_name(alg_name)
+        .filter(|a| allowed.contains(a))
+        .ok_or_else(|| JwsError::AlgNotAllowed(alg_name.to_owned()))?;
+    if jwk.kty_alg() != alg || jwk.alg.as_deref().is_some_and(|a| a != alg.name()) {
+        return Err(JwsError::KeyMismatch(alg));
+    }
+    let kid = optional_str(&header, "kid")?;
+    let typ = optional_str(&header, "typ")?;
+    if let Some(expected) = expected_typ
+        && !typ
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(expected))
+    {
+        return Err(JwsError::TypMismatch);
+    }
+    check_signature(token, h64, p64, s64, jwk)?;
+    let claims = serde_json::Value::Object(json_object(p64)?);
+    Ok((Header { alg, kid, typ }, claims))
+}
+
+fn check_signature(
+    token: &str,
+    h64: &str,
+    p64: &str,
+    s64: &str,
+    jwk: &Jwk,
+) -> Result<(), JwsError> {
     let sig = URL_SAFE_NO_PAD
         .decode(s64)
         .map_err(|_| JwsError::Malformed)?;
@@ -173,9 +235,7 @@ pub fn verify_compact(
         .map_err(|e| match e {
             CryptoError::BadSignature | CryptoError::Malformed => JwsError::BadSignature,
             other => JwsError::Crypto(other),
-        })?;
-    let claims = serde_json::Value::Object(json_object(p64)?);
-    Ok((Header { alg, kid, typ }, claims))
+        })
 }
 
 /// The key a token's header names by `kid`, which must be of the token's algorithm. A missing
