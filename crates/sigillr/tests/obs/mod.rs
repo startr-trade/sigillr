@@ -24,5 +24,5 @@ pub use known_gaps::{Gap, GapKind, load_known_gaps};
 pub use lgtm::{IMAGE, Lgtm};
 pub use promql::{ExtractError, PromRefs, promql_refs};
 pub use rules::{AlertRule, load_rules};
-pub use scenario::Driven;
+pub use scenario::{DRIVEN, Driven};
 pub use selectors::{logql_selectors, traceql_attributes};
