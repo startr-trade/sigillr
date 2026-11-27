@@ -112,6 +112,7 @@ pub struct Registry {
     write: Mutex<WriteState>,
     head: RwLock<CommitId>,
     housekeeping: Housekeeping,
+    metrics: sigillr_telemetry::Metrics,
     _lock: File,
 }
 
@@ -335,8 +336,14 @@ impl Registry {
             write: Mutex::new(WriteState { head }),
             head: RwLock::new(head),
             housekeeping: Housekeeping::new(&cfg.path, cfg.gc_every),
+            metrics: sigillr_telemetry::Metrics::noop(),
             _lock: lock,
         })
+    }
+
+    /// Sets the recorders; until then nothing is recorded.
+    pub fn set_metrics(&mut self, m: sigillr_telemetry::Metrics) {
+        self.metrics = m;
     }
 
     /// The head this registry last verified or wrote.
@@ -438,7 +445,7 @@ impl Registry {
         authorised_by: Option<&Fingerprint>,
         now: OffsetDateTime,
     ) -> Result<Committed, StoreError> {
-        self.commit(user_id, now, |e| {
+        let committed = self.commit(user_id, now, |e| {
             if e.identity().is_none() {
                 return Err(StoreError::UnknownIdentity(user_id.clone()));
             }
@@ -465,7 +472,13 @@ impl Registry {
                 op: seq,
             });
             e.put_key(key)
-        })
+        })?;
+        match by {
+            By::User => self.metrics.revocation(sigillr_telemetry::RevokedBy::User),
+            By::Ca => self.metrics.revocation(sigillr_telemetry::RevokedBy::Ca),
+            _ => {}
+        }
+        Ok(committed)
     }
 
     /// The extension point every write goes through: under the write mutex, re-reads head and

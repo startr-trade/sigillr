@@ -4,5 +4,6 @@
 //! library so that tests can reach them.
 
 pub mod cli;
+pub mod cmd;
 pub mod config;
 pub mod service;

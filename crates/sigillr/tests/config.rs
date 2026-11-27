@@ -389,3 +389,36 @@ fn durations_parse_in_humantime_notation() {
         assert!(parse::duration(bad).is_err(), "{bad:?}");
     }
 }
+
+/// FEAT-022 R-2 (failure handling): an unreachable private store does not stop start-up; it is
+/// reported by `readiness`. `Service::start` needs an index, so this uses the index's `TestDb`.
+#[tokio::test]
+async fn service_starts_when_private_store_unreachable() {
+    let mut reg = sigillr_testkit::TempRegistry::new();
+    reg.close();
+    let db = sigillr_testkit::pg::TestDb::new();
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_REGISTRY_PATH".into(),
+        reg.path().to_str().expect("utf8").into(),
+    );
+    vars.insert(
+        "SIGILLR_REGISTRY_SIGNING_KEY_FILE".into(),
+        reg.signing_key_path().to_str().expect("utf8").into(),
+    );
+    vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().into());
+    vars.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        "postgres://u:p@127.0.0.1:1/private".into(),
+    );
+    vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
+    let config = Config::from_map(&vars).expect("config");
+    let service = sigillr::service::Service::start(config)
+        .await
+        .expect("starts without the private store");
+    let r = service.readiness().await;
+    assert!(r.registry && r.index, "{:?}", r.problems);
+    assert!(!r.private);
+    assert!(r.ready(), "the private store is not required for ready");
+    assert!(r.problems.iter().any(|p| p.starts_with("private store")));
+}
