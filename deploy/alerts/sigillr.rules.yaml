@@ -1,0 +1,16 @@
+# sigillr's Prometheus alerting rules (B-077: every alert names its runbook step).
+groups:
+  - name: sigillr-revocation # FEAT-017
+    rules:
+      - alert: CaStatusUnknown
+        # Keys whose issuing CA gave no fresh OCSP or CRL answer; their holders cannot log in.
+        expr: sigillr_ca_status_unknown_keys > 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} CA-issued keys have had an unknown revocation status for 2 hours"
+          runbook: >-
+            A CA responder is unreachable: check the responder host from the pod; users of that
+            CA cannot log in until it answers. `sigillr jobs run ca-revocation-sweep` re-checks
+            every key once the responder answers.
