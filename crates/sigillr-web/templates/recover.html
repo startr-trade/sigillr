@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block title %}Recover an identity{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Recover an identity</h1>
+<p class="mt-4">If the certificate of your identity has expired or was revoked, bind the certificate you are using now with your second factor.</p>
+<p class="mt-2">The recovery is published at once and takes effect after the waiting window, unless one of the identity's current keys cancels it.</p>
+<p class="mt-2 text-sm text-muted">Certificate key: <code class="font-mono">{{ fingerprint }}</code></p>
+{% if let Some(e) = error %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+{% endif %}
+<form method="post" action="/recover" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div>
+<label for="user_id" class="block text-sm font-semibold">user_id</label>
+<input id="user_id" name="user_id" value="{{ user_id }}" required maxlength="32" autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+<fieldset>
+<legend class="block text-sm font-semibold">Second factor</legend>
+<label class="mt-1 block"><input type="radio" name="factor" value="totp"{% if !recovery_code %} checked{% endif %}> Code from your authenticator app</label>
+<label class="block"><input type="radio" name="factor" value="recovery_code"{% if recovery_code %} checked{% endif %}> Recovery code</label>
+</fieldset>
+<div>
+<label for="code" class="block text-sm font-semibold">Code</label>
+<input id="code" name="code" required autocomplete="one-time-code" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Recover</button>
+</form>
+{% endblock %}

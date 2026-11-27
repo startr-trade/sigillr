@@ -1,0 +1,7 @@
+{% extends "layout.html" %}
+{% block title %}Recovery requested{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Recovery requested</h1>
+<p class="mt-4">The recovery of <code class="font-mono">{{ user_id }}</code> is published. At {{ deadline }} it binds the key <code class="font-mono">{{ key }}</code>, unless one of the identity's current keys cancels it.</p>
+<p class="mt-2">Come back with this certificate after that time.</p>
+{% endblock %}

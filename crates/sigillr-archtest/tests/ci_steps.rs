@@ -43,12 +43,13 @@ fn workflow_make_steps(text: &str, job: &str) -> Vec<String> {
 }
 
 /// R-1. The ordered `make ci` steps equal the ordered `run: make <target>` steps of ci.yml
-/// (`lint` then `test`), except `actionlint`, which `lint` runs in CI and `make lint` does not need.
+/// (`lint`, `test`, then `integration`), except `actionlint`, which `lint` runs in CI and `make lint` does not need.
 #[test]
 fn make_ci_matches_ci_workflow_steps() {
     let ci = read(".github/workflows/ci.yml");
     let mut steps = workflow_make_steps(&ci, "lint");
     steps.extend(workflow_make_steps(&ci, "test"));
+    steps.extend(workflow_make_steps(&ci, "integration"));
     steps.retain(|s| s != "actionlint");
     assert_eq!(
         make_ci_targets(),

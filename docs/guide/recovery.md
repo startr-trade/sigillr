@@ -1,0 +1,58 @@
+# Recovering an identity
+
+If the certificate of your identity has expired, was revoked, or is lost, you can bind a new
+certificate with your second factor (see [Two-factor](two-factor.md)). Without a second factor an
+identity cannot be recovered.
+
+## When to recover
+
+Recover when you can no longer log in with any certificate bound to your identity. If one of
+your certificates still works, add the new one from `/me` instead ("Add a key"): it takes effect
+at once.
+
+## Requesting a recovery
+
+1. Open `/recover` with the new certificate. It must be valid and not registered yet.
+2. Enter your user_id, choose "Code from your authenticator app" or "Recovery code", and enter
+   the code. A recovery code is used up by this, as at any other check.
+3. The page says when the recovery takes effect.
+
+The recovery is published at once in the public registry as a pending recovery operation. It
+names the new key and the kind of factor used (`totp` or `recovery_code`), never the code.
+
+## The 48 hours
+
+A recovery takes effect after the waiting window, 48 hours by default
+(`SIGILLR_WAITING_WINDOW`, see [Configuration](configuration.md)). At that time the new key is
+checked again: if it is still valid (and, for a CA-issued certificate, not revoked by its CA), it
+is bound to your identity. If it expired or was revoked in the meantime, the recovery is cancelled
+as `lapsed`. Come back with the new certificate after the deadline; it is bound when you visit,
+or within a minute without a visit.
+
+Your old keys stay bound. Revoke a lost key yourself once you can log in again.
+
+## Cancelling
+
+While a recovery is pending, every page you see after logging in with one of the identity's
+current keys shows it: when it was requested, with which kind of factor, when it takes effect and
+the new key's fingerprint, with a **Cancel** button. If you did not ask for it, cancel it. The
+cancellation is published too, with the fingerprint of the key that cancelled it, and the new key
+is never bound.
+
+## Limits
+
+Recovery checks have their own counter, apart from the one for logged-in two-factor checks:
+20 wrong codes in a day (`SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY`) lock recovery for the identity
+for a day. Someone who types your user_id into the recovery form cannot lock your own two-factor
+checks. Only one recovery can be pending at a time.
+
+## What verifiers see
+
+Every step is an operation in the identity's public ledger: `state: pending` with the new key's
+record, how it was authorised and the deadline; then `state: effective` together with the `bind`
+of the new key (its `authorised_by` names the factor and its `recovery_id` the recovery), or
+`state: cancelled` with `cancelled_by` the cancelling key or `lapsed`. The lookup API reports a
+pending recovery in the identity's `pending_recovery` field, so a verifier can tell a recovery
+from a normal key change and apply its own policy.
+
+Published operations stay in the public history permanently.

@@ -1,0 +1,741 @@
+//! The login check: every request to the certificate host is a fresh certificate login.
+//!
+//! [`LoginCheck::certificate`] checks a presented certificate on its own (sign-up, the key claim,
+//! recovery); [`LoginCheck::login`] adds the binding, key and identity status from the index.
+//! No session state exists.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use http::StatusCode;
+use sigillr_index::{Index, IndexError, KeyAnswer};
+use sigillr_model::{
+    Clock, Fingerprint, IdentityStatus, Issuer, KeyStatus as RecordStatus, Proofing, UserId,
+};
+use sigillr_pki::revocation::CaStatus;
+use sigillr_pki::{
+    CertError, CertKind, ClientCert, PresentedChain, TrustAnchors, VerifiedIssuer,
+    parse_client_cert,
+};
+use time::OffsetDateTime;
+
+/// Why a certificate login was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No client certificate was presented.
+    NoCertificate,
+    /// The certificate does not parse, or a self-signed one does not verify.
+    Malformed,
+    /// The key type is not supported (including RSA below 2048 bits).
+    UnsupportedKey,
+    /// The certificate is not valid yet.
+    NotYetValid {
+        /// Start of validity.
+        not_before: OffsetDateTime,
+    },
+    /// The certificate's validity has ended.
+    Expired {
+        /// End of validity.
+        not_after: OffsetDateTime,
+    },
+    /// A CA-issued certificate whose issuer is not accepted.
+    IssuerNotAccepted,
+    /// The key is not bound to any identity.
+    NotBound,
+    /// The bound key was revoked in the registry.
+    KeyRevoked,
+    /// The bound key's record has expired.
+    KeyExpired {
+        /// The key record's end of validity.
+        not_after: OffsetDateTime,
+    },
+    /// The identity is neither active nor in its cancellation window.
+    IdentityNotActive,
+    /// No fresh revocation answer for a CA-issued certificate (FEAT-017).
+    RevocationUnknown,
+    /// The issuing CA revoked the certificate (FEAT-017).
+    RevokedByCa,
+    /// The index cannot be reached: login fails closed, never treating an unknown key as bound.
+    Unavailable,
+}
+
+/// The key status a refusal reports (`key_status` in the JSON body).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyStatus {
+    /// The certificate or key record has expired.
+    Expired,
+    /// The key or certificate is revoked.
+    Revoked,
+    /// The revocation status is not known.
+    Unknown,
+}
+
+impl KeyStatus {
+    /// The wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeyStatus::Expired => "expired",
+            KeyStatus::Revoked => "revoked",
+            KeyStatus::Unknown => "unknown",
+        }
+    }
+}
+
+impl Refusal {
+    /// The `error` code of the JSON body.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Refusal::NoCertificate => "no_certificate",
+            Refusal::Malformed | Refusal::UnsupportedKey => "certificate_unusable",
+            Refusal::NotYetValid { .. } => "certificate_not_yet_valid",
+            Refusal::Expired { .. } | Refusal::KeyExpired { .. } => "certificate_expired",
+            Refusal::IssuerNotAccepted => "issuer_not_accepted",
+            Refusal::NotBound => "not_registered",
+            Refusal::KeyRevoked | Refusal::RevokedByCa => "key_revoked",
+            Refusal::IdentityNotActive => "identity_not_active",
+            Refusal::RevocationUnknown => "certificate_status_unknown",
+            Refusal::Unavailable => "service_unavailable",
+        }
+    }
+
+    /// The `key_status` of the JSON body, where the refusal has one.
+    pub fn key_status(&self) -> Option<KeyStatus> {
+        match self {
+            Refusal::Expired { .. } | Refusal::KeyExpired { .. } => Some(KeyStatus::Expired),
+            Refusal::KeyRevoked | Refusal::RevokedByCa => Some(KeyStatus::Revoked),
+            Refusal::RevocationUnknown => Some(KeyStatus::Unknown),
+            _ => None,
+        }
+    }
+
+    /// The HTTP status: 503 when the answer may change on retry, 403 otherwise.
+    pub fn http_status(&self) -> StatusCode {
+        match self {
+            Refusal::RevocationUnknown | Refusal::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::FORBIDDEN,
+        }
+    }
+}
+
+/// A presented certificate that passed [`LoginCheck::certificate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedCert {
+    /// What sigillr reads from it.
+    pub cert: ClientCert,
+    /// The verified issuer, for a CA-issued certificate.
+    pub issuer: Option<VerifiedIssuer>,
+}
+
+/// Something a logged-in page tells the person. FEAT-033 and FEAT-036 add more variants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LoginNotice {
+    /// The identity has no second factor; `/me` offers enrolment (FEAT-032, Q-34).
+    SecondFactorMissing,
+    /// A recovery is pending: every logged-in page shows it with a Cancel button (FEAT-033).
+    PendingRecovery(crate::recovery::PendingRecovery),
+}
+
+/// The notices for a login of `user`: [`LoginNotice::SecondFactorMissing`] while no second
+/// factor is set up. A private store that cannot be read adds no notice (login does not depend
+/// on it).
+pub async fn login_notices(d: &crate::AccountDeps, user: &UserId) -> Vec<LoginNotice> {
+    match crate::second_factor::status(d, user).await {
+        Ok(s) if s.enrolled() => Vec::new(),
+        Ok(_) => vec![LoginNotice::SecondFactorMissing],
+        Err(e) => {
+            tracing::warn!(error = %e, "second-factor status unavailable; no login notice");
+            Vec::new()
+        }
+    }
+}
+
+/// A request whose certificate is bound to a usable identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedIn {
+    /// The identity.
+    pub user_id: UserId,
+    /// The bound key that logged in.
+    pub key_fingerprint: Fingerprint,
+    /// SHA-256 of the presented certificate DER.
+    pub cert_der_sha256: [u8; 32],
+    /// The presented certificate's end of validity.
+    pub cert_not_after: OffsetDateTime,
+    /// The identity's proofing level.
+    pub proofing: Proofing,
+    /// When this login was checked.
+    pub auth_time: OffsetDateTime,
+    /// Notices for the person's pages.
+    pub notices: Vec<LoginNotice>,
+}
+
+/// The revocation status of a CA-issued certificate. FEAT-017 implements it; [`NoCaChecks`]
+/// until then.
+#[async_trait]
+pub trait RevocationCheck: Send + Sync {
+    /// The status of a presented certificate, with an OCSP staple if the request carried one.
+    async fn check_presented(
+        &self,
+        cert: &ClientCert,
+        issuer: &VerifiedIssuer,
+        staple: Option<&[u8]>,
+    ) -> CaStatus;
+    /// The status of a bound CA-issued key, from its stored revocation inputs.
+    async fn check_bound(&self, fp: &Fingerprint) -> CaStatus;
+}
+
+/// No CA revocation source: every CA-issued certificate's status is unknown, so CA-issued
+/// logins are refused until FEAT-017 is wired in. Self-signed logins never ask.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoCaChecks;
+
+#[async_trait]
+impl RevocationCheck for NoCaChecks {
+    async fn check_presented(
+        &self,
+        _: &ClientCert,
+        _: &VerifiedIssuer,
+        _: Option<&[u8]>,
+    ) -> CaStatus {
+        CaStatus::Unknown { tried: vec![] }
+    }
+
+    async fn check_bound(&self, _: &Fingerprint) -> CaStatus {
+        CaStatus::Unknown { tried: vec![] }
+    }
+}
+
+/// The key lookup the login check needs from the index (a seam for unit tests).
+#[async_trait]
+pub(crate) trait KeyLookup: Send + Sync {
+    async fn key(&self, fp: &Fingerprint) -> Result<Option<KeyAnswer>, IndexError>;
+}
+
+#[async_trait]
+impl KeyLookup for Index {
+    async fn key(&self, fp: &Fingerprint) -> Result<Option<KeyAnswer>, IndexError> {
+        Ok(Index::key(self, fp).await?.0)
+    }
+}
+
+/// The certificate login check.
+pub struct LoginCheck {
+    index: Arc<dyn KeyLookup>,
+    trust: Arc<TrustAnchors>,
+    revocation: Arc<dyn RevocationCheck>,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for LoginCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginCheck").finish_non_exhaustive()
+    }
+}
+
+impl LoginCheck {
+    /// A login check over the index, the accepted issuers and a revocation source.
+    pub fn new(
+        index: Index,
+        trust: Arc<TrustAnchors>,
+        revocation: Arc<dyn RevocationCheck>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self::with_lookup(Arc::new(index), trust, revocation, clock)
+    }
+
+    pub(crate) fn with_lookup(
+        index: Arc<dyn KeyLookup>,
+        trust: Arc<TrustAnchors>,
+        revocation: Arc<dyn RevocationCheck>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            index,
+            trust,
+            revocation,
+            clock,
+        }
+    }
+
+    /// Checks a presented certificate on its own: present, parseable, valid now, and for a
+    /// CA-issued one an accepted issuer and a good revocation status. Used where the key is not
+    /// bound yet (sign-up, the key claim, recovery).
+    pub async fn certificate(
+        &self,
+        chain: Option<&PresentedChain>,
+        staple: Option<&[u8]>,
+    ) -> Result<CheckedCert, Refusal> {
+        let chain = chain.ok_or(Refusal::NoCertificate)?;
+        let cert = parse_client_cert(chain).map_err(|e| match e {
+            CertError::Malformed | CertError::BadSelfSignature => Refusal::Malformed,
+            CertError::UnsupportedKey | CertError::WeakRsa { .. } => Refusal::UnsupportedKey,
+        })?;
+        let now = self.clock.now();
+        if now < cert.not_before {
+            return Err(Refusal::NotYetValid {
+                not_before: cert.not_before,
+            });
+        }
+        if now >= cert.not_after {
+            return Err(Refusal::Expired {
+                not_after: cert.not_after,
+            });
+        }
+        let issuer = match cert.kind {
+            CertKind::SelfSigned => None,
+            CertKind::CaIssued => {
+                let issuer = self
+                    .trust
+                    .verify(chain, now)
+                    .map_err(|_| Refusal::IssuerNotAccepted)?;
+                ca_status(
+                    self.revocation
+                        .check_presented(&cert, &issuer, staple)
+                        .await,
+                )?;
+                Some(issuer)
+            }
+        };
+        Ok(CheckedCert { cert, issuer })
+    }
+
+    /// A full login: [`Self::certificate`], then the binding, key and identity status from the
+    /// index. A revoked key is reported revoked even if it has also expired.
+    pub async fn login(
+        &self,
+        chain: Option<&PresentedChain>,
+        staple: Option<&[u8]>,
+    ) -> Result<LoggedIn, Refusal> {
+        let checked = self.certificate(chain, staple).await?;
+        let fp = checked.cert.fingerprint;
+        let answer = self.bound(&fp).await?;
+        let now = self.clock.now();
+        key_and_identity_usable(&answer, now)?;
+        // FEAT-033: a `LoggedIn` exists only for a bound, valid, unrevoked key, so every login
+        // that sees the pending recovery can cancel it.
+        let notices = answer
+            .identity
+            .pending_recovery
+            .as_ref()
+            .and_then(crate::recovery::PendingRecovery::from_index)
+            .map(LoginNotice::PendingRecovery)
+            .into_iter()
+            .collect();
+        Ok(LoggedIn {
+            user_id: answer.identity.record.user_id.clone(),
+            key_fingerprint: fp,
+            cert_der_sha256: checked.cert.cert_sha256,
+            cert_not_after: checked.cert.not_after,
+            proofing: answer.identity.record.proofing,
+            auth_time: now,
+            notices,
+        })
+    }
+
+    /// For a refresh (FEAT-020), where no certificate is presented: the key is bound to
+    /// `user`, the key and identity are usable, and a CA-issued key is not revoked by its CA.
+    pub async fn recheck_key(&self, user: &UserId, fp: &Fingerprint) -> Result<(), Refusal> {
+        let answer = self.bound(fp).await?;
+        if &answer.identity.record.user_id != user {
+            return Err(Refusal::NotBound);
+        }
+        key_and_identity_usable(&answer, self.clock.now())?;
+        if matches!(answer.key.issuer, Issuer::Ca { .. }) {
+            ca_status(self.revocation.check_bound(fp).await)?;
+        }
+        Ok(())
+    }
+
+    async fn bound(&self, fp: &Fingerprint) -> Result<KeyAnswer, Refusal> {
+        match self.index.key(fp).await {
+            Ok(Some(answer)) => Ok(answer),
+            Ok(None) => Err(Refusal::NotBound),
+            Err(e) => {
+                tracing::warn!(error = %e, "index unavailable: login refused");
+                Err(Refusal::Unavailable)
+            }
+        }
+    }
+}
+
+fn ca_status(status: CaStatus) -> Result<(), Refusal> {
+    match status {
+        CaStatus::Good { .. } => Ok(()),
+        CaStatus::Revoked { .. } => Err(Refusal::RevokedByCa),
+        CaStatus::Unknown { .. } => Err(Refusal::RevocationUnknown),
+    }
+}
+
+/// The fixed order: revoked, then expired, then the identity.
+fn key_and_identity_usable(answer: &KeyAnswer, now: OffsetDateTime) -> Result<(), Refusal> {
+    let key = &answer.key;
+    if key.status == RecordStatus::Revoked || key.revoked.is_some() {
+        return Err(Refusal::KeyRevoked);
+    }
+    if let Some(not_after) = key.not_after
+        && now >= not_after
+    {
+        return Err(Refusal::KeyExpired { not_after });
+    }
+    // Usable: Active, or Disabling (the identity keeps working during FEAT-036's window).
+    match answer.identity.record.status {
+        IdentityStatus::Active | IdentityStatus::Disabling => Ok(()),
+        _ => Err(Refusal::IdentityNotActive),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+    use sigillr_index::IdentityView;
+    use sigillr_model::{
+        Bound, By, CommitId, FixedClock, IdentityRecord, KeyRecord, KeyType, KeyUsage, Kind, OpSeq,
+        Pseudonym, Revocation,
+    };
+    use sigillr_pki::revocation::Source;
+    use std::path::PathBuf;
+    use time::macros::datetime;
+
+    const INSIDE: OffsetDateTime = datetime!(2026-06-01 00:00 UTC);
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../sigillr/tests/fixtures/pki")
+            .join(name)
+    }
+
+    fn der(name: &str) -> CertificateDer<'static> {
+        CertificateDer::from_pem_file(fixture(&format!("{name}.cert.pem"))).unwrap()
+    }
+
+    fn chain(name: &str) -> PresentedChain {
+        let intermediates = if name.starts_with("ca_") {
+            vec![der("int")]
+        } else {
+            vec![]
+        };
+        PresentedChain {
+            leaf: der(name),
+            intermediates,
+        }
+    }
+
+    fn fp(name: &str) -> Fingerprint {
+        sigillr_pki::parse_client_cert(&chain(name))
+            .unwrap()
+            .fingerprint
+    }
+
+    /// The key `name` bound to `alice`, active, with the record valid until 2036.
+    fn answer(name: &str) -> KeyAnswer {
+        let now = datetime!(2026-01-01 00:00 UTC);
+        let user = UserId::from_registry("alice").unwrap();
+        KeyAnswer {
+            key: KeyRecord {
+                fingerprint: fp(name),
+                key_type: KeyType::X509,
+                usage: KeyUsage::Login,
+                algorithm: "ecdsa-p256".into(),
+                public_key: String::new(),
+                not_before: now,
+                not_after: Some(datetime!(2036-01-01 00:00 UTC)),
+                issuer: Issuer::SelfSigned,
+                status: RecordStatus::Active,
+                bound: Bound {
+                    at: now,
+                    op: OpSeq::FIRST,
+                },
+                revoked: None,
+                subkeys: vec![],
+            },
+            identity: IdentityView {
+                record: IdentityRecord::new(
+                    user,
+                    Kind::Person,
+                    Pseudonym::from_registry("Alice").unwrap(),
+                    vec![],
+                    now,
+                ),
+                pending_recovery: None,
+            },
+            commit: "0000000000000000000000000000000000000001"
+                .parse::<CommitId>()
+                .unwrap(),
+        }
+    }
+
+    enum FakeIndex {
+        Has(Box<KeyAnswer>),
+        Empty,
+        Down,
+    }
+
+    #[async_trait]
+    impl KeyLookup for FakeIndex {
+        async fn key(&self, fp: &Fingerprint) -> Result<Option<KeyAnswer>, IndexError> {
+            match self {
+                FakeIndex::Has(a) if &a.key.fingerprint == fp => Ok(Some((**a).clone())),
+                FakeIndex::Has(_) | FakeIndex::Empty => Ok(None),
+                FakeIndex::Down => Err(IndexError::Empty),
+            }
+        }
+    }
+
+    struct Answers(CaStatus);
+
+    #[async_trait]
+    impl RevocationCheck for Answers {
+        async fn check_presented(
+            &self,
+            _: &ClientCert,
+            _: &VerifiedIssuer,
+            _: Option<&[u8]>,
+        ) -> CaStatus {
+            self.0.clone()
+        }
+        async fn check_bound(&self, _: &Fingerprint) -> CaStatus {
+            self.0.clone()
+        }
+    }
+
+    fn check_with(
+        index: FakeIndex,
+        trust: TrustAnchors,
+        revocation: Arc<dyn RevocationCheck>,
+        now: OffsetDateTime,
+    ) -> (LoginCheck, Arc<FixedClock>) {
+        let clock = FixedClock::new(now);
+        let check =
+            LoginCheck::with_lookup(Arc::new(index), Arc::new(trust), revocation, clock.clone());
+        (check, clock)
+    }
+
+    fn check(index: FakeIndex, now: OffsetDateTime) -> LoginCheck {
+        check_with(index, TrustAnchors::empty(), Arc::new(NoCaChecks), now).0
+    }
+
+    fn root() -> TrustAnchors {
+        TrustAnchors::from_pem_file(&fixture("root.cert.pem")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn bound_self_signed_cert_logs_in() {
+        let a = answer("s1");
+        let who = check(FakeIndex::Has(Box::new(a.clone())), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await
+            .unwrap();
+        assert_eq!(who.user_id, a.identity.record.user_id);
+        assert_eq!(who.key_fingerprint, fp("s1"));
+        assert_eq!(who.proofing, Proofing::SelfAsserted);
+        assert_eq!(who.auth_time, INSIDE);
+        assert_eq!(who.cert_not_after, datetime!(2036-01-01 00:00 UTC));
+    }
+
+    #[tokio::test]
+    async fn no_certificate_refused() {
+        let r = check(FakeIndex::Has(Box::new(answer("s1"))), INSIDE)
+            .login(None, None)
+            .await;
+        assert_eq!(r, Err(Refusal::NoCertificate));
+        assert_eq!(Refusal::NoCertificate.code(), "no_certificate");
+        assert_eq!(Refusal::NoCertificate.http_status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn expired_certificate_refused_as_expired() {
+        // `expired` is valid for January 2026 only; it logs in inside, and is refused after.
+        let (login, clock) = check_with(
+            FakeIndex::Has(Box::new(answer("expired"))),
+            TrustAnchors::empty(),
+            Arc::new(NoCaChecks),
+            datetime!(2026-01-15 00:00 UTC),
+        );
+        assert!(login.login(Some(&chain("expired")), None).await.is_ok());
+        clock.set(datetime!(2026-03-01 00:00 UTC));
+        let r = login
+            .login(Some(&chain("expired")), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            r,
+            Refusal::Expired {
+                not_after: datetime!(2026-02-01 00:00 UTC)
+            }
+        );
+        assert_eq!(r.code(), "certificate_expired");
+        assert_eq!(r.key_status(), Some(KeyStatus::Expired));
+    }
+
+    #[tokio::test]
+    async fn not_yet_valid_refused() {
+        let r = check(FakeIndex::Empty, datetime!(2025-06-01 00:00 UTC))
+            .certificate(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(
+            r,
+            Err(Refusal::NotYetValid {
+                not_before: datetime!(2026-01-01 00:00 UTC)
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn unusable_certificates_refused() {
+        let c = check(FakeIndex::Empty, INSIDE);
+        assert_eq!(
+            c.certificate(Some(&chain("rsa1024")), None).await,
+            Err(Refusal::UnsupportedKey)
+        );
+        let mut tampered = der("s1").as_ref().to_vec();
+        *tampered.last_mut().unwrap() ^= 1;
+        let tampered = PresentedChain {
+            leaf: CertificateDer::from(tampered),
+            intermediates: vec![],
+        };
+        assert_eq!(
+            c.certificate(Some(&tampered), None).await,
+            Err(Refusal::Malformed)
+        );
+    }
+
+    #[tokio::test]
+    async fn unbound_key_refused() {
+        let r = check(FakeIndex::Has(Box::new(answer("s2"))), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::NotBound));
+        assert_eq!(Refusal::NotBound.code(), "not_registered");
+    }
+
+    #[tokio::test]
+    async fn revoked_key_reported_revoked_even_if_expired() {
+        let mut a = answer("s1");
+        a.key.status = RecordStatus::Revoked;
+        a.key.not_after = Some(datetime!(2026-02-01 00:00 UTC));
+        a.key.revoked = Some(Revocation {
+            at: datetime!(2026-01-10 00:00 UTC),
+            by: By::User,
+            reason: "lost".into(),
+            op: OpSeq::new(2),
+        });
+        let r = check(FakeIndex::Has(Box::new(a)), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::KeyRevoked));
+        assert_eq!(Refusal::KeyRevoked.key_status(), Some(KeyStatus::Revoked));
+    }
+
+    #[tokio::test]
+    async fn expired_key_record_refused() {
+        let mut a = answer("s1");
+        a.key.not_after = Some(datetime!(2026-02-01 00:00 UTC));
+        let r = check(FakeIndex::Has(Box::new(a)), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(
+            r,
+            Err(Refusal::KeyExpired {
+                not_after: datetime!(2026-02-01 00:00 UTC)
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn identity_must_be_active_or_disabling() {
+        let mut a = answer("s1");
+        a.identity.record.status = IdentityStatus::Disabling;
+        let c = check(FakeIndex::Has(Box::new(a.clone())), INSIDE);
+        assert!(c.login(Some(&chain("s1")), None).await.is_ok());
+        for status in [IdentityStatus::Disabled, IdentityStatus::Retired] {
+            a.identity.record.status = status;
+            let r = check(FakeIndex::Has(Box::new(a.clone())), INSIDE)
+                .login(Some(&chain("s1")), None)
+                .await;
+            assert_eq!(r, Err(Refusal::IdentityNotActive));
+        }
+    }
+
+    #[tokio::test]
+    async fn index_down_fails_closed() {
+        let r = check(FakeIndex::Down, INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::Unavailable));
+        assert_eq!(
+            Refusal::Unavailable.http_status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[tokio::test]
+    async fn ca_issued_needs_an_accepted_issuer() {
+        let r = check(FakeIndex::Empty, INSIDE)
+            .certificate(Some(&chain("ca_good")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::IssuerNotAccepted));
+    }
+
+    #[tokio::test]
+    async fn no_ca_checks_leaves_ca_status_unknown() {
+        let (c, _) = check_with(FakeIndex::Empty, root(), Arc::new(NoCaChecks), INSIDE);
+        let r = c.certificate(Some(&chain("ca_good")), None).await;
+        assert_eq!(r, Err(Refusal::RevocationUnknown));
+        assert_eq!(
+            Refusal::RevocationUnknown.http_status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            Refusal::RevocationUnknown.key_status(),
+            Some(KeyStatus::Unknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn ca_status_decides_ca_issued_certificates() {
+        let good = CaStatus::Good {
+            source: Source::Ocsp,
+            fresh_until: None,
+        };
+        let (c, _) = check_with(FakeIndex::Empty, root(), Arc::new(Answers(good)), INSIDE);
+        let checked = c.certificate(Some(&chain("ca_good")), None).await.unwrap();
+        assert_eq!(checked.issuer.unwrap().issuer_der, der("int").as_ref());
+
+        let revoked = CaStatus::Revoked {
+            source: Source::Crl,
+            revoked_at: datetime!(2026-06-01 00:00 UTC),
+            reason: None,
+            issuer_dn: "CN=Sigillr Test Intermediate CA,O=Sigillr Test".into(),
+        };
+        let (c, _) = check_with(FakeIndex::Empty, root(), Arc::new(Answers(revoked)), INSIDE);
+        assert_eq!(
+            c.certificate(Some(&chain("ca_revoked")), None).await,
+            Err(Refusal::RevokedByCa)
+        );
+    }
+
+    #[tokio::test]
+    async fn recheck_key_needs_the_same_user() {
+        let c = check(FakeIndex::Has(Box::new(answer("s1"))), INSIDE);
+        let alice = UserId::from_registry("alice").unwrap();
+        let bob = UserId::from_registry("bob").unwrap();
+        assert_eq!(c.recheck_key(&alice, &fp("s1")).await, Ok(()));
+        assert_eq!(c.recheck_key(&bob, &fp("s1")).await, Err(Refusal::NotBound));
+    }
+
+    #[tokio::test]
+    async fn recheck_key_asks_the_ca_for_a_ca_key() {
+        let mut a = answer("ca_good");
+        a.key.issuer = Issuer::Ca {
+            dn: "CN=Sigillr Test Intermediate CA,O=Sigillr Test".into(),
+        };
+        let user = a.identity.record.user_id.clone();
+        let c = check(FakeIndex::Has(Box::new(a)), INSIDE);
+        assert_eq!(
+            c.recheck_key(&user, &fp("ca_good")).await,
+            Err(Refusal::RevocationUnknown)
+        );
+    }
+}

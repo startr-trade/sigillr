@@ -24,7 +24,12 @@ HEAVY :=
 endif
 endif
 
-.PHONY: help ci fmt lint deny cross test actionlint docs no-c
+.PHONY: help ci fmt lint deny cross test test-pg actionlint docs no-c css
+
+# The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
+# Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
+TAILWIND ?= tailwindcss
+WEB := crates/sigillr-web
 
 help: ## List the targets.
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -35,6 +40,7 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 	@$(MAKE) --no-print-directory deny
 	@$(MAKE) --no-print-directory cross
 	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory test-pg
 	@if [ -z "$(NO_C_BASE)" ]; then echo "no-c: neither $(BASE) nor $(BASE_FALLBACK) resolves; running it"; \
 	 $(MAKE) --no-print-directory no-c; \
 	 elif [ -n "$(NO_C_CHANGED)" ]; then $(MAKE) --no-print-directory no-c; \
@@ -66,6 +72,23 @@ else
 	$(HEAVY) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast
 endif
 
+# The PostgreSQL tests are `#[ignore]`d; they use the server named by SIGILLR_TEST_DATABASE_URL, or
+# start a postgres:17-alpine container themselves (sigillr-testkit::pg). They hold the docker slot.
+ifeq ($(origin HEAVY_PG),undefined)
+ifeq ($(CI),)
+HEAVY_PG := $(if $(shell command -v heavy 2>/dev/null),heavy docker)
+else
+HEAVY_PG :=
+endif
+endif
+
+test-pg: ## The PostgreSQL tests (the #[ignore]d ones; needs Docker or SIGILLR_TEST_DATABASE_URL).
+ifeq ($(NEXTEST),yes)
+	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast
+else
+	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored
+endif
+
 actionlint: ## Lint the workflow files.
 	actionlint .github/workflows/*.yml
 
@@ -85,3 +108,6 @@ NO_C_CHANGED = $(shell { git diff --name-only $(NO_C_BASE)...HEAD -- $(NO_C_PATH
 # on artifacts a C compiler built.
 no-c: ## Build everything, tests included, with no C compiler available (the build is the proof).
 	CC=/bin/false CXX=/bin/false CARGO_TARGET_DIR=target/no-c $(HEAVY) cargo build --workspace --all-targets --locked -j$(CARGO_JOBS)
+
+css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the templates (Tailwind standalone CLI; not part of ci).
+	$(TAILWIND) -i $(WEB)/tailwind/input.css -o $(WEB)/assets/app.css --minify
