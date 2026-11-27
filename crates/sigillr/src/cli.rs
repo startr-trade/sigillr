@@ -37,6 +37,11 @@ enum Command {
         #[command(subcommand)]
         command: crate::cmd::index::IndexCommand,
     },
+    /// The OpenID Connect provider: initial access tokens and signing keys.
+    Oidc {
+        #[command(subcommand)]
+        command: crate::oidc_cmd::OidcCommand,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -63,6 +68,7 @@ pub fn run() -> ExitCode {
         }) => config_show(),
         Some(Command::Registry { command }) => crate::cmd::registry::run(command),
         Some(Command::Index { command }) => crate::cmd::index::run(command),
+        Some(Command::Oidc { command }) => crate::oidc_cmd::run(command),
     }
 }
 
