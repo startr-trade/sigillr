@@ -107,15 +107,17 @@ impl<'a> SigningKeyStore<'a> {
         .await?)
     }
 
-    /// Sets `compromised_at` (kept if already set) and returns the key; `None` if no key has
-    /// this `kid`.
+    /// Sets `compromised_at` (kept if already set) and, in the same statement, erases the sealed
+    /// private half; the public half, the `kid` and the row stay. Returns the key; `None` if no
+    /// key has this `kid`.
     pub async fn mark_compromised(
         &self,
         kid: &str,
         now: OffsetDateTime,
     ) -> Result<Option<SigningKeyRow>, PrivateError> {
         let sql = format!(
-            "UPDATE oidc_signing_keys SET compromised_at = COALESCE(compromised_at, $2) \
+            "UPDATE oidc_signing_keys SET compromised_at = COALESCE(compromised_at, $2), \
+             private_sealed = NULL, seal_scheme = NULL \
              WHERE kid = $1 RETURNING {KEY_COLUMNS}"
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
