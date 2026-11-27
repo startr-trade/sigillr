@@ -8,7 +8,8 @@
 //! applied by the deployment (and by the integration tests), never by the service.
 //!
 //! Requests are presigned with SigV4 by `rusty-s3` (sans-I/O) and sent with `reqwest` over
-//! rustls with the `graviola` provider (Q-2), verified against the platform roots.
+//! rustls with the process-wide provider that `sigillr_pki::crypto` installs (Q-2), verified
+//! against the platform roots.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,11 +155,6 @@ fn format_date(t: OffsetDateTime) -> String {
     sigillr_model::format::rfc3339(t).unwrap_or_else(|_| t.to_string())
 }
 
-/// Installs the process's rustls provider (graviola, Q-2) unless one is installed already.
-fn install_crypto_provider() {
-    let _ = rustls::crypto::CryptoProvider::install_default(rustls_graviola::default_provider());
-}
-
 impl S3Writer {
     /// A writer for `cfg`'s endpoint and bucket (path-style URLs, which every S3-compatible
     /// store accepts), with `cfg`'s writer credential.
@@ -174,7 +170,7 @@ impl S3Writer {
             cfg.access_key_id.clone(),
             cfg.secret_access_key.expose_secret().to_owned(),
         );
-        install_crypto_provider();
+        sigillr_pki::crypto::install_default_provider();
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()

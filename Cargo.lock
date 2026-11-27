@@ -4113,13 +4113,12 @@ name = "sigillr-audit"
 version = "0.1.1"
 dependencies = [
  "reqwest",
- "rustls",
- "rustls-graviola",
  "rusty-s3",
  "secrecy",
  "serde_json",
  "sha2 0.10.9",
  "sigillr-model",
+ "sigillr-pki",
  "tempfile",
  "thiserror",
  "time",

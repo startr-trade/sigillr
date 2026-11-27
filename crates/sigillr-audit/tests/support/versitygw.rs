@@ -54,7 +54,7 @@ pub struct Versitygw {
 
 /// Installs the process's rustls provider, as the sink does.
 fn install_crypto_provider() {
-    let _ = rustls::crypto::CryptoProvider::install_default(rustls_graviola::default_provider());
+    sigillr_pki::crypto::install_default_provider();
 }
 
 /// Runs `docker <args>` with `stdin`, panics unless it exits 0, and returns its stdout.
