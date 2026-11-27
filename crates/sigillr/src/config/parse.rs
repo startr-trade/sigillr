@@ -9,14 +9,53 @@ use std::time::Duration;
 
 use url::Url;
 
-/// A `humantime` duration greater than zero (`60s`, `5m`, `48h`, `7d`).
+/// A duration greater than zero, in the `humantime` notation: one or more `<number><unit>`
+/// parts (`60s`, `5m`, `48h`, `7d`, `1h 30m`). Units: `ms`, `s`, `m`, `h`, `d`, `w`, and their
+/// long forms (`sec`, `min`, `hour`, `day`, `week`, singular or plural).
+///
+/// Parsed here rather than with the `humantime` crate, which RUSTSEC-2026-0542 marks unmaintained.
 pub fn duration(text: &str) -> Result<Duration, String> {
-    let d = humantime::parse_duration(text)
-        .map_err(|e| format!("not a duration such as 60s, 5m, 48h or 7d ({e})"))?;
-    if d.is_zero() {
+    const BAD: &str = "not a duration such as 60s, 5m, 48h or 7d";
+    let mut total = Duration::ZERO;
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return Err(BAD.into());
+    }
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if digits == 0 {
+            return Err(BAD.into());
+        }
+        let n: u64 = rest[..digits].parse().map_err(|_| "is too long")?;
+        rest = &rest[digits..];
+        let unit_len = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let secs: u64 = match &rest[..unit_len] {
+            "ms" | "msec" | "millis" => 0,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "d" | "day" | "days" => 86_400,
+            "w" | "week" | "weeks" => 604_800,
+            _ => return Err(BAD.into()),
+        };
+        let part = if secs == 0 {
+            Duration::from_millis(n)
+        } else {
+            n.checked_mul(secs)
+                .map(Duration::from_secs)
+                .ok_or("is too long")?
+        };
+        total = total.checked_add(part).ok_or("is too long")?;
+        rest = rest[unit_len..].trim_start();
+    }
+    if total.is_zero() {
         return Err("must be longer than zero".into());
     }
-    Ok(d)
+    Ok(total)
 }
 
 /// A decimal `u32` of at least 1.

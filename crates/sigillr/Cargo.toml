@@ -13,7 +13,6 @@ publish = true
 
 [dependencies]
 clap = { workspace = true }
-humantime = { workspace = true }
 secrecy = { workspace = true }
 sigillr-index = { workspace = true }
 sigillr-model = { workspace = true }

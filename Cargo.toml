@@ -49,6 +49,5 @@ regex = "1.13.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 uuid = { version = "1.18", features = ["v4"] }
 base64 = "0.22.1"
-humantime = "2.3"
 url = "2.5"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }

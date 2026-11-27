@@ -16,7 +16,7 @@ pub enum Kind {
     Origin,
     /// A socket address such as `0.0.0.0:8443`.
     SocketAddr,
-    /// A `humantime` duration (`60s`, `5m`, `48h`, `7d`).
+    /// A duration in the `humantime` notation (`60s`, `5m`, `48h`, `7d`).
     Duration,
     /// A decimal `u32` of at least 1.
     Count,

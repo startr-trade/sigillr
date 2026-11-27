@@ -375,3 +375,17 @@ fn missing_required_setting_refuses_start() {
         "nothing listens on {addr}"
     );
 }
+
+/// Durations take the `humantime` notation and refuse zero and nonsense.
+#[test]
+fn durations_parse_in_humantime_notation() {
+    assert_eq!(dur("60s"), Duration::from_secs(60));
+    assert_eq!(dur("5m"), Duration::from_secs(300));
+    assert_eq!(dur("48h"), Duration::from_secs(48 * 3600));
+    assert_eq!(dur("7d"), Duration::from_secs(7 * 86_400));
+    assert_eq!(dur("1h 30m"), Duration::from_secs(5400));
+    assert_eq!(dur("250ms"), Duration::from_millis(250));
+    for bad in ["", "0s", "5", "m", "5x", "-5s", "99999999999999999999s"] {
+        assert!(parse::duration(bad).is_err(), "{bad:?}");
+    }
+}
