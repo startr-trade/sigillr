@@ -32,6 +32,7 @@ use sigillr_pki::crypto::{random_bytes, sha256};
 use sigillr_private::{AuthTxn, NewCode};
 use sigillr_web::pages::authorize::{
     ConsentView, FORM_AUTHORIZE, consent_page, error_page, login_refused_page, scope_words,
+    second_factor_setup_page,
 };
 use sigillr_web::{AppState, CertSession, ConnInfo, csrf};
 use url::Url;
@@ -134,6 +135,9 @@ pub enum Decision {
         /// Whether a second factor is needed.
         needs_otp: bool,
     },
+    /// The request asks for a second factor the person has not set up: the screen says so and
+    /// links to setting one up, with no Approve; nothing is issued.
+    OfferSecondFactor,
     /// Refuse, redirecting.
     Refuse(RedirectError),
 }
@@ -397,7 +401,8 @@ fn acr_allows(req: &AuthorizeRequest, level: Acr) -> bool {
 /// a live grant of this person and client covers the scopes and was used within 7 days,
 /// `prompt` is neither `login` nor `consent`, `max_age` is not `0`, no second factor is needed,
 /// and the login carries no notice. With `prompt=none` the screen becomes `consent_required`
-/// (`interaction_required` when a second factor is needed).
+/// (`interaction_required` when a second factor is needed). A second factor asked for and not
+/// set up gives [`Decision::OfferSecondFactor`] (the person's decision of 2026-11-28).
 pub async fn decide(
     p: &Provider,
     req: &AuthorizeRequest,
@@ -431,6 +436,17 @@ pub async fn decide(
                 .all(|s| g.scopes.iter().any(|x| x == s.as_str()))
                 && now - g.last_used_at < SKIP_SCREEN_WITHIN
         });
+    }
+    if needs_otp && !req.prompt.none {
+        let status = sigillr_account::second_factor::status(&p.account, &who.user_id)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "second factor status unavailable");
+                OidcError::Unavailable
+            })?;
+        if !status.enrolled() {
+            return Ok(Decision::OfferSecondFactor);
+        }
     }
     Ok(match (skip, req.prompt.none) {
         (true, _) => Decision::IssueCode,
@@ -664,6 +680,13 @@ async fn authorize(
         Ok(Decision::ShowScreen { needs_otp }) => {
             show_screen(s, &client, &req, &who, needs_otp).await
         }
+        Ok(Decision::OfferSecondFactor) => {
+            count("second_factor_setup_offered");
+            second_factor_setup_page(
+                &client.client_name,
+                req.redirect_uri.host_str().unwrap_or_default(),
+            )
+        }
     }
 }
 
@@ -852,8 +875,7 @@ pub async fn decision(
                 );
             }
             Err(FactorError::NotEnrolled) => {
-                // Pending the coordinator's decision on an RP asking for a factor the person
-                // has not set up: fail closed.
+                // The factor was removed after the screen was shown: nothing is issued.
                 take_txn(p, &txn.id, &who, now).await;
                 return redirect(
                     "access_denied",

@@ -306,6 +306,55 @@ async fn second_factor_at_decision_adds_otp() {
     assert_eq!(id["amr"], json!(["mtls", "otp"]));
 }
 
+/// The person's decision of 2026-11-28: a request asking for `amr` `otp` as essential, from a
+/// person with no second factor, shows a screen that says the application requires one and
+/// links to `/me/2fa`, with no Approve control; no code is issued.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn second_factor_required_but_not_enrolled_offers_setup() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "no-otp-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(10);
+    let claims = r#"{"id_token":{"amr":{"essential":true,"values":["otp"]}}}"#;
+    let screen = person
+        .get(&rp.authorize_path(&v, "n-setup", &[("claims", claims)]))
+        .await;
+    assert_eq!(screen.status, 200, "{}", screen.body);
+    assert!(
+        screen.body.contains("requires a second factor"),
+        "{}",
+        screen.body
+    );
+    assert!(screen.body.contains("href=\"/me/2fa\""), "the setup link");
+    assert!(!screen.body.contains("value=\"approve\""), "no Approve");
+    assert!(!screen.body.contains("Approve"), "no Approve");
+    assert!(!screen.body.contains("name=\"txn\""), "no decision form");
+    assert_eq!(codes_of(&s, "no-otp-person").await, 0);
+}
+
+/// The person's decision of 2026-11-28: the same request with `prompt=none` is redirected with
+/// `interaction_required`, and no code is issued.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn prompt_none_without_second_factor_is_interaction_required() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "silent-otp-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(11);
+    let claims = r#"{"id_token":{"amr":{"essential":true,"values":["otp"]}}}"#;
+    let res = person
+        .get(&rp.authorize_path(&v, "n-silent", &[("claims", claims), ("prompt", "none")]))
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let q = redirect_params(res.location.as_deref().expect("Location"));
+    assert_eq!(q["error"], "interaction_required");
+    assert!(!q.contains_key("code"));
+    assert_eq!(codes_of(&s, "silent-otp-person").await, 0);
+}
+
 /// A server with both test clients (the confidential one keyed by fixture `s3`).
 async fn server_with_both() -> (TestServer, tempfile::TempDir) {
     let jwks = support::oidc::jwks_of("s3");

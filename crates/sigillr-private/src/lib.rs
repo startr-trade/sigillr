@@ -20,8 +20,8 @@ use time::{Duration, OffsetDateTime};
 
 mod access_tokens;
 mod auth_txns;
-mod codes;
 mod ca_status;
+mod codes;
 mod grants;
 mod key_tickets;
 mod lock;
@@ -34,8 +34,8 @@ mod signing_keys;
 pub use access_tokens::{AccessTokenRow, AccessTokens, NewAccessToken};
 pub use auth_txns::{AuthTxn, AuthTxns};
 pub use codes::{CodeRow, Codes, NewCode, Redemption};
-mod second_factor;
 mod revocation_inputs;
+mod second_factor;
 
 pub use ca_status::CaStatusTable;
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
@@ -49,12 +49,12 @@ pub use refresh::{
     TOKEN_PREFIX, TokenHash,
 };
 pub use replay::{Replay, ReplayKind};
-pub use signing_keys::{SigningKeyRow, SigningKeyStore};
+pub use revocation_inputs::RevocationInputsTable;
 pub use second_factor::{
     AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
     SecondFactorStore,
 };
-pub use revocation_inputs::RevocationInputsTable;
+pub use signing_keys::{SigningKeyRow, SigningKeyStore};
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";

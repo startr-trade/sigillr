@@ -51,6 +51,13 @@ struct ConsentPage<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "consent_needs_second_factor.html")]
+struct SecondFactorSetupPage<'a> {
+    client_name: &'a str,
+    redirect_host: &'a str,
+}
+
+#[derive(Template)]
 #[template(path = "authorize_error.html")]
 struct ErrorPage<'a> {
     title: &'a str,
@@ -81,6 +88,18 @@ pub fn consent_page(v: &ConsentView) -> Response {
             needs_otp: v.needs_otp,
             txn: &v.txn,
             csrf: &v.csrf,
+        },
+    )
+}
+
+/// The consent screen when the application requires a second factor and the person has none
+/// set up (`200`): it says so and links to `/me/2fa`; it has no Approve control and no form.
+pub fn second_factor_setup_page(client_name: &str, redirect_host: &str) -> Response {
+    page(
+        StatusCode::OK,
+        &SecondFactorSetupPage {
+            client_name,
+            redirect_host,
         },
     )
 }
