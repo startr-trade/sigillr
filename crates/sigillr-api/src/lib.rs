@@ -13,6 +13,7 @@ mod fresh;
 pub mod grpc;
 pub mod health;
 mod lookup;
+pub mod registry_git;
 
 use std::time::Duration;
 
@@ -74,6 +75,7 @@ fn api() -> OpenApiRouter<ApiState> {
 pub fn router(state: ApiState) -> Router {
     let grpc = grpc::router(state.clone());
     let health = health::router(state.readiness.clone());
+    let git = registry_git::router(state.reader.clone());
     let (v1, _) = api().split_for_parts();
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -92,6 +94,7 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
         .merge(docs::router())
         .merge(health)
+        .merge(git)
         .merge(grpc)
 }
 
