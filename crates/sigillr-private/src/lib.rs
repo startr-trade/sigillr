@@ -22,12 +22,17 @@ mod grants;
 mod lock;
 mod purge;
 mod refresh;
+mod second_factor;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use lock::AdvisoryGuard;
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
+};
+pub use second_factor::{
+    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
+    SecondFactorStore,
 };
 
 /// The schema every private table lives in.
@@ -241,6 +246,12 @@ impl PrivateStore {
     /// The refresh tokens, stored only as hashes.
     pub fn refresh_tokens(&self) -> RefreshTokens<'_> {
         RefreshTokens::new(&self.pool)
+    }
+
+    /// The second factor's tables (FEAT-032): pending enrolments, the live factor, recovery-code
+    /// hashes and the attempt counter.
+    pub fn second_factor(&self) -> SecondFactorStore<'_> {
+        SecondFactorStore::new(&self.pool)
     }
 }
 
