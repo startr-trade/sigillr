@@ -276,6 +276,32 @@ fn client_serves_cached_answer_within_lifetime() {
     cl.clear_cache();
     assert!(!cl.identity("alice").unwrap().from_cache);
     assert_eq!(t.calls(), 2);
+
+    // A 404 is cached for the body's cache_max_age.
+    let (t, c) = (FakeTransport::new(), FakeClock::new());
+    let body = serde_json::json!({
+        "type": "about:blank", "title": "Not Found", "status": 404,
+        "detail": "No key with this fingerprint is bound.", "code": "key_not_found",
+        "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a", "cache_max_age": 30,
+    });
+    t.push(Ok(HttpResponse::new(
+        404,
+        vec![],
+        serde_json::to_vec(&body).unwrap(),
+    )));
+    t.push(Ok(HttpResponse::new(
+        404,
+        vec![],
+        serde_json::to_vec(&body).unwrap(),
+    )));
+    let cl = client(&t, &c).build().unwrap();
+    assert!(!cl.key(FP).unwrap().from_cache);
+    c.advance(Duration::from_secs(29));
+    assert!(cl.key(FP).unwrap().from_cache);
+    assert_eq!(t.calls(), 1);
+    c.advance(Duration::from_secs(1));
+    assert!(!cl.key(FP).unwrap().from_cache);
+    assert_eq!(t.calls(), 2);
 }
 
 /// R-3.

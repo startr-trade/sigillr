@@ -117,8 +117,8 @@ pub struct IdentityLookup {
 pub struct Identity {
     /// The user_id.
     pub user_id: String,
-    /// `person` or `organisation`.
-    pub kind: String,
+    /// A person or an organisation.
+    pub kind: IdentityKind,
     /// The pseudonym; `None` once blanked by a retire or disable.
     #[serde(default)]
     pub pseudonym: Option<String>,
@@ -129,6 +129,20 @@ pub struct Identity {
     /// A pending or recent recovery; `None` until recovery exists.
     #[serde(default)]
     pub pending_recovery: Option<serde_json::Value>,
+}
+
+/// Whether an identity is a person or an organisation.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityKind {
+    /// A person.
+    Person,
+    /// An organisation.
+    Organisation,
+    /// A kind this client does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// How a key was revoked.
@@ -179,12 +193,12 @@ pub struct Problem {
     /// The registry commit, when the index answered.
     #[serde(default)]
     pub registry_commit: Option<String>,
-    /// The origin of the instance that answered, when given.
+    /// How many seconds a not-found answer may be cached; `None` when the body gives none.
     #[serde(default)]
-    pub instance: Option<String>,
+    pub cache_max_age: Option<u32>,
 }
 
-/// The issuer of a key's certificate: `"self-signed"` or `{"dn": …, "serial": …}`.
+/// The issuer of a key's certificate: `"self-signed"` or `{"dn": …}`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issuer {
@@ -194,8 +208,6 @@ pub enum Issuer {
     Ca {
         /// The issuer distinguished name.
         dn: String,
-        /// The certificate's serial number.
-        serial: String,
     },
 }
 
@@ -205,10 +217,9 @@ impl Serialize for Issuer {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Issuer::SelfSigned => s.serialize_str(SELF_SIGNED),
-            Issuer::Ca { dn, serial } => {
-                let mut m = s.serialize_map(Some(2))?;
+            Issuer::Ca { dn } => {
+                let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("dn", dn)?;
-                m.serialize_entry("serial", serial)?;
                 m.end()
             }
         }
@@ -223,7 +234,7 @@ impl<'de> Deserialize<'de> for Issuer {
             type Value = Issuer;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("\"self-signed\" or an object with \"dn\" and \"serial\"")
+                f.write_str("\"self-signed\" or an object with \"dn\"")
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Issuer, E> {
@@ -236,11 +247,9 @@ impl<'de> Deserialize<'de> for Issuer {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Issuer, A::Error> {
                 let mut dn: Option<String> = None;
-                let mut serial: Option<String> = None;
                 while let Some(k) = map.next_key::<String>()? {
                     match k.as_str() {
                         "dn" => dn = Some(map.next_value()?),
-                        "serial" => serial = Some(map.next_value()?),
                         _ => {
                             map.next_value::<IgnoredAny>()?;
                         }
@@ -248,7 +257,6 @@ impl<'de> Deserialize<'de> for Issuer {
                 }
                 Ok(Issuer::Ca {
                     dn: dn.ok_or_else(|| de::Error::missing_field("dn"))?,
-                    serial: serial.ok_or_else(|| de::Error::missing_field("serial"))?,
                 })
             }
         }

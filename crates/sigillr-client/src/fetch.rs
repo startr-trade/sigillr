@@ -151,18 +151,6 @@ fn is_commit_id(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The `max-age` of a `Cache-Control` header, if any.
-fn max_age(resp: &HttpResponse) -> Option<u32> {
-    resp.header("cache-control")?.split(',').find_map(|d| {
-        let (k, v) = d.trim().split_once('=')?;
-        if k.trim().eq_ignore_ascii_case("max-age") {
-            v.trim().trim_matches('"').parse().ok()
-        } else {
-            None
-        }
-    })
-}
-
 /// `Retry-After` in seconds, if given in that form.
 fn retry_after(resp: &HttpResponse) -> Option<Duration> {
     resp.header("retry-after")?
@@ -356,10 +344,7 @@ fn map<T: Wire>(
         }
         404 => match problem(resp) {
             Some(p) if p.code == "key_not_found" || p.code == "identity_not_found" => {
-                if let Some(i) = &p.instance {
-                    check_instance(i)?;
-                }
-                let server = max_age(resp).unwrap_or(0);
+                let server = p.cache_max_age.unwrap_or(0);
                 let nf = NotFound {
                     code: p.code,
                     registry_commit: p.registry_commit,

@@ -14,6 +14,7 @@ use time::format_description::well_known::Rfc3339;
 const KEY: &str = include_str!("fixtures/key.json");
 const IDENTITY: &str = include_str!("fixtures/identity.json");
 const IDENTITY_NOT_FOUND: &str = include_str!("fixtures/identity_not_found.json");
+const KEY_CA: &str = include_str!("fixtures/key_ca.json");
 const MIRROR_KEY: &str = include_str!("fixtures/mirror_key.json");
 
 /// `v` with every `null` object member removed, recursively.
@@ -53,16 +54,28 @@ fn client_wire_round_trips_fixtures() {
     assert!(key.mirror.is_none() && key.algorithm.is_none() && key.matched_via.is_none());
     assert!(key.is_valid());
 
+    let ca: KeyLookup = round_trip("key_ca.json", KEY_CA);
+    assert_eq!(
+        ca.issuer,
+        Issuer::Ca {
+            dn: "CN=Test Intermediate,O=sigillr test".into()
+        }
+    );
+    // An older server's `serial` is ignored.
+    let old: Issuer = serde_json::from_str(r#"{"dn":"CN=x","serial":"0a"}"#).unwrap();
+    assert_eq!(old, Issuer::Ca { dn: "CN=x".into() });
+
     let id: IdentityLookup = round_trip("identity.json", IDENTITY);
     assert_eq!(id.keys.len(), 3);
     assert_eq!(id.keys[0].status, KeyStatus::Revoked);
-    assert!(matches!(&id.keys[0].issuer, Issuer::Ca { serial, .. } if serial == "0a1b2c3d"));
+    assert!(matches!(&id.keys[0].issuer, Issuer::Ca { dn } if dn == "CN=Example CA,O=Example"));
     assert_eq!(id.keys[2].algorithm.as_deref(), Some("ssh-ed25519"));
 
     let nf: Problem = round_trip("identity_not_found.json", IDENTITY_NOT_FOUND);
     assert_eq!(nf.status, 404);
     assert_eq!(nf.code, "identity_not_found");
     assert!(nf.registry_commit.is_some());
+    assert_eq!(nf.cache_max_age, Some(30));
 
     let m: KeyLookup = round_trip("mirror_key.json", MIRROR_KEY);
     assert_eq!(m.matched_via, Some(MatchedVia::Subkey));
@@ -193,10 +206,10 @@ proptest! {
 
     #[test]
     fn client_never_panics_on_mutated_fixtures(
-        which in 0usize..4,
+        which in 0usize..5,
         edits in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
     ) {
-        let mut body = [KEY, IDENTITY, IDENTITY_NOT_FOUND, MIRROR_KEY][which].as_bytes().to_vec();
+        let mut body = [KEY, IDENTITY, IDENTITY_NOT_FOUND, MIRROR_KEY, KEY_CA][which].as_bytes().to_vec();
         for (i, b) in edits {
             let i = i.index(body.len());
             body[i] = b;

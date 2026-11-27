@@ -9,7 +9,7 @@
       "not_before": "2026-01-01T00:00:00Z",
       "not_after": "2027-01-01T00:00:00Z",
       "revoked": { "at": "2026-06-01T12:00:00Z", "by": "ca", "reason": "ca:keyCompromise" },
-      "issuer": { "dn": "CN=Example CA,O=Example", "serial": "0a1b2c3d" }
+      "issuer": { "dn": "CN=Example CA,O=Example" }
     },
     {
       "fingerprint": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
