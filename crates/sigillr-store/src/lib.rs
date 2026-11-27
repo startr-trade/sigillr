@@ -7,6 +7,7 @@ mod edit;
 mod error;
 pub mod housekeeping;
 pub mod layout;
+pub mod publish;
 mod reader;
 mod registry;
 pub mod sign;

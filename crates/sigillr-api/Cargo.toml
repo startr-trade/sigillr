@@ -20,7 +20,8 @@ sigillr-model.workspace = true
 sigillr-store.workspace = true
 sigillr-telemetry.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 tonic = { version = "0.14", default-features = false, features = ["codegen", "router"] }
 tonic-prost = "0.14"
 tower = "0.5"
