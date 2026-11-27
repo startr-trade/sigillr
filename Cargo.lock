@@ -3483,6 +3483,7 @@ version = "0.1.1"
 dependencies = [
  "async-trait",
  "const-oid 0.9.6",
+ "criterion",
  "der 0.7.10",
  "graviola",
  "moka",
@@ -3506,13 +3507,16 @@ dependencies = [
 name = "sigillr-private"
 version = "0.1.1"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "criterion",
  "getrandom 0.2.17",
  "gix",
+ "rustls",
  "secrecy",
  "sha2 0.10.9",
  "sigillr-model",
+ "sigillr-pki",
  "sigillr-testkit",
  "sqlx",
  "thiserror",
