@@ -31,11 +31,66 @@
 //! Linux, macOS and Windows on x86_64 and aarch64 (the TLS provider, graviola, builds on
 //! those two architectures only).
 
+use std::sync::Arc;
+
 pub mod answer;
+mod builder;
+pub mod clock;
+pub mod transport;
 pub mod wire;
 
 pub use answer::{Answer, Lookup, NotFound, Source};
+pub use builder::{ClientBuilder, ConfigError};
+pub use clock::{Clock, SystemClock};
+pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
     Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus, KeyType,
     KeyUsage, MatchedVia, MirrorFreshness, Problem, Proofing, Revoked, RevokedBy,
 };
+
+/// A lookup client pinned to one instance. Cheap to clone; clones share one cache.
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("instance", &self.inner.cfg.instance)
+            .field("base", &self.inner.cfg.base)
+            .field("source", &self.inner.cfg.source)
+            .finish_non_exhaustive()
+    }
+}
+
+struct Inner {
+    #[allow(dead_code)]
+    cfg: builder::Config,
+    #[allow(dead_code)]
+    transport: Arc<dyn Transport>,
+    #[allow(dead_code)]
+    clock: Arc<dyn Clock>,
+}
+
+impl Client {
+    /// `instance` is the origin of the instance the caller trusts, e.g.
+    /// `"https://sigillr.provr.dev"`. There is no default: a verifier pins its instance.
+    pub fn builder(instance: &str) -> ClientBuilder {
+        ClientBuilder::new(instance)
+    }
+
+    pub(crate) fn from_parts(
+        cfg: builder::Config,
+        transport: Arc<dyn Transport>,
+        clock: Arc<dyn Clock>,
+    ) -> Client {
+        Client {
+            inner: Arc::new(Inner {
+                cfg,
+                transport,
+                clock,
+            }),
+        }
+    }
+}
