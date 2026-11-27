@@ -1,6 +1,7 @@
 //! Ignored tests are the PostgreSQL suite and nothing else (FEAT-012, B-039): every ignore
 //! attribute in the workspace's Rust code gives a reason that names PostgreSQL, so
-//! `make test-pg` (which runs exactly the ignored tests) stays that suite.
+//! `make test-pg` (which runs exactly the ignored tests) stays that suite. And the index's
+//! migration files are append-only: each matches the hash `migrations/HASHES` records for it.
 
 mod archtest {
     use std::fs;
@@ -73,5 +74,62 @@ mod archtest {
         assert_eq!(offending(&bare).len(), 1);
         assert_eq!(offending(&other).len(), 1);
         assert!(offending(&good).is_empty());
+    }
+
+    /// `migrations/HASHES` lines (`<sha256 hex>  <file>`) as (file, hash).
+    fn recorded_hashes(text: &str) -> Vec<(String, String)> {
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let (hash, file) = l
+                    .split_once(char::is_whitespace)
+                    .unwrap_or_else(|| panic!("HASHES line without a file name: {l:?}"));
+                (file.trim().to_owned(), hash.trim().to_owned())
+            })
+            .collect()
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn index_migrations_append_only() {
+        let dir = repo_root()
+            .join("crates")
+            .join("sigillr-index")
+            .join("migrations");
+        let mut files: Vec<String> = fs::read_dir(&dir)
+            .expect("read crates/sigillr-index/migrations")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".sql"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "no migration files");
+        let recorded = recorded_hashes(
+            &fs::read_to_string(dir.join("HASHES")).expect("read migrations/HASHES"),
+        );
+        let mut problems = Vec::new();
+        for (file, hash) in &recorded {
+            match fs::read(dir.join(file)) {
+                Ok(bytes) if sha256_hex(&bytes) == *hash => {}
+                Ok(_) => problems.push(format!(
+                    "{file} was edited after its hash was recorded; add a new migration instead"
+                )),
+                Err(_) => problems.push(format!("{file} is recorded in HASHES but was removed")),
+            }
+        }
+        for file in &files {
+            if !recorded.iter().any(|(f, _)| f == file) {
+                problems.push(format!(
+                    "{file} has no line in HASHES (`sha256sum {file} >> HASHES`)"
+                ));
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 }

@@ -2886,12 +2886,27 @@ version = "0.1.1"
 name = "sigillr-archtest"
 version = "0.1.1"
 dependencies = [
+ "sha2 0.10.9",
  "toml",
 ]
 
 [[package]]
 name = "sigillr-index"
 version = "0.1.1"
+dependencies = [
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sigillr-model",
+ "sigillr-store",
+ "sigillr-testkit",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "sigillr-model"

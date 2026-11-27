@@ -40,6 +40,8 @@ ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std"
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
 getrandom = "0.2.16"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "time", "json"] }
+secrecy = "0.10.3"
+serde_json = "1.0.145"
 tokio = { version = "1.48", features = ["rt-multi-thread", "sync", "time", "macros"] }
 unicode-normalization = "0.1.26"
 unicode-security = "0.1.3"
