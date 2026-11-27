@@ -7,10 +7,12 @@
 pub mod labels;
 mod metrics;
 
-pub use labels::{LookupKey, LookupResult, RegistrationOutcome, RevokedBy};
+pub use labels::{
+    LogoutResult, LookupKey, LookupResult, RegistrationOutcome, RevokedBy, TokenKind,
+};
 pub use metrics::{
-    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, LOOKUPS, Metrics, REGISTRATIONS,
-    REVOCATIONS,
+    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, LOGOUT_DELIVERIES, LOOKUPS,
+    Metrics, REGISTRATIONS, REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
 };
 
 use std::fmt::Display;

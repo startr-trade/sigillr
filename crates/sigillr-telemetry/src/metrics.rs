@@ -7,7 +7,8 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter};
 
 use crate::labels::{
-    BY, KEY, LookupKey, LookupResult, OUTCOME, RESULT, RegistrationOutcome, RevokedBy,
+    ACTIVE, BY, KEY, KIND, LogoutResult, LookupKey, LookupResult, OUTCOME, RESULT,
+    RegistrationOutcome, RevokedBy, TokenKind, active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -16,6 +17,14 @@ pub const REGISTRATIONS: &str = "sigillr.registrations";
 pub const REVOCATIONS: &str = "sigillr.revocations";
 /// `sigillr.lookups` (`sigillr_lookups_total`).
 pub const LOOKUPS: &str = "sigillr.lookups";
+/// `sigillr.logout.deliveries` (`sigillr_logout_deliveries_total`).
+pub const LOGOUT_DELIVERIES: &str = "sigillr.logout.deliveries";
+/// `sigillr.introspection` (`sigillr_introspection_total`).
+pub const INTROSPECTION: &str = "sigillr.introspection";
+/// `sigillr.token.revocations` (`sigillr_token_revocations_total`).
+pub const TOKEN_REVOCATIONS: &str = "sigillr.token.revocations";
+/// `sigillr.2fa.renewals` (`sigillr_2fa_renewals_total`).
+pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 /// `sigillr.index.rebuild.duration` (`sigillr_index_rebuild_duration_seconds`).
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
 /// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_timestamp_seconds`).
@@ -27,6 +36,10 @@ struct Instruments {
     lookups: Counter<u64>,
     rebuild_duration: Gauge<f64>,
     rebuild_last_success: Gauge<f64>,
+    logout_deliveries: Counter<u64>,
+    introspection: Counter<u64>,
+    token_revocations: Counter<u64>,
+    second_factor_renewals: Counter<u64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -56,6 +69,18 @@ fn lookup_attrs(key: LookupKey, result: LookupResult) -> [KeyValue; 2] {
         KeyValue::new(KEY, key.as_str()),
         KeyValue::new(RESULT, result.as_str()),
     ]
+}
+
+fn logout_attrs(result: LogoutResult) -> [KeyValue; 1] {
+    [KeyValue::new(RESULT, result.as_str())]
+}
+
+fn introspection_attrs(active: bool) -> [KeyValue; 1] {
+    [KeyValue::new(ACTIVE, active_as_str(active))]
+}
+
+fn token_attrs(kind: TokenKind) -> [KeyValue; 1] {
+    [KeyValue::new(KIND, kind.as_str())]
 }
 
 impl Metrics {
@@ -89,6 +114,26 @@ impl Metrics {
                 .with_unit("s")
                 .with_description("Unix time the last index rebuild finished")
                 .build(),
+            logout_deliveries: meter
+                .u64_counter(LOGOUT_DELIVERIES)
+                .with_unit("{delivery}")
+                .with_description("Back-channel logout deliveries to clients, by result")
+                .build(),
+            introspection: meter
+                .u64_counter(INTROSPECTION)
+                .with_unit("{request}")
+                .with_description("Token introspection requests answered, by active")
+                .build(),
+            token_revocations: meter
+                .u64_counter(TOKEN_REVOCATIONS)
+                .with_unit("{revocation}")
+                .with_description("OAuth tokens revoked, by kind")
+                .build(),
+            second_factor_renewals: meter
+                .u64_counter(SECOND_FACTOR_RENEWALS)
+                .with_unit("{renewal}")
+                .with_description("Second factors renewed")
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -101,6 +146,16 @@ impl Metrics {
                 i.lookups.add(0, &lookup_attrs(k, r));
             }
         }
+        for r in LogoutResult::ALL {
+            i.logout_deliveries.add(0, &logout_attrs(r));
+        }
+        for a in [true, false] {
+            i.introspection.add(0, &introspection_attrs(a));
+        }
+        for k in TokenKind::ALL {
+            i.token_revocations.add(0, &token_attrs(k));
+        }
+        i.second_factor_renewals.add(0, &[]);
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
         Metrics {
@@ -143,6 +198,34 @@ impl Metrics {
                 .map_or(0.0, |d| d.as_secs_f64());
             i.rebuild_duration.record(took.as_secs_f64(), &[]);
             i.rebuild_last_success.record(at, &[]);
+        }
+    }
+
+    /// One back-channel logout delivery ended (FEAT-028).
+    pub fn logout_delivery(&self, result: LogoutResult) {
+        if let Some(i) = &self.inner {
+            i.logout_deliveries.add(1, &logout_attrs(result));
+        }
+    }
+
+    /// A token introspection was answered, `active` or not (FEAT-029).
+    pub fn introspection(&self, active: bool) {
+        if let Some(i) = &self.inner {
+            i.introspection.add(1, &introspection_attrs(active));
+        }
+    }
+
+    /// An OAuth token was revoked (FEAT-029).
+    pub fn token_revocation(&self, kind: TokenKind) {
+        if let Some(i) = &self.inner {
+            i.token_revocations.add(1, &token_attrs(kind));
+        }
+    }
+
+    /// A second factor was renewed (FEAT-034).
+    pub fn second_factor_renewal(&self) {
+        if let Some(i) = &self.inner {
+            i.second_factor_renewals.add(1, &[]);
         }
     }
 }
@@ -214,6 +297,15 @@ mod tests {
             }
         }
         m.index_rebuild_finished(Duration::from_millis(1500), SystemTime::now());
+        for r in LogoutResult::ALL {
+            m.logout_delivery(r);
+        }
+        m.introspection(true);
+        m.introspection(false);
+        for k in TokenKind::ALL {
+            m.token_revocation(k);
+        }
+        m.second_factor_renewal();
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -222,6 +314,9 @@ mod tests {
             .chain(RevokedBy::ALL.iter().map(|v| v.as_str()))
             .chain(LookupKey::ALL.iter().map(|v| v.as_str()))
             .chain(LookupResult::ALL.iter().map(|v| v.as_str()))
+            .chain(LogoutResult::ALL.iter().map(|v| v.as_str()))
+            .chain(TokenKind::ALL.iter().map(|v| v.as_str()))
+            .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
         let mut check = |attrs: &mut dyn Iterator<Item = &KeyValue>| {
@@ -246,7 +341,7 @@ mod tests {
                 _ => panic!("unexpected kind for {}", metric.name()),
             }
         }
-        let expected: BTreeSet<String> = [OUTCOME, BY, KEY, RESULT]
+        let expected: BTreeSet<String> = [OUTCOME, BY, KEY, RESULT, ACTIVE, KIND]
             .iter()
             .map(|k| k.to_string())
             .collect();
@@ -293,5 +388,9 @@ mod tests {
         m.revocation(RevokedBy::Ca);
         m.lookup(LookupKey::UserId, LookupResult::NotFound);
         m.index_rebuild_finished(Duration::ZERO, UNIX_EPOCH);
+        m.logout_delivery(LogoutResult::NoUri);
+        m.introspection(false);
+        m.token_revocation(TokenKind::Refresh);
+        m.second_factor_renewal();
     }
 }

@@ -4,7 +4,7 @@
 use sigillr_archtest::read;
 
 /// The attribute keys a sigillr metric may carry.
-const ALLOWED_KEYS: &[&str] = &["outcome", "by", "key", "result"];
+const ALLOWED_KEYS: &[&str] = &["outcome", "by", "key", "result", "active", "kind"];
 
 /// Types that could carry free text into a metric.
 const FORBIDDEN: &[&str] = &["&str", "String", "Cow", "Value", "KeyValue", "impl Into"];

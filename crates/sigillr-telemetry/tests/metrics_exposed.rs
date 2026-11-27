@@ -14,8 +14,10 @@ use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
-    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, LOOKUPS, LookupKey, LookupResult, Metrics,
-    REGISTRATIONS, REVOCATIONS, RegistrationOutcome, RevokedBy, Telemetry, TelemetryConfig,
+    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, LOGOUT_DELIVERIES, LOOKUPS,
+    LogoutResult, LookupKey, LookupResult, Metrics, REGISTRATIONS, REVOCATIONS,
+    RegistrationOutcome, RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry,
+    TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
 
@@ -140,6 +142,10 @@ async fn metrics_exposed() {
     m.revocation(RevokedBy::Ca);
     m.lookup(LookupKey::Fingerprint, LookupResult::Found);
     m.index_rebuild_finished(Duration::from_secs(2), SystemTime::now());
+    m.logout_delivery(LogoutResult::Retry);
+    m.introspection(true);
+    m.token_revocation(TokenKind::Refresh);
+    m.second_factor_renewal();
     telemetry.shutdown().await;
 
     let requests = stub.0.lock().unwrap().clone();
@@ -167,7 +173,7 @@ async fn metrics_exposed() {
         Some(&any_value::Value::StringValue("9.9.9-test".to_owned()))
     );
 
-    let expected = vec![
+    let mut expected = vec![
         (INDEX_REBUILD_DURATION.to_owned(), "s".to_owned(), "gauge"),
         (
             INDEX_REBUILD_LAST_SUCCESS.to_owned(),
@@ -177,7 +183,20 @@ async fn metrics_exposed() {
         (LOOKUPS.to_owned(), "{lookup}".to_owned(), "sum"),
         (REGISTRATIONS.to_owned(), "{registration}".to_owned(), "sum"),
         (REVOCATIONS.to_owned(), "{revocation}".to_owned(), "sum"),
+        (LOGOUT_DELIVERIES.to_owned(), "{delivery}".to_owned(), "sum"),
+        (INTROSPECTION.to_owned(), "{request}".to_owned(), "sum"),
+        (
+            TOKEN_REVOCATIONS.to_owned(),
+            "{revocation}".to_owned(),
+            "sum",
+        ),
+        (
+            SECOND_FACTOR_RENEWALS.to_owned(),
+            "{renewal}".to_owned(),
+            "sum",
+        ),
     ];
+    expected.sort();
     assert_eq!(shapes(last), expected);
     assert!(
         sum_points(last, REGISTRATIONS).contains(&(pairs(&[("outcome", "accepted")]), 1)),
@@ -188,6 +207,13 @@ async fn metrics_exposed() {
     assert!(
         sum_points(last, LOOKUPS)
             .contains(&(pairs(&[("key", "fingerprint"), ("result", "found")]), 1))
+    );
+    assert!(sum_points(last, LOGOUT_DELIVERIES).contains(&(pairs(&[("result", "retry")]), 1)));
+    assert!(sum_points(last, INTROSPECTION).contains(&(pairs(&[("active", "true")]), 1)));
+    assert!(sum_points(last, TOKEN_REVOCATIONS).contains(&(pairs(&[("kind", "refresh")]), 1)));
+    assert_eq!(
+        sum_points(last, SECOND_FACTOR_RENEWALS),
+        vec![(Vec::new(), 1)]
     );
 }
 
@@ -210,6 +236,27 @@ async fn metrics_start_at_zero() {
     let lookups = sum_points(&first, LOOKUPS);
     assert_eq!(lookups.len(), 4, "{lookups:?}");
     assert!(lookups.iter().all(|(_, v)| *v == 0));
+    let logout = sum_points(&first, LOGOUT_DELIVERIES);
+    assert_eq!(logout.len(), 4, "{logout:?}");
+    assert!(logout.iter().all(|(_, v)| *v == 0));
+    assert_eq!(
+        sum_points(&first, INTROSPECTION),
+        vec![
+            (pairs(&[("active", "false")]), 0),
+            (pairs(&[("active", "true")]), 0),
+        ]
+    );
+    assert_eq!(
+        sum_points(&first, TOKEN_REVOCATIONS),
+        vec![
+            (pairs(&[("kind", "access")]), 0),
+            (pairs(&[("kind", "refresh")]), 0),
+        ]
+    );
+    assert_eq!(
+        sum_points(&first, SECOND_FACTOR_RENEWALS),
+        vec![(Vec::new(), 0)]
+    );
     telemetry.shutdown().await;
 }
 
@@ -226,6 +273,10 @@ fn telemetry_off_without_endpoint() {
     m.revocation(RevokedBy::User);
     m.lookup(LookupKey::UserId, LookupResult::NotFound);
     m.index_rebuild_finished(Duration::ZERO, SystemTime::UNIX_EPOCH);
+    m.logout_delivery(LogoutResult::Failed);
+    m.introspection(true);
+    m.token_revocation(TokenKind::Access);
+    m.second_factor_renewal();
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(telemetry.shutdown());
