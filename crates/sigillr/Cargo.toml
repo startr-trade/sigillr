@@ -13,6 +13,8 @@ publish = true
 
 [dependencies]
 clap = { workspace = true }
+rustls = { workspace = true }
+rustls-graviola = { workspace = true }
 
 [lints]
 workspace = true
