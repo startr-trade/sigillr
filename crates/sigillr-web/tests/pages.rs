@@ -65,6 +65,7 @@ impl Site {
             clock: clock.clone(),
             audit: Arc::new(MemoryAuditSink::new()),
             cfg: Arc::new(AccountConfig::default()),
+            ca_checks: None,
         };
         let login = LoginCheck::new(
             index,

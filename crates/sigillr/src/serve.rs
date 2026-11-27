@@ -2,8 +2,8 @@
 //! [`AppState`] from the service, bind the one port, serve both hosts on it, and shut down
 //! gracefully.
 //!
-//! The CA revocation check is [`NoCaChecks`] (every CA-issued certificate's status is unknown, so
-//! it cannot log in) until the revocation item's checker lands.
+//! The CA revocation check is [`CaChecks`] over the service's checker (FEAT-017), and the CA
+//! revocation sweep runs on the [`Scheduler`] for as long as the server does.
 
 use std::fmt;
 use std::future::Future;
@@ -11,10 +11,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use sigillr_account::{LoginCheck, NoCaChecks};
+use sigillr_account::{CaChecks, LoginCheck, Scheduler, sweep_job};
 use sigillr_pki::{TrustAnchors, TrustError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::{Config, TlsFiles};
 use crate::service::Service;
@@ -65,7 +66,7 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
     let login = LoginCheck::new(
         service.index.clone(),
         Arc::new(trust),
-        Arc::new(NoCaChecks),
+        Arc::new(CaChecks::new(Arc::clone(&service.account))),
         Arc::clone(&service.clock),
     );
     Ok(AppState {
@@ -119,10 +120,17 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let public = Router::new();
     let cert_host = sigillr_web::cert_host_routes(state);
+    let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
+    jobs.add(sweep_job(
+        Arc::clone(&service.account),
+        service.config.revocation.sweep_interval,
+    ));
+    let stop_jobs = CancellationToken::new();
+    let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {
         tracing::info!(%addr, single_host = tls.cert_host.is_none(), "listening");
     }
-    sigillr_web::tls::serve_with_grace(
+    let served = sigillr_web::tls::serve_with_grace(
         listener,
         tls,
         public,
@@ -131,7 +139,12 @@ pub async fn run(
         service.config.web.shutdown_grace,
     )
     .await
-    .map_err(ServeError::Io)
+    .map_err(ServeError::Io);
+    stop_jobs.cancel();
+    if let Err(e) = jobs.await {
+        tracing::warn!(error = %e, "the job scheduler did not stop cleanly");
+    }
+    served
 }
 
 /// Completes on SIGTERM or Ctrl-C.
