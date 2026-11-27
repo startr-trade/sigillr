@@ -2,6 +2,9 @@
 //! [`AppState`] from the service, bind the one port, serve both hosts on it, and shut down
 //! gracefully.
 //!
+//! The OpenID Connect provider (FEAT-018) mounts its discovery and JWKS on the public host; its
+//! signing keys are bootstrapped before the listener accepts, and rotated hourly by the scheduler.
+//!
 //! The CA revocation check is [`NoCaChecks`] (every CA-issued certificate's status is unknown, so
 //! it cannot log in) until the revocation item's checker lands.
 
@@ -11,12 +14,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use sigillr_account::{LoginCheck, NoCaChecks};
-use sigillr_pki::{TrustAnchors, TrustError};
+use sigillr_account::{LoginCheck, NoCaChecks, Scheduler};
+use sigillr_oidc::{KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys, rotation_job};
+use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 
-use crate::config::{Config, TlsFiles};
+use crate::config::{Config, SealerChoice, TlsFiles};
 use crate::service::Service;
 
 /// Why the server did not come up.
@@ -28,6 +33,8 @@ pub enum ServeError {
     Bind(SocketAddr, std::io::Error),
     /// The listener failed (a server certificate could not be loaded, for instance).
     Io(std::io::Error),
+    /// A provider setting was refused (the sealing key or a key lifetime).
+    Oidc(String),
 }
 
 impl fmt::Display for ServeError {
@@ -38,6 +45,7 @@ impl fmt::Display for ServeError {
             }
             ServeError::Bind(addr, e) => write!(f, "cannot listen on {addr}: {e}"),
             ServeError::Io(e) => write!(f, "the listener stopped: {e}"),
+            ServeError::Oidc(e) => write!(f, "{e}"),
         }
     }
 }
@@ -48,7 +56,7 @@ impl std::error::Error for ServeError {}
 /// anything else 1.
 pub fn exit_code(e: &ServeError) -> u8 {
     match e {
-        ServeError::AcceptedIssuers(_) => 78,
+        ServeError::AcceptedIssuers(_) | ServeError::Oidc(_) => 78,
         ServeError::Bind(..) | ServeError::Io(_) => 1,
     }
 }
@@ -74,6 +82,77 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
     })
+}
+
+/// The OpenID Connect provider over the service: the issuer from `SIGILLR_PUBLIC_ORIGIN`, the
+/// certificate host from `SIGILLR_CERT_ORIGIN` (the issuer in single-host mode), and the signing
+/// keys in the private store, sealed by the configured sealer under the configured lifetimes.
+pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
+    let config = &service.config;
+    let o = &config.oidc;
+    let sealer: Arc<dyn Sealer> = match o.sealer {
+        SealerChoice::Local => {
+            use secrecy::ExposeSecret;
+            let key = o.seal_key.as_ref().ok_or_else(|| {
+                ServeError::Oidc("missing required setting SIGILLR_SEAL_KEY (sealing key)".into())
+            })?;
+            Arc::new(LocalSealer::from_base64(key.expose_secret()).map_err(|_| {
+                ServeError::Oidc(
+                    "invalid setting SIGILLR_SEAL_KEY: must be 32 bytes in base64".into(),
+                )
+            })?)
+        }
+    };
+    let lifetime = |env: &str, d: std::time::Duration| {
+        time::Duration::try_from(d)
+            .map_err(|_| ServeError::Oidc(format!("invalid setting {env}: is too long")))
+    };
+    let policy = KeyPolicy {
+        lifetime: lifetime("SIGILLR_OIDC_KEY_LIFETIME", o.key_lifetime)?,
+        prepublish: lifetime("SIGILLR_OIDC_KEY_PREPUBLISH", o.key_prepublish)?,
+        overlap: lifetime("SIGILLR_OIDC_KEY_OVERLAP", o.key_overlap)?,
+        rsa_bits: o.rsa_bits as usize,
+    };
+    let keys = SigningKeys::new(
+        service.private.clone(),
+        sealer,
+        Arc::clone(&service.clock),
+        policy,
+    );
+    let cfg = OidcConfig {
+        issuer: config.public_origin.clone(),
+        cert_origin: config
+            .web
+            .cert_origin
+            .clone()
+            .unwrap_or_else(|| config.public_origin.clone()),
+    };
+    Ok(Arc::new(Provider {
+        cfg: Arc::new(cfg),
+        keys: Arc::new(keys),
+        account: Arc::clone(&service.account),
+    }))
+}
+
+/// Runs one key rotation under the rotation job's own lock, waiting for it: at first start this
+/// creates the bootstrap keys, and a second replica starting beside it waits, re-reads and finds
+/// them. A failure (the private store unreachable) is logged; the OIDC routes then answer `503`
+/// and the hourly job retries.
+pub async fn bootstrap_keys(service: &Service, provider: &Provider) {
+    let keys = &provider.keys;
+    match service
+        .private
+        .with_advisory_lock(ROTATION_LOCK, || keys.rotate())
+        .await
+    {
+        Ok(Ok(report)) => tracing::info!(
+            created = report.created.len(),
+            erased = report.erased.len(),
+            "OIDC signing keys ready"
+        ),
+        Ok(Err(e)) => tracing::error!(error = %e, "OIDC signing key rotation failed at start"),
+        Err(e) => tracing::error!(error = %e, "OIDC signing key rotation could not take its lock"),
+    }
 }
 
 /// The listener's settings: the public host from `SIGILLR_PUBLIC_ORIGIN`, the certificate host
@@ -108,8 +187,9 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
-/// `SIGILLR_SHUTDOWN_GRACE`. The public host has no routes of its own yet (the lookup API and
-/// the OIDC discovery mount there); in single-host mode the certificate host serves both.
+/// `SIGILLR_SHUTDOWN_GRACE`. The public host serves the OIDC discovery and JWKS (the lookup API
+/// mounts there too); in single-host mode the certificate host serves both. The signing keys are
+/// bootstrapped first, and the scheduler rotates them hourly until shutdown.
 pub async fn run(
     service: &Service,
     listener: TcpListener,
@@ -117,12 +197,26 @@ pub async fn run(
 ) -> Result<(), ServeError> {
     let state = app_state(service)?;
     let tls = tls_settings(&service.config);
-    let public = Router::new();
-    let cert_host = sigillr_web::cert_host_routes(state);
+    let provider = oidc_provider(service)?;
+    bootstrap_keys(service, &provider).await;
+    let jobs_stop = CancellationToken::new();
+    let mut scheduler = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
+    scheduler.add(rotation_job(Arc::clone(&provider.keys)));
+    let jobs = scheduler.spawn(jobs_stop.clone());
+    let shutdown = {
+        let jobs_stop = jobs_stop.clone();
+        async move {
+            shutdown.await;
+            jobs_stop.cancel();
+        }
+    };
+    let public = Router::new().merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
+    let cert_host = sigillr_web::cert_host_routes(state)
+        .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider)));
     if let Ok(addr) = listener.local_addr() {
         tracing::info!(%addr, single_host = tls.cert_host.is_none(), "listening");
     }
-    sigillr_web::tls::serve_with_grace(
+    let served = sigillr_web::tls::serve_with_grace(
         listener,
         tls,
         public,
@@ -131,7 +225,12 @@ pub async fn run(
         service.config.web.shutdown_grace,
     )
     .await
-    .map_err(ServeError::Io)
+    .map_err(ServeError::Io);
+    jobs_stop.cancel();
+    if let Err(e) = jobs.await {
+        tracing::warn!(error = %e, "the job scheduler did not stop cleanly");
+    }
+    served
 }
 
 /// Completes on SIGTERM or Ctrl-C.

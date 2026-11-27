@@ -3711,6 +3711,7 @@ dependencies = [
  "sigillr-account",
  "sigillr-index",
  "sigillr-model",
+ "sigillr-oidc",
  "sigillr-pki",
  "sigillr-private",
  "sigillr-store",
@@ -3719,6 +3720,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -3809,7 +3811,9 @@ dependencies = [
 name = "sigillr-oidc"
 version = "0.1.1"
 dependencies = [
+ "axum",
  "base64 0.23.1",
+ "http",
  "secrecy",
  "serde",
  "serde_json",
@@ -3822,6 +3826,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

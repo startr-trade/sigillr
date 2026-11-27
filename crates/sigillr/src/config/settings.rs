@@ -122,6 +122,14 @@ pub static SETTINGS: &[Setting] = &[
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
     s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Path, Unset, false, "FEAT-016, FEAT-017"),
+    s("OIDC operator clients file", "SIGILLR_CLIENTS_FILE", Kind::Path, Unset, false, "FEAT-018"),
+    s("client registration initial token hashes", "SIGILLR_DCR_INITIAL_TOKEN_HASHES", Kind::Text, Unset, true, "FEAT-018"),
+    s("sealer", "SIGILLR_SEALER", Kind::Text, Value("local"), false, "FEAT-018"),
+    s("sealing key", "SIGILLR_SEAL_KEY", Kind::Text, Unset, true, "FEAT-018"),
+    s("OIDC signing key lifetime", "SIGILLR_OIDC_KEY_LIFETIME", Kind::Duration, Value("90d"), false, "FEAT-018"),
+    s("OIDC signing key pre-publication", "SIGILLR_OIDC_KEY_PREPUBLISH", Kind::Duration, Value("7d"), false, "FEAT-018"),
+    s("OIDC signing key overlap", "SIGILLR_OIDC_KEY_OVERLAP", Kind::Duration, Value("14d"), false, "FEAT-018"),
+    s("OIDC RSA key size", "SIGILLR_OIDC_RSA_BITS", Kind::Count, Value("2048"), false, "FEAT-018"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

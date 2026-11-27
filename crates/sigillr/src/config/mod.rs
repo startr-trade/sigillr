@@ -101,6 +101,52 @@ pub struct WebSettings {
     pub shutdown_grace: Duration,
 }
 
+/// Which sealer seals the provider's keys at rest (`SIGILLR_SEALER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealerChoice {
+    /// AES-256-GCM under `SIGILLR_SEAL_KEY` (the only one so far; FEAT-032 adds `transit`).
+    Local,
+}
+
+/// The OpenID Connect provider's settings (FEAT-018).
+#[derive(Debug, Clone)]
+pub struct OidcSettings {
+    /// The operator clients file (`SIGILLR_CLIENTS_FILE`); `None`: no operator clients.
+    pub clients_file: Option<PathBuf>,
+    /// The SHA-256 hashes of the accepted initial access tokens
+    /// (`SIGILLR_DCR_INITIAL_TOKEN_HASHES`); empty: every registration is refused.
+    pub dcr_initial_token_hashes: Vec<[u8; 32]>,
+    /// The sealer.
+    pub sealer: SealerChoice,
+    /// The local sealer's key, 32 bytes in base64 (`SIGILLR_SEAL_KEY`; secret).
+    pub seal_key: Option<SecretString>,
+    /// How long a signing key signs (`SIGILLR_OIDC_KEY_LIFETIME`).
+    pub key_lifetime: Duration,
+    /// How long before it signs a key is published (`SIGILLR_OIDC_KEY_PREPUBLISH`).
+    pub key_prepublish: Duration,
+    /// How long after it stops signing a key stays published (`SIGILLR_OIDC_KEY_OVERLAP`).
+    pub key_overlap: Duration,
+    /// The RSA modulus size (`SIGILLR_OIDC_RSA_BITS`).
+    pub rsa_bits: u32,
+}
+
+/// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
+fn token_hashes(text: &str) -> Result<Vec<[u8; 32]>, String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(|h| {
+            let bytes = (0..h.len())
+                .step_by(2)
+                .map(|i| h.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+                .collect::<Option<Vec<u8>>>();
+            bytes
+                .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                .ok_or_else(|| "must be comma-separated SHA-256 hashes in hex".to_owned())
+        })
+        .collect()
+}
+
 /// The whole configuration.
 #[derive(Debug)]
 pub struct Config {
@@ -122,6 +168,8 @@ pub struct Config {
     pub web: WebSettings,
     /// How long a lookup answer may be cached (FEAT-021).
     pub lookup_cache_max_age: Duration,
+    /// The OpenID Connect provider (FEAT-018).
+    pub oidc: OidcSettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -387,6 +435,41 @@ impl Config {
         });
         let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
         let shutdown_grace = raw.duration("SIGILLR_SHUTDOWN_GRACE");
+        let clients_file = raw.text("SIGILLR_CLIENTS_FILE").map(PathBuf::from);
+        let dcr_hashes = match raw.text("SIGILLR_DCR_INITIAL_TOKEN_HASHES") {
+            None => Some(Vec::new()),
+            Some(_) => raw.parse("SIGILLR_DCR_INITIAL_TOKEN_HASHES", token_hashes),
+        };
+        let sealer = raw.parse("SIGILLR_SEALER", |t| match t {
+            "local" => Ok(SealerChoice::Local),
+            _ => Err("must be local".into()),
+        });
+        let seal_key = match raw.text("SIGILLR_SEAL_KEY") {
+            None => {
+                // Required with the local sealer.
+                if sealer == Some(SealerChoice::Local) {
+                    raw.err
+                        .missing
+                        .push(setting("SIGILLR_SEAL_KEY").expect("in SETTINGS"));
+                }
+                Some(None)
+            }
+            Some(_) => raw.parse("SIGILLR_SEAL_KEY", |t| {
+                sigillr_pki::seal::LocalSealer::from_base64(t)
+                    .map(|_| Some(SecretString::from(t.to_owned())))
+                    .map_err(|_| "must be 32 bytes in base64".into())
+            }),
+        };
+        let key_lifetime = raw.duration("SIGILLR_OIDC_KEY_LIFETIME");
+        let key_prepublish = raw.duration("SIGILLR_OIDC_KEY_PREPUBLISH");
+        let key_overlap = raw.duration("SIGILLR_OIDC_KEY_OVERLAP");
+        let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
+            let n = parse::count(t)?;
+            if n < 2048 {
+                return Err("must be at least 2048 (RFC 7518)".into());
+            }
+            Ok(n)
+        });
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -451,6 +534,16 @@ impl Config {
                 revocation_cache_max: revocation?,
             },
             lookup_cache_max_age: lookup?,
+            oidc: OidcSettings {
+                clients_file,
+                dcr_initial_token_hashes: dcr_hashes?,
+                sealer: sealer?,
+                seal_key: seal_key?,
+                key_lifetime: key_lifetime?,
+                key_prepublish: key_prepublish?,
+                key_overlap: key_overlap?,
+                rsa_bits: rsa_bits?,
+            },
             web: WebSettings {
                 cert_origin: cert_origin?,
                 tls: TlsFiles {

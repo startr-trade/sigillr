@@ -11,6 +11,8 @@ const INDEX_URL: &str = "postgres://sigillr:index-pw@db.internal/index";
 const PRIVATE_URL: &str = "postgresql://sigillr:private-pw@db.internal/private";
 /// 32 bytes (0 to 31) in base64.
 const CSRF_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+/// The sealing key (FEAT-018): the same 32 bytes.
+const SEAL_KEY: &str = CSRF_KEY;
 
 /// Only the required settings.
 fn required() -> BTreeMap<String, String> {
@@ -26,6 +28,7 @@ fn required() -> BTreeMap<String, String> {
         ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
         ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
         ("SIGILLR_CSRF_KEY", CSRF_KEY),
+        ("SIGILLR_SEAL_KEY", SEAL_KEY),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -390,6 +393,7 @@ fn missing_required_setting_refuses_start() {
     vars.push(("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"));
     vars.push(("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"));
     vars.push(("SIGILLR_CSRF_KEY", CSRF_KEY));
+    vars.push(("SIGILLR_SEAL_KEY", SEAL_KEY));
     let (out, took) = serve(&vars);
     assert_eq!(out.status.code(), Some(78));
     assert!(took < Duration::from_secs(2), "took {took:?}");

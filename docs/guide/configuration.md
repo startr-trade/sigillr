@@ -47,6 +47,14 @@ or file). Secrets are printed as `(set)`, never their value.
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
 | accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
+| OIDC operator clients file | `SIGILLR_CLIENTS_FILE` | unset | read |
+| client registration initial token hashes (*secret*) | `SIGILLR_DCR_INITIAL_TOKEN_HASHES` | unset | read |
+| sealer | `SIGILLR_SEALER` | `local` | read |
+| sealing key (*secret*) | `SIGILLR_SEAL_KEY` | unset | read |
+| OIDC signing key lifetime | `SIGILLR_OIDC_KEY_LIFETIME` | `90d` | read |
+| OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
+| OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
+| OIDC RSA key size | `SIGILLR_OIDC_RSA_BITS` | `2048` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
@@ -88,6 +96,19 @@ OCSP/CRL cache limit.
   without a restart.
 - `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
   signs the form tokens.
+- `SIGILLR_SEALER` is `local`, the only sealer so far: the OIDC signing keys are sealed at rest
+  with AES-256-GCM under `SIGILLR_SEAL_KEY`, which is then required: 32 random bytes in base64
+  (for example `openssl rand -base64 32`). Keep it apart from the private store's backups, so a
+  stolen backup alone opens nothing.
+- `SIGILLR_CLIENTS_FILE` is the path of the YAML file of operator-registered OIDC clients (see
+  the OpenID Connect page); unset, there are none. Changes take effect at the next start.
+- `SIGILLR_DCR_INITIAL_TOKEN_HASHES` is a comma-separated list of the SHA-256 hashes, in hex, of
+  the initial access tokens that may register clients at `/oauth2/register`
+  (`sigillr oidc new-initial-token` prints a token and its hash). Unset, every registration is
+  refused with `401`.
+- The signing keys rotate as ADR-0003 decides: each signs for `SIGILLR_OIDC_KEY_LIFETIME`, is
+  published `SIGILLR_OIDC_KEY_PREPUBLISH` before it signs, and stays published
+  `SIGILLR_OIDC_KEY_OVERLAP` after. `SIGILLR_OIDC_RSA_BITS` is at least 2048 (RFC 7518).
 - On SIGTERM the service stops accepting connections and gives requests in flight
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.

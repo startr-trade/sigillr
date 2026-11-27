@@ -1,0 +1,73 @@
+//! The provider's routes. On the public host: `/.well-known/openid-configuration` and
+//! `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
+//! `Access-Control-Allow-Origin: *` (ADR-0023). The certificate host has none yet; the flow
+//! items add the authorisation endpoint and the mTLS aliases there.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use http::StatusCode;
+use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, HeaderValue};
+
+use crate::{Discovery, Provider};
+
+/// How long discovery and the JWKS may be cached.
+const CACHE: &str = "public, max-age=3600";
+
+struct PublicState {
+    provider: Arc<Provider>,
+    discovery: Discovery,
+}
+
+/// The public host's routes.
+pub fn public_routes(p: Arc<Provider>) -> Router {
+    let discovery = Discovery::new(&p.cfg);
+    let state = Arc::new(PublicState {
+        provider: p,
+        discovery,
+    });
+    Router::new()
+        .route("/.well-known/openid-configuration", get(discovery_doc))
+        .route("/oauth2/jwks.json", get(jwks))
+        .with_state(state)
+}
+
+/// The certificate host's routes: none yet.
+pub fn cert_host_routes(_p: Arc<Provider>) -> Router {
+    Router::new()
+}
+
+/// A cacheable answer any origin may read.
+fn cacheable(body: impl IntoResponse) -> Response {
+    let mut res = body.into_response();
+    let h = res.headers_mut();
+    h.insert(CACHE_CONTROL, HeaderValue::from_static(CACHE));
+    h.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    res
+}
+
+async fn discovery_doc(State(s): State<Arc<PublicState>>) -> Response {
+    cacheable(Json(s.discovery.clone()))
+}
+
+/// The JWKS from the keys' snapshot; `503` when there is none to answer from.
+async fn jwks(State(s): State<Arc<PublicState>>) -> Response {
+    match s.provider.keys.jwks().await {
+        Ok(set) => cacheable(Json(set)),
+        Err(e) => {
+            tracing::warn!(error = %e, "JWKS unavailable");
+            let mut res = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "error": "temporarily_unavailable" })),
+            )
+                .into_response();
+            res.headers_mut()
+                .insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            res
+        }
+    }
+}

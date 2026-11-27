@@ -24,6 +24,9 @@ use super::client::{CERT_HOST, CertClient};
 /// The form-token key every test server uses: 32 bytes of 7.
 pub const CSRF_KEY: [u8; 32] = [7; 32];
 
+/// The sealing key every test server uses: 32 bytes of 9 (FEAT-018).
+pub const SEAL_KEY: [u8; 32] = [9; 32];
+
 /// Where the fixed clock starts: inside the validity of every ten-year fixture.
 pub const START: OffsetDateTime = datetime!(2026-06-01 00:00 UTC);
 
@@ -59,6 +62,12 @@ impl TestServer {
 
     /// A server with `opts`.
     pub async fn start_with(opts: Options) -> TestServer {
+        TestServer::start_with_env(opts, &[]).await
+    }
+
+    /// A server with `opts` and further settings `env`, `(variable, value)`, set over the
+    /// defaults (FEAT-018).
+    pub async fn start_with_env(opts: Options, env: &[(&str, &str)]) -> TestServer {
         sigillr_pki::provider::install_default_provider();
         let mut registry = TempRegistry::new();
         registry.close();
@@ -96,6 +105,7 @@ impl TestServer {
                 fixture("server_login.test-key.pem"),
             ),
             ("SIGILLR_CSRF_KEY", data_encoding::BASE64.encode(&CSRF_KEY)),
+            ("SIGILLR_SEAL_KEY", data_encoding::BASE64.encode(&SEAL_KEY)),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
@@ -106,6 +116,7 @@ impl TestServer {
                 path.to_str().expect("utf-8").into(),
             );
         }
+        vars.extend(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
         let config = Config::from_map(&vars).expect("test configuration");
         let clock = FixedClock::new(opts.start.unwrap_or(START));
         let service = Service::start_with_clock(config, clock.clone())
@@ -138,6 +149,11 @@ impl TestServer {
             _registry: registry,
             _db: db,
         }
+    }
+
+    /// A client of the public host (FEAT-018).
+    pub fn public(&self) -> super::PublicClient {
+        super::PublicClient::new(self.addr)
     }
 
     /// A client presenting fixture `identity`, or no certificate.

@@ -6,9 +6,13 @@
 
 pub mod ca;
 pub mod client;
+pub mod public;
 pub mod server;
 
 pub use ca::TestCa;
 #[allow(unused_imports)]
 pub use client::CertClient;
+#[allow(unused_imports)]
+pub use public::PublicClient;
+#[allow(unused_imports)]
 pub use server::{Options, TestServer};

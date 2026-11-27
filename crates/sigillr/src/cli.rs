@@ -19,7 +19,7 @@ enum Command {
     /// SIGTERM. Refuses to start (exit 78) when a setting is missing or invalid. Required:
     /// SIGILLR_REGISTRY_PATH, SIGILLR_REGISTRY_SIGNING_KEY_FILE, SIGILLR_INDEX_DATABASE_URL,
     /// SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_PUBLIC_ORIGIN, SIGILLR_TLS_CERT_FILE,
-    /// SIGILLR_TLS_KEY_FILE and SIGILLR_CSRF_KEY; with SIGILLR_CERT_ORIGIN set, also
+    /// SIGILLR_TLS_KEY_FILE, SIGILLR_CSRF_KEY and SIGILLR_SEAL_KEY; with SIGILLR_CERT_ORIGIN set, also
     /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE.
     Serve,
     /// Inspect the configuration read from the environment.
