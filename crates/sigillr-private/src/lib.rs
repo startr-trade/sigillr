@@ -18,8 +18,13 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::Duration;
 
 mod grants;
+mod refresh;
 
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
+pub use refresh::{
+    NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
+    TOKEN_PREFIX, TokenHash,
+};
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";
@@ -178,5 +183,10 @@ impl PrivateStore {
     /// The grants and their consents.
     pub fn grants(&self) -> Grants<'_> {
         Grants::new(&self.pool)
+    }
+
+    /// The refresh tokens, stored only as hashes.
+    pub fn refresh_tokens(&self) -> RefreshTokens<'_> {
+        RefreshTokens::new(&self.pool)
     }
 }

@@ -5,7 +5,10 @@ use std::path::Path;
 
 use secrecy::SecretString;
 use sigillr_model::{Fingerprint, UserId};
-use sigillr_private::{NewGrant, PrivateConfig, PrivateError, PrivateStore, RevokeReason};
+use sigillr_private::{
+    Grant, NewGrant, PrivateConfig, PrivateError, PrivateStore, RefreshPolicy, RefreshRefusal,
+    RevokeReason, RotateOutcome, TokenHash,
+};
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_n, user_id};
 use sigillr_testkit::keys::{Alg, random_spki};
@@ -254,4 +257,217 @@ async fn create_supersedes_the_earlier_grant() {
         all.iter().map(|g| g.id).collect::<Vec<_>>(),
         vec![second.id, first.id]
     );
+}
+
+const POLICY: RefreshPolicy = RefreshPolicy {
+    idle: Duration::days(7),
+};
+
+/// A raw connection to the test database, on the private schema.
+async fn raw(db: &TestDb) -> sqlx::PgConnection {
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+        .await
+        .expect("connect");
+    sqlx::raw_sql("SET search_path = sigillr_private, pg_catalog")
+        .execute(&mut conn)
+        .await
+        .expect("search_path");
+    conn
+}
+
+async fn token_count(conn: &mut sqlx::PgConnection, g: &Grant) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM refresh_tokens WHERE grant_id = $1")
+        .bind(g.id.as_uuid())
+        .fetch_one(conn)
+        .await
+        .expect("count")
+}
+
+fn rotated(o: RotateOutcome) -> (sigillr_private::RefreshToken, Grant) {
+    match o {
+        RotateOutcome::Rotated { token, grant } => (token, grant),
+        other => panic!("expected Rotated, got {other:?}"),
+    }
+}
+
+/// Every column of every refresh_tokens row is free of the plaintexts issued.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn refresh_token_rows_hold_only_hashes() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let mut plains = Vec::new();
+    for i in 1..=3 {
+        let g = s
+            .grants()
+            .create(new_grant(&user_id(i), "client-a", key(), t), t)
+            .await
+            .expect("create");
+        let first = s.refresh_tokens().issue(g.id, t).await.expect("issue");
+        plains.push(first.expose().to_owned());
+        let (next, _) = rotated(
+            s.refresh_tokens()
+                .rotate(first.expose(), &POLICY, t + Duration::seconds(1))
+                .await
+                .expect("rotate"),
+        );
+        plains.push(next.expose().to_owned());
+    }
+    let mut conn = raw(&db).await;
+    let rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT r::text, r.hash FROM refresh_tokens r")
+            .fetch_all(&mut conn)
+            .await
+            .expect("rows");
+    assert_eq!(rows.len(), plains.len(), "one row per issued token");
+    let mut hashes: Vec<Vec<u8>> = plains
+        .iter()
+        .map(|p| TokenHash::of(p).as_bytes().to_vec())
+        .collect();
+    hashes.sort();
+    let mut stored: Vec<Vec<u8>> = rows.iter().map(|(_, h)| h.clone()).collect();
+    stored.sort();
+    assert_eq!(
+        stored, hashes,
+        "the stored keys are the SHA-256 of the tokens"
+    );
+    for (text, _) in &rows {
+        for p in &plains {
+            let secret = p.strip_prefix("srt_").expect("prefix");
+            assert!(
+                !text.contains(secret) && !text.contains("srt_"),
+                "a row holds a token: {text}"
+            );
+        }
+    }
+}
+
+/// A used token presented again revokes the grant and every token it has.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rotate_detects_reuse_and_revokes_grant() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let g = s
+        .grants()
+        .create(new_grant(&user_id(1), "client-a", key(), t), t)
+        .await
+        .expect("create");
+    let t0 = s.refresh_tokens().issue(g.id, t).await.expect("issue");
+    let t1_at = t + Duration::minutes(1);
+    let (t1, after) = rotated(
+        s.refresh_tokens()
+            .rotate(t0.expose(), &POLICY, t1_at)
+            .await
+            .expect("rotate"),
+    );
+    assert_eq!(after.last_used_at, t1_at);
+    assert!(after.is_live(t1_at));
+    let mut conn = raw(&db).await;
+    assert_eq!(
+        token_count(&mut conn, &g).await,
+        2,
+        "the used token is kept"
+    );
+
+    let reuse_at = t + Duration::minutes(2);
+    match s
+        .refresh_tokens()
+        .rotate(t0.expose(), &POLICY, reuse_at)
+        .await
+        .expect("reuse")
+    {
+        RotateOutcome::Reused { grant } => {
+            assert_eq!(grant.id, g.id);
+            assert_eq!(grant.revoked, Some((reuse_at, RevokeReason::TokenReuse)));
+        }
+        other => panic!("expected Reused, got {other:?}"),
+    }
+    assert_eq!(
+        token_count(&mut conn, &g).await,
+        0,
+        "every token is deleted"
+    );
+    // The successor dies with the grant.
+    assert!(matches!(
+        s.refresh_tokens()
+            .rotate(t1.expose(), &POLICY, reuse_at)
+            .await
+            .expect("rotate successor"),
+        RotateOutcome::Unknown
+    ));
+    let stored = s.grants().get(g.id).await.expect("get").expect("exists");
+    assert_eq!(stored.revoked, Some((reuse_at, RevokeReason::TokenReuse)));
+    assert!(matches!(
+        s.refresh_tokens()
+            .rotate("srt_not-a-token", &POLICY, reuse_at)
+            .await
+            .expect("unknown"),
+        RotateOutcome::Unknown
+    ));
+    // No token for an ended grant.
+    assert!(matches!(
+        s.refresh_tokens().issue(g.id, reuse_at).await,
+        Err(PrivateError::Conflict(_))
+    ));
+}
+
+/// An expired grant is refused; an idle one is refused and revoked.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rotate_refuses_idle_and_expired() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+
+    let mut short = new_grant(&user_id(1), "client-a", key(), t);
+    short.expires_at = t + Duration::hours(1);
+    let short = s.grants().create(short, t).await.expect("short");
+    let tok = s.refresh_tokens().issue(short.id, t).await.expect("issue");
+    let late = t + Duration::hours(2);
+    match s
+        .refresh_tokens()
+        .rotate(tok.expose(), &POLICY, late)
+        .await
+        .expect("rotate")
+    {
+        RotateOutcome::Refused { grant, why } => {
+            assert_eq!(why, RefreshRefusal::Expired);
+            assert_eq!(grant.id, short.id);
+            assert_eq!(grant.revoked, None, "expiry does not revoke");
+        }
+        other => panic!("expected Refused(Expired), got {other:?}"),
+    }
+
+    let idle = s
+        .grants()
+        .create(new_grant(&user_id(2), "client-a", key(), t), t)
+        .await
+        .expect("idle");
+    let tok = s.refresh_tokens().issue(idle.id, t).await.expect("issue");
+    // Just inside the idle limit, it rotates.
+    let inside = t + POLICY.idle - Duration::seconds(1);
+    let (tok, _) = rotated(
+        s.refresh_tokens()
+            .rotate(tok.expose(), &POLICY, inside)
+            .await
+            .expect("rotate inside"),
+    );
+    let idle_at = inside + POLICY.idle;
+    match s
+        .refresh_tokens()
+        .rotate(tok.expose(), &POLICY, idle_at)
+        .await
+        .expect("rotate idle")
+    {
+        RotateOutcome::Refused { grant, why } => {
+            assert_eq!(why, RefreshRefusal::Idle);
+            assert_eq!(grant.revoked, Some((idle_at, RevokeReason::Idle)));
+        }
+        other => panic!("expected Refused(Idle), got {other:?}"),
+    }
+    let mut conn = raw(&db).await;
+    assert_eq!(token_count(&mut conn, &idle).await, 0);
 }
