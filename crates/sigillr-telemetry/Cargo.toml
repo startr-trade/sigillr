@@ -11,15 +11,20 @@ publish = true
 [dependencies]
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "rt-tokio"] }
-opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics", "tls-provider-agnostic"] }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+rustls-graviola = "0.4"
+tonic = { version = "0.14", default-features = false, features = ["tls-native-roots"] }
 thiserror = "2"
+tokio = { version = "1", features = ["rt", "time"] }
+tracing = "0.1"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
-tonic = "0.14"
+tonic = { version = "0.14", features = ["router", "server"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "metrics"] }
 criterion = { version = "0.7", default-features = false }
 
