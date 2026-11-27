@@ -3,7 +3,6 @@
 
 use std::fmt;
 use std::future::Future;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
@@ -31,6 +30,7 @@ use tokio_rustls::server::TlsStream;
 use tower::ServiceExt;
 
 use crate::conn::{ConnInfo, HostRole};
+use crate::host_guard::{ExpectedHost, host_guard};
 
 /// How often server certificate files are checked for a new modification time.
 pub const RELOAD_EVERY: Duration = Duration::from_secs(60);
@@ -39,20 +39,11 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A server certificate chain and its key, as PEM files.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertPaths {
+pub struct CertFiles {
     /// The chain, leaf first (`SIGILLR_TLS_CERT_FILE` or `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE`).
     pub cert_file: PathBuf,
     /// The private key (`SIGILLR_TLS_KEY_FILE` or `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE`).
     pub key_file: PathBuf,
-}
-
-/// The certificate host: its name and its own server certificate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertHost {
-    /// The host of `SIGILLR_CERT_ORIGIN`.
-    pub host: String,
-    /// Its server certificate.
-    pub tls: CertPaths,
 }
 
 /// What the listener needs, from configuration (FEAT-022's loader).
@@ -60,10 +51,12 @@ pub struct CertHost {
 pub struct TlsSettings {
     /// The host of `SIGILLR_PUBLIC_ORIGIN`.
     pub public_host: String,
+    /// The host of `SIGILLR_CERT_ORIGIN`; `None` is single-host development mode.
+    pub cert_host: Option<String>,
     /// The public host's server certificate.
-    pub public_tls: CertPaths,
-    /// The certificate host; `None` is single-host development mode.
-    pub cert_host: Option<CertHost>,
+    pub public_cert: CertFiles,
+    /// The certificate host's own server certificate; required when `cert_host` is set.
+    pub cert_host_cert: Option<CertFiles>,
 }
 
 /// Why the listener could not be built or a certificate not loaded.
@@ -85,17 +78,20 @@ pub enum TlsError {
         /// `certificate` or `private key`.
         what: &'static str,
     },
+    /// `cert_host` is set without its own server certificate.
+    #[error("SIGILLR_CERT_ORIGIN is set without SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and _KEY_FILE")]
+    MissingCertHostCert,
     /// rustls refused the key or the configuration.
     #[error("TLS configuration: {0}")]
     Rustls(#[from] rustls::Error),
 }
 
 /// Picks the host role for a ClientHello's SNI. Unknown or absent SNI gets the public role;
-/// without a certificate host every connection gets [`HostRole::Both`].
+/// without a certificate host (single-host mode) every connection is a certificate connection.
 pub fn select_role(sni: Option<&str>, cert_host: Option<&str>) -> HostRole {
     match cert_host {
-        None => HostRole::Both,
-        Some(cert) if sni.is_some_and(|s| s.eq_ignore_ascii_case(cert)) => HostRole::Cert,
+        None => HostRole::Certificate,
+        Some(cert) if sni.is_some_and(|s| s.eq_ignore_ascii_case(cert)) => HostRole::Certificate,
         Some(_) => HostRole::Public,
     }
 }
@@ -185,7 +181,7 @@ impl ClientCertVerifier for OptionalClientCert {
 
 /// A server certificate that is reloaded when its files' modification times change.
 pub struct ReloadingCert {
-    paths: CertPaths,
+    paths: CertFiles,
     provider: Arc<CryptoProvider>,
     current: RwLock<Arc<CertifiedKey>>,
     mtimes: Mutex<(Option<SystemTime>, Option<SystemTime>)>,
@@ -193,7 +189,7 @@ pub struct ReloadingCert {
 
 impl ReloadingCert {
     /// Loads the certificate now; an error here stops the start.
-    pub fn load(paths: CertPaths, provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
+    pub fn load(paths: CertFiles, provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
         let mtimes = (mtime(&paths.cert_file), mtime(&paths.key_file));
         let key = load_certified_key(&paths, &provider)?;
         Ok(Self {
@@ -246,7 +242,7 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 }
 
 fn load_certified_key(
-    paths: &CertPaths,
+    paths: &CertFiles,
     provider: &CryptoProvider,
 ) -> Result<CertifiedKey, TlsError> {
     let read = |path: &Path| {
@@ -284,7 +280,7 @@ struct HostConfig {
 }
 
 fn host_config(
-    paths: &CertPaths,
+    paths: &CertFiles,
     request_cert: bool,
     provider: &Arc<CryptoProvider>,
 ) -> Result<HostConfig, TlsError> {
@@ -317,10 +313,11 @@ impl TlsListener {
     pub fn new(settings: &TlsSettings) -> Result<Self, TlsError> {
         let provider = provider::provider();
         let single_host = settings.cert_host.is_none();
-        let public = host_config(&settings.public_tls, single_host, &provider)?;
-        let cert_host = match &settings.cert_host {
-            Some(c) => Some((c.host.clone(), host_config(&c.tls, true, &provider)?)),
-            None => None,
+        let public = host_config(&settings.public_cert, single_host, &provider)?;
+        let cert_host = match (&settings.cert_host, &settings.cert_host_cert) {
+            (Some(host), Some(files)) => Some((host.clone(), host_config(files, true, &provider)?)),
+            (Some(_), None) => return Err(TlsError::MissingCertHostCert),
+            (None, _) => None,
         };
         Ok(Self {
             public_host: settings.public_host.clone(),
@@ -357,35 +354,41 @@ impl TlsListener {
         })
     }
 
+    /// True in single-host mode, where one configuration asks every client for a certificate.
+    pub fn single_host(&self) -> bool {
+        self.cert_host.is_none()
+    }
+
+    /// The host requests on a `role` connection must name; `None` in single-host mode.
+    pub fn expected_host(&self, role: HostRole) -> Option<&str> {
+        match (&self.cert_host, role) {
+            (None, _) => None,
+            (Some((name, _)), HostRole::Certificate) => Some(name),
+            (Some(_), HostRole::Public) => Some(&self.public_host),
+        }
+    }
+
     /// Reads the ClientHello, picks the configuration by SNI, and finishes the handshake.
     pub async fn accept(
         &self,
         tcp: TcpStream,
-        peer: SocketAddr,
     ) -> std::io::Result<(TlsStream<TcpStream>, ConnInfo)> {
         let start = LazyConfigAcceptor::new(Acceptor::default(), tcp).await?;
+        let sni = start.client_hello().server_name().map(str::to_owned);
         let cert_name = self.cert_host.as_ref().map(|(h, _)| h.as_str());
-        let role = select_role(start.client_hello().server_name(), cert_name);
-        let (config, host) = match (role, &self.cert_host) {
-            (HostRole::Cert, Some((name, c))) => (c.config.clone(), Some(name.clone())),
-            (HostRole::Both, _) => (self.public.config.clone(), None),
-            _ => (self.public.config.clone(), Some(self.public_host.clone())),
+        let role = select_role(sni.as_deref(), cert_name);
+        let config = match (role, &self.cert_host) {
+            (HostRole::Certificate, Some((_, c))) => c.config.clone(),
+            _ => self.public.config.clone(),
         };
         let stream = start.into_stream(config).await?;
         let chain = stream
             .get_ref()
             .1
             .peer_certificates()
-            .and_then(PresentedChain::from_peer_certificates);
-        Ok((
-            stream,
-            ConnInfo {
-                role,
-                host,
-                peer,
-                chain,
-            },
-        ))
+            .and_then(PresentedChain::from_peer_certificates)
+            .map(Arc::new);
+        Ok((stream, ConnInfo { role, sni, chain }))
     }
 }
 
@@ -407,15 +410,49 @@ fn connection_service(
     }))
 }
 
-/// Accepts connections on `listener` until `shutdown` completes, then gives in-flight requests
-/// up to `grace` to finish (`SIGILLR_SHUTDOWN_GRACE`).
+/// How long in-flight requests get after shutdown starts (`SIGILLR_SHUTDOWN_GRACE`'s default).
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(25);
+
+/// Serves the one port: the public router on public connections, the certificate-host router on
+/// certificate connections (in single-host mode, the certificate-host router with the public one
+/// as its fallback). Each router answers 421 to a request for the other host. Returns when
+/// `shutdown` completes and in-flight requests have had [`SHUTDOWN_GRACE`].
 pub async fn serve(
     listener: TcpListener,
-    tls: Arc<TlsListener>,
-    router: Router,
-    shutdown: impl Future<Output = ()>,
+    tls: TlsSettings,
+    public: Router,
+    cert_host: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    serve_with_grace(listener, tls, public, cert_host, shutdown, SHUTDOWN_GRACE).await
+}
+
+/// [`serve`] with a configured shutdown grace.
+pub async fn serve_with_grace(
+    listener: TcpListener,
+    tls: TlsSettings,
+    public: Router,
+    cert_host: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
     grace: Duration,
-) {
+) -> std::io::Result<()> {
+    let tls = Arc::new(TlsListener::new(&tls).map_err(std::io::Error::other)?);
+    let guarded = |router: Router, role| match tls.expected_host(role) {
+        Some(host) => router.layer(axum::middleware::from_fn_with_state(
+            ExpectedHost(host.into()),
+            host_guard,
+        )),
+        None => router,
+    };
+    let (public, cert_host) = if tls.single_host() {
+        let one = cert_host.fallback_service(public);
+        (one.clone(), one)
+    } else {
+        (
+            guarded(public, HostRole::Public),
+            guarded(cert_host, HostRole::Certificate),
+        )
+    };
     let graceful = GracefulShutdown::new();
     let reload = tls.spawn_reload();
     tokio::pin!(shutdown);
@@ -431,11 +468,11 @@ pub async fn serve(
                     }
                 };
                 let tls = tls.clone();
-                let router = router.clone();
+                let (public, cert_host) = (public.clone(), cert_host.clone());
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
                     let (stream, info) =
-                        match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(tcp, peer)).await {
+                        match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(tcp)).await {
                             Ok(Ok(s)) => s,
                             Ok(Err(e)) => {
                                 tracing::debug!(error = %e, %peer, "TLS handshake failed");
@@ -446,6 +483,10 @@ pub async fn serve(
                                 return;
                             }
                         };
+                    let router = match info.role {
+                        HostRole::Public => public,
+                        HostRole::Certificate => cert_host,
+                    };
                     let builder = auto::Builder::new(TokioExecutor::new());
                     let conn = builder.serve_connection_with_upgrades(
                         TokioIo::new(stream),
@@ -466,6 +507,7 @@ pub async fn serve(
     {
         tracing::warn!(?grace, "shutdown grace elapsed with connections still open");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -478,8 +520,8 @@ mod tests {
             .join(name)
     }
 
-    fn paths(name: &str) -> CertPaths {
-        CertPaths {
+    fn paths(name: &str) -> CertFiles {
+        CertFiles {
             cert_file: fixture(&format!("{name}.chain.pem")),
             key_file: fixture(&format!("{name}.test-key.pem")),
         }
@@ -499,16 +541,19 @@ mod tests {
         let cert = Some("login.sigillr.test");
         assert_eq!(
             select_role(Some("login.sigillr.test"), cert),
-            HostRole::Cert
+            HostRole::Certificate
         );
         assert_eq!(
             select_role(Some("LOGIN.sigillr.test"), cert),
-            HostRole::Cert
+            HostRole::Certificate
         );
         assert_eq!(select_role(Some("sigillr.test"), cert), HostRole::Public);
         assert_eq!(select_role(Some("other.test"), cert), HostRole::Public);
         assert_eq!(select_role(None, cert), HostRole::Public);
-        assert_eq!(select_role(Some("sigillr.test"), None), HostRole::Both);
+        assert_eq!(
+            select_role(Some("sigillr.test"), None),
+            HostRole::Certificate
+        );
     }
 
     #[test]
@@ -523,7 +568,7 @@ mod tests {
     #[test]
     fn server_certificate_reloads_when_files_change() {
         let dir = tempfile::tempdir().unwrap();
-        let p = CertPaths {
+        let p = CertFiles {
             cert_file: dir.path().join("tls.crt"),
             key_file: dir.path().join("tls.key"),
         };
@@ -555,8 +600,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            let (tcp, peer) = listener.accept().await.unwrap();
-            tls.accept(tcp, peer).await.unwrap().1
+            let (tcp, _) = listener.accept().await.unwrap();
+            tls.accept(tcp).await.unwrap().1
         });
         let mut roots = rustls::RootCertStore::empty();
         roots
@@ -592,18 +637,17 @@ mod tests {
         let tls = Arc::new(
             TlsListener::new(&TlsSettings {
                 public_host: "sigillr.test".into(),
-                public_tls: paths("server_public"),
-                cert_host: Some(CertHost {
-                    host: "login.sigillr.test".into(),
-                    tls: paths("server_login"),
-                }),
+                cert_host: Some("login.sigillr.test".into()),
+                public_cert: paths("server_public"),
+                cert_host_cert: Some(paths("server_login")),
             })
             .unwrap(),
         );
 
         let login = handshake(tls.clone(), "login.sigillr.test", Some("s1")).await;
-        assert_eq!(login.role, HostRole::Cert);
-        assert_eq!(login.host.as_deref(), Some("login.sigillr.test"));
+        assert_eq!(login.role, HostRole::Certificate);
+        assert_eq!(login.sni.as_deref(), Some("login.sigillr.test"));
+        assert_eq!(tls.expected_host(login.role), Some("login.sigillr.test"));
         let chain = login
             .chain
             .expect("the certificate host receives the client certificate");
@@ -613,18 +657,19 @@ mod tests {
         );
 
         let none = handshake(tls.clone(), "login.sigillr.test", None).await;
-        assert_eq!(none.role, HostRole::Cert);
+        assert_eq!(none.role, HostRole::Certificate);
         assert!(
             none.chain.is_none(),
             "a missing certificate is not a TLS failure"
         );
 
-        let public = handshake(tls, "sigillr.test", Some("s1")).await;
+        let public = handshake(tls.clone(), "sigillr.test", Some("s1")).await;
         assert_eq!(public.role, HostRole::Public);
-        assert_eq!(public.host.as_deref(), Some("sigillr.test"));
+        assert_eq!(public.sni.as_deref(), Some("sigillr.test"));
         assert!(
             public.chain.is_none(),
             "the public host never asks for a certificate"
         );
+        assert_eq!(tls.expected_host(HostRole::Public), Some("sigillr.test"));
     }
 }

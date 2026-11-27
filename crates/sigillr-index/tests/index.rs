@@ -1,0 +1,232 @@
+//! The index against PostgreSQL (FEAT-012 R-1, R-2). Run with `make test-pg`.
+
+use secrecy::SecretString;
+use sigillr_index::{Index, IndexConfig, IndexError};
+use sigillr_model::{By, Fingerprint, KeyStatus, UserId};
+use sigillr_store::Registry;
+use sigillr_testkit::TempRegistry;
+use sigillr_testkit::fixtures::{register_request, user_id};
+use sigillr_testkit::pg::TestDb;
+use time::OffsetDateTime;
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_795_000_000).expect("a time")
+}
+
+async fn index_on(db: &TestDb) -> Index {
+    Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        .await
+        .expect("connect")
+}
+
+/// The fingerprint of `id`'s first key at the registry's head.
+fn first_key(reg: &Registry, id: &UserId) -> Fingerprint {
+    reg.reader()
+        .snapshot(reg.head())
+        .expect("snapshot")
+        .identity(id)
+        .expect("read identity")
+        .expect("identity exists")
+        .keys[0]
+        .fingerprint
+}
+
+async fn drop_live_schema(db: &TestDb) {
+    use sqlx::Connection;
+    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+        .await
+        .expect("connect");
+    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE; DROP SCHEMA IF EXISTS sigillr_index_next CASCADE")
+        .execute(&mut c)
+        .await
+        .expect("drop schemas");
+    c.close().await.ok();
+}
+
+/// R-1: an index followed commit by commit and one rebuilt from empty answer identically.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_from_empty_gives_identical_answers() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure at root");
+
+    let mut ids = Vec::new();
+    for i in 1..=200 {
+        let req = register_request(i, now());
+        ids.push(req.user_id.clone());
+        let c = reg.register(req, now()).expect("register");
+        ix.apply(reader, c.commit).await.expect("apply register");
+    }
+    let fps: Vec<Fingerprint> = ids.iter().map(|id| first_key(reg, id)).collect();
+    let later = now() + time::Duration::hours(1);
+    for (id, fp) in ids.iter().zip(&fps).step_by(200 / 30).take(30) {
+        let c = reg
+            .revoke_key(id, fp, By::User, "user", None, later)
+            .expect("revoke");
+        ix.apply(reader, c.commit).await.expect("apply revoke");
+    }
+    let a = ix.dump().await.expect("dump A");
+    assert_eq!(a.commit, reg.head());
+    assert_eq!(a.identities.len(), 200);
+    assert_eq!(a.keys.len(), 200);
+    let revoked = a
+        .keys
+        .iter()
+        .filter(|(_, k)| k.status == KeyStatus::Revoked)
+        .count();
+    assert_eq!(revoked, 30);
+    let mut answers_a = Vec::new();
+    for fp in &fps {
+        answers_a.push(ix.key(fp).await.expect("key A"));
+    }
+    let mut identities_a = Vec::new();
+    for id in &ids {
+        identities_a.push(ix.identity(id).await.expect("identity A"));
+    }
+
+    drop_live_schema(&db).await;
+    assert!(matches!(ix.state().await, Err(IndexError::Empty)));
+    let report = ix.rebuild(reader, reg.head()).await.expect("rebuild");
+    assert_eq!((report.identities, report.keys), (200, 200));
+    let b = ix.dump().await.expect("dump B");
+    assert_eq!(a, b, "record for record, including the commit");
+
+    for (fp, before) in fps.iter().zip(&answers_a) {
+        assert_eq!(&ix.key(fp).await.expect("key B"), before, "key {fp}");
+    }
+    for (id, before) in ids.iter().zip(&identities_a) {
+        assert_eq!(
+            &ix.identity(id).await.expect("identity B"),
+            before,
+            "identity {id}"
+        );
+    }
+    // 20 unknown fingerprints and user_ids: absent, with the commit.
+    for i in 0..20 {
+        let fp: Fingerprint = format!("sha256:{i:064x}").parse().expect("fingerprint");
+        assert_eq!(ix.key(&fp).await.expect("key"), (None, reg.head()));
+        let id = user_id(10_000 + i);
+        assert_eq!(
+            ix.identity(&id).await.expect("identity"),
+            (None, reg.head())
+        );
+    }
+}
+
+/// R-2: the index follows the registry's head, revocations included.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_follows_registry_head() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+
+    // 1-2: register; apply; the binding is there at head.
+    let req = register_request(1, now());
+    let alice = req.user_id.clone();
+    let c = reg.register(req, now()).expect("register");
+    ix.apply(reader, c.commit).await.expect("apply");
+    let state = ix.state().await.expect("state");
+    assert_eq!(state.commit, reg.head());
+    assert_eq!(ix.applied(), Some(reg.head()));
+    let fp = first_key(reg, &alice);
+    let (answer, commit) = ix.key(&fp).await.expect("key");
+    let answer = answer.expect("bound");
+    assert_eq!(answer.identity.record.user_id, alice);
+    assert_eq!(answer.key.status, KeyStatus::Active);
+    assert_eq!((answer.commit, commit), (reg.head(), reg.head()));
+
+    // 3: revoke; apply; revoked at the newer commit.
+    let c2 = reg
+        .revoke_key(&alice, &fp, By::User, "user", None, now())
+        .expect("revoke");
+    ix.apply(reader, c2.commit).await.expect("apply revoke");
+    let (answer, commit) = ix.key(&fp).await.expect("key");
+    let answer = answer.expect("still bound");
+    assert_eq!(answer.key.status, KeyStatus::Revoked);
+    assert_ne!(commit, c.commit);
+    assert_eq!(commit, c2.commit);
+
+    // 4: three commits behind; catch_up ends at head.
+    for i in 2..=4 {
+        reg.register(register_request(i, now()), now())
+            .expect("register");
+    }
+    assert_eq!(ix.state().await.expect("state").commit, c2.commit);
+    let state = ix.catch_up(reader, reg.head()).await.expect("catch up");
+    assert_eq!(state.commit, reg.head());
+    let (found, _) = ix.identity(&user_id(4)).await.expect("identity");
+    assert_eq!(found.expect("registered").keys.len(), 1);
+}
+
+/// `ensure` catches up a schema prepared by the migration job and swaps it in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ensure_swaps_prepared_schema() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let prepared_at = reg.head();
+    let report = ix.prepare(reader, prepared_at).await.expect("prepare");
+    assert_eq!(report.identities, 1);
+    // Preparing twice is safe.
+    ix.prepare(reader, prepared_at)
+        .await
+        .expect("prepare again");
+    assert!(
+        matches!(ix.state().await, Err(IndexError::Empty)),
+        "prepare does not swap"
+    );
+
+    reg.register(register_request(2, now()), now())
+        .expect("register");
+    let state = ix.ensure(reader, reg.head()).await.expect("ensure");
+    assert_eq!(state.commit, reg.head());
+    assert_eq!(state.built_from, prepared_at, "the prepared build was used");
+    let dump = ix.dump().await.expect("dump");
+    assert_eq!(dump.identities.len(), 2);
+}
+
+/// `state` names the commit after a rebuild; a schema from other migrations is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_records_state_and_schema_hash() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    assert!(matches!(ix.state().await, Err(IndexError::Empty)));
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    ix.rebuild(reg.reader(), reg.head()).await.expect("rebuild");
+    let state = ix.state().await.expect("state");
+    assert_eq!((state.commit, state.built_from), (reg.head(), reg.head()));
+
+    use sqlx::Connection;
+    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+        .await
+        .expect("connect");
+    sqlx::raw_sql("UPDATE sigillr_index.index_meta SET schema_hash = 'other'")
+        .execute(&mut c)
+        .await
+        .expect("update");
+    c.close().await.ok();
+    assert!(matches!(
+        ix.state().await,
+        Err(IndexError::SchemaMismatch { .. })
+    ));
+    // ensure rebuilds a schema it was not built for.
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    assert!(ix.state().await.is_ok());
+}

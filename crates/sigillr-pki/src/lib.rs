@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod fingerprint;
 pub mod provider;
 pub mod seal;
+pub mod revocation;
 pub mod trust;
 
 pub use cert::{
