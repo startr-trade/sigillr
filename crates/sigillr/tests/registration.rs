@@ -104,6 +104,36 @@ async fn register_with_ca_issued_cert_binds_key() {
     }
 }
 
+/// A CA-issued sign-up whose revocation inputs cannot be stored (the private table is gone) is
+/// refused with 503 and nothing is committed: the head is unchanged and the key is not bound.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_signup_refused_when_inputs_cannot_be_stored() {
+    let server = TestServer::start_with(Options {
+        accepted_issuers: Some(TestCa::root_path()),
+        ..Options::default()
+    })
+    .await;
+    TestCa::serve_all(&server.fetch);
+    server
+        .db()
+        .run_sql("DROP TABLE sigillr_private.revocation_inputs");
+    let head = server.head();
+    let res = server
+        .client(Some("ca_good"))
+        .post_json("/signup", json!({"user_id": "no-inputs-ca"}))
+        .await;
+    assert_eq!(res.status, 503, "{}", res.body);
+    assert_eq!(server.head(), head, "nothing committed");
+    let fp = TestCa::fingerprint("ca_good");
+    assert_eq!(server.owner_of(&fp), None, "the key is not bound");
+    let found = server.service.account.index.key(&fp).await;
+    assert!(
+        matches!(found, Ok((None, _))),
+        "lookup finds nothing: {found:?}"
+    );
+}
+
 /// The value of `sigillr.registrations{outcome=<outcome>}` exported so far.
 fn registrations(
     provider: &SdkMeterProvider,

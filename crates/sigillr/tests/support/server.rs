@@ -155,6 +155,11 @@ impl TestServer {
         }
     }
 
+    /// The test database (shared by the index and the private store).
+    pub fn db(&self) -> &TestDb {
+        &self._db
+    }
+
     /// A client presenting fixture `identity`, or no certificate.
     pub fn client(&self, identity: Option<&str>) -> CertClient {
         CertClient::new(self.addr, identity)
