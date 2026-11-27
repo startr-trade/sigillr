@@ -21,11 +21,12 @@ pub enum SealPurpose {
 }
 
 impl SealPurpose {
-    /// The name bound into the AAD. Stable: changing it makes every sealed value unopenable.
+    /// The name bound into the AAD, the variant's name (as FEAT-032's Transit sealer spells it).
+    /// Stable: changing it makes every sealed value unopenable.
     pub fn name(self) -> &'static str {
         match self {
-            Self::SigningKey => "signing-key",
-            Self::TotpSecret => "totp-secret",
+            Self::SigningKey => "SigningKey",
+            Self::TotpSecret => "TotpSecret",
         }
     }
 }
@@ -236,6 +237,34 @@ mod tests {
         assert_eq!(
             sealer.open(SealPurpose::SigningKey, b"kid-1", &short).await,
             Err(SealError::Open)
+        );
+    }
+
+    #[tokio::test]
+    async fn aad_is_variant_name_nul_context() {
+        // The sealed bytes open under the literal AAD, so the format is pinned end to end.
+        let sealer = LocalSealer::from_base64(KEY).unwrap();
+        let raw: [u8; 32] = base64::engine::general_purpose::STANDARD
+            .decode(KEY)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        for (purpose, aad) in [
+            (SealPurpose::SigningKey, &b"SigningKey\0ctx"[..]),
+            (SealPurpose::TotpSecret, &b"TotpSecret\0ctx"[..]),
+        ] {
+            let sealed = sealer.seal(purpose, b"ctx", b"secret").await.unwrap();
+            let (nonce, ct) = sealed.bytes.split_at(12);
+            let opened = crypto::aes256gcm_open(&raw, nonce.try_into().unwrap(), aad, ct).unwrap();
+            assert_eq!(&opened[..], b"secret");
+        }
+        assert_eq!(
+            LocalSealer::aad(SealPurpose::SigningKey, b"kid-1"),
+            b"SigningKey\0kid-1".to_vec()
+        );
+        assert_eq!(
+            LocalSealer::aad(SealPurpose::TotpSecret, b"u1"),
+            b"TotpSecret\0u1".to_vec()
         );
     }
 
