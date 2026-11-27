@@ -66,19 +66,28 @@ fn parents_of(repo: &gix::Repository, c: ObjectId) -> Vec<ObjectId> {
 
 /// Moves `refs/heads/main` outside the store, as a foreign writer would.
 fn force_main(repo: &gix::Repository, to: ObjectId) {
-    repo.edit_reference(RefEdit {
-        change: Change::Update {
-            log: LogChange {
-                mode: RefLog::AndReference,
-                force_create_reflog: false,
-                message: "foreign".into(),
+    let who = gix::actor::Signature {
+        name: "mallory".into(),
+        email: "m@example.invalid".into(),
+        time: gix::date::Time::new(1_795_000_000, 0),
+    };
+    let mut buf = gix::date::parse::TimeBuf::default();
+    repo.edit_references_as(
+        [RefEdit {
+            change: Change::Update {
+                log: LogChange {
+                    mode: RefLog::AndReference,
+                    force_create_reflog: false,
+                    message: "foreign".into(),
+                },
+                expected: PreviousValue::Any,
+                new: Target::Object(to),
             },
-            expected: PreviousValue::Any,
-            new: Target::Object(to),
-        },
-        name: MAIN.try_into().unwrap(),
-        deref: false,
-    })
+            name: MAIN.try_into().unwrap(),
+            deref: false,
+        }],
+        Some(who.to_ref(&mut buf)),
+    )
     .unwrap();
 }
 
@@ -221,6 +230,16 @@ fn register_commits_record_key_and_bind_op() {
     assert!(matches!(
         reg.register(same_key, NOW),
         Err(StoreError::KeyAlreadyBound { owner }) if owner == alice
+    ));
+    assert_eq!(reg.head(), c.commit);
+
+    // a name that reads as an email address is refused before anything is written (FEAT-013)
+    let mut emailish = register_request(5, NOW);
+    emailish.pseudonym =
+        Some(sigillr_model::Pseudonym::from_registry("alice@example.com").unwrap());
+    assert!(matches!(
+        reg.register(emailish, NOW),
+        Err(StoreError::NameRefused(_))
     ));
     assert_eq!(reg.head(), c.commit);
 

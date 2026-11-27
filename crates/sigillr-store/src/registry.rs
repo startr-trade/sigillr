@@ -12,6 +12,7 @@ use std::sync::{Mutex, RwLock};
 use gix::ObjectId;
 use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+use sigillr_model::names;
 use sigillr_model::{
     Bound, By, CommitId, Fingerprint, IdentityRecord, Issuer, KeyRecord, KeyStatus, KeyType,
     KeyUsage, Kind, Mapping, OpKind, Pseudonym, Revocation, UserId,
@@ -362,6 +363,12 @@ impl Registry {
             key,
             notice_version,
         } = req;
+        // the naming rules of FEAT-013: an email-like or otherwise refused name never reaches git
+        let user_id = names::check_user_id(user_id.as_str()).map_err(StoreError::NameRefused)?;
+        let pseudonym = match pseudonym {
+            Some(p) => Some(names::check_pseudonym(p.as_str()).map_err(StoreError::NameRefused)?),
+            None => None,
+        };
         let uid = user_id.clone();
         self.commit(&user_id, now, move |e| {
             if e.identity().is_some() || e.snapshot().exists(&layout::identity_dir(&uid))? {

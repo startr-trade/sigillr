@@ -16,6 +16,10 @@ pub enum StoreError {
     /// Another writer holds the registry's lock file.
     #[error("the registry is locked by another writer")]
     Locked,
+    /// The user_id or pseudonym breaks a naming rule (FEAT-013), e.g. it reads as an email
+    /// address.
+    #[error("{0}")]
+    NameRefused(sigillr_model::names::Refusal),
     /// The user_id is already registered (user_ids are never reused).
     #[error("user_id `{0}` is taken")]
     UserIdTaken(UserId),

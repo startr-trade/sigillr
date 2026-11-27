@@ -138,3 +138,34 @@ fn commits_verify_with_git_cli() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+/// The same, on commits a `Registry` made: the root and a registration.
+#[test]
+fn registry_commits_verify_with_git_cli() {
+    tool("git");
+    let tr = sigillr_testkit::TempRegistry::new();
+    let now = time::OffsetDateTime::now_utc();
+    sigillr_testkit::fixtures::register_n(tr.registry(), 1, now);
+    let signers_file = tr.scratch("allowed_signers");
+    let trusted =
+        AllowedSigners::service(Signer::load(tr.signing_key_path()).unwrap().public_key());
+    std::fs::write(&signers_file, trusted.to_file()).unwrap();
+    for c in [tr.root(), tr.registry().head()] {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(tr.path())
+            .arg("-c")
+            .arg(format!(
+                "gpg.ssh.allowedSignersFile={}",
+                signers_file.display()
+            ))
+            .args(["verify-commit", &c.to_string()])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git verify-commit refused {c}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
