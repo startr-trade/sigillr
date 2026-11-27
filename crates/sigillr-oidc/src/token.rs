@@ -1,6 +1,6 @@
 //! The token endpoint (`POST /oauth2/token`, on the public host for public clients and on the
-//! certificate host's alias for confidential ones): the authorisation code grant. FEAT-020 adds
-//! the refresh grant here.
+//! certificate host's alias for confidential ones): the authorisation code grant, and the
+//! refresh grant ([`crate::refresh`], FEAT-020).
 //!
 //! The exchange is one private-store transaction ([`sigillr_private::Codes::begin_redeem`]):
 //! the code row is locked; a used code revokes the grant made from it (R-2, ADR-0003); an
@@ -31,6 +31,7 @@ use crate::client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, au
 use crate::clients::GrantType;
 use crate::jws::{Alg, peek_header};
 use crate::pkce;
+use crate::refresh::RefreshOutcome;
 use crate::rs::AT_TYP;
 use crate::tokens::{Acr, Amr, Scope, access_token_claims, id_token_claims, scope_text};
 use crate::{Provider, clients::ClientId};
@@ -105,17 +106,21 @@ fn issued(kind: &'static str, binding: &Binding) {
     tracing::info!(target: "sigillr_oidc_tokens_issued_total", kind, binding, "token issued");
 }
 
-/// The form of a code exchange (RFC 6749 §4.1.3, RFC 7636, RFC 7523).
+/// The form of a code exchange (RFC 6749 §4.1.3, RFC 7636, RFC 7523) or a refresh (RFC 6749 §6).
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 pub struct TokenRequest {
-    /// `authorization_code`.
+    /// `authorization_code` or `refresh_token`.
     pub grant_type: String,
-    /// The code from the authorisation response.
-    pub code: String,
-    /// The PKCE verifier.
-    pub code_verifier: String,
-    /// The redirect URI of the authorisation request.
-    pub redirect_uri: String,
+    /// `authorization_code`: the code from the authorisation response.
+    pub code: Option<String>,
+    /// `authorization_code`: the PKCE verifier.
+    pub code_verifier: Option<String>,
+    /// `authorization_code`: the redirect URI of the authorisation request.
+    pub redirect_uri: Option<String>,
+    /// `refresh_token`: the newest refresh token; it is single-use.
+    pub refresh_token: Option<String>,
+    /// `refresh_token`: a subset of the scopes granted; all of them when absent.
+    pub scope: Option<String>,
     /// The client (a public client always sends it).
     pub client_id: Option<String>,
     /// `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`).
@@ -133,9 +138,15 @@ pub struct TokenResponse {
     pub token_type: String,
     /// Seconds until the access token expires.
     pub expires_in: i64,
-    /// The ID token: identity claims only `iss` and `sub`.
-    pub id_token: String,
-    /// The scopes granted.
+    /// The ID token: identity claims only `iss` and `sub`. Only from the code exchange; a
+    /// refresh returns none (Core §12.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+    /// The next refresh token, when `offline_access` was granted (FEAT-020). Single-use: keep
+    /// only the newest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    /// The scopes of the access token.
     pub scope: String,
 }
 
@@ -154,17 +165,20 @@ pub struct OAuthError {
     path = "/oauth2/token",
     tag = "oidc",
     operation_id = "token",
-    description = "The authorization code grant with PKCE S256. Public clients call it on the \
-                   public host with a DPoP proof (`DPoP` header); confidential clients call the \
-                   certificate host's alias (`mtls_endpoint_aliases.token_endpoint`) over mTLS \
+    description = "The authorization code grant with PKCE S256, and the refresh grant. Public \
+                   clients call it on the public host with a DPoP proof (`DPoP` header); \
+                   confidential clients call the certificate host's alias \
+                   (`mtls_endpoint_aliases.token_endpoint`) over mTLS \
                    (`self_signed_tls_client_auth`, `tls_client_auth`, or `private_key_jwt` with \
-                   a TLS client certificate).",
+                   a TLS client certificate). A refresh token is single-use and rotates: \
+                   presenting a used one ends the whole authorisation; a public client's refresh \
+                   needs a proof from the DPoP key it logged in with.",
     request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 200, description = "The ID token and the bound access token.", body = TokenResponse),
-        (status = 400, description = "`invalid_request`, `invalid_grant`, `unsupported_grant_type` or `invalid_dpop_proof`", body = OAuthError),
+        (status = 200, description = "The bound access token; from a code exchange also the ID token; with `offline_access` the next refresh token.", body = TokenResponse),
+        (status = 400, description = "`invalid_request`, `invalid_grant`, `invalid_scope`, `unsupported_grant_type` or `invalid_dpop_proof`", body = OAuthError),
         (status = 401, description = "`invalid_client`", body = OAuthError),
-        (status = 503, description = "`temporarily_unavailable`: no signing key or no private store; the code is not consumed", body = OAuthError)
+        (status = 503, description = "`temporarily_unavailable` (with `Retry-After`): no signing key, no private store, or no fresh revocation answer for the login certificate; the code or refresh token is not consumed and may be presented again", body = OAuthError)
     )
 )]
 pub async fn token(
@@ -175,19 +189,20 @@ pub async fn token(
 ) -> Response {
     let conn = conn.as_ref().map(|c| &c.0);
     let url = endpoint(&p, conn, "/oauth2/token");
-    match form.get("grant_type").map(String::as_str) {
-        Some("authorization_code") => {}
+    let refreshing = match form.get("grant_type").map(String::as_str) {
+        Some("authorization_code") => false,
+        Some("refresh_token") => true,
         Some(_) => {
             return oauth_error(
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
-                "only authorization_code is offered here",
+                "only authorization_code and refresh_token are offered here",
             );
         }
         None => {
             return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "no grant_type");
         }
-    }
+    };
     let auth = match authenticate(
         &p,
         ClientRequest {
@@ -206,7 +221,43 @@ pub async fn token(
             return client_auth_error(&e);
         }
     };
-    code_grant(&p, &auth, &form).await
+    if refreshing {
+        refresh_grant(&p, &auth, &form).await
+    } else {
+        code_grant(&p, &auth, &form).await
+    }
+}
+
+async fn refresh_grant(
+    p: &Provider,
+    auth: &ClientAuth,
+    form: &HashMap<String, String>,
+) -> Response {
+    let Some(presented) = form.get("refresh_token").filter(|t| !t.is_empty()) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "refresh_token is required",
+        );
+    };
+    let scope = form.get("scope").map(String::as_str);
+    match crate::refresh::refresh(p, auth, presented, scope).await {
+        RefreshOutcome::Issued(t) => {
+            issued("access_token", &auth.binding);
+            issued("refresh_token", &auth.binding);
+            uncached(axum::Json(t).into_response())
+        }
+        RefreshOutcome::Refused(e) => {
+            oauth_error(StatusCode::BAD_REQUEST, &e.error, &e.error_description)
+        }
+        RefreshOutcome::Unavailable { retry_after } => {
+            let mut res = unavailable();
+            if let Ok(v) = HeaderValue::from_str(&retry_after.whole_seconds().to_string()) {
+                res.headers_mut().insert(http::header::RETRY_AFTER, v);
+            }
+            res
+        }
+    }
 }
 
 async fn code_grant(p: &Provider, auth: &ClientAuth, form: &HashMap<String, String>) -> Response {
