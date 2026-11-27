@@ -235,3 +235,49 @@ async fn writer_credential_cannot_read_or_delete() {
         "the object is still there"
     );
 }
+
+/// `sigillr audit verify`'s reader: as the audit role it lists the instance's objects, reads
+/// them in order and verifies the chain; the writer credential cannot list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs docker: versitygw"]
+async fn audit_verify_reads_the_chain_as_auditor() {
+    use secrecy::SecretString;
+    use sigillr_audit::{S3Reader, Verified, VerifyError};
+    use support::versitygw::{AUDITOR_KEY, AUDITOR_SECRET, BUCKET, WRITER_KEY, WRITER_SECRET};
+
+    let m = Versitygw::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = m.config(dir.path());
+    cfg.batch_max_bytes = 600;
+    let sink = S3AuditSink::start(cfg, Arc::new(SystemClock)).unwrap();
+    let now = OffsetDateTime::now_utc();
+    for i in 0..7 {
+        sink.emit(ev(i, now));
+    }
+    drained(&sink, Duration::from_secs(30)).await;
+
+    let reader = |key: &str, secret: &str| {
+        S3Reader::new(
+            m.endpoint.clone(),
+            BUCKET,
+            "us-east-1",
+            key,
+            &SecretString::from(secret.to_owned()),
+        )
+        .unwrap()
+    };
+    let auditor = reader(AUDITOR_KEY, AUDITOR_SECRET);
+    assert!(auditor.instance_keys(sink.instance()).await.unwrap().len() > 1);
+    assert_eq!(
+        auditor.verify_instance(sink.instance()).await.unwrap(),
+        Verified {
+            events: 7,
+            last_seq: 7
+        }
+    );
+    let writer = reader(WRITER_KEY, WRITER_SECRET);
+    assert!(matches!(
+        writer.verify_instance(sink.instance()).await,
+        Err(VerifyError::Store(_))
+    ));
+}
