@@ -15,7 +15,7 @@ use time::macros::datetime;
 
 async fn sign_up(client: &CertClient, user_id: &str) {
     let res = client
-        .post_json("/signup", json!({ "user_id": user_id }))
+        .post_json("/signup", support::with_ack(json!({ "user_id": user_id })))
         .await;
     assert_eq!(res.status, 201, "sign-up of {user_id}: {}", res.body);
 }

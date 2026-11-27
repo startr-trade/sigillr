@@ -11,6 +11,9 @@ fn form(user_id: &str) -> SignUp {
     SignUp {
         user_id: user_id.to_owned(),
         pseudonym: None,
+        notice: Some(sigillr_account::NoticeAck::of(
+            &sigillr_account::notice::CURRENT,
+        )),
     }
 }
 
@@ -36,6 +39,9 @@ async fn register_binds_self_signed_key_without_subject() {
         SignUp {
             user_id: "alice-1".into(),
             pseudonym: Some("Alice".into()),
+            notice: Some(sigillr_account::NoticeAck::of(
+                &sigillr_account::notice::CURRENT,
+            )),
         },
     )
     .await

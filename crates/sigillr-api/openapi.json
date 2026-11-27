@@ -71,6 +71,27 @@
         }
       }
     },
+    "/notice/permanence": {
+      "get": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`GET /notice/permanence`: the current permanence notice. A client shows `text` to the\nperson and, once they acknowledge it, sends `version` and `sha256` back with what it\npublishes (`notice_version`, `notice_sha256`).",
+        "operationId": "permanence_notice",
+        "responses": {
+          "200": {
+            "description": "The current permanence notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth2/token": {
       "post": {
         "tags": [
@@ -192,7 +213,7 @@
         "tags": [
           "registration"
         ],
-        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …}`). Success is `303` to `/me` for the form and\n`201 {\"user_id\", \"commit\"}` for JSON.",
+        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …, \"notice_version\": …, \"notice_sha256\": …}`).\nEither must carry the acknowledgement of the current permanence notice (FEAT-037), else\n`422`: the form re-rendered with the notice highlighted, or `{\"error\": \"notice_required\"}`.\nSuccess is `303` to `/me/2fa` for the form and `201 {\"user_id\", \"commit\"}` for JSON.",
         "operationId": "sign_up",
         "requestBody": {
           "content": {
@@ -236,11 +257,11 @@
             }
           },
           "422": {
-            "description": "The user_id or pseudonym is refused (the reason is the code)",
+            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`); nothing is published",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/SignupRefused"
                 }
               }
             }
@@ -896,6 +917,89 @@
           "signing"
         ]
       },
+      "NoticeBody": {
+        "type": "object",
+        "description": "The notice as `GET /notice/permanence` returns it.",
+        "required": [
+          "name",
+          "version",
+          "sha256",
+          "text",
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "string",
+            "description": "The one-line form."
+          },
+          "name": {
+            "type": "string",
+            "description": "The notice's name (`permanence`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lower-case hex SHA-256 of `text`; send it back as `notice_sha256`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The full text (Markdown)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The current version; send it back as `notice_version`.",
+            "minimum": 0
+          }
+        }
+      },
+      "NoticeRef": {
+        "type": "object",
+        "description": "The notice named in a `notice_required` refusal.",
+        "required": [
+          "name",
+          "version",
+          "sha256",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The notice's name (`permanence`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The hash of its text."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where to read it: `/notice/permanence`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version to acknowledge.",
+            "minimum": 0
+          }
+        }
+      },
+      "NoticeRequiredBody": {
+        "type": "object",
+        "description": "The `422` body when the current notice is not acknowledged.",
+        "required": [
+          "error",
+          "notice"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`notice_required`."
+          },
+          "notice": {
+            "$ref": "#/components/schemas/NoticeRef",
+            "description": "The notice to acknowledge."
+          }
+        }
+      },
       "OAuthError": {
         "type": "object",
         "description": "An OAuth error (RFC 6749 §5.2).",
@@ -1081,6 +1185,22 @@
           "user_id"
         ],
         "properties": {
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text, from `GET /notice/permanence`."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice the person acknowledged\n(`GET /notice/permanence`); required with `notice_sha256`.",
+            "minimum": 0
+          },
           "pseudonym": {
             "type": [
               "string",
@@ -1093,6 +1213,19 @@
             "description": "The pseudonymous user_id to register; never an email address."
           }
         }
+      },
+      "SignupRefused": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ErrorBody",
+            "description": "The user_id or pseudonym is refused."
+          },
+          {
+            "$ref": "#/components/schemas/NoticeRequiredBody",
+            "description": "The current permanence notice was not acknowledged."
+          }
+        ],
+        "description": "The `422` body of a refused JSON sign-up: a refused name ([`ErrorBody`]) or the notice to\nacknowledge ([`NoticeRequiredBody`], FEAT-037)."
       },
       "TokenRequest": {
         "type": "object",

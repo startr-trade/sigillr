@@ -24,6 +24,7 @@ use utoipa::ToSchema;
 use crate::AppState;
 use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
+use crate::pages::notice;
 use crate::pages::signup::ErrorBody;
 use crate::pages::{page, presented, see_other, sends_json};
 
@@ -31,6 +32,20 @@ use crate::pages::{page, presented, see_other, sends_json};
 pub(crate) const FORM_OPEN: &str = "key_ticket";
 /// The confirm and reject forms (on `/me`).
 pub(crate) const FORM_CONFIRM: &str = "key_confirm";
+/// The confirm form: its CSRF token and, while the identity has not acknowledged the current
+/// permanence notice, the acknowledgement (FEAT-037).
+#[derive(Debug, Deserialize)]
+pub struct ConfirmForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
+}
+
 /// The claim form.
 const FORM_CLAIM: &str = "key_claim";
 
@@ -313,7 +328,7 @@ pub async fn confirm_ticket(
     Path(id): Path<String>,
     headers: HeaderMap,
     who: LoggedIn,
-    Form(f): Form<TokenForm>,
+    Form(f): Form<ConfirmForm>,
 ) -> Response {
     if csrf::verify(
         &st.csrf,
@@ -330,8 +345,18 @@ pub async fn confirm_ticket(
     let Ok(id) = id.parse::<TicketId>() else {
         return ticket_error(TicketError::NotFound, json);
     };
-    match confirm(&st.account, &who, id).await {
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    match confirm(&st.account, &who, id, ack.as_ref()).await {
         Ok(_) => see_other("/me"),
+        // FEAT-037: nothing was published; /me again, the notice highlighted.
+        Err(TicketError::NoticeRequired(_)) if json => notice::required_json(),
+        Err(TicketError::NoticeRequired(_)) => {
+            crate::pages::me::render(&st, &who, StatusCode::UNPROCESSABLE_ENTITY, true).await
+        }
         Err(e) => ticket_error(e, json),
     }
 }
@@ -378,6 +403,14 @@ fn accepts_json(headers: &HeaderMap) -> bool {
 fn ticket_error(e: TicketError, json: bool) -> Response {
     let (status, code, title, reason, next) = match e {
         TicketError::Refused(r) => return refusal_response(&r, json),
+        TicketError::NoticeRequired(_) if json => return notice::required_json(),
+        TicketError::NoticeRequired(_) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notice_required",
+            "Acknowledge the permanence notice",
+            "Nothing was published.",
+            "Confirm the key on your account page and tick the box to acknowledge the notice.",
+        ),
         TicketError::Store(err) => {
             tracing::warn!(error = %err, "registry write failed: key not added");
             return refusal_response(&Refusal::Unavailable, json);

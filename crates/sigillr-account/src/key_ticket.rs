@@ -29,6 +29,8 @@ pub use sigillr_private::TicketId;
 
 use crate::AccountDeps;
 use crate::login::{CheckedCert, LoggedIn, Refusal};
+use crate::notice::{NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
 use crate::register::new_key;
 
 /// Crockford's base32 alphabet (no I, L, O, U).
@@ -115,6 +117,9 @@ pub enum TicketError {
     /// The certificate (or the service) refused.
     #[error("refused: {}", .0.code())]
     Refused(Refusal),
+    /// The current permanence notice was not acknowledged; nothing was committed (FEAT-037).
+    #[error("the permanence notice must be acknowledged first")]
+    NoticeRequired(NoticeRequired),
     /// The registry could not be written; nothing was committed.
     #[error("the registry could not be written: {0}")]
     Store(StoreError),
@@ -250,11 +255,14 @@ pub async fn claim(
 /// Confirms the claimed ticket: `who` must be the ticket's identity (else
 /// [`TicketError::WrongIdentity`], nothing committed). Then one commit binds the claimed key
 /// (a `bind` op with `detail.authorised_by` naming `who`'s key). Of two racing confirmations
-/// only one commits; a failed commit leaves the ticket claimed.
+/// only one commits; a failed commit leaves the ticket claimed. The commit goes through
+/// [`publish`]: an identity not at the current permanence notice must send `ack`, which is then
+/// recorded first in the same commit (else [`TicketError::NoticeRequired`], nothing committed).
 pub async fn confirm(
     deps: &AccountDeps,
     who: &LoggedIn,
     ticket: TicketId,
+    ack: Option<&NoticeAck>,
 ) -> Result<CommitId, TicketError> {
     let tickets = deps.private.key_tickets();
     let t = tickets.get(ticket).await?.ok_or(TicketError::NotFound)?;
@@ -281,8 +289,11 @@ pub async fn confirm(
         return Err(TicketError::NotFound);
     }
     let authorised_by = who.key_fingerprint;
-    let result = deps
-        .commit_and_index(&who.user_id, move |edit| {
+    let result = publish(
+        deps,
+        PublishTarget::Existing(who.user_id.clone()),
+        ack,
+        move |edit| {
             let mut detail = Mapping::new();
             detail.insert("authorised_by", authorised_by.to_string());
             let seq = edit.push_op(OpKind::BIND, By::User, Some(record.fingerprint), detail)?;
@@ -291,8 +302,9 @@ pub async fn confirm(
                 op: seq,
             };
             edit.put_key(record)
-        })
-        .await;
+        },
+    )
+    .await;
     match result {
         Ok(done) => Ok(done.commit),
         Err(e) => {
@@ -300,8 +312,11 @@ pub async fn confirm(
                 tracing::error!(error = %u, ticket = %ticket, "could not set the ticket back to claimed");
             }
             Err(match e {
-                StoreError::KeyAlreadyBound { .. } => TicketError::AlreadyBound,
-                other => TicketError::Store(other),
+                PublishError::NoticeRequired(n) => TicketError::NoticeRequired(n),
+                PublishError::Store(StoreError::KeyAlreadyBound { .. }) => {
+                    TicketError::AlreadyBound
+                }
+                PublishError::Store(other) => TicketError::Store(other),
             })
         }
     }

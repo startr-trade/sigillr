@@ -7,8 +7,9 @@
 {% if let Some(e) = error %}
 <p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
 {% endif %}
-<form method="post" action="/signup" class="mt-6 space-y-4">
+<form method="post" action="/signup" class="mt-6 space-y-4" data-publishes>
 <input type="hidden" name="csrf" value="{{ csrf }}">
+{% include "partials/permanence_notice.html" %}
 <div>
 <label for="user_id" class="block text-sm font-semibold">user_id</label>
 <input id="user_id" name="user_id" value="{{ user_id }}" required minlength="3" maxlength="32" autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
@@ -18,6 +19,7 @@
 <label for="pseudonym" class="block text-sm font-semibold">Pseudonym <span class="font-normal text-muted">(optional)</span></label>
 <input id="pseudonym" name="pseudonym" value="{{ pseudonym }}" autocomplete="off" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5">
 </div>
+{% include "partials/permanence_line.html" %}
 <button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Register</button>
 </form>
 {% endblock %}

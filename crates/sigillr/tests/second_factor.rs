@@ -34,7 +34,9 @@ async fn server_with(kms: &FakeTransit, extra: &[(&'static str, String)]) -> Tes
 
 /// Signs `identity`'s certificate up as `user_id`.
 async fn sign_up(c: &CertClient, user_id: &str) -> UserId {
-    let res = c.post_json("/signup", json!({ "user_id": user_id })).await;
+    let res = c
+        .post_json("/signup", support::with_ack(json!({ "user_id": user_id })))
+        .await;
     assert_eq!(res.status, 201, "{}", res.body);
     UserId::from_registry(user_id).expect("user id")
 }

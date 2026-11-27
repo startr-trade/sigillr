@@ -24,7 +24,7 @@ async fn register_with_self_signed_cert_binds_key() {
     let res = s1
         .post_json(
             "/signup",
-            json!({"user_id": "alice-1", "pseudonym": "Alice"}),
+            support::with_ack(json!({"user_id": "alice-1", "pseudonym": "Alice"})),
         )
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
@@ -50,12 +50,16 @@ async fn register_with_self_signed_cert_binds_key() {
     assert!(key.contains("issuer: self-signed"), "{key}");
 
     let ops_dir = format!("{}/", layout::ops_dir(&user));
-    let ops: Vec<&String> = changed
+    let mut ops: Vec<&String> = changed
         .iter()
         .filter(|p| p.starts_with(&ops_dir) && p.ends_with(".yaml"))
         .collect();
-    assert_eq!(ops.len(), 1, "{changed:?}");
-    let op = String::from_utf8(server.read(ops[0]).expect("op")).unwrap();
+    ops.sort();
+    // FEAT-037: the permanence acknowledgement comes first, then the bind.
+    assert_eq!(ops.len(), 2, "{changed:?}");
+    let ack = String::from_utf8(server.read(ops[0]).expect("op")).unwrap();
+    assert!(ack.contains("op: acknowledge"), "{ack}");
+    let op = String::from_utf8(server.read(ops[1]).expect("op")).unwrap();
     assert!(op.contains("op: bind"), "{op}");
     assert_eq!(server.owner_of(&fp), Some(user));
 
@@ -82,7 +86,7 @@ async fn register_with_ca_issued_cert_binds_key() {
     TestCa::serve_all(&server.fetch);
     let client = server.client(Some("ca_good"));
     let res = client
-        .post_json("/signup", json!({"user_id": "erika-ca"}))
+        .post_json("/signup", support::with_ack(json!({"user_id": "erika-ca"})))
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
 
@@ -121,7 +125,10 @@ async fn ca_signup_refused_when_inputs_cannot_be_stored() {
     let head = server.head();
     let res = server
         .client(Some("ca_good"))
-        .post_json("/signup", json!({"user_id": "no-inputs-ca"}))
+        .post_json(
+            "/signup",
+            support::with_ack(json!({"user_id": "no-inputs-ca"})),
+        )
         .await;
     assert_eq!(res.status, 503, "{}", res.body);
     assert_eq!(server.head(), head, "nothing committed");
@@ -183,7 +190,7 @@ async fn signup_records_registration_outcome() {
 
     let ok = server
         .client(Some("s1"))
-        .post_json("/signup", json!({"user_id": "alice-1"}))
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-1"})))
         .await;
     assert_eq!(ok.status, 201, "{}", ok.body);
     assert_eq!(registrations(&provider, &exporter, "accepted"), 1);
@@ -191,7 +198,7 @@ async fn signup_records_registration_outcome() {
 
     let taken = server
         .client(Some("s2"))
-        .post_json("/signup", json!({"user_id": "alice-1"}))
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-1"})))
         .await;
     assert_eq!(taken.status, 409, "{}", taken.body);
     assert_eq!(registrations(&provider, &exporter, "accepted"), 1);

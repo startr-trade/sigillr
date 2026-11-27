@@ -19,6 +19,8 @@ pub mod ca_revocation;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
+pub mod notice;
+pub mod publish;
 pub mod recovery;
 pub mod register;
 pub mod second_factor;
@@ -31,6 +33,8 @@ pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal,
     RevocationCheck, login_notices,
 };
+pub use notice::{NoticeAck, NoticeRequired};
+pub use publish::{PublishError, PublishTarget, publish, publish_new};
 pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
     RecoveryRequest, finaliser_job, recovery_allowed,

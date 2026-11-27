@@ -165,11 +165,17 @@ async fn signup_form_registers_and_me_lists_the_key() {
         .post_form(
             Some("s1"),
             "/signup",
-            &format!("user_id=alice-1&pseudonym=Alice&csrf={token}"),
+            &format!(
+                "user_id=alice-1&pseudonym=Alice&csrf={token}&{}",
+                ack_form()
+            ),
         )
         .await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER, "{}", text(res).await);
-    assert_eq!(location(&res), "/me");
+    // sign-up lands on the second-factor page (FEAT-032)
+    assert_eq!(location(&res), "/me/2fa");
+    let res = site.get(Some("s1"), "/me/2fa").await;
+    assert_eq!(res.status(), StatusCode::OK);
 
     let res = site.get(Some("s1"), "/me").await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -184,12 +190,33 @@ async fn signup_form_registers_and_me_lists_the_key() {
     assert_eq!(location(&site.get(Some("s1"), "/signup").await), "/me");
 }
 
+/// The form fields acknowledging the current permanence notice (FEAT-037).
+fn ack_form() -> String {
+    use sigillr_account::notice::{CURRENT, sha256_hex};
+    format!(
+        "notice_ack=yes&notice_version={}&notice_sha256={}",
+        CURRENT.version,
+        sha256_hex(&CURRENT)
+    )
+}
+
+/// A JSON sign-up body for `user_id` acknowledging the current permanence notice.
+fn ack_json(user_id: &str) -> String {
+    use sigillr_account::notice::{CURRENT, sha256_hex};
+    serde_json::json!({
+        "user_id": user_id,
+        "notice_version": CURRENT.version,
+        "notice_sha256": sha256_hex(&CURRENT),
+    })
+    .to_string()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signup_json_registers() {
     let site = Site::new().await;
     let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
     let res = site
-        .send(Some("s2"), req, Body::from(r#"{"user_id":"bob-2"}"#))
+        .send(Some("s2"), req, Body::from(ack_json("bob-2")))
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
     let v: serde_json::Value = serde_json::from_str(&text(res).await).expect("json");
@@ -199,7 +226,7 @@ async fn signup_json_registers() {
     // the same user_id again, with another key
     let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
     let res = site
-        .send(Some("s3"), req, Body::from(r#"{"user_id":"bob-2"}"#))
+        .send(Some("s3"), req, Body::from(ack_json("bob-2")))
         .await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert!(text(res).await.contains("user_id_taken"));
@@ -239,7 +266,11 @@ async fn signup_form_shows_name_refusal() {
     let site = Site::new().await;
     let token = csrf_of(&text(site.get(Some("s1"), "/signup").await).await);
     let res = site
-        .post_form(Some("s1"), "/signup", &format!("user_id=ab&csrf={token}"))
+        .post_form(
+            Some("s1"),
+            "/signup",
+            &format!("user_id=ab&csrf={token}&{}", ack_form()),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(res).await.contains("at least 3 characters"));

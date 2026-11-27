@@ -29,7 +29,10 @@
 {% for c in claims %}
 <li class="flex flex-wrap items-center gap-2 px-4 py-3">
 <code class="font-mono">{{ c.fingerprint }}</code>
-<form method="post" action="/me/keys/tickets/{{ c.ticket }}/confirm" class="ml-auto inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Confirm</button></form>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/confirm" class="ml-auto inline" data-publishes><input type="hidden" name="csrf" value="{{ confirm_csrf }}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Confirm</button></form>
 <form method="post" action="/me/keys/tickets/{{ c.ticket }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md border border-gray-300 px-3 py-1 text-sm">Reject</button></form>
 </li>
 {% endfor %}
