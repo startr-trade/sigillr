@@ -1,0 +1,15 @@
+//! sigillr-pki: certificates as sigillr sees them.
+//!
+//! Parse and classify client certificates ([`cert`]), the short fingerprint for pages
+//! ([`fingerprint`]), accepted issuers ([`trust`]), and the crypto facade ([`crypto`], the only
+//! module that names the crypto backend) with the rustls provider it installs ([`provider`]).
+
+pub mod cert;
+pub mod crypto;
+pub mod fingerprint;
+pub mod provider;
+pub mod trust;
+
+pub use cert::{CertError, CertKind, ClientCert, KeyAlg, PresentedChain, parse_client_cert};
+pub use crypto::CryptoError;
+pub use trust::{TrustAnchors, TrustError, VerifiedIssuer};

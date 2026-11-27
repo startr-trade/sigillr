@@ -1,0 +1,28 @@
+[package]
+name = "sigillr-pki"
+description = "sigillr: certificates as sigillr sees them (parse, classify, fingerprint, trust anchors, the crypto facade)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+const-oid.workspace = true
+der.workspace = true
+graviola.workspace = true
+rustls.workspace = true
+rustls-graviola.workspace = true
+rustls-webpki.workspace = true
+sigillr-model.workspace = true
+thiserror.workspace = true
+time.workspace = true
+url.workspace = true
+x509-cert.workspace = true
+
+[dev-dependencies]
+time = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true
