@@ -83,6 +83,19 @@ impl Reader {
         Ok(CommitId::new(r.peel_to_id().map_err(git)?.detach()))
     }
 
+    /// The root commit of the first-parent chain that ends at `head`.
+    pub fn root(&self, head: CommitId) -> Result<CommitId, StoreError> {
+        let repo = self.repo();
+        let mut id = head.object_id();
+        loop {
+            let commit = repo.find_commit(id).map_err(git)?;
+            match commit.parent_ids().next() {
+                Some(p) => id = p.detach(),
+                None => return Ok(CommitId::new(id)),
+            }
+        }
+    }
+
     /// Verifies every first-parent commit after `from` up to and including `to`: each has at
     /// most one parent and a `gpgsig` SSHSIG (namespace `git`) by a trusted key over the commit
     /// without that header. Returns how many were checked. If the walk reaches the root without
