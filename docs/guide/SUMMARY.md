@@ -7,6 +7,7 @@
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
 - [Verifying the registry](verifying-the-registry.md)
+- [Looking up keys](looking-up-keys.md)
 - [OpenID Connect](oidc.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)

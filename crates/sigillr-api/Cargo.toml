@@ -35,6 +35,7 @@ protox = "0.9"
 tonic-prost-build = "0.14"
 
 [dev-dependencies]
+criterion.workspace = true
 http-body-util = "0.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
@@ -44,6 +45,10 @@ sqlx.workspace = true
 sigillr-testkit.workspace = true
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[[bench]]
+name = "lookup"
+harness = false
 
 [lints]
 workspace = true
