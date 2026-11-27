@@ -16,7 +16,7 @@ pub enum Kind {
     Origin,
     /// A socket address such as `0.0.0.0:8443`.
     SocketAddr,
-    /// A `humantime` duration (`60s`, `5m`, `48h`, `7d`).
+    /// A duration in the `humantime` notation (`60s`, `5m`, `48h`, `7d`).
     Duration,
     /// A decimal `u32` of at least 1.
     Count,
@@ -103,6 +103,14 @@ pub static SETTINGS: &[Setting] = &[
     s("ended authorisations kept", "SIGILLR_PRIVATE_KEEP_ENDED_GRANTS", Kind::Duration, Value("30d"), false, "FEAT-014"),
     s("public origin (OIDC issuer)", "SIGILLR_PUBLIC_ORIGIN", Kind::Origin, Required, false, "FEAT-018"),
     s("listen address", "SIGILLR_LISTEN", Kind::SocketAddr, Value("0.0.0.0:8443"), false, "FEAT-016"),
+    s("certificate host origin", "SIGILLR_CERT_ORIGIN", Kind::Origin, Unset, false, "FEAT-016"),
+    s("public host TLS certificate", "SIGILLR_TLS_CERT_FILE", Kind::Path, Required, false, "FEAT-016"),
+    s("public host TLS key", "SIGILLR_TLS_KEY_FILE", Kind::Path, Required, false, "FEAT-016"),
+    s("certificate host TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", Kind::Path, Unset, false, "FEAT-016"),
+    s("certificate host TLS key", "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", Kind::Path, Unset, false, "FEAT-016"),
+    s("form token key", "SIGILLR_CSRF_KEY", Kind::Text, Required, true, "FEAT-016"),
+    s("key ticket lifetime", "SIGILLR_KEY_TICKET_TTL", Kind::Duration, Value("10m"), false, "FEAT-016"),
+    s("shutdown grace", "SIGILLR_SHUTDOWN_GRACE", Kind::Duration, Value("25s"), false, "FEAT-016"),
     s("log filter", "SIGILLR_LOG", Kind::Text, Value("info"), false, "FEAT-022"),
     s("log format", "SIGILLR_LOG_FORMAT", Kind::Text, Value(LOG_FORMAT_DEFAULT), false, "FEAT-022"),
     s("lookup cache lifetime", "SIGILLR_LOOKUP_CACHE_MAX_AGE", Kind::Duration, Value("60s"), false, "FEAT-021"),
@@ -113,10 +121,7 @@ pub static SETTINGS: &[Setting] = &[
     s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
-    Setting {
-        status: Status::Reserved,
-        ..s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Text, Unset, false, "FEAT-016, FEAT-017")
-    },
+    s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Path, Unset, false, "FEAT-016, FEAT-017"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

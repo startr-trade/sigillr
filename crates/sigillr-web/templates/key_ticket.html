@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Add a key{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Add a key</h1>
+<p class="mt-4">Open this site in a browser profile that holds the new certificate, go to the claim page and enter the ticket and the code.</p>
+<dl class="mt-6 space-y-2">
+<div><dt class="text-sm font-semibold">Claim page</dt> <dd><a class="font-mono text-seal underline" href="/keys/claim?ticket={{ ticket }}">/keys/claim?ticket={{ ticket }}</a></dd></div>
+<div><dt class="text-sm font-semibold">Ticket</dt> <dd class="font-mono">{{ ticket }}</dd></div>
+<div><dt class="text-sm font-semibold">Code</dt> <dd class="font-mono text-2xl tracking-widest">{{ code }}</dd></div>
+</dl>
+<p class="mt-4 text-sm text-muted">Valid until {{ expires }}, once. After the claim, confirm the new key on your account page with this certificate.</p>
+<p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
+{% endblock %}

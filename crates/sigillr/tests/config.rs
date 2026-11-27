@@ -9,6 +9,8 @@ use sigillr::config::{Config, Default, SETTINGS, Source, parse, setting};
 
 const INDEX_URL: &str = "postgres://sigillr:index-pw@db.internal/index";
 const PRIVATE_URL: &str = "postgresql://sigillr:private-pw@db.internal/private";
+/// 32 bytes (0 to 31) in base64.
+const CSRF_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
 /// Only the required settings.
 fn required() -> BTreeMap<String, String> {
@@ -21,6 +23,9 @@ fn required() -> BTreeMap<String, String> {
         ("SIGILLR_INDEX_DATABASE_URL", INDEX_URL),
         ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
         ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
+        ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
+        ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
+        ("SIGILLR_CSRF_KEY", CSRF_KEY),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -86,6 +91,26 @@ fn defaults_match_configuration_doc() {
     }
 
     let c = Config::from_map(&required()).expect("required settings suffice");
+    let w = &c.web;
+    assert_eq!(w.cert_origin, None);
+    assert_eq!(w.tls.cert_file.to_str(), Some("/run/secrets/tls/tls.crt"));
+    assert_eq!(w.tls.key_file.to_str(), Some("/run/secrets/tls/tls.key"));
+    assert_eq!(w.cert_origin_tls, None);
+    assert_eq!(w.accepted_issuers, None);
+    assert_eq!(
+        w.key_ticket_ttl,
+        dur(default_text("SIGILLR_KEY_TICKET_TTL"))
+    );
+    assert_eq!(
+        w.shutdown_grace,
+        dur(default_text("SIGILLR_SHUTDOWN_GRACE"))
+    );
+    let csrf = setting("SIGILLR_CSRF_KEY").expect("in SETTINGS");
+    assert_eq!(
+        c.shown(csrf),
+        "(set)",
+        "the form token key is never printed"
+    );
     assert_eq!(c.public_origin.as_str(), "https://sigillr.example/");
     assert_eq!(c.listen, default_text("SIGILLR_LISTEN").parse().unwrap());
     assert_eq!(c.log.filter, default_text("SIGILLR_LOG"));
@@ -362,6 +387,9 @@ fn missing_required_setting_refuses_start() {
     let mut vars = base.to_vec();
     vars.push(("SIGILLR_REGISTRY_PATH", registry));
     vars.push(("SIGILLR_REGISTRY_SIGNING_KEY_FILE", key));
+    vars.push(("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"));
+    vars.push(("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"));
+    vars.push(("SIGILLR_CSRF_KEY", CSRF_KEY));
     let (out, took) = serve(&vars);
     assert_eq!(out.status.code(), Some(78));
     assert!(took < Duration::from_secs(2), "took {took:?}");
@@ -374,4 +402,51 @@ fn missing_required_setting_refuses_start() {
         std::net::TcpStream::connect(&addr).is_err(),
         "nothing listens on {addr}"
     );
+}
+
+/// Durations take the `humantime` notation and refuse zero and nonsense.
+#[test]
+fn durations_parse_in_humantime_notation() {
+    assert_eq!(dur("60s"), Duration::from_secs(60));
+    assert_eq!(dur("5m"), Duration::from_secs(300));
+    assert_eq!(dur("48h"), Duration::from_secs(48 * 3600));
+    assert_eq!(dur("7d"), Duration::from_secs(7 * 86_400));
+    assert_eq!(dur("1h 30m"), Duration::from_secs(5400));
+    assert_eq!(dur("250ms"), Duration::from_millis(250));
+    for bad in ["", "0s", "5", "m", "5x", "-5s", "99999999999999999999s"] {
+        assert!(parse::duration(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// FEAT-022 R-2 (failure handling): an unreachable private store does not stop start-up; it is
+/// reported by `readiness`. `Service::start` needs an index, so this uses the index's `TestDb`.
+#[tokio::test]
+async fn service_starts_when_private_store_unreachable() {
+    let mut reg = sigillr_testkit::TempRegistry::new();
+    reg.close();
+    let db = sigillr_testkit::pg::TestDb::new();
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_REGISTRY_PATH".into(),
+        reg.path().to_str().expect("utf8").into(),
+    );
+    vars.insert(
+        "SIGILLR_REGISTRY_SIGNING_KEY_FILE".into(),
+        reg.signing_key_path().to_str().expect("utf8").into(),
+    );
+    vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().into());
+    vars.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        "postgres://u:p@127.0.0.1:1/private".into(),
+    );
+    vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
+    let config = Config::from_map(&vars).expect("config");
+    let service = sigillr::service::Service::start(config)
+        .await
+        .expect("starts without the private store");
+    let r = service.readiness().await;
+    assert!(r.registry && r.index, "{:?}", r.problems);
+    assert!(!r.private);
+    assert!(r.ready(), "the private store is not required for ready");
+    assert!(r.problems.iter().any(|p| p.starts_with("private store")));
 }

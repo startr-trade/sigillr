@@ -1,0 +1,117 @@
+//! `GET /me`: the logged-in identity, its keys, claimed key tickets to confirm, and any login
+//! notice.
+
+use askama::Template;
+use axum::extract::State;
+use axum::response::Response;
+use http::StatusCode;
+use sigillr_account::{LoggedIn, Refusal};
+use sigillr_model::{EffectiveKeyStatus, Issuer};
+use sigillr_pki::fingerprint::short;
+use time::OffsetDateTime;
+use time::macros::format_description;
+
+use crate::AppState;
+use crate::auth::refusal_response;
+use crate::csrf;
+use crate::pages::keys::{FORM_CONFIRM, FORM_OPEN, session_of};
+use crate::pages::page;
+
+/// One key as `/me` lists it.
+pub(crate) struct KeyRow {
+    pub(crate) fingerprint: String,
+    pub(crate) kind: String,
+    pub(crate) not_before: String,
+    pub(crate) not_after: String,
+    pub(crate) status: &'static str,
+    pub(crate) this_one: bool,
+}
+
+/// A claimed key ticket waiting for this identity's confirmation.
+pub(crate) struct ClaimRow {
+    pub(crate) ticket: String,
+    pub(crate) fingerprint: String,
+}
+
+#[derive(Template)]
+#[template(path = "me.html")]
+struct MePage {
+    user_id: String,
+    pseudonym: Option<String>,
+    keys: Vec<KeyRow>,
+    claims: Vec<ClaimRow>,
+    open_csrf: String,
+    confirm_csrf: String,
+}
+
+fn day(t: OffsetDateTime) -> String {
+    t.format(format_description!("[year]-[month]-[day]"))
+        .unwrap_or_default()
+}
+
+/// `GET /me`.
+pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
+    let answer = match st.account.index.identity(&who.user_id).await {
+        Ok((Some(a), _)) => a,
+        Ok((None, _)) => return refusal_response(&Refusal::NotBound, false),
+        Err(e) => {
+            tracing::warn!(error = %e, "index unavailable: /me refused");
+            return refusal_response(&Refusal::Unavailable, false);
+        }
+    };
+    let now = st.clock.now();
+    let claims = match st
+        .account
+        .private
+        .key_tickets()
+        .claimed_for(&who.user_id, now)
+        .await
+    {
+        Ok(t) => t
+            .into_iter()
+            .filter_map(|t| {
+                Some(ClaimRow {
+                    ticket: t.id.to_string(),
+                    fingerprint: short(&t.claimed_fp?),
+                })
+            })
+            .collect(),
+        Err(e) => {
+            tracing::warn!(error = %e, "private store unavailable: /me refused");
+            return refusal_response(&Refusal::Unavailable, false);
+        }
+    };
+    let session = session_of(&who);
+    let keys = answer
+        .keys
+        .iter()
+        .map(|k| KeyRow {
+            fingerprint: short(&k.fingerprint),
+            kind: match &k.issuer {
+                Issuer::SelfSigned => "self-signed".to_owned(),
+                Issuer::Ca { dn } => format!("issued by {dn}"),
+            },
+            not_before: day(k.not_before),
+            not_after: k.not_after.map(day).unwrap_or_default(),
+            status: match k.effective_status(now) {
+                EffectiveKeyStatus::Active => "active",
+                EffectiveKeyStatus::Revoked => "revoked",
+                EffectiveKeyStatus::Expired => "expired",
+                EffectiveKeyStatus::NotYetValid => "not yet valid",
+            },
+            this_one: k.fingerprint == who.key_fingerprint,
+        })
+        .collect();
+    let record = &answer.identity.record;
+    page(
+        StatusCode::OK,
+        &MePage {
+            user_id: record.user_id.as_str().to_owned(),
+            pseudonym: record.pseudonym.as_ref().map(|p| p.as_str().to_owned()),
+            keys,
+            claims,
+            open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
+            confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
+        },
+    )
+}

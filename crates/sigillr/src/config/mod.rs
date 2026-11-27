@@ -72,6 +72,35 @@ pub struct LogConfig {
     pub format: Option<LogFormat>,
 }
 
+/// A server certificate chain and its private key, both PEM files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsFiles {
+    /// The certificate chain, leaf first.
+    pub cert_file: PathBuf,
+    /// The private key.
+    pub key_file: PathBuf,
+}
+
+/// The listener and the certificate login (FEAT-016).
+#[derive(Debug, Clone)]
+pub struct WebSettings {
+    /// The certificate host's origin; `None` is single-host development mode.
+    pub cert_origin: Option<Url>,
+    /// The public host's server certificate.
+    pub tls: TlsFiles,
+    /// The certificate host's server certificate: `Some` when both files are given, which is
+    /// required when `cert_origin` is set.
+    pub cert_origin_tls: Option<TlsFiles>,
+    /// A PEM bundle of the accepted certificate issuers; `None` accepts self-signed only.
+    pub accepted_issuers: Option<PathBuf>,
+    /// The form-token key (secret; its `Debug` prints nothing of it).
+    pub csrf_key: sigillr_web::CsrfKey,
+    /// How long a key ticket stays open.
+    pub key_ticket_ttl: Duration,
+    /// How long requests in flight get at shutdown.
+    pub shutdown_grace: Duration,
+}
+
 /// The whole configuration.
 #[derive(Debug)]
 pub struct Config {
@@ -89,6 +118,8 @@ pub struct Config {
     pub private: PrivateConfig,
     /// The lifetimes.
     pub lifetimes: Lifetimes,
+    /// The listener and the certificate login.
+    pub web: WebSettings,
     /// How long a lookup answer may be cached (FEAT-021).
     pub lookup_cache_max_age: Duration,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
@@ -314,7 +345,48 @@ impl Config {
         let idle = raw.duration("SIGILLR_REFRESH_IDLE");
         let absolute = raw.duration("SIGILLR_REFRESH_ABSOLUTE");
         let revocation = raw.duration("SIGILLR_REVOCATION_CACHE_MAX");
-        // Reserved (SIGILLR_ACCEPTED_ISSUERS): accepted by the unknown-variable check, not read.
+        let cert_origin = match raw.text("SIGILLR_CERT_ORIGIN") {
+            None => Some(None),
+            Some(_) => raw.parse("SIGILLR_CERT_ORIGIN", |t| parse::origin(t).map(Some)),
+        };
+        let tls_cert = raw.parse("SIGILLR_TLS_CERT_FILE", |t| Ok(PathBuf::from(t)));
+        let tls_key = raw.parse("SIGILLR_TLS_KEY_FILE", |t| Ok(PathBuf::from(t)));
+        let cert_origin_cert = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_CERT_FILE")
+            .map(PathBuf::from);
+        let cert_origin_key = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_KEY_FILE")
+            .map(PathBuf::from);
+        // Required when the certificate origin is set.
+        if raw.text("SIGILLR_CERT_ORIGIN").is_some() {
+            for (env, given) in [
+                (
+                    "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE",
+                    cert_origin_cert.is_some(),
+                ),
+                (
+                    "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE",
+                    cert_origin_key.is_some(),
+                ),
+            ] {
+                if !given {
+                    raw.err.missing.push(setting(env).expect("in SETTINGS"));
+                }
+            }
+        }
+        let cert_origin_tls = match (cert_origin_cert, cert_origin_key) {
+            (Some(cert_file), Some(key_file)) => Some(TlsFiles {
+                cert_file,
+                key_file,
+            }),
+            _ => None,
+        };
+        let accepted_issuers = raw.text("SIGILLR_ACCEPTED_ISSUERS").map(PathBuf::from);
+        let csrf_key = raw.parse("SIGILLR_CSRF_KEY", |t| {
+            sigillr_web::CsrfKey::from_base64(t).map_err(|_| "must be 32 bytes in base64".into())
+        });
+        let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
+        let shutdown_grace = raw.duration("SIGILLR_SHUTDOWN_GRACE");
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -379,6 +451,18 @@ impl Config {
                 revocation_cache_max: revocation?,
             },
             lookup_cache_max_age: lookup?,
+            web: WebSettings {
+                cert_origin: cert_origin?,
+                tls: TlsFiles {
+                    cert_file: tls_cert?,
+                    key_file: tls_key?,
+                },
+                cert_origin_tls,
+                accepted_issuers,
+                csrf_key: csrf_key?,
+                key_ticket_ttl: key_ticket_ttl?,
+                shutdown_grace: shutdown_grace?,
+            },
             public_origin,
             unknown,
             sources,
