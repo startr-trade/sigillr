@@ -609,3 +609,70 @@ fn preconditions_checked_at_fast_forward() {
         .unwrap();
     assert_eq!(reg.head(), c.commit);
 }
+
+#[test]
+fn revoke_records_revocation_metric() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(
+            PeriodicReader::builder(exporter.clone())
+                .with_interval(std::time::Duration::from_secs(3600))
+                .build(),
+        )
+        .build();
+    let mut tr = TempRegistry::new();
+    tr.registry_mut()
+        .set_metrics(sigillr_telemetry::Metrics::new(&provider.meter("sigillr")));
+    let reg = tr.registry();
+    let later = NOW + time::Duration::hours(1);
+    let mut fps = Vec::new();
+    for i in 1..=3 {
+        let req = register_request(i, NOW);
+        fps.push((req.user_id.clone(), req.key.fingerprint));
+        reg.register(req, NOW).unwrap();
+    }
+    // a failed revoke records nothing
+    let other = new_key(Alg::Ed25519, NOW).fingerprint;
+    assert!(
+        reg.revoke_key(&fps[0].0, &other, By::User, "user", None, later)
+            .is_err()
+    );
+    reg.revoke_key(&fps[0].0, &fps[0].1, By::User, "user", None, later)
+        .unwrap();
+    reg.revoke_key(&fps[1].0, &fps[1].1, By::Ca, "ca", None, later)
+        .unwrap();
+    reg.revoke_key(&fps[2].0, &fps[2].1, By::Service, "service", None, later)
+        .unwrap();
+
+    provider.force_flush().unwrap();
+    let rm = exporter.get_finished_metrics().unwrap().pop().unwrap();
+    let mut seen = Vec::new();
+    for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+        if m.name() != "sigillr.revocations" {
+            continue;
+        }
+        if let AggregatedMetrics::U64(MetricData::Sum(s)) = m.data() {
+            for p in s.data_points() {
+                let by: Vec<String> = p
+                    .attributes()
+                    .map(|kv| kv.value.as_str().to_string())
+                    .collect();
+                seen.push((by, p.value()));
+            }
+        }
+    }
+    let total: u64 = seen.iter().map(|(_, v)| v).sum();
+    assert_eq!(total, 2, "{seen:?}");
+    assert!(
+        seen.iter().any(|(b, v)| b == &["user"] && *v == 1),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter().any(|(b, v)| b == &["ca"] && *v == 1),
+        "{seen:?}"
+    );
+}

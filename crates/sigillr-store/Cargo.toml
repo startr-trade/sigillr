@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 gix.workspace = true
+sigillr-telemetry.workspace = true
 sigillr-model.workspace = true
 ssh-key.workspace = true
 thiserror.workspace = true
@@ -20,6 +21,8 @@ tracing.workspace = true
 criterion.workspace = true
 sigillr-testkit.workspace = true
 tempfile.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 time = { workspace = true, features = ["macros"] }
 
 [[bench]]
