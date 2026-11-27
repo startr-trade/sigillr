@@ -18,6 +18,7 @@ use sigillr_model::{
     Bound, By, Fingerprint, KeyRecord, KeyStatus, Kind, Mapping, OpKind, Pseudonym, UserId,
 };
 use sigillr_store::{NewKey, Register, Registry};
+use sigillr_telemetry::{LOOKUPS, LookupKey, LookupResult, Metrics};
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
 use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
@@ -52,6 +53,11 @@ impl Env {
 
 /// A registry, a database and an index ensured at the registry's head, and the router on them.
 async fn env() -> Env {
+    env_with(Metrics::noop()).await
+}
+
+/// As [`env`], recording through `metrics`.
+async fn env_with(metrics: Metrics) -> Env {
     let tr = TempRegistry::new();
     let db = TestDb::new();
     let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
@@ -66,6 +72,7 @@ async fn env() -> Env {
         reader,
         cache_max_age: Duration::from_secs(MAX_AGE),
         catchup_timeout: Duration::from_secs(2),
+        metrics,
     });
     Env {
         tr,
@@ -655,4 +662,96 @@ async fn grpc_lookup_matches_rest() {
         .expect_err("unavailable");
     assert_eq!(err.code(), tonic::Code::Unavailable);
     assert_eq!(code_of(&err), "index_unavailable");
+}
+
+/// The `sigillr.lookups` count for each (`key`, `result`) pair, from one export of `provider`.
+fn lookup_counts(
+    provider: &opentelemetry_sdk::metrics::SdkMeterProvider,
+    exporter: &opentelemetry_sdk::metrics::InMemoryMetricExporter,
+) -> std::collections::BTreeMap<(String, String), u64> {
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    provider.force_flush().expect("flush");
+    let rm = exporter
+        .get_finished_metrics()
+        .expect("metrics")
+        .pop()
+        .expect("one export");
+    let mut counts = std::collections::BTreeMap::new();
+    for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+        if m.name() != LOOKUPS {
+            continue;
+        }
+        let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() else {
+            panic!("{LOOKUPS} is not a u64 sum");
+        };
+        for p in sum.data_points() {
+            let label = |k: &str| {
+                p.attributes()
+                    .find(|kv| kv.key.as_str() == k)
+                    .map(|kv| kv.value.as_str().into_owned())
+                    .expect("label")
+            };
+            counts.insert((label("key"), label("result")), p.value());
+        }
+    }
+    counts
+}
+
+/// T8: every answered lookup, REST or gRPC, moves `sigillr.lookups` once with its key and result;
+/// a 400 does not.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookups_move_lookup_counter() {
+    use opentelemetry::metrics::MeterProvider as _;
+    let exporter = opentelemetry_sdk::metrics::InMemoryMetricExporter::default();
+    let provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
+        .with_reader(
+            opentelemetry_sdk::metrics::PeriodicReader::builder(exporter.clone())
+                .with_interval(Duration::from_secs(3600))
+                .build(),
+        )
+        .build();
+    let e = env_with(Metrics::new(&provider.meter("sigillr"))).await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let unknown = Fingerprint::of_spki(b"never registered");
+
+    for (path, want) in [
+        (format!("/v1/keys/{fp}"), StatusCode::OK),
+        (format!("/v1/keys/{unknown}"), StatusCode::NOT_FOUND),
+        ("/v1/identities/alice".to_owned(), StatusCode::OK),
+        ("/v1/identities/nobody".to_owned(), StatusCode::NOT_FOUND),
+        ("/v1/keys/sha256:abc".to_owned(), StatusCode::BAD_REQUEST),
+        (
+            "/v1/identities/a@b.example".to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (st, _, body) = get(&e.app, &path).await;
+        assert_eq!(st, want, "{path}: {body}");
+    }
+    let mut client = LookupClient::new(e.app.clone());
+    client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: fp.to_string(),
+        })
+        .await
+        .expect("grpc get_key");
+    client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "nobody".to_owned(),
+        })
+        .await
+        .expect_err("grpc get_identity of nobody");
+
+    let counts = lookup_counts(&provider, &exporter);
+    let n = |k: LookupKey, r: LookupResult| {
+        counts
+            .get(&(k.as_str().to_owned(), r.as_str().to_owned()))
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(n(LookupKey::Fingerprint, LookupResult::Found), 2);
+    assert_eq!(n(LookupKey::Fingerprint, LookupResult::NotFound), 1);
+    assert_eq!(n(LookupKey::UserId, LookupResult::Found), 1);
+    assert_eq!(n(LookupKey::UserId, LookupResult::NotFound), 2);
 }

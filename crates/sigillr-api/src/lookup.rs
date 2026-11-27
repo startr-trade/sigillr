@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
 use sigillr_model::{CommitId, Fingerprint, names};
+use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
@@ -85,20 +86,27 @@ fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
         })
 }
 
-/// Looks up the key `fp` (any accepted form): the answer and its cache lifetime.
+/// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
+/// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
 pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
     let fp = Fingerprint::from_str(fp).map_err(|_| Problem::invalid_fingerprint())?;
     fresh(s).await?;
     let (answer, commit) = s.index.key(&fp).await.map_err(|e| index_problem(&e))?;
     let now = OffsetDateTime::now_utc();
     match answer {
-        None => Err(Problem::key_not_found(
-            commit.to_string(),
-            max_age(s.cache_max_age, now, &[]),
-        )),
+        None => {
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::NotFound);
+            Err(Problem::key_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
         Some(a) => {
             let n = max_age(s.cache_max_age, now, &[&a.key]);
             let inst = instance(s, commit)?;
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::Found);
             Ok((KeyLookup::from_answer(&a, now, n, &inst), n))
         }
     }
@@ -114,14 +122,18 @@ pub(crate) async fn lookup_identity(
     let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;
     let now = OffsetDateTime::now_utc();
     match answer {
-        None => Err(Problem::identity_not_found(
-            commit.to_string(),
-            max_age(s.cache_max_age, now, &[]),
-        )),
+        None => {
+            s.metrics.lookup(LookupKey::UserId, LookupResult::NotFound);
+            Err(Problem::identity_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
         Some(a) => {
             let keys: Vec<_> = a.keys.iter().collect();
             let n = max_age(s.cache_max_age, now, &keys);
             let inst = instance(s, commit)?;
+            s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
             Ok((IdentityLookup::from_answer(&a, now, n, &inst), n))
         }
     }

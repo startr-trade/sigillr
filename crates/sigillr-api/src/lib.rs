@@ -20,6 +20,7 @@ use axum::extract::MatchedPath;
 use http::{Method, Request};
 use sigillr_index::Index;
 use sigillr_store::Reader;
+use sigillr_telemetry::Metrics;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
@@ -39,6 +40,8 @@ pub struct ApiState {
     pub cache_max_age: Duration,
     /// `SIGILLR_INDEX_CATCHUP_TIMEOUT`: how long a lookup waits for the index to catch up.
     pub catchup_timeout: Duration,
+    /// The recorders: one `lookup` per answered lookup (FEAT-024).
+    pub metrics: Metrics,
 }
 
 /// The contract's fixed part: its title and version.

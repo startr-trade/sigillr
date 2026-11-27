@@ -18,6 +18,7 @@ serde_json.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-store.workspace = true
+sigillr-telemetry.workspace = true
 time.workspace = true
 tokio.workspace = true
 tonic = { version = "0.14", default-features = false, features = ["codegen", "router"] }
@@ -34,6 +35,8 @@ tonic-prost-build = "0.14"
 
 [dev-dependencies]
 http-body-util = "0.1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 secrecy.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
