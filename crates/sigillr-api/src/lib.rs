@@ -11,6 +11,7 @@ pub mod cache;
 pub mod docs;
 mod fresh;
 pub mod grpc;
+pub mod health;
 mod lookup;
 
 use std::time::Duration;
@@ -42,6 +43,8 @@ pub struct ApiState {
     pub catchup_timeout: Duration,
     /// The recorders: one `lookup` per answered lookup (FEAT-024).
     pub metrics: Metrics,
+    /// Where `/readyz` gets its answer (`sigillr`'s `Service`).
+    pub readiness: health::ReadyState,
 }
 
 /// The contract's fixed part: its title and version.
@@ -66,9 +69,11 @@ fn api() -> OpenApiRouter<ApiState> {
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
 /// `/openapi.json` and `/docs`; and the gRPC service `sigillr.lookup.v1.Lookup`, on the same
-/// router (its paths are `/sigillr.lookup.v1.Lookup/*`, requested as `application/grpc`).
+/// router (its paths are `/sigillr.lookup.v1.Lookup/*`, requested as `application/grpc`); and
+/// the operator routes `/healthz` and `/readyz`, which the contract leaves out.
 pub fn router(state: ApiState) -> Router {
     let grpc = grpc::router(state.clone());
+    let health = health::router(state.readiness.clone());
     let (v1, _) = api().split_for_parts();
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -86,6 +91,7 @@ pub fn router(state: ApiState) -> Router {
         )
         .with_state(state)
         .merge(docs::router())
+        .merge(health)
         .merge(grpc)
 }
 

@@ -56,25 +56,8 @@ pub fn exit_code(e: &StartError) -> i32 {
     }
 }
 
-/// Whether the service can answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Readiness {
-    /// The registry is open and its head readable.
-    pub registry: bool,
-    /// The index is reachable and caught up to the registry's head within the catch-up timeout.
-    pub index: bool,
-    /// The private store is reachable and migrated (reported; not required).
-    pub private: bool,
-    /// One line per part that is not ready, saying why.
-    pub problems: Vec<String>,
-}
-
-impl Readiness {
-    /// Ready when the registry and the index are; the private store is not required.
-    pub fn ready(&self) -> bool {
-        self.registry && self.index
-    }
-}
+/// Whether the service can answer: the `/readyz` body, defined where the route is.
+pub use sigillr_api::health::Readiness;
 
 /// The composed service. Cheap to clone.
 #[derive(Clone)]
@@ -199,12 +182,7 @@ impl Service {
                 false
             }
         };
-        Readiness {
-            registry,
-            index,
-            private,
-            problems,
-        }
+        Readiness::new(registry, index, private, problems)
     }
 }
 

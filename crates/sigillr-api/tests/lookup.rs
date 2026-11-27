@@ -51,6 +51,16 @@ impl Env {
     }
 }
 
+/// A readiness source that is always ready: `/readyz` is tested in `health.rs`.
+struct Ready;
+
+#[sigillr_api::health::async_trait]
+impl sigillr_api::health::ReadinessSource for Ready {
+    async fn readiness(&self) -> sigillr_api::health::Readiness {
+        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
+    }
+}
+
 /// A registry, a database and an index ensured at the registry's head, and the router on them.
 async fn env() -> Env {
     env_with(Metrics::noop()).await
@@ -73,6 +83,7 @@ async fn env_with(metrics: Metrics) -> Env {
         cache_max_age: Duration::from_secs(MAX_AGE),
         catchup_timeout: Duration::from_secs(2),
         metrics,
+        readiness: std::sync::Arc::new(Ready),
     });
     Env {
         tr,
