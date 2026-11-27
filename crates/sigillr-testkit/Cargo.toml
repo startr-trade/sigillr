@@ -1,0 +1,28 @@
+[package]
+name = "sigillr-testkit"
+description = "sigillr: shared test helpers (temporary registries, random keys, fixtures, PostgreSQL test databases)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+p256.workspace = true
+sigillr-model.workspace = true
+sigillr-store.workspace = true
+ssh-key.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

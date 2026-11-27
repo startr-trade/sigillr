@@ -1,0 +1,228 @@
+//! FEAT-011: the registry's record types and formats.
+
+use sigillr_model::{
+    Bound, By, EffectiveKeyStatus, FingerprintError, FormatError, FpAlg, IdentityRecord,
+    IdentityStatus, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind, OpKind, OpRecord, OpSeq,
+    Proofing, Pseudonym, Revocation, UserId, from_yaml, to_yaml,
+};
+use sigillr_model::{Fingerprint, format};
+use time::OffsetDateTime;
+use time::macros::datetime;
+
+const NOW: OffsetDateTime = datetime!(2026-11-22 10:00:00 UTC);
+
+fn alice() -> IdentityRecord {
+    IdentityRecord::new(
+        UserId::from_registry("alice").unwrap(),
+        Kind::Person,
+        Pseudonym::from_registry("Alice").unwrap(),
+        vec![],
+        NOW,
+    )
+}
+
+fn key() -> KeyRecord {
+    KeyRecord {
+        fingerprint: Fingerprint::of_spki(b"spki"),
+        key_type: KeyType::X509,
+        usage: KeyUsage::Login,
+        algorithm: "ecdsa-p256".into(),
+        public_key: format::spki_to_pem(b"spki"),
+        not_before: datetime!(2026-11-22 00:00:00 UTC),
+        not_after: Some(datetime!(2027-11-22 00:00:00 UTC)),
+        issuer: Issuer::SelfSigned,
+        status: KeyStatus::Active,
+        bound: Bound {
+            at: NOW,
+            op: OpSeq::new(2),
+        },
+        revoked: None,
+        subkeys: vec![],
+    }
+}
+
+/// R-2: a new identity is self-asserted and active, and says so in its YAML.
+#[test]
+fn new_identity_is_self_asserted() {
+    let r = alice();
+    assert_eq!(r.proofing, Proofing::SelfAsserted);
+    assert_eq!(r.status, IdentityStatus::Active);
+    let yaml = String::from_utf8(to_yaml(&r)).unwrap();
+    assert!(yaml.contains("proofing: self-asserted"), "{yaml}");
+    assert!(yaml.starts_with("format: sigillr.identity/v1\n"), "{yaml}");
+    assert!(yaml.ends_with('\n'));
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).unwrap();
+    assert_eq!(back, r);
+}
+
+#[test]
+fn fingerprint_parse_forms() {
+    let hex64 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    let x: Fingerprint = format!("sha256:{hex64}").parse().unwrap();
+    assert_eq!(x.alg(), FpAlg::Sha256);
+    assert_eq!(x.hex(), hex64);
+    assert_eq!(x.to_string(), format!("sha256:{hex64}"));
+    assert_eq!(x.file_name(), format!("sha256-{hex64}"));
+    // dash form, upper case, and bare 64 hex all give the same X.509 fingerprint
+    assert_eq!(
+        format!("SHA256-{}", hex64.to_uppercase()).parse::<Fingerprint>(),
+        Ok(x)
+    );
+    assert_eq!(hex64.parse::<Fingerprint>(), Ok(x));
+    assert_eq!(x.file_name().parse::<Fingerprint>(), Ok(x));
+
+    let s: Fingerprint = format!("ssh:{hex64}").parse().unwrap();
+    assert_eq!(s.alg(), FpAlg::Ssh);
+    assert_eq!(s.to_string(), format!("ssh:{hex64}"));
+    assert_ne!(s, x);
+
+    let v4 = "0123456789abcdef0123456789abcdef01234567";
+    let g: Fingerprint = format!("gpg:{v4}").parse().unwrap();
+    assert_eq!(g.alg(), FpAlg::Gpg);
+    assert_eq!(g.hex(), v4);
+    assert_eq!(g, Fingerprint::from_openpgp(g.as_bytes()).unwrap());
+    let v6: Fingerprint = format!("gpg-{hex64}").parse().unwrap();
+    assert_eq!(v6.as_bytes().len(), 32);
+    assert_eq!(
+        Fingerprint::from_openpgp(&[0u8; 21]),
+        Err(FingerprintError::BadLength)
+    );
+
+    assert_eq!(
+        format!("md5:{hex64}").parse::<Fingerprint>(),
+        Err(FingerprintError::UnknownAlgorithm)
+    );
+    assert_eq!(
+        "sha256:zz".parse::<Fingerprint>(),
+        Err(FingerprintError::BadHex)
+    );
+    assert_eq!(
+        format!("sha256:{v4}").parse::<Fingerprint>(),
+        Err(FingerprintError::BadLength)
+    );
+    assert!("".parse::<Fingerprint>().is_err());
+}
+
+/// Every name a record contributes to a registry path is lower-case ASCII with no `:`, `/` or
+/// `\`, so the repository checks out on Windows and on case-insensitive file systems.
+#[test]
+fn layout_paths_are_portable() {
+    let portable = |s: &str| {
+        !s.is_empty()
+            && s.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+            })
+            && !s.starts_with('.')
+    };
+    let fps = [
+        Fingerprint::of_spki(b"a"),
+        Fingerprint::of_ssh_blob(b"b"),
+        Fingerprint::from_openpgp(&[0xAB; 20]).unwrap(),
+    ];
+    for fp in fps {
+        assert!(portable(&fp.file_name()), "{}", fp.file_name());
+        assert!(portable(&format!("{}.yaml", fp.file_name())));
+    }
+    assert!(portable(
+        UserId::from_registry("alice-01.b_c").unwrap().as_str()
+    ));
+    for bad in [
+        "", "Alice", "a/b", "a\\b", "a:b", ".", "..", ".hidden", "a b", "é",
+    ] {
+        assert!(UserId::from_registry(bad).is_err(), "{bad:?} accepted");
+    }
+}
+
+#[test]
+fn key_and_op_records_round_trip() {
+    let mut k = key();
+    let yaml = to_yaml(&k);
+    let text = String::from_utf8(yaml.clone()).unwrap();
+    assert!(text.starts_with("format: sigillr.key/v1\n"), "{text}");
+    assert!(text.contains("issuer: self-signed"), "{text}");
+    assert!(!text.contains("subkeys"), "{text}");
+    assert_eq!(from_yaml::<KeyRecord>(&yaml).unwrap(), k);
+    assert_eq!(to_yaml(&k), yaml, "deterministic");
+
+    k.issuer = Issuer::Ca {
+        dn: "CN=Example CA,O=Example".into(),
+    };
+    k.status = KeyStatus::Revoked;
+    k.revoked = Some(Revocation {
+        at: NOW,
+        by: By::Ca,
+        reason: "ca:key_compromise".into(),
+        op: OpSeq::new(3),
+    });
+    assert_eq!(from_yaml::<KeyRecord>(&to_yaml(&k)).unwrap(), k);
+    assert_eq!(k.effective_status(NOW), EffectiveKeyStatus::Revoked);
+
+    let op = OpRecord {
+        seq: OpSeq::new(2),
+        op: OpKind::BIND,
+        at: NOW,
+        user_id: UserId::from_registry("alice").unwrap(),
+        by: By::User,
+        key: Some(k.fingerprint),
+        detail: Default::default(),
+        prev: Some([7u8; 32]),
+    };
+    let yaml = to_yaml(&op);
+    let text = String::from_utf8(yaml.clone()).unwrap();
+    assert!(text.starts_with("format: sigillr.op/v1\n"), "{text}");
+    assert!(text.contains("op: bind"), "{text}");
+    assert_eq!(from_yaml::<OpRecord>(&yaml).unwrap(), op);
+
+    let first = OpRecord {
+        seq: OpSeq::FIRST,
+        prev: None,
+        ..op
+    };
+    assert_eq!(from_yaml::<OpRecord>(&to_yaml(&first)).unwrap(), first);
+}
+
+#[test]
+fn unknown_fields_and_kinds_are_kept_unknown_versions_refused() {
+    let yaml = b"format: sigillr.op/v1\nseq: 4\nop: totp-renew\nat: 2026-11-22T10:00:00Z\nuser_id: alice\nby: user\ndetail: {x: 1}\nprev: null\nfuture_field: 3\n";
+    let op: OpRecord = from_yaml(yaml).unwrap();
+    assert_eq!(op.op.as_str(), "totp-renew");
+    assert_eq!(op.detail.len(), 1);
+
+    let v2 = b"format: sigillr.op/v2\nseq: 1\n";
+    assert!(matches!(
+        from_yaml::<OpRecord>(v2),
+        Err(FormatError::UnknownVersion(_))
+    ));
+    assert!(matches!(
+        from_yaml::<IdentityRecord>(yaml),
+        Err(FormatError::WrongKind { .. })
+    ));
+    assert!(matches!(
+        from_yaml::<OpRecord>(b"seq: 1\n"),
+        Err(FormatError::MissingFormat)
+    ));
+}
+
+#[test]
+fn effective_status_orders_expired_and_not_yet_valid() {
+    let k = key();
+    assert_eq!(k.effective_status(NOW), EffectiveKeyStatus::Active);
+    assert_eq!(
+        k.effective_status(datetime!(2027-11-22 00:00:00 UTC)),
+        EffectiveKeyStatus::Expired
+    );
+    assert_eq!(
+        k.effective_status(datetime!(2026-11-21 00:00:00 UTC)),
+        EffectiveKeyStatus::NotYetValid
+    );
+}
+
+#[test]
+fn spki_pem_round_trips() {
+    let pem = format::spki_to_pem(b"\x30\x03\x02\x01\x00");
+    assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+    assert_eq!(
+        format::spki_from_pem(&pem).unwrap(),
+        b"\x30\x03\x02\x01\x00"
+    );
+}
