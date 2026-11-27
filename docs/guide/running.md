@@ -12,6 +12,22 @@ cargo build --release --locked
 ./target/release/sigillr --help
 ```
 
+## Preparing the index
+
+The relational index is disposable and is rebuilt from the registry. A migration job runs
+`sigillr index prepare` before a rollout. It verifies the registry, builds the next index schema
+from its head and exits 0 printing `prepared at <commit>: <n> identities, <k> keys in <s> s`. It
+never swaps, so a running service is not disturbed; the new version swaps the schema in when it
+starts. Running it twice is safe.
+
+```sh
+SIGILLR_INDEX_DATABASE_URL=postgres://… sigillr index prepare --from /var/lib/sigillr/registry
+sigillr index status    # live and next schema hashes, the commit, the lag behind the head
+```
+
+Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
+`SIGILLR_REGISTRY_PATH`.
+
 ## What later releases add
 
 The current build is the workspace skeleton: it has the command-line entry point and nothing that

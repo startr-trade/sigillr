@@ -38,6 +38,9 @@ pub enum StoreError {
     /// The key is already revoked.
     #[error("the key is already revoked")]
     KeyAlreadyRevoked,
+    /// A precondition of the write did not hold at head; nothing was written.
+    #[error("precondition failed: {0:?}")]
+    PreconditionFailed(crate::edit::Precondition),
     /// A commit in the chain has no signature.
     #[error("commit {0} is not signed")]
     Unsigned(CommitId),
