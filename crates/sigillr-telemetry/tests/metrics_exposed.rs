@@ -14,10 +14,11 @@ use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
-    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, LOGOUT_DELIVERIES, LOOKUPS,
-    LogoutResult, LookupKey, LookupResult, Metrics, REGISTRATIONS, REVOCATIONS,
-    RegistrationOutcome, RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry,
-    TelemetryConfig, TokenKind,
+    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, INDEX_REBUILD_DURATION,
+    INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation, LOGOUT_DELIVERIES,
+    LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES, REGISTRATIONS,
+    REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome, RevokedBy,
+    SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
 
@@ -146,6 +147,10 @@ async fn metrics_exposed() {
     m.introspection(true);
     m.token_revocation(TokenKind::Refresh);
     m.second_factor_renewal();
+    m.revocation_check(CheckSource::None, CheckResult::Unknown);
+    m.ca_status_unknown_keys(3);
+    m.kms_error(KmsOperation::Seal);
+    m.recovery(RecoveryResult::Lapsed);
     telemetry.shutdown().await;
 
     let requests = stub.0.lock().unwrap().clone();
@@ -195,6 +200,14 @@ async fn metrics_exposed() {
             "{renewal}".to_owned(),
             "sum",
         ),
+        (REVOCATION_CHECKS.to_owned(), "{check}".to_owned(), "sum"),
+        (
+            CA_STATUS_UNKNOWN_KEYS.to_owned(),
+            "{key}".to_owned(),
+            "gauge",
+        ),
+        (KMS_ERRORS.to_owned(), "{error}".to_owned(), "sum"),
+        (RECOVERIES.to_owned(), "{recovery}".to_owned(), "sum"),
     ];
     expected.sort();
     assert_eq!(shapes(last), expected);
@@ -215,6 +228,12 @@ async fn metrics_exposed() {
         sum_points(last, SECOND_FACTOR_RENEWALS),
         vec![(Vec::new(), 1)]
     );
+    assert!(
+        sum_points(last, REVOCATION_CHECKS)
+            .contains(&(pairs(&[("result", "unknown"), ("source", "none")]), 1))
+    );
+    assert!(sum_points(last, KMS_ERRORS).contains(&(pairs(&[("operation", "seal")]), 1)));
+    assert!(sum_points(last, RECOVERIES).contains(&(pairs(&[("result", "lapsed")]), 1)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -257,6 +276,15 @@ async fn metrics_start_at_zero() {
         sum_points(&first, SECOND_FACTOR_RENEWALS),
         vec![(Vec::new(), 0)]
     );
+    let checks = sum_points(&first, REVOCATION_CHECKS);
+    assert_eq!(checks.len(), 12, "{checks:?}");
+    assert!(checks.iter().all(|(_, v)| *v == 0));
+    let kms = sum_points(&first, KMS_ERRORS);
+    assert_eq!(kms.len(), 2, "{kms:?}");
+    assert!(kms.iter().all(|(_, v)| *v == 0));
+    let rec = sum_points(&first, RECOVERIES);
+    assert_eq!(rec.len(), 4, "{rec:?}");
+    assert!(rec.iter().all(|(_, v)| *v == 0));
     telemetry.shutdown().await;
 }
 
@@ -277,6 +305,10 @@ fn telemetry_off_without_endpoint() {
     m.introspection(true);
     m.token_revocation(TokenKind::Access);
     m.second_factor_renewal();
+    m.revocation_check(CheckSource::Crl, CheckResult::Good);
+    m.ca_status_unknown_keys(0);
+    m.kms_error(KmsOperation::Open);
+    m.recovery(RecoveryResult::Requested);
     tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(telemetry.shutdown());

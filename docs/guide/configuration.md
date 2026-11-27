@@ -120,3 +120,22 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
 - The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.
+- Metrics (FEAT-024) use the standard OpenTelemetry variables, not `SIGILLR_*` ones, and are not in
+  the table above. `OTEL_EXPORTER_OTLP_ENDPOINT` is the collector's `http` or `https` URL (OTLP over
+  gRPC); unset, metrics are off and the server starts as usual. `OTEL_METRIC_EXPORT_INTERVAL` is the
+  export interval in milliseconds (default `60000`). `OTEL_SERVICE_NAME` overrides `service.name`
+  (default `sigillr`). `OTEL_EXPORTER_OTLP_HEADERS` carries credentials for the collector and is
+  never logged. An unparsable endpoint or interval stops the server, naming the variable. On
+  shutdown the last metrics are flushed (at most five seconds).
+
+## Metrics
+
+Every label value is from a closed list; no metric carries a user id, key or certificate detail.
+
+- `sigillr.revocation.checks` (`sigillr_revocation_checks_total`, `{check}`): labels `source`
+  (`staple`, `ocsp`, `crl`, `none`) and `result` (`good`, `revoked`, `unknown`).
+- `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`, gauge, `{key}`): CA-issued
+  keys with no fresh revocation answer, set at the end of each CA sweep.
+- `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
+- `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
+  `effective`, `cancelled`, `lapsed`).

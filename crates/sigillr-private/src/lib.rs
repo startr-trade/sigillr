@@ -24,8 +24,8 @@ mod key_tickets;
 mod lock;
 mod purge;
 mod refresh;
-mod second_factor;
 mod revocation_inputs;
+mod second_factor;
 
 pub use ca_status::CaStatusTable;
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
@@ -37,11 +37,11 @@ pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
 };
+pub use revocation_inputs::RevocationInputsTable;
 pub use second_factor::{
     AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
     SecondFactorStore,
 };
-pub use revocation_inputs::RevocationInputsTable;
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";

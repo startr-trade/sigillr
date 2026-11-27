@@ -114,7 +114,19 @@ fn serve() -> ExitCode {
         }
     };
     runtime.block_on(async {
-        match crate::service::Service::start(config).await {
+        // Metrics from the environment; without an endpoint they are off and the server starts.
+        let exporter = match crate::serve::start_exporter(None, env!("CARGO_PKG_VERSION")) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(EXIT_CONFIG);
+            }
+        };
+        let opts = crate::service::StartOptions {
+            metrics: exporter.metrics.clone(),
+            ..crate::service::StartOptions::default()
+        };
+        let code = match crate::service::Service::start_with(config, opts).await {
             Ok(service) => {
                 // 4. The listener: both hosts on the one port, until SIGTERM.
                 let served = match crate::serve::bind(&service.config).await {
@@ -136,7 +148,10 @@ fn serve() -> ExitCode {
                 let code = crate::service::exit_code(&e);
                 ExitCode::from(u8::try_from(code).unwrap_or(1))
             }
-        }
+        };
+        // Graceful shutdown: flush the last metrics.
+        exporter.shutdown().await;
+        code
     })
 }
 
