@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 gix.workspace = true
-sha2.workspace = true
 sigillr-model.workspace = true
 ssh-key.workspace = true
 thiserror.workspace = true
@@ -18,7 +17,9 @@ time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+sigillr-testkit.workspace = true
 tempfile.workspace = true
+time = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true
