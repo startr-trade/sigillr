@@ -329,6 +329,10 @@ pub async fn run(
         service.private.clone(),
         Arc::clone(&service.clock),
     ));
+    jobs.add(sigillr_account::finaliser_job(
+        Arc::clone(&service.account),
+        service.config.recovery.finaliser_interval,
+    ));
     let stop_jobs = CancellationToken::new();
     let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {

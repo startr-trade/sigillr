@@ -42,7 +42,7 @@ ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519", 
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "parallel"] }
 tempfile = "3.20.0"
 # rustls without a bundled provider: HttpFetch hands it a config built on graviola (Q-2).
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
@@ -73,15 +73,19 @@ unicode-security = "0.1.3"
 regex = "1.13.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 uuid = { version = "1.18", features = ["v4"] }
+# FEAT-032: the second factor (pure Rust; reqwest with rustls and the graviola provider, no C).
+rustls-native-certs = "0.8"
+hmac = "0.12"
+sha1 = "0.10"
+argon2 = { version = "0.5", features = ["std"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+data-encoding = "2"
+subtle = "2"
+askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 # FEAT-017: revocation checks and the job scheduler (pure Rust).
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 tokio-util = { version = "0.7", default-features = false }
 moka = { version = "0.12", default-features = false, features = ["future"] }
-rustls-native-certs = "0.8"
 x509-ocsp = { version = "0.2", default-features = false }
-sha1 = { version = "0.10", default-features = false }
 humantime = "2.3"
-askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
-hmac = "0.12"
-data-encoding = "2"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }

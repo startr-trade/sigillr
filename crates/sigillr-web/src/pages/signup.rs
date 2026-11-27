@@ -212,7 +212,8 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             })),
         )
             .into_response(),
-        Ok(_) => see_other("/me"),
+        // FEAT-032: sign-up lands on the two-factor page.
+        Ok(_) => see_other("/me/2fa"),
         Err(e) => refused(&st, &session, e, typed, json),
     }
 }

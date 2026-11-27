@@ -71,12 +71,12 @@ impl TestServer {
 
     /// A server with `opts`.
     pub async fn start_with(opts: Options) -> TestServer {
-        TestServer::start_with_env(opts, &[]).await
+        TestServer::start_with_env::<&str>(opts, &[]).await
     }
 
     /// A server with `opts` and further settings `env`, `(variable, value)`, set over the
-    /// defaults (FEAT-018).
-    pub async fn start_with_env(opts: Options, env: &[(&str, &str)]) -> TestServer {
+    /// defaults (FEAT-018; the Transit engine, FEAT-032).
+    pub async fn start_with_env<V: AsRef<str>>(opts: Options, env: &[(&str, V)]) -> TestServer {
         sigillr_pki::provider::install_default_provider();
         let mut registry = TempRegistry::new();
         registry.close();
@@ -125,7 +125,10 @@ impl TestServer {
                 path.to_str().expect("utf-8").into(),
             );
         }
-        vars.extend(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+        vars.extend(
+            env.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.as_ref().to_owned())),
+        );
         let config = Config::from_map(&vars).expect("test configuration");
         let clock = FixedClock::new(opts.start.unwrap_or(START));
         let fetch = FixtureFetch::new();
@@ -194,6 +197,20 @@ impl TestServer {
         jobs.run_once(SWEEP_JOB).await
     }
 
+    /// Runs the recovery finaliser once, as its scheduler tick does (FEAT-033).
+    pub async fn run_finaliser(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::finaliser_job(
+            Arc::clone(&self.service.account),
+            self.service.config.recovery.finaliser_interval,
+        ));
+        jobs.run_once(sigillr_account::recovery::FINALISER_JOB)
+            .await
+    }
+
     /// The registry's head commit.
     pub fn head(&self) -> CommitId {
         self.service.registry.head()
@@ -251,6 +268,25 @@ impl TestServer {
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(str::to_owned)
+            .collect()
+    }
+
+    /// Every blob of every commit in the registry's history.
+    pub fn history_blobs(&self) -> Vec<Vec<u8>> {
+        let objects = self.git(&["rev-list", "--all", "--objects"]);
+        objects
+            .lines()
+            .filter_map(|l| l.split(' ').next())
+            .filter(|id| self.git(&["cat-file", "-t", id]).trim() == "blob")
+            .map(|id| {
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&self.registry_path)
+                    .args(["cat-file", "blob", id])
+                    .output()
+                    .expect("git cat-file")
+                    .stdout
+            })
             .collect()
     }
 

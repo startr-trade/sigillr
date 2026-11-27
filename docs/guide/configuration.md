@@ -65,11 +65,33 @@ or file). Secrets are printed as `(set)`, never their value.
 | OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
 | OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
 | OIDC RSA key size | `SIGILLR_OIDC_RSA_BITS` | `2048` | read |
+| TOTP key service address | `SIGILLR_TRANSIT_ADDR` | unset | read |
+| TOTP key service mount | `SIGILLR_TRANSIT_MOUNT` | `transit` | read |
+| TOTP key name | `SIGILLR_TRANSIT_TOTP_KEY` | `sigillr-totp` | read |
+| TOTP key service token file | `SIGILLR_TRANSIT_TOKEN_FILE` | unset | read |
+| TOTP key service CA certificates | `SIGILLR_TRANSIT_CA_FILE` | unset | read |
+| TOTP key service timeout | `SIGILLR_TRANSIT_TIMEOUT` | `2s` | read |
+| second-factor failures before lockout | `SIGILLR_2FA_MAX_FAILURES` | `5` | read |
+| second-factor failure window | `SIGILLR_2FA_WINDOW` | `15m` | read |
+| second-factor lockout | `SIGILLR_2FA_LOCKOUT` | `15m` | read |
+| two-factor set-up lifetime | `SIGILLR_2FA_ENROL_TTL` | `10m` | read |
+| name shown by authenticator apps | `SIGILLR_TOTP_ISSUER` | `Sigillr` | read |
+| recovery-code hash memory (KiB) | `SIGILLR_ARGON2_M_KIB` | `19456` | read |
+| recovery-code hash passes | `SIGILLR_ARGON2_T` | `2` | read |
+| recovery-code hash lanes | `SIGILLR_ARGON2_P` | `1` | read |
+| concurrent slow hashes | `SIGILLR_SLOW_HASH_CONCURRENCY` | `2` | read |
+| recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
+| recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
-only by a later release: the waiting window, the code, token and refresh lifetimes, and the
+only by a later release: the code, token and refresh lifetimes, and the
 OCSP/CRL cache limit.
+
+Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
+OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The
+token file is re-read when it changes. Without a Transit engine, setting up two-factor answers
+`503`.
 
 ## Formats
 

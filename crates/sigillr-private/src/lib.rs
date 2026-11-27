@@ -34,6 +34,7 @@ mod signing_keys;
 pub use access_tokens::{AccessTokenRow, AccessTokens, NewAccessToken};
 pub use auth_txns::{AuthTxn, AuthTxns};
 pub use codes::{CodeRow, Codes, NewCode, Redemption};
+mod second_factor;
 mod revocation_inputs;
 
 pub use ca_status::CaStatusTable;
@@ -49,6 +50,10 @@ pub use refresh::{
 };
 pub use replay::{Replay, ReplayKind};
 pub use signing_keys::{SigningKeyRow, SigningKeyStore};
+pub use second_factor::{
+    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
+    SecondFactorStore,
+};
 pub use revocation_inputs::RevocationInputsTable;
 
 /// The schema every private table lives in.
@@ -340,6 +345,12 @@ impl PrivateStore {
     /// The refresh tokens, stored only as hashes.
     pub fn refresh_tokens(&self) -> RefreshTokens<'_> {
         RefreshTokens::new(&self.pool)
+    }
+
+    /// The second factor's tables (FEAT-032): pending enrolments, the live factor, recovery-code
+    /// hashes and the attempt counter.
+    pub fn second_factor(&self) -> SecondFactorStore<'_> {
+        SecondFactorStore::new(&self.pool)
     }
 
     /// What a CA revocation check needs when no certificate is presented (FEAT-017).

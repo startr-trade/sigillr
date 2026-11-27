@@ -12,6 +12,7 @@ mod core;
 mod dump;
 mod projections;
 mod query;
+pub mod recovery;
 mod schema;
 
 use std::str::FromStr;
@@ -26,6 +27,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use time::OffsetDateTime;
 
 pub use dump::IndexDump;
+pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.
 #[derive(Debug)]
@@ -455,6 +457,15 @@ impl Index {
     /// by fingerprint (for the revocation sweep).
     pub async fn active_ca_keys(&self) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
         query::active_ca_keys(&self.pool()).await
+    }
+
+    /// Every pending recovery whose `effective_after` is at or before `now` (FEAT-033's
+    /// finaliser), ordered by user_id.
+    pub async fn pending_recoveries_due(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<Vec<(UserId, RecoveryId)>, IndexError> {
+        recovery::due(&self.pool(), now).await
     }
 
     /// The identity `id` with its keys, and the commit read at (also when absent).

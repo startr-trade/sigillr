@@ -51,6 +51,8 @@ struct TicketPage {
     ticket: String,
     code: String,
     expires: String,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 #[derive(Template)]
@@ -144,6 +146,7 @@ pub async fn open(State(st): State<AppState>, who: LoggedIn, Form(f): Form<Token
                     ticket: id.to_string(),
                     code: code.as_str().to_owned(),
                     expires,
+                    recovery: crate::pages::recover::notice(&st, &who),
                 },
             )
         }

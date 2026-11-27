@@ -9,10 +9,14 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+argon2.workspace = true
 async-trait.workspace = true
+data-encoding.workspace = true
 futures.workspace = true
 getrandom.workspace = true
+hmac.workspace = true
 http.workspace = true
+qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -21,12 +25,15 @@ sigillr-model.workspace = true
 sigillr-pki.workspace = true
 sigillr-private.workspace = true
 sigillr-store.workspace = true
+sha1.workspace = true
+subtle.workspace = true
 sigillr-telemetry.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 url.workspace = true
 
 [dev-dependencies]
@@ -39,6 +46,14 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
 name = "login"
+harness = false
+
+[[bench]]
+name = "recovery_hash"
+harness = false
+
+[[bench]]
+name = "totp"
 harness = false
 
 [lints]

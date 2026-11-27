@@ -100,6 +100,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.2.17",
+ "password-hash",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -286,6 +298,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "blake2"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
+dependencies = [
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -3038,6 +3059,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "password-hash"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
+dependencies = [
+ "base64ct",
+ "rand_core 0.6.4",
+ "subtle",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3360,6 +3392,12 @@ checksum = "84bbb29c624230c4bd1047bbdb2aa47e41c860e9665ce62ba9504eebe91bf867"
 dependencies = [
  "pulldown-cmark",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quote"
@@ -3942,9 +3980,11 @@ name = "sigillr"
 version = "0.1.1"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "clap",
  "data-encoding",
  "http",
+ "hyper-util",
  "opentelemetry",
  "opentelemetry_sdk",
  "reqwest",
@@ -3965,6 +4005,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower",
  "tracing",
@@ -3977,15 +4018,20 @@ dependencies = [
 name = "sigillr-account"
 version = "0.1.1"
 dependencies = [
+ "argon2",
  "async-trait",
  "criterion 0.5.1",
+ "data-encoding",
  "futures",
  "getrandom 0.2.17",
+ "hmac 0.12.1",
  "http",
+ "qrcode",
  "rustls",
  "secrecy",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "sigillr-index",
  "sigillr-model",
@@ -3994,12 +4040,14 @@ dependencies = [
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
+ "subtle",
  "thiserror",
  "time",
  "tokio",
  "tokio-util",
  "tracing",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -4130,6 +4178,8 @@ dependencies = [
  "rustls-graviola",
  "rustls-native-certs",
  "rustls-webpki",
+ "serde",
+ "serde_json",
  "sha1 0.10.7",
  "sigillr-model",
  "thiserror",

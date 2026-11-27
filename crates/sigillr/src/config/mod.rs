@@ -155,6 +155,41 @@ fn token_hashes(text: &str) -> Result<Vec<[u8; 32]>, String> {
         .collect()
 }
 
+/// The second factor's settings (FEAT-032).
+#[derive(Debug, Clone)]
+pub struct SecondFactorSettings {
+    /// The Transit engine that seals TOTP secrets; `None`: two-factor is unavailable.
+    pub transit: Option<sigillr_pki::TransitConfig>,
+    /// Failures in one window before the lockout (`SIGILLR_2FA_MAX_FAILURES`).
+    pub max_failures: u32,
+    /// The failure window (`SIGILLR_2FA_WINDOW`).
+    pub window: Duration,
+    /// How long a lockout lasts (`SIGILLR_2FA_LOCKOUT`).
+    pub lockout: Duration,
+    /// How long a shown secret can be confirmed (`SIGILLR_2FA_ENROL_TTL`).
+    pub enrol_ttl: Duration,
+    /// The name authenticator apps show (`SIGILLR_TOTP_ISSUER`).
+    pub issuer: String,
+    /// The Argon2id memory cost in KiB (`SIGILLR_ARGON2_M_KIB`).
+    pub argon2_m_kib: u32,
+    /// The Argon2id passes (`SIGILLR_ARGON2_T`).
+    pub argon2_t: u32,
+    /// The Argon2id lanes (`SIGILLR_ARGON2_P`).
+    pub argon2_p: u32,
+    /// The limit on concurrent slow hashes (`SIGILLR_SLOW_HASH_CONCURRENCY`).
+    pub slow_hash_concurrency: u32,
+}
+
+/// Recovery (FEAT-033); the waiting window is [`Lifetimes::waiting_window`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverySettings {
+    /// How often the finaliser runs (`SIGILLR_RECOVERY_FINALISER_INTERVAL`, 60 s).
+    pub finaliser_interval: Duration,
+    /// Failed recovery checks a day before the form locks for an identity
+    /// (`SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY`, 20).
+    pub max_failures_per_day: u32,
+}
+
 /// The CA revocation checks (FEAT-017); the cache bound is [`Lifetimes::revocation_cache_max`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevocationSettings {
@@ -196,8 +231,12 @@ pub struct Config {
     pub lookup_cache_max_age: Duration,
     /// The OpenID Connect provider (FEAT-018).
     pub oidc: OidcSettings,
+    /// The second factor (FEAT-032).
+    pub second_factor: SecondFactorSettings,
     /// The CA revocation checks (FEAT-017).
     pub revocation: RevocationSettings,
+    /// Recovery (FEAT-033).
+    pub recovery: RecoverySettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -286,6 +325,77 @@ impl Raw {
         }
         Some(d)
     }
+}
+
+/// The second factor's settings: the Transit engine when `SIGILLR_TRANSIT_ADDR` is set (its
+/// token file then required), the attempt limits and the Argon2id cost.
+fn second_factor(raw: &mut Raw) -> Option<SecondFactorSettings> {
+    let addr = match raw.text("SIGILLR_TRANSIT_ADDR") {
+        None => Some(None),
+        Some(_) => raw.parse("SIGILLR_TRANSIT_ADDR", |t| {
+            let url = parse::url(t)?;
+            if url.scheme() == "https" {
+                Ok(Some(url))
+            } else {
+                Err("must be an https URL".into())
+            }
+        }),
+    };
+    let mount = raw.parse("SIGILLR_TRANSIT_MOUNT", |t| Ok(t.to_owned()));
+    let key = raw.parse("SIGILLR_TRANSIT_TOTP_KEY", |t| Ok(t.to_owned()));
+    let token_file = raw.text("SIGILLR_TRANSIT_TOKEN_FILE").map(PathBuf::from);
+    let ca_file = raw.text("SIGILLR_TRANSIT_CA_FILE").map(PathBuf::from);
+    let timeout = raw.duration("SIGILLR_TRANSIT_TIMEOUT");
+    let max_failures = raw.parse("SIGILLR_2FA_MAX_FAILURES", parse::count);
+    let window = raw.duration("SIGILLR_2FA_WINDOW");
+    let lockout = raw.duration("SIGILLR_2FA_LOCKOUT");
+    let enrol_ttl = raw.duration("SIGILLR_2FA_ENROL_TTL");
+    let issuer = raw.parse("SIGILLR_TOTP_ISSUER", |t| Ok(t.to_owned()));
+    let m_kib = raw.parse("SIGILLR_ARGON2_M_KIB", parse::count);
+    let t = raw.parse("SIGILLR_ARGON2_T", parse::count);
+    let p = raw.parse("SIGILLR_ARGON2_P", parse::count);
+    let slow = raw.parse("SIGILLR_SLOW_HASH_CONCURRENCY", parse::count);
+    // Argon2 needs at least 8 KiB of memory per lane.
+    if let (Some(m), Some(p)) = (m_kib, p)
+        && u64::from(m) < 8 * u64::from(p)
+    {
+        let s = setting("SIGILLR_ARGON2_M_KIB").expect("in SETTINGS");
+        raw.err
+            .invalid
+            .push((s, "must be at least 8 × SIGILLR_ARGON2_P".into()));
+        return None;
+    }
+    let transit = match addr? {
+        None => None,
+        Some(addr) => {
+            let Some(token_file) = token_file else {
+                raw.err
+                    .missing
+                    .push(setting("SIGILLR_TRANSIT_TOKEN_FILE").expect("in SETTINGS"));
+                return None;
+            };
+            Some(sigillr_pki::TransitConfig {
+                addr,
+                mount: mount?,
+                key: key?,
+                token_file,
+                ca_file,
+                timeout: timeout?,
+            })
+        }
+    };
+    Some(SecondFactorSettings {
+        transit,
+        max_failures: max_failures?,
+        window: window?,
+        lockout: lockout?,
+        enrol_ttl: enrol_ttl?,
+        issuer: issuer?,
+        argon2_m_kib: m_kib?,
+        argon2_t: t?,
+        argon2_p: p?,
+        slow_hash_concurrency: slow?,
+    })
 }
 
 impl Config {
@@ -415,6 +525,8 @@ impl Config {
         let keep_ended = raw.duration("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS");
         let lookup = raw.duration("SIGILLR_LOOKUP_CACHE_MAX_AGE");
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
+        let finaliser = raw.duration("SIGILLR_RECOVERY_FINALISER_INTERVAL");
+        let recovery_failures = raw.parse("SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", parse::count);
         let auth_code = raw.duration("SIGILLR_AUTH_CODE_LIFETIME");
         let id_token = raw.duration("SIGILLR_ID_TOKEN_LIFETIME");
         let access = raw.duration("SIGILLR_ACCESS_TOKEN_LIFETIME");
@@ -502,6 +614,7 @@ impl Config {
             }
             Ok(n)
         });
+        let second_factor = second_factor(raw);
         let rev_skew = raw.duration("SIGILLR_REVOCATION_SKEW");
         let rev_fetch = raw.duration("SIGILLR_REVOCATION_FETCH_TIMEOUT");
         let rev_total = raw.duration("SIGILLR_REVOCATION_TOTAL_TIMEOUT");
@@ -586,6 +699,7 @@ impl Config {
                 dpop_skew: dpop_skew?,
                 client_assertion_max_lifetime: assertion_max?,
             },
+            second_factor: second_factor?,
             revocation: RevocationSettings {
                 skew: rev_skew?,
                 fetch_timeout: rev_fetch?,
@@ -593,6 +707,10 @@ impl Config {
                 sweep_interval: rev_sweep?,
                 crl_cache_bytes: rev_crl_bytes?,
                 allow_private_addresses: rev_private?,
+            },
+            recovery: RecoverySettings {
+                finaliser_interval: finaliser?,
+                max_failures_per_day: recovery_failures?,
             },
             web: WebSettings {
                 cert_origin: cert_origin?,

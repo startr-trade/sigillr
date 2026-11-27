@@ -11,7 +11,6 @@ syntax = "proto3";
 
 package sigillr.lookup.v1;
 
-import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 service Lookup {
@@ -65,8 +64,22 @@ message Identity {
   string proofing = 4;
   // `active`, `disabling`, `disabled` or `retired`.
   string status = 5;
-  // A pending or recent recovery; absent until recovery exists.
-  google.protobuf.Struct pending_recovery = 6;
+  // The recovery waiting for its deadline; absent when none is pending.
+  PendingRecovery pending_recovery = 6;
+}
+
+// A recovery waiting for its deadline: the key it will bind, the second factor that
+// authorised it, and when it takes effect unless one of the identity's bound keys cancels it.
+message PendingRecovery {
+  // The recovery's id: 26 Crockford base32 characters.
+  string recovery_id = 1;
+  // The fingerprint of the key it will bind.
+  string new_key = 2;
+  // `totp` or `recovery_code`.
+  string authorised_by = 3;
+  google.protobuf.Timestamp requested_at = 4;
+  // When it takes effect unless cancelled.
+  google.protobuf.Timestamp effective_after = 5;
 }
 
 // A key, as listed in an identity lookup.
