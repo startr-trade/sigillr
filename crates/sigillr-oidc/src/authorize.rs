@@ -528,6 +528,18 @@ fn count(result: &'static str) {
     tracing::info!(target: "sigillr_oidc_authorizations_total", result, "authorization");
 }
 
+/// The client's stapled OCSP response (`sigillr-ocsp-staple`, FEAT-017 R-4), decoded as the
+/// certificate host's own login extractor does.
+fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
+    let text = headers
+        .get(sigillr_web::auth::OCSP_STAPLE_HEADER)?
+        .to_str()
+        .ok()?;
+    data_encoding::BASE64URL_NOPAD
+        .decode(text.trim().trim_end_matches('=').as_bytes())
+        .ok()
+}
+
 fn wants_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::ACCEPT)
@@ -619,7 +631,12 @@ async fn authorize(
         }
     };
     let chain = conn.and_then(|c| c.chain.clone());
-    let who = match s.app.login.login(chain.as_deref(), None).await {
+    let who = match s
+        .app
+        .login
+        .login(chain.as_deref(), staple(headers).as_deref())
+        .await
+    {
         Ok(who) => who,
         Err(r) => return login_refused(p, &req, &r, wants_json(headers)),
     };
@@ -744,7 +761,12 @@ pub async fn decision(
 ) -> Response {
     let p = &s.provider;
     let chain = conn.as_ref().and_then(|c| c.0.chain.clone());
-    let who = match s.app.login.login(chain.as_deref(), None).await {
+    let who = match s
+        .app
+        .login
+        .login(chain.as_deref(), staple(&headers).as_deref())
+        .await
+    {
         Ok(who) => who,
         Err(r) => return login_refused_page(&r, None, wants_json(&headers)),
     };

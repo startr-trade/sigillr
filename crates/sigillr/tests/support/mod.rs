@@ -6,6 +6,7 @@
 
 pub mod ca;
 pub mod client;
+pub mod oidc;
 pub mod public;
 pub mod server;
 
