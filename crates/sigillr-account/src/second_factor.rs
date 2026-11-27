@@ -6,9 +6,22 @@
 //! a check costs one hash. The stored value is the Argon2id PHC string of the 15 random characters
 //! with a random 16-byte salt; the code itself is never stored or logged.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use argon2::password_hash::{PasswordHash, PasswordHasher as _, PasswordVerifier as _, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
+use async_trait::async_trait;
+use sigillr_model::{Actor, AuditEvent, AuditSink, Clock, Subject, UserId};
+use sigillr_pki::{SealError, SealPurpose, Sealed, Sealer, SealerKind};
+use sigillr_private::{
+    AttemptLimits, AttemptState, FactorSummary, PrivateError, PrivateStore, SealedSecret,
+};
+use time::{Duration, OffsetDateTime};
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
+
+use crate::totp::{matching_step, otpauth_uri};
 
 /// How many recovery codes an identity gets (Q-33).
 pub const RECOVERY_CODES: usize = 10;
@@ -63,7 +76,6 @@ fn hash_code_body(params: &RecoveryHashParams, body: &str) -> String {
 
 /// Whether `body` (15 canonical characters) matches the PHC string `phc`. The cost is read from
 /// the PHC string, so codes hashed under earlier parameters still verify.
-#[cfg_attr(not(test), allow(dead_code))] // until verify_recovery_code (T4)
 pub(crate) fn verify_code_body(phc: &str, body: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(phc) else {
         return false;
@@ -122,6 +134,810 @@ pub fn generate_recovery_codes_with(
     (codes, rows)
 }
 
+/// The default of `SIGILLR_2FA_MAX_FAILURES` (pending Q-33).
+pub const DEFAULT_MAX_FAILURES: u32 = 5;
+/// The default of `SIGILLR_2FA_WINDOW` (pending Q-33).
+pub const DEFAULT_WINDOW: Duration = Duration::minutes(15);
+/// The default of `SIGILLR_2FA_LOCKOUT` (pending Q-33).
+pub const DEFAULT_LOCKOUT: Duration = Duration::minutes(15);
+/// The default of `SIGILLR_2FA_ENROL_TTL`: time to scan and type.
+pub const DEFAULT_ENROL_TTL: Duration = Duration::minutes(10);
+/// The default of `SIGILLR_TOTP_ISSUER`.
+pub const DEFAULT_TOTP_ISSUER: &str = "Sigillr";
+/// The default of `SIGILLR_SLOW_HASH_CONCURRENCY`: two cores' worth.
+pub const DEFAULT_SLOW_HASH_CONCURRENCY: usize = 2;
+/// Bytes of a TOTP secret (160 bits, RFC 4226 §4).
+pub const TOTP_SECRET_BYTES: usize = 20;
+
+/// How many failed second-factor checks lock, within what window, for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttemptPolicy {
+    /// Failures within the window that lock (`SIGILLR_2FA_MAX_FAILURES`).
+    pub max_failures: u32,
+    /// The counting window (`SIGILLR_2FA_WINDOW`).
+    pub window: Duration,
+    /// How long a lock lasts (`SIGILLR_2FA_LOCKOUT`).
+    pub lockout: Duration,
+}
+
+impl Default for AttemptPolicy {
+    fn default() -> Self {
+        Self {
+            max_failures: DEFAULT_MAX_FAILURES,
+            window: DEFAULT_WINDOW,
+            lockout: DEFAULT_LOCKOUT,
+        }
+    }
+}
+
+impl From<AttemptPolicy> for AttemptLimits {
+    fn from(p: AttemptPolicy) -> Self {
+        AttemptLimits {
+            max_failures: p.max_failures,
+            window: p.window,
+            lockout: p.lockout,
+        }
+    }
+}
+
+/// Which counter a check counts under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptScope {
+    /// A person holding a bound certificate: `user:<user_id>`, shared by TOTP and recovery codes.
+    Signed,
+    /// FEAT-033's recovery form, open to anyone who types a user_id: `recovery:<user_id>`.
+    Recovery,
+}
+
+impl AttemptScope {
+    /// The counter's subject for `user`.
+    pub fn subject(self, user: &UserId) -> String {
+        match self {
+            Self::Signed => format!("user:{}", user.as_str()),
+            Self::Recovery => format!("recovery:{}", user.as_str()),
+        }
+    }
+}
+
+/// Why a second-factor operation was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum FactorError {
+    /// The identity has no live second factor.
+    #[error("no second factor is set up")]
+    NotEnrolled,
+    /// The identity already has a live second factor.
+    #[error("a second factor is already set up")]
+    AlreadyEnrolled,
+    /// No unexpired enrolment is waiting for its first code.
+    #[error("no enrolment is waiting for confirmation")]
+    NoPendingEnrolment,
+    /// The code is wrong, malformed, already used or replayed (a failure was recorded).
+    #[error("the code is not valid")]
+    WrongCode,
+    /// Too many failures: refused without checking the code until `until`.
+    #[error("too many attempts; locked until {until}")]
+    Locked {
+        /// When the lock ends.
+        until: OffsetDateTime,
+    },
+    /// The TOTP sealer is not a KMS: two-factor is not available on this instance.
+    #[error("two-factor is not available on this instance")]
+    KmsRequired,
+    /// The KMS refused or could not be reached.
+    #[error("the key service failed: {0}")]
+    Kms(#[from] SealError),
+    /// The private store failed.
+    #[error("the private store failed: {0}")]
+    Store(#[from] PrivateError),
+}
+
+/// What the enrolment page shows, once.
+pub struct Enrolment {
+    /// The QR code of [`Enrolment::uri`], an inline SVG.
+    pub qr_svg: Zeroizing<String>,
+    /// The secret in base32 (RFC 4648, no padding) for manual entry.
+    pub secret_b32: Zeroizing<String>,
+    /// The `otpauth://` URI.
+    pub uri: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for Enrolment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Enrolment(…redacted)")
+    }
+}
+
+/// A recovery code just used; [`SecondFactor::release_recovery_code`] undoes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryCodeUse {
+    /// Whose code.
+    pub user: UserId,
+    /// Its slot.
+    pub slot: i16,
+}
+
+/// What `/me/2fa` shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FactorStatus {
+    /// When the factor was set up; `None` when it is not.
+    pub enrolled_at: Option<OffsetDateTime>,
+    /// The generation (0 when not set up).
+    pub generation: i32,
+    /// Unused recovery codes.
+    pub codes_left: u32,
+}
+
+impl FactorStatus {
+    /// Whether a factor is live.
+    pub fn enrolled(&self) -> bool {
+        self.enrolled_at.is_some()
+    }
+}
+
+/// The second factor's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondFactorConfig {
+    /// The attempt limits.
+    pub policy: AttemptPolicy,
+    /// How long a shown secret can be confirmed (`SIGILLR_2FA_ENROL_TTL`).
+    pub enrol_ttl: Duration,
+    /// The name authenticator apps show (`SIGILLR_TOTP_ISSUER`).
+    pub issuer: String,
+    /// The Argon2id cost of recovery-code hashes.
+    pub hash: RecoveryHashParams,
+}
+
+impl Default for SecondFactorConfig {
+    fn default() -> Self {
+        Self {
+            policy: AttemptPolicy::default(),
+            enrol_ttl: DEFAULT_ENROL_TTL,
+            issuer: DEFAULT_TOTP_ISSUER.to_owned(),
+            hash: RecoveryHashParams::default(),
+        }
+    }
+}
+
+/// The second factor's tables, as the service sees them. [`PrivateStore`] implements it;
+/// [`MemoryCodeStore`] is for unit tests.
+#[async_trait]
+pub trait CodeStore: Send + Sync {
+    /// Stores a pending enrolment, replacing any earlier one.
+    async fn upsert_enrolment(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        now: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), PrivateError>;
+    /// The unexpired pending enrolment's secret.
+    async fn pending_secret(
+        &self,
+        user: &UserId,
+        now: OffsetDateTime,
+    ) -> Result<Option<SealedSecret>, PrivateError>;
+    /// One transaction: the live factor, the pending row deleted, the code hashes; `false` when
+    /// a live factor already exists.
+    async fn confirm(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        last_step: i64,
+        codes: &[(i16, String)],
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError>;
+    /// The live factor's secret.
+    async fn live_secret(&self, user: &UserId) -> Result<Option<SealedSecret>, PrivateError>;
+    /// Accepts `step` once (`totp_last_step < step`).
+    async fn accept_step(&self, user: &UserId, step: i64) -> Result<bool, PrivateError>;
+    /// The PHC string of the unused code in `slot`.
+    async fn unused_code(&self, user: &UserId, slot: i16) -> Result<Option<String>, PrivateError>;
+    /// Marks the code in `slot` used; `true` for the one caller that used it.
+    async fn use_code(
+        &self,
+        user: &UserId,
+        slot: i16,
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError>;
+    /// Sets a used code back to unused.
+    async fn release_code(&self, user: &UserId, slot: i16) -> Result<bool, PrivateError>;
+    /// Enrolled when, generation, codes left.
+    async fn summary(&self, user: &UserId) -> Result<FactorSummary, PrivateError>;
+}
+
+/// The attempt counter, as the service sees it. [`PrivateStore`] implements it;
+/// [`MemoryAttemptStore`] is for unit tests.
+#[async_trait]
+pub trait AttemptStore: Send + Sync {
+    /// The end of the lock on `subject`, if locked at `now`.
+    async fn locked_until(
+        &self,
+        subject: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, PrivateError>;
+    /// Records one failure.
+    async fn record_failure(
+        &self,
+        subject: &str,
+        user: &UserId,
+        policy: AttemptPolicy,
+        now: OffsetDateTime,
+    ) -> Result<AttemptState, PrivateError>;
+    /// Clears the counter after a success.
+    async fn clear(&self, subject: &str) -> Result<(), PrivateError>;
+}
+
+#[async_trait]
+impl CodeStore for PrivateStore {
+    async fn upsert_enrolment(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        now: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), PrivateError> {
+        self.second_factor()
+            .upsert_enrolment(user, secret, now, expires_at)
+            .await
+    }
+    async fn pending_secret(
+        &self,
+        user: &UserId,
+        now: OffsetDateTime,
+    ) -> Result<Option<SealedSecret>, PrivateError> {
+        Ok(self
+            .second_factor()
+            .pending_enrolment(user, now)
+            .await?
+            .map(|p| p.secret))
+    }
+    async fn confirm(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        last_step: i64,
+        codes: &[(i16, String)],
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError> {
+        self.second_factor()
+            .confirm(user, secret, last_step, codes, now)
+            .await
+    }
+    async fn live_secret(&self, user: &UserId) -> Result<Option<SealedSecret>, PrivateError> {
+        Ok(self.second_factor().live(user).await?.map(|l| l.secret))
+    }
+    async fn accept_step(&self, user: &UserId, step: i64) -> Result<bool, PrivateError> {
+        self.second_factor().accept_step(user, step).await
+    }
+    async fn unused_code(&self, user: &UserId, slot: i16) -> Result<Option<String>, PrivateError> {
+        self.second_factor().unused_code(user, slot).await
+    }
+    async fn use_code(
+        &self,
+        user: &UserId,
+        slot: i16,
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError> {
+        self.second_factor().use_code(user, slot, now).await
+    }
+    async fn release_code(&self, user: &UserId, slot: i16) -> Result<bool, PrivateError> {
+        self.second_factor().release_code(user, slot).await
+    }
+    async fn summary(&self, user: &UserId) -> Result<FactorSummary, PrivateError> {
+        self.second_factor().summary(user).await
+    }
+}
+
+#[async_trait]
+impl AttemptStore for PrivateStore {
+    async fn locked_until(
+        &self,
+        subject: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, PrivateError> {
+        self.second_factor().locked_until(subject, now).await
+    }
+    async fn record_failure(
+        &self,
+        subject: &str,
+        user: &UserId,
+        policy: AttemptPolicy,
+        now: OffsetDateTime,
+    ) -> Result<AttemptState, PrivateError> {
+        self.second_factor()
+            .record_failure(subject, user, policy.into(), now)
+            .await
+    }
+    async fn clear(&self, subject: &str) -> Result<(), PrivateError> {
+        self.second_factor().clear_attempts(subject).await
+    }
+}
+
+/// Everything a second-factor operation needs. The `&AccountDeps` entry points of the Design
+/// build one of these (open question: how `AccountDeps` carries the sealer and settings).
+pub struct SecondFactor<'a> {
+    /// The TOTP sealer; enrolment needs it to be [`SealerKind::Kms`].
+    pub sealer: &'a dyn Sealer,
+    /// The sealer's key reference, stored after the scheme in `totp_key_id`
+    /// (`transit/sigillr-totp`).
+    pub key_ref: &'a str,
+    /// The second factor's tables.
+    pub codes: &'a dyn CodeStore,
+    /// The attempt counter.
+    pub attempts: &'a dyn AttemptStore,
+    /// The settings.
+    pub cfg: &'a SecondFactorConfig,
+    /// The clock.
+    pub clock: &'a dyn Clock,
+    /// Where `second_factor.enrolled` and `second_factor.locked` go.
+    pub audit: &'a dyn AuditSink,
+    /// Bounds the Argon2 work on the blocking pool (`SIGILLR_SLOW_HASH_CONCURRENCY`).
+    pub slow_hash: &'a Arc<Semaphore>,
+}
+
+/// Normalises typed recovery-code input: uppercase, spaces and hyphens dropped, `O`→`0`, `I` and
+/// `L`→`1`. `(slot, the 15 random characters)` when the result has the shape of a code.
+fn normalise_recovery_code(input: &str) -> Option<(i16, Zeroizing<String>)> {
+    let mut s = Zeroizing::new(String::with_capacity(16));
+    for c in input.chars() {
+        match c.to_ascii_uppercase() {
+            ' ' | '-' => {}
+            'O' => s.push('0'),
+            'I' | 'L' => s.push('1'),
+            c => s.push(c),
+        }
+    }
+    if s.len() != 1 + RECOVERY_CODE_RANDOM_CHARS || !s.bytes().all(|b| CROCKFORD.contains(&b)) {
+        return None;
+    }
+    let slot = s.as_bytes()[0];
+    if !slot.is_ascii_digit() {
+        return None;
+    }
+    Some((i16::from(slot - b'0'), Zeroizing::new(s[1..].to_owned())))
+}
+
+fn sealed_of(secret: &SealedSecret) -> Sealed {
+    let scheme = secret
+        .key_id
+        .split_once(':')
+        .map_or(secret.key_id.as_str(), |(s, _)| s);
+    Sealed {
+        scheme: scheme.to_owned(),
+        bytes: secret.ct.clone(),
+    }
+}
+
+fn qr_svg(uri: &str) -> Zeroizing<String> {
+    let code = qrcode::QrCode::new(uri.as_bytes()).expect("an otpauth URI fits in a QR code");
+    Zeroizing::new(
+        code.render::<qrcode::render::svg::Color<'_>>()
+            .min_dimensions(200, 200)
+            .build(),
+    )
+}
+
+impl SecondFactor<'_> {
+    fn event(&self, kind: &'static str, user: &UserId, now: OffsetDateTime) {
+        self.audit.emit(AuditEvent {
+            kind,
+            at: now,
+            actor: Actor::User(user.clone()),
+            subjects: vec![Subject::User(user.clone())],
+            correlation_id: None,
+        });
+    }
+
+    /// `Locked` if the subject is locked at `now`.
+    async fn guard(&self, subject: &str, now: OffsetDateTime) -> Result<(), FactorError> {
+        match self.attempts.locked_until(subject, now).await? {
+            Some(until) => {
+                tracing::info!(result = "locked", "second-factor check refused");
+                Err(FactorError::Locked { until })
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Records a failure and answers `WrongCode`; emits `second_factor.locked` when this failure
+    /// set the lock.
+    async fn fail(&self, subject: &str, user: &UserId, now: OffsetDateTime) -> FactorError {
+        match self
+            .attempts
+            .record_failure(subject, user, self.cfg.policy, now)
+            .await
+        {
+            Ok(state) => {
+                tracing::info!(
+                    result = "wrong",
+                    failures = state.failures,
+                    "second-factor check failed"
+                );
+                if state.locked_until.is_some() {
+                    self.event("second_factor.locked", user, now);
+                }
+                FactorError::WrongCode
+            }
+            Err(e) => FactorError::Store(e),
+        }
+    }
+
+    async fn open(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+    ) -> Result<Zeroizing<Vec<u8>>, FactorError> {
+        Ok(self
+            .sealer
+            .open(
+                SealPurpose::TotpSecret,
+                user.as_str().as_bytes(),
+                &sealed_of(secret),
+            )
+            .await?)
+    }
+
+    /// Starts an enrolment: refuses `AlreadyEnrolled`; requires a KMS sealer (else `KmsRequired`);
+    /// generates 20 random bytes, seals them (purpose `TotpSecret`, context the user_id), stores
+    /// the pending enrolment (replacing any earlier one, expiring after the enrolment TTL), and
+    /// returns what the page shows once.
+    pub async fn begin_enrolment(&self, user: &UserId) -> Result<Enrolment, FactorError> {
+        if self.codes.summary(user).await?.enrolled_at.is_some() {
+            return Err(FactorError::AlreadyEnrolled);
+        }
+        if self.sealer.kind() != SealerKind::Kms {
+            return Err(FactorError::KmsRequired);
+        }
+        let now = self.clock.now();
+        let secret = Zeroizing::new(sigillr_pki::crypto::random_bytes::<TOTP_SECRET_BYTES>());
+        let sealed = self
+            .sealer
+            .seal(
+                SealPurpose::TotpSecret,
+                user.as_str().as_bytes(),
+                &secret[..],
+            )
+            .await?;
+        let stored = SealedSecret {
+            key_id: format!("{}:{}", sealed.scheme, self.key_ref),
+            ct: sealed.bytes,
+        };
+        self.codes
+            .upsert_enrolment(user, &stored, now, now + self.cfg.enrol_ttl)
+            .await?;
+        let secret_b32 = Zeroizing::new(data_encoding::BASE32_NOPAD.encode(&secret[..]));
+        let uri = otpauth_uri(&self.cfg.issuer, user, &secret_b32);
+        let qr_svg = qr_svg(&uri);
+        Ok(Enrolment {
+            qr_svg,
+            secret_b32,
+            uri,
+        })
+    }
+
+    /// Confirms an enrolment with its first code: guards the lockout, opens the pending secret,
+    /// matches the code, and in one transaction stores the live factor (last step = the matched
+    /// one), deletes the pending row and stores 10 recovery-code hashes. Returns the 10 codes, to
+    /// show once. A wrong code records a failure.
+    pub async fn confirm_enrolment(
+        &self,
+        user: &UserId,
+        code: &str,
+    ) -> Result<Zeroizing<Vec<String>>, FactorError> {
+        let now = self.clock.now();
+        let subject = AttemptScope::Signed.subject(user);
+        self.guard(&subject, now).await?;
+        if self.codes.summary(user).await?.enrolled_at.is_some() {
+            return Err(FactorError::AlreadyEnrolled);
+        }
+        let Some(pending) = self.codes.pending_secret(user, now).await? else {
+            return Err(FactorError::NoPendingEnrolment);
+        };
+        let secret = self.open(user, &pending).await?;
+        let Some(step) = matching_step(&secret, code, now) else {
+            return Err(self.fail(&subject, user, now).await);
+        };
+        let params = self.cfg.hash;
+        let (codes, rows) = self
+            .slow(move || generate_recovery_codes_with(&params))
+            .await;
+        let last_step = i64::try_from(step).unwrap_or(i64::MAX);
+        if !self
+            .codes
+            .confirm(user, &pending, last_step, &rows, now)
+            .await?
+        {
+            return Err(FactorError::AlreadyEnrolled);
+        }
+        self.attempts.clear(&subject).await?;
+        tracing::info!(result = "ok", "second factor enrolled");
+        self.event("second_factor.enrolled", user, now);
+        Ok(codes)
+    }
+
+    /// Checks a TOTP code: guards the lockout, opens the live secret, matches the code, and
+    /// accepts its step once (a replay is refused). A wrong or replayed code records a failure.
+    pub async fn verify_totp(
+        &self,
+        user: &UserId,
+        scope: AttemptScope,
+        code: &str,
+    ) -> Result<(), FactorError> {
+        let now = self.clock.now();
+        let subject = scope.subject(user);
+        self.guard(&subject, now).await?;
+        let Some(live) = self.codes.live_secret(user).await? else {
+            return Err(FactorError::NotEnrolled);
+        };
+        let secret = self.open(user, &live).await?;
+        let Some(step) = matching_step(&secret, code, now) else {
+            return Err(self.fail(&subject, user, now).await);
+        };
+        let step = i64::try_from(step).unwrap_or(i64::MAX);
+        if !self.codes.accept_step(user, step).await? {
+            return Err(self.fail(&subject, user, now).await);
+        }
+        self.attempts.clear(&subject).await?;
+        tracing::info!(result = "ok", kind = "totp", "second-factor check");
+        Ok(())
+    }
+
+    /// Checks a recovery code: guards the lockout, normalises the input, loads the unused code of
+    /// its slot, verifies the Argon2id hash on the blocking pool, and marks it used (single use).
+    /// A wrong, malformed or used code records a failure.
+    pub async fn verify_recovery_code(
+        &self,
+        user: &UserId,
+        scope: AttemptScope,
+        code: &str,
+    ) -> Result<RecoveryCodeUse, FactorError> {
+        let now = self.clock.now();
+        let subject = scope.subject(user);
+        self.guard(&subject, now).await?;
+        if self.codes.summary(user).await?.enrolled_at.is_none() {
+            return Err(FactorError::NotEnrolled);
+        }
+        let Some((slot, body)) = normalise_recovery_code(code) else {
+            return Err(self.fail(&subject, user, now).await);
+        };
+        let Some(phc) = self.codes.unused_code(user, slot).await? else {
+            return Err(self.fail(&subject, user, now).await);
+        };
+        let ok = self.slow(move || verify_code_body(&phc, &body)).await;
+        if !ok || !self.codes.use_code(user, slot, now).await? {
+            return Err(self.fail(&subject, user, now).await);
+        }
+        self.attempts.clear(&subject).await?;
+        tracing::info!(result = "ok", kind = "recovery", "second-factor check");
+        Ok(RecoveryCodeUse {
+            user: user.clone(),
+            slot,
+        })
+    }
+
+    /// Sets a used recovery code back to unused; only for FEAT-033's compensation when its
+    /// commit fails.
+    pub async fn release_recovery_code(&self, use_: RecoveryCodeUse) -> Result<(), PrivateError> {
+        self.codes.release_code(&use_.user, use_.slot).await?;
+        Ok(())
+    }
+
+    /// Enrolled when, generation, codes left.
+    pub async fn status(&self, user: &UserId) -> Result<FactorStatus, PrivateError> {
+        let s = self.codes.summary(user).await?;
+        Ok(FactorStatus {
+            enrolled_at: s.enrolled_at,
+            generation: s.generation,
+            codes_left: u32::try_from(s.codes_left).unwrap_or(0),
+        })
+    }
+
+    /// Runs Argon2 work on the blocking pool, behind the slow-hash semaphore.
+    async fn slow<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let permit = Arc::clone(self.slow_hash)
+            .acquire_owned()
+            .await
+            .expect("the slow-hash semaphore is never closed");
+        let out = tokio::task::spawn_blocking(move || {
+            let out = f();
+            drop(permit);
+            out
+        })
+        .await;
+        match out {
+            Ok(v) => v,
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        }
+    }
+}
+
+/// In-memory [`CodeStore`] for unit tests.
+#[derive(Debug, Default)]
+pub struct MemoryCodeStore {
+    inner: Mutex<MemoryCodes>,
+}
+
+#[derive(Debug, Default)]
+struct MemoryCodes {
+    pending: HashMap<String, (SealedSecret, OffsetDateTime)>,
+    live: HashMap<String, (SealedSecret, Option<i64>, OffsetDateTime)>,
+    codes: HashMap<(String, i16), (String, Option<OffsetDateTime>)>,
+}
+
+impl MemoryCodeStore {
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryCodes> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[async_trait]
+impl CodeStore for MemoryCodeStore {
+    async fn upsert_enrolment(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        _now: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), PrivateError> {
+        self.lock()
+            .pending
+            .insert(user.as_str().to_owned(), (secret.clone(), expires_at));
+        Ok(())
+    }
+    async fn pending_secret(
+        &self,
+        user: &UserId,
+        now: OffsetDateTime,
+    ) -> Result<Option<SealedSecret>, PrivateError> {
+        Ok(self
+            .lock()
+            .pending
+            .get(user.as_str())
+            .filter(|(_, exp)| *exp > now)
+            .map(|(s, _)| s.clone()))
+    }
+    async fn confirm(
+        &self,
+        user: &UserId,
+        secret: &SealedSecret,
+        last_step: i64,
+        codes: &[(i16, String)],
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError> {
+        let mut m = self.lock();
+        let u = user.as_str().to_owned();
+        if m.live.contains_key(&u) {
+            return Ok(false);
+        }
+        m.live
+            .insert(u.clone(), (secret.clone(), Some(last_step), now));
+        m.pending.remove(&u);
+        m.codes.retain(|(who, _), _| *who != u);
+        for (slot, phc) in codes {
+            m.codes.insert((u.clone(), *slot), (phc.clone(), None));
+        }
+        Ok(true)
+    }
+    async fn live_secret(&self, user: &UserId) -> Result<Option<SealedSecret>, PrivateError> {
+        Ok(self
+            .lock()
+            .live
+            .get(user.as_str())
+            .map(|(s, _, _)| s.clone()))
+    }
+    async fn accept_step(&self, user: &UserId, step: i64) -> Result<bool, PrivateError> {
+        let mut m = self.lock();
+        match m.live.get_mut(user.as_str()) {
+            Some((_, last, _)) if last.is_none_or(|l| l < step) => {
+                *last = Some(step);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+    async fn unused_code(&self, user: &UserId, slot: i16) -> Result<Option<String>, PrivateError> {
+        Ok(self
+            .lock()
+            .codes
+            .get(&(user.as_str().to_owned(), slot))
+            .filter(|(_, used)| used.is_none())
+            .map(|(phc, _)| phc.clone()))
+    }
+    async fn use_code(
+        &self,
+        user: &UserId,
+        slot: i16,
+        now: OffsetDateTime,
+    ) -> Result<bool, PrivateError> {
+        match self.lock().codes.get_mut(&(user.as_str().to_owned(), slot)) {
+            Some((_, used @ None)) => {
+                *used = Some(now);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+    async fn release_code(&self, user: &UserId, slot: i16) -> Result<bool, PrivateError> {
+        match self.lock().codes.get_mut(&(user.as_str().to_owned(), slot)) {
+            Some((_, used @ Some(_))) => {
+                *used = None;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+    async fn summary(&self, user: &UserId) -> Result<FactorSummary, PrivateError> {
+        let m = self.lock();
+        let live = m.live.get(user.as_str());
+        let left = m
+            .codes
+            .iter()
+            .filter(|((who, _), (_, used))| who == user.as_str() && used.is_none())
+            .count();
+        Ok(FactorSummary {
+            enrolled_at: live.map(|(_, _, at)| *at),
+            generation: i32::from(live.is_some()),
+            codes_left: i64::try_from(left).unwrap_or(0),
+        })
+    }
+}
+
+/// (failures, window started at, locked until).
+type AttemptRow = (u32, OffsetDateTime, Option<OffsetDateTime>);
+
+/// In-memory [`AttemptStore`] for unit tests, with the same window and lockout rules as the
+/// PostgreSQL statement.
+#[derive(Debug, Default)]
+pub struct MemoryAttemptStore {
+    rows: Mutex<HashMap<String, AttemptRow>>,
+}
+
+#[async_trait]
+impl AttemptStore for MemoryAttemptStore {
+    async fn locked_until(
+        &self,
+        subject: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, PrivateError> {
+        let rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(rows
+            .get(subject)
+            .and_then(|(_, _, l)| *l)
+            .filter(|l| *l > now))
+    }
+    async fn record_failure(
+        &self,
+        subject: &str,
+        _user: &UserId,
+        policy: AttemptPolicy,
+        now: OffsetDateTime,
+    ) -> Result<AttemptState, PrivateError> {
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let row = rows.entry(subject.to_owned()).or_insert((0, now, None));
+        if row.1 + policy.window <= now {
+            *row = (1, now, row.2);
+        } else {
+            row.0 += 1;
+        }
+        let mut locked_until = None;
+        if row.0 >= policy.max_failures {
+            row.2 = Some(now + policy.lockout);
+            locked_until = row.2;
+        }
+        Ok(AttemptState {
+            failures: row.0,
+            locked_until,
+        })
+    }
+    async fn clear(&self, subject: &str) -> Result<(), PrivateError> {
+        self.rows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(subject);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +983,406 @@ mod tests {
     #[test]
     fn recovery_code_display_groups_by_four() {
         assert_eq!(display_code(4, "K7QM2XZ9TRPWD3H"), "4K7Q-M2XZ-9TRP-WD3H");
+    }
+
+    // ---- T4: the service over in-memory stores ----
+
+    use sigillr_model::{FixedClock, MemoryAuditSink};
+    use sigillr_pki::LocalSealer;
+
+    const TEST_SEAL_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+    /// A local AES-GCM sealer that reports itself as a KMS, standing in for Transit.
+    struct TestKms(LocalSealer);
+
+    #[async_trait]
+    impl Sealer for TestKms {
+        fn kind(&self) -> SealerKind {
+            SealerKind::Kms
+        }
+        async fn seal(
+            &self,
+            purpose: SealPurpose,
+            context: &[u8],
+            plaintext: &[u8],
+        ) -> Result<Sealed, SealError> {
+            self.0.seal(purpose, context, plaintext).await
+        }
+        async fn open(
+            &self,
+            purpose: SealPurpose,
+            context: &[u8],
+            sealed: &Sealed,
+        ) -> Result<Zeroizing<Vec<u8>>, SealError> {
+            self.0.open(purpose, context, sealed).await
+        }
+    }
+
+    struct Rig {
+        sealer: Box<dyn Sealer>,
+        codes: MemoryCodeStore,
+        attempts: MemoryAttemptStore,
+        cfg: SecondFactorConfig,
+        clock: Arc<FixedClock>,
+        audit: MemoryAuditSink,
+        slow: Arc<Semaphore>,
+    }
+
+    impl Rig {
+        fn new(kms: bool) -> Rig {
+            let local = LocalSealer::from_base64(TEST_SEAL_KEY).unwrap();
+            let sealer: Box<dyn Sealer> = if kms {
+                Box::new(TestKms(local))
+            } else {
+                Box::new(local)
+            };
+            let cfg = SecondFactorConfig {
+                // Cheap hashes for unit tests; the default cost is pinned by recovery_codes_slow_hashed.
+                hash: RecoveryHashParams {
+                    m_kib: 64,
+                    t: 1,
+                    p: 1,
+                },
+                ..SecondFactorConfig::default()
+            };
+            Rig {
+                sealer,
+                codes: MemoryCodeStore::default(),
+                attempts: MemoryAttemptStore::default(),
+                cfg,
+                clock: FixedClock::new(OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()),
+                audit: MemoryAuditSink::new(),
+                slow: Arc::new(Semaphore::new(DEFAULT_SLOW_HASH_CONCURRENCY)),
+            }
+        }
+
+        fn sf(&self) -> SecondFactor<'_> {
+            SecondFactor {
+                sealer: self.sealer.as_ref(),
+                key_ref: "transit/sigillr-totp",
+                codes: &self.codes,
+                attempts: &self.attempts,
+                cfg: &self.cfg,
+                clock: self.clock.as_ref(),
+                audit: &self.audit,
+                slow_hash: &self.slow,
+            }
+        }
+
+        /// The current code for a base32 secret.
+        fn code(&self, secret_b32: &str) -> String {
+            let secret = data_encoding::BASE32_NOPAD
+                .decode(secret_b32.as_bytes())
+                .unwrap();
+            format!(
+                "{:06}",
+                crate::totp::hotp(&secret, crate::totp::step(self.clock.now()))
+            )
+        }
+
+        /// A code that is not valid now for `secret_b32`.
+        fn wrong(&self, secret_b32: &str) -> String {
+            let good = self.code(secret_b32);
+            let n: u32 = good.parse().unwrap();
+            format!("{:06}", (n + 500_000) % 1_000_000)
+        }
+
+        async fn enrol(&self, user: &UserId) -> (String, Vec<String>) {
+            let e = self.sf().begin_enrolment(user).await.unwrap();
+            let b32 = e.secret_b32.to_string();
+            let codes = self
+                .sf()
+                .confirm_enrolment(user, &self.code(&b32))
+                .await
+                .unwrap();
+            (b32, codes.to_vec())
+        }
+    }
+
+    fn alice() -> UserId {
+        UserId::from_registry("alice").unwrap()
+    }
+
+    #[tokio::test]
+    async fn enrolment_needs_a_kms_sealer() {
+        let rig = Rig::new(false);
+        assert!(matches!(
+            rig.sf().begin_enrolment(&alice()).await,
+            Err(FactorError::KmsRequired)
+        ));
+        assert!(
+            rig.codes
+                .pending_secret(&alice(), rig.clock.now())
+                .await
+                .unwrap()
+                .is_none(),
+            "no row"
+        );
+    }
+
+    #[tokio::test]
+    async fn enrolment_shows_once_and_confirms_once() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let e = rig.sf().begin_enrolment(&u).await.unwrap();
+        assert!(e.qr_svg.contains("<svg"));
+        assert_eq!(e.secret_b32.len(), 32, "160 bits in base32");
+        assert!(e.uri.starts_with("otpauth://totp/Sigillr:alice?secret="));
+        let pending = rig
+            .codes
+            .pending_secret(&u, rig.clock.now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            pending.key_id,
+            format!("{}:transit/sigillr-totp", sigillr_pki::seal::LOCAL_SCHEME)
+        );
+        assert!(
+            !pending
+                .ct
+                .windows(8)
+                .any(|w| e.secret_b32.as_bytes().windows(8).any(|s| s == w))
+        );
+
+        // A second begin replaces the secret: the first one is never confirmable.
+        let e2 = rig.sf().begin_enrolment(&u).await.unwrap();
+        assert_ne!(*e.secret_b32, *e2.secret_b32);
+        assert!(matches!(
+            rig.sf()
+                .confirm_enrolment(&u, &rig.code(&e.secret_b32))
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        let codes = rig
+            .sf()
+            .confirm_enrolment(&u, &rig.code(&e2.secret_b32))
+            .await
+            .unwrap();
+        assert_eq!(codes.len(), RECOVERY_CODES);
+        let st = rig.sf().status(&u).await.unwrap();
+        assert!(st.enrolled());
+        assert_eq!(st.codes_left, 10);
+        assert!(matches!(
+            rig.sf().begin_enrolment(&u).await,
+            Err(FactorError::AlreadyEnrolled)
+        ));
+        assert!(matches!(
+            rig.sf()
+                .confirm_enrolment(&u, &rig.code(&e2.secret_b32))
+                .await,
+            Err(FactorError::AlreadyEnrolled)
+        ));
+        assert!(
+            rig.audit
+                .events()
+                .iter()
+                .any(|ev| ev.kind == "second_factor.enrolled")
+        );
+    }
+
+    #[tokio::test]
+    async fn confirm_without_pending_or_after_expiry() {
+        let rig = Rig::new(true);
+        let u = alice();
+        assert!(matches!(
+            rig.sf().confirm_enrolment(&u, "123456").await,
+            Err(FactorError::NoPendingEnrolment)
+        ));
+        let e = rig.sf().begin_enrolment(&u).await.unwrap();
+        rig.clock.advance(DEFAULT_ENROL_TTL);
+        assert!(matches!(
+            rig.sf()
+                .confirm_enrolment(&u, &rig.code(&e.secret_b32))
+                .await,
+            Err(FactorError::NoPendingEnrolment)
+        ));
+    }
+
+    #[tokio::test]
+    async fn verify_totp_refuses_replay_and_unenrolled() {
+        let rig = Rig::new(true);
+        let u = alice();
+        assert!(matches!(
+            rig.sf()
+                .verify_totp(&u, AttemptScope::Signed, "123456")
+                .await,
+            Err(FactorError::NotEnrolled)
+        ));
+        let (b32, _) = rig.enrol(&u).await;
+        // The confirm's own code cannot be used again.
+        assert!(matches!(
+            rig.sf()
+                .verify_totp(&u, AttemptScope::Signed, &rig.code(&b32))
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        rig.clock.advance(Duration::seconds(30));
+        let code = rig.code(&b32);
+        rig.sf()
+            .verify_totp(&u, AttemptScope::Signed, &code)
+            .await
+            .unwrap();
+        assert!(matches!(
+            rig.sf().verify_totp(&u, AttemptScope::Signed, &code).await,
+            Err(FactorError::WrongCode)
+        ));
+    }
+
+    #[tokio::test]
+    async fn recovery_codes_single_use_and_normalised() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let (_, codes) = rig.enrol(&u).await;
+        // Lower case, spaces instead of hyphens, and O/I/L typed for 0/1 all match.
+        let typed = codes[3]
+            .to_lowercase()
+            .replace('-', " ")
+            .replace('0', "o")
+            .replace('1', "l");
+        let used = rig
+            .sf()
+            .verify_recovery_code(&u, AttemptScope::Signed, &typed)
+            .await
+            .unwrap();
+        assert_eq!(used.slot, 3);
+        assert_eq!(rig.sf().status(&u).await.unwrap().codes_left, 9);
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, &codes[3])
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        rig.sf().release_recovery_code(used).await.unwrap();
+        rig.sf()
+            .verify_recovery_code(&u, AttemptScope::Signed, &codes[3])
+            .await
+            .unwrap();
+        // Another code's random part under this slot does not verify.
+        let mut forged = codes[4].clone();
+        forged.replace_range(0..1, "5");
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, &forged)
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+    }
+
+    #[tokio::test]
+    async fn totp_and_recovery_share_one_counter() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let (b32, codes) = rig.enrol(&u).await;
+        rig.clock.advance(Duration::seconds(30));
+        for _ in 0..3 {
+            assert!(matches!(
+                rig.sf()
+                    .verify_totp(&u, AttemptScope::Signed, &rig.wrong(&b32))
+                    .await,
+                Err(FactorError::WrongCode)
+            ));
+        }
+        for bad in ["0AAA-AAAA-AAAA-AAAA", "not a code"] {
+            assert!(matches!(
+                rig.sf()
+                    .verify_recovery_code(&u, AttemptScope::Signed, bad)
+                    .await,
+                Err(FactorError::WrongCode)
+            ));
+        }
+        assert!(
+            rig.audit
+                .events()
+                .iter()
+                .any(|ev| ev.kind == "second_factor.locked")
+        );
+        // Locked: the right codes are refused without being checked.
+        let until = match rig
+            .sf()
+            .verify_totp(&u, AttemptScope::Signed, &rig.code(&b32))
+            .await
+        {
+            Err(FactorError::Locked { until }) => until,
+            other => panic!("expected Locked, got {other:?}"),
+        };
+        assert_eq!(until, rig.clock.now() + DEFAULT_LOCKOUT);
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, &codes[0])
+                .await,
+            Err(FactorError::Locked { .. })
+        ));
+        assert_eq!(
+            rig.sf().status(&u).await.unwrap().codes_left,
+            10,
+            "no code was spent"
+        );
+        // The recovery form's own counter is separate.
+        rig.sf()
+            .verify_recovery_code(&u, AttemptScope::Recovery, &codes[0])
+            .await
+            .unwrap();
+        // After the lockout the right code is accepted, and the counter is cleared.
+        rig.clock.advance(DEFAULT_LOCKOUT + Duration::seconds(1));
+        rig.sf()
+            .verify_totp(&u, AttemptScope::Signed, &rig.code(&b32))
+            .await
+            .unwrap();
+        assert_eq!(
+            rig.attempts
+                .locked_until(&AttemptScope::Signed.subject(&u), rig.clock.now())
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn wrong_confirm_codes_lock_enrolment() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let e = rig.sf().begin_enrolment(&u).await.unwrap();
+        for _ in 0..DEFAULT_MAX_FAILURES {
+            assert!(matches!(
+                rig.sf()
+                    .confirm_enrolment(&u, &rig.wrong(&e.secret_b32))
+                    .await,
+                Err(FactorError::WrongCode)
+            ));
+        }
+        assert!(matches!(
+            rig.sf()
+                .confirm_enrolment(&u, &rig.code(&e.secret_b32))
+                .await,
+            Err(FactorError::Locked { .. })
+        ));
+        // A new window starts 16 minutes after the first failure.
+        rig.clock.advance(Duration::minutes(16));
+        // The pending row expired meanwhile (10 min), so start again; the right code now works.
+        let e = rig.sf().begin_enrolment(&u).await.unwrap();
+        rig.sf()
+            .confirm_enrolment(&u, &rig.code(&e.secret_b32))
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn recovery_code_input_is_normalised() {
+        let (slot, body) = normalise_recovery_code(" 4k7q-m2xz 9trp-wd3h ").unwrap();
+        assert_eq!((slot, body.as_str()), (4, "K7QM2XZ9TRPWD3H"));
+        assert_eq!(normalise_recovery_code("Oabc-defg-hjkm-npqr").unwrap().0, 0);
+        assert!(
+            normalise_recovery_code("4K7Q-M2XZ-9TRP-WD3").is_none(),
+            "too short"
+        );
+        assert!(
+            normalise_recovery_code("AK7Q-M2XZ-9TRP-WD3H").is_none(),
+            "no slot digit"
+        );
+        assert!(
+            normalise_recovery_code("4K7Q-M2XZ-9TRP-WD3U").is_none(),
+            "U is not Crockford"
+        );
     }
 }

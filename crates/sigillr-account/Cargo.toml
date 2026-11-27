@@ -11,8 +11,10 @@ publish = false
 [dependencies]
 argon2.workspace = true
 async-trait.workspace = true
+data-encoding.workspace = true
 hmac.workspace = true
 http.workspace = true
+qrcode.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-pki.workspace = true
