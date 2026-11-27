@@ -1,6 +1,6 @@
 //! What the listener knows about a connection, given to every request on it as an extension.
 
-use std::net::SocketAddr;
+use std::sync::Arc;
 
 use sigillr_pki::PresentedChain;
 
@@ -10,17 +10,8 @@ pub enum HostRole {
     /// `SIGILLR_PUBLIC_ORIGIN`: no client certificate is requested.
     Public,
     /// `SIGILLR_CERT_ORIGIN`: a client certificate is requested (optional at the TLS layer).
-    Cert,
-    /// Single-host development mode (`SIGILLR_CERT_ORIGIN` unset): a certificate is requested on
-    /// every connection and one router serves everything.
-    Both,
-}
-
-impl HostRole {
-    /// True when this connection asked the client for a certificate.
-    pub fn requests_certificate(self) -> bool {
-        matches!(self, HostRole::Cert | HostRole::Both)
-    }
+    /// In single-host development mode (`SIGILLR_CERT_ORIGIN` unset) every connection is one.
+    Certificate,
 }
 
 /// One TLS connection, as the handlers see it.
@@ -28,12 +19,9 @@ impl HostRole {
 pub struct ConnInfo {
     /// The host the connection was opened for.
     pub role: HostRole,
-    /// The host name requests on this connection must name (`Host` or `:authority`).
-    /// `None` in single-host mode, where any host is served.
-    pub host: Option<String>,
-    /// The client's address.
-    pub peer: SocketAddr,
+    /// The server name the client sent in its ClientHello, if any.
+    pub sni: Option<String>,
     /// The client's certificate chain, leaf first, from `peer_certificates()`.
     /// `None` when the client sent none.
-    pub chain: Option<PresentedChain>,
+    pub chain: Option<Arc<PresentedChain>>,
 }
