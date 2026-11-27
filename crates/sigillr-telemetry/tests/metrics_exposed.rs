@@ -14,11 +14,11 @@ use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
-    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, INDEX_REBUILD_DURATION,
-    INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation, LOGOUT_DELIVERIES,
-    LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES, REGISTRATIONS,
-    REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome, RevokedBy,
-    SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
+    AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_STATUS_UNKNOWN_KEYS, CheckResult,
+    CheckSource, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS,
+    KmsOperation, LOGOUT_DELIVERIES, LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics,
+    RECOVERIES, REGISTRATIONS, REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome,
+    RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
 
@@ -208,6 +208,12 @@ async fn metrics_exposed() {
         ),
         (KMS_ERRORS.to_owned(), "{error}".to_owned(), "sum"),
         (RECOVERIES.to_owned(), "{recovery}".to_owned(), "sum"),
+        (AUDIT_SPOOL_BYTES.to_owned(), "By".to_owned(), "gauge"),
+        (
+            AUDIT_OLDEST_UNUPLOADED_AGE.to_owned(),
+            "s".to_owned(),
+            "gauge",
+        ),
     ];
     expected.sort();
     assert_eq!(shapes(last), expected);
