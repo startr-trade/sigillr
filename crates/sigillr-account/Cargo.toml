@@ -1,0 +1,26 @@
+[package]
+name = "sigillr-account"
+description = "sigillr: the identity rules behind the screens (login check, registration, key tickets)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+http.workspace = true
+sigillr-index.workspace = true
+sigillr-model.workspace = true
+sigillr-pki.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rustls.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio.workspace = true
+
+[lints]
+workspace = true
