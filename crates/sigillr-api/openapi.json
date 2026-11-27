@@ -10,6 +10,67 @@
     "version": "1"
   },
   "paths": {
+    "/keys/claim": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /keys/claim`: claims the ticket with the code for the presented certificate's key.\nThe form (with its CSRF token) answers with a page; a JSON body\n(`{\"ticket\": …, \"code\": …}`) answers `200 {\"claimed\": true}`. An unknown, voided or expired\nticket, a malformed id and a wrong code all answer `403 {\"error\": \"no_matching_ticket\"}`.",
+        "operationId": "claim_key_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Claimed: the key of the presented certificate waits for the opening identity's confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable, or no open ticket matches the id and code (`no_matching_ticket`, the same answer for every cause)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_registered`: the presented key is already bound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry or index is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/signup": {
       "post": {
         "tags": [
@@ -308,6 +369,37 @@
           "dn": {
             "type": "string",
             "description": "The issuer distinguished name."
+          }
+        }
+      },
+      "ClaimDone": {
+        "type": "object",
+        "description": "The `200` body of a JSON claim.",
+        "required": [
+          "claimed"
+        ],
+        "properties": {
+          "claimed": {
+            "type": "boolean",
+            "description": "Always `true`: the ticket now waits for the opening identity's confirmation."
+          }
+        }
+      },
+      "ClaimJson": {
+        "type": "object",
+        "description": "The JSON body of a claim.",
+        "required": [
+          "ticket",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The ticket's one-time code."
+          },
+          "ticket": {
+            "type": "string",
+            "description": "The ticket id, as the opening identity shows it."
           }
         }
       },

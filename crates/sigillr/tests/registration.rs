@@ -73,7 +73,7 @@ async fn register_with_self_signed_cert_binds_key() {
 /// `NoCaChecks` every CA-issued certificate's status is unknown, so the sign-up is refused
 /// (`certificate_status_unknown`) until FEAT-017's checker and its OCSP fixture land.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "FEAT-016 T10: needs FEAT-017's revocation checker and OCSP fixture"]
+#[ignore = "needs PostgreSQL: make test-pg; also FEAT-017's revocation checker and OCSP fixture (FEAT-016 T10)"]
 async fn register_with_ca_issued_cert_binds_key() {
     let server = TestServer::start_with(Options {
         accepted_issuers: Some(TestCa::root_path()),
