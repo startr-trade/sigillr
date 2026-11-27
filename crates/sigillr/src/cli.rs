@@ -17,6 +17,8 @@ enum Command {
     /// Run an instance: read the configuration, open the registry, the index and the private
     /// store. Refuses to start (exit 78) when a setting is missing or invalid.
     Serve,
+    /// Print the public lookup API's contract (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
+    Openapi,
     /// Inspect the configuration read from the environment.
     Config {
         #[command(subcommand)]
@@ -43,6 +45,10 @@ pub fn run() -> ExitCode {
     match cli.command {
         None => ExitCode::SUCCESS,
         Some(Command::Serve) => serve(),
+        Some(Command::Openapi) => {
+            print!("{}", sigillr_api::openapi_json());
+            ExitCode::SUCCESS
+        }
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => config_show(),

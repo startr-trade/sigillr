@@ -3412,6 +3412,7 @@ version = "0.1.1"
 dependencies = [
  "clap",
  "secrecy",
+ "sigillr-api",
  "sigillr-index",
  "sigillr-model",
  "sigillr-private",
