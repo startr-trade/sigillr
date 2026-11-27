@@ -39,6 +39,13 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// SHA-1 of `data`. Only for OCSP CertIDs and responder key hashes, which RFC 5019 and RFC 6960
+/// define over SHA-1; never for a signature or a fingerprint.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    use sha1::Digest;
+    sha1::Sha1::digest(data).into()
+}
+
 /// `N` bytes from the system's cryptographic random source.
 ///
 /// # Panics
@@ -368,6 +375,15 @@ mod tests {
         assert_eq!(
             sigillr_model::id::to_hex(&sha256(b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn sha1_matches_the_known_answer() {
+        // SHA-1("abc"), FIPS 180-2 appendix A.1.
+        assert_eq!(
+            sigillr_model::id::to_hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
     }
 

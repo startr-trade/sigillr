@@ -1,15 +1,19 @@
 //! The test PKI committed under `tests/fixtures/pki/` (made by `scripts/gen-test-pki.sh`): a
 //! root and an intermediate CA, the leaves `ca_good`, `ca_revoked` and `ca_unknown`, the
-//! self-signed `s1` to `s4`, `s_rsa`, `expired` and `rsa1024`, and the two server certificates.
+//! self-signed `s1` to `s4`, `s_rsa`, `expired` and `rsa1024`, and the two server certificates;
+//! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use sigillr_account::CheckedCert;
 use sigillr_model::Fingerprint;
-use sigillr_pki::PresentedChain;
+use sigillr_pki::revocation::fetch::FixtureFetch;
+use sigillr_pki::{PresentedChain, TrustAnchors};
 use sigillr_web::CertSession;
+use time::OffsetDateTime;
 
 /// The fixtures of the test PKI.
 pub struct TestCa;
@@ -91,5 +95,59 @@ impl TestCa {
             leaf: chain.next().expect("a leaf"),
             intermediates: chain.collect(),
         })
+    }
+
+    /// The OCSP responder every CA leaf names (AIA).
+    pub const OCSP_URL: &'static str = "http://ocsp.sigillr-test.invalid/";
+    /// Its host.
+    pub const OCSP_HOST: &'static str = "ocsp.sigillr-test.invalid";
+    /// The CRL every CA leaf names (CDP).
+    pub const CRL_URL: &'static str = "http://crl.sigillr-test.invalid/int.crl";
+    /// Its host.
+    pub const CRL_HOST: &'static str = "crl.sigillr-test.invalid";
+
+    /// The revocation fixtures' epoch: the OCSP responses' thisUpdate (their nextUpdate is 7
+    /// days later).
+    pub fn epoch() -> OffsetDateTime {
+        let text = std::fs::read_to_string(Self::path("revocation.epoch")).expect("epoch");
+        sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses")
+    }
+
+    /// The bytes of fixture file `file`.
+    pub fn bytes(file: &str) -> Vec<u8> {
+        std::fs::read(Self::path(file)).expect("fixture file")
+    }
+
+    /// `name`'s certificate serial.
+    pub fn serial(name: &str) -> Vec<u8> {
+        sigillr_pki::cert::parse_client_cert(&Self::presented(name))
+            .expect("parses")
+            .serial
+    }
+
+    /// Serves OCSP `file` to requests for `name`'s serial.
+    pub fn serve_ocsp(fetch: &FixtureFetch, name: &str, file: &str) {
+        fetch.serve_ocsp_for(Self::OCSP_URL, &Self::serial(name), Self::bytes(file));
+    }
+
+    /// The fixture responders as the CA runs them: each leaf's own OCSP response, and `int.crl`.
+    pub fn serve_all(fetch: &FixtureFetch) {
+        Self::serve_ocsp(fetch, "ca_good", "ocsp_good_ca_good.der");
+        Self::serve_ocsp(fetch, "ca_revoked", "ocsp_revoked_ca_revoked.der");
+        Self::serve_ocsp(fetch, "ca_unknown", "ocsp_unknown_ca_unknown.der");
+        fetch.serve(Self::CRL_URL, Self::bytes("int.crl"));
+    }
+
+    /// `name`'s certificate as the login check accepts it at `now`, chained to the root, with no
+    /// revocation check (for binding a key whose CA has not revoked it yet).
+    pub fn checked(name: &str, now: OffsetDateTime) -> CheckedCert {
+        let chain = Self::presented(name);
+        let cert = sigillr_pki::cert::parse_client_cert(&chain).expect("parses");
+        let trust = TrustAnchors::from_pem_file(&Self::root_path()).expect("root");
+        let issuer = trust.verify(&chain, now).expect("chains to the root");
+        CheckedCert {
+            cert,
+            issuer: Some(issuer),
+        }
     }
 }

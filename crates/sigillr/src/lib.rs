@@ -6,5 +6,6 @@
 pub mod cli;
 pub mod cmd;
 pub mod config;
+mod readiness;
 pub mod serve;
 pub mod service;

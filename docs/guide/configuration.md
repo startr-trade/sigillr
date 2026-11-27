@@ -46,6 +46,12 @@ or file). Secrets are printed as `(set)`, never their value.
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
+| OCSP/CRL clock skew allowed | `SIGILLR_REVOCATION_SKEW` | `5m` | read |
+| OCSP/CRL request timeout | `SIGILLR_REVOCATION_FETCH_TIMEOUT` | `3s` | read |
+| revocation check timeout | `SIGILLR_REVOCATION_TOTAL_TIMEOUT` | `6s` | read |
+| CA revocation sweep interval | `SIGILLR_REVOCATION_SWEEP_INTERVAL` | `1h` | read |
+| CRL cache size | `SIGILLR_REVOCATION_CRL_CACHE_BYTES` | `64MiB` | read |
+| revocation fetches to private addresses | `SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES` | `false` | read |
 | accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
 | TOTP key service address | `SIGILLR_TRANSIT_ADDR` | unset | read |
 | TOTP key service mount | `SIGILLR_TRANSIT_MOUNT` | `transit` | read |

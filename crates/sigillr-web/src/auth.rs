@@ -48,6 +48,20 @@ pub fn wants_json(parts: &Parts) -> bool {
         .is_some_and(|v| v.contains("application/json"))
 }
 
+/// The request header a client staples its own certificate's OCSP response in (DER,
+/// base64url, padding optional; FEAT-017 R-4). TLS-level stapling of a client certificate does
+/// not reach the verifier, so the header is the way in.
+pub const OCSP_STAPLE_HEADER: &str = "sigillr-ocsp-staple";
+
+/// The stapled OCSP response, if the request carries a decodable one; anything else is ignored
+/// (the check then goes on to the responders).
+pub fn ocsp_staple(parts: &Parts) -> Option<Vec<u8>> {
+    let text = parts.headers.get(OCSP_STAPLE_HEADER)?.to_str().ok()?;
+    data_encoding::BASE64URL_NOPAD
+        .decode(text.trim().trim_end_matches('=').as_bytes())
+        .ok()
+}
+
 fn conn(parts: &Parts) -> Option<&ConnInfo> {
     parts.extensions.get::<ConnInfo>()
 }
@@ -84,10 +98,10 @@ impl FromRequestParts<AppState> for LoggedIn {
     ) -> Result<Self, Self::Rejection> {
         let json = wants_json(parts);
         let chain = conn(parts).and_then(|c| c.chain.clone());
-        // The OCSP staple header is FEAT-017's (T5); until then no staple is read.
+        let staple = ocsp_staple(parts);
         let mut who = state
             .login
-            .login(chain.as_deref(), None)
+            .login(chain.as_deref(), staple.as_deref())
             .await
             .map_err(|refusal| RefusalResponse { refusal, json })?;
         who.notices = sigillr_account::login_notices(&state.account, &who.user_id).await;

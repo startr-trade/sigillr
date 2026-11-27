@@ -5,7 +5,7 @@ use axum::response::Response;
 use sigillr_account::Refusal;
 
 use crate::AppState;
-use crate::auth::{refusal_response, wants_json};
+use crate::auth::{ocsp_staple, refusal_response, wants_json};
 use crate::pages::{presented, see_other};
 
 /// A bound, valid certificate goes to `/me`; a certificate that is not bound goes to
@@ -13,7 +13,11 @@ use crate::pages::{presented, see_other};
 pub async fn index(State(st): State<AppState>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let chain = presented(&parts);
-    match st.login.login(chain.as_deref(), None).await {
+    match st
+        .login
+        .login(chain.as_deref(), ocsp_staple(&parts).as_deref())
+        .await
+    {
         Ok(_) => see_other("/me"),
         Err(Refusal::NotBound) => see_other("/signup"),
         Err(r) => refusal_response(&r, wants_json(&parts)),

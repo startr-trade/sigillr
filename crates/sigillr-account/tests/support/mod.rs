@@ -73,6 +73,7 @@ impl Env {
                 .unwrap(),
             ),
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
+            ca_checks: None,
         };
         let login = LoginCheck::new(
             index,

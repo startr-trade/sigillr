@@ -17,6 +17,7 @@ base64 = { workspace = true }
 clap = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
+sigillr-api = { workspace = true }
 sigillr-index = { workspace = true }
 sigillr-model = { workspace = true }
 sigillr-pki = { workspace = true }
@@ -25,6 +26,7 @@ sigillr-store = { workspace = true }
 sigillr-web = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 url = { workspace = true }
@@ -38,13 +40,15 @@ hyper-util = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
-sigillr-pki = { workspace = true }
+sigillr-pki = { workspace = true, features = ["test-support"] }
 sigillr-testkit = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tokio-rustls = { workspace = true }
 url = { workspace = true }
+sigillr-telemetry = { workspace = true }
+tower = { workspace = true }
 
 [lints]
 workspace = true

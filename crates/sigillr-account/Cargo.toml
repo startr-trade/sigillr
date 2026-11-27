@@ -12,6 +12,7 @@ publish = false
 argon2.workspace = true
 async-trait.workspace = true
 data-encoding.workspace = true
+futures.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
@@ -28,9 +29,11 @@ sha1.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -38,7 +41,7 @@ secrecy.workspace = true
 sigillr-testkit.workspace = true
 rustls.workspace = true
 time = { workspace = true, features = ["macros"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
 name = "login"

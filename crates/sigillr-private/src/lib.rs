@@ -18,13 +18,16 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::Duration;
 
+mod ca_status;
 mod grants;
 mod key_tickets;
 mod lock;
 mod purge;
 mod refresh;
 mod second_factor;
+mod revocation_inputs;
 
+pub use ca_status::CaStatusTable;
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
@@ -38,6 +41,7 @@ pub use second_factor::{
     AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
     SecondFactorStore,
 };
+pub use revocation_inputs::RevocationInputsTable;
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";
@@ -279,6 +283,17 @@ impl PrivateStore {
     /// hashes and the attempt counter.
     pub fn second_factor(&self) -> SecondFactorStore<'_> {
         SecondFactorStore::new(&self.pool)
+    }
+
+    /// What a CA revocation check needs when no certificate is presented (FEAT-017).
+    pub fn revocation_inputs(&self) -> RevocationInputsTable<'_> {
+        RevocationInputsTable::new(&self.pool)
+    }
+
+    /// The last CA revocation answer per key, shared by every replica (FEAT-017); also the
+    /// `SharedStatus` a `RevocationChecker` is built with.
+    pub fn ca_status(&self) -> CaStatusTable {
+        CaStatusTable::new(self.pool.clone())
     }
 }
 

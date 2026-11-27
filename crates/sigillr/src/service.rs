@@ -9,6 +9,8 @@ use std::time::Duration;
 use sigillr_account::{AccountConfig, AccountDeps};
 use sigillr_index::{Index, IndexError};
 use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
+use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
+use sigillr_pki::revocation::{RevocationChecker, RevocationConfig};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
 use time::OffsetDateTime;
@@ -29,6 +31,8 @@ pub enum StartError {
     Index(IndexError),
     /// The private store's connection settings were refused (exit 1).
     Private(PrivateError),
+    /// The CA revocation fetcher could not be built.
+    Revocation(HttpFetchError),
 }
 
 impl fmt::Display for StartError {
@@ -38,6 +42,7 @@ impl fmt::Display for StartError {
             StartError::Registry(e) => write!(f, "cannot open the registry: {e}"),
             StartError::Index(e) => write!(f, "cannot bring up the index: {e}"),
             StartError::Private(e) => write!(f, "cannot reach the private store: {e}"),
+            StartError::Revocation(e) => write!(f, "{e}"),
         }
     }
 }
@@ -54,29 +59,15 @@ impl From<ConfigError> for StartError {
 pub fn exit_code(e: &StartError) -> i32 {
     match e {
         StartError::Config(_) => 78,
-        StartError::Registry(_) | StartError::Index(_) | StartError::Private(_) => 1,
+        StartError::Registry(_)
+        | StartError::Index(_)
+        | StartError::Private(_)
+        | StartError::Revocation(_) => 1,
     }
 }
 
-/// Whether the service can answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Readiness {
-    /// The registry is open and its head readable.
-    pub registry: bool,
-    /// The index is reachable and caught up to the registry's head within the catch-up timeout.
-    pub index: bool,
-    /// The private store is reachable and migrated (reported; not required).
-    pub private: bool,
-    /// One line per part that is not ready, saying why.
-    pub problems: Vec<String>,
-}
-
-impl Readiness {
-    /// Ready when the registry and the index are; the private store is not required.
-    pub fn ready(&self) -> bool {
-        self.registry && self.index
-    }
-}
+/// Whether the service can answer: the `/readyz` body, defined where the route is.
+pub use sigillr_api::health::Readiness;
 
 /// The composed service. Cheap to clone.
 #[derive(Clone)]
@@ -111,6 +102,16 @@ impl Service {
     pub async fn start_with_clock(
         config: Config,
         clock: Arc<dyn Clock>,
+    ) -> Result<Service, StartError> {
+        Service::start_with_fetch(config, clock, None).await
+    }
+
+    /// [`Service::start_with_clock`] with the CA revocation fetcher; `None`: over HTTP
+    /// ([`HttpFetch`]). Tests pass a fixture fetcher.
+    pub async fn start_with_fetch(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        fetch: Option<Arc<dyn Fetch>>,
     ) -> Result<Service, StartError> {
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
@@ -214,6 +215,26 @@ impl Service {
             usize::try_from(sf.slow_hash_concurrency)
                 .unwrap_or(sigillr_account::second_factor::DEFAULT_SLOW_HASH_CONCURRENCY),
         ));
+        let rev = &config.revocation;
+        let rev_cfg = RevocationConfig {
+            max_cache_age: config.lifetimes.revocation_cache_max,
+            skew: rev.skew,
+            fetch_timeout: rev.fetch_timeout,
+            total_timeout: rev.total_timeout,
+            crl_cache_bytes: rev.crl_cache_bytes,
+            allow_private_addresses: rev.allow_private_addresses,
+            ..RevocationConfig::default()
+        };
+        let fetch: Arc<dyn Fetch> = match fetch {
+            Some(f) => f,
+            None => Arc::new(HttpFetch::new(&rev_cfg).map_err(StartError::Revocation)?),
+        };
+        let ca_checks = Arc::new(RevocationChecker::new(
+            rev_cfg,
+            fetch,
+            Arc::new(private.ca_status()),
+            Arc::clone(&clock),
+        ));
         let account = Arc::new(AccountDeps {
             reader: registry.reader().clone(),
             registry: Arc::clone(&registry),
@@ -227,6 +248,7 @@ impl Service {
             }),
             sealer,
             slow_hash,
+            ca_checks: Some(ca_checks),
         });
 
         Ok(Service {
@@ -282,12 +304,7 @@ impl Service {
                 false
             }
         };
-        Readiness {
-            registry,
-            index,
-            private,
-            problems,
-        }
+        Readiness::new(registry, index, private, problems)
     }
 }
 

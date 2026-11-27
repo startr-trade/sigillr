@@ -81,4 +81,10 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 data-encoding = "2"
 subtle = "2"
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
+# FEAT-017: revocation checks and the job scheduler (pure Rust).
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+tokio-util = { version = "0.7", default-features = false }
+moka = { version = "0.12", default-features = false, features = ["future"] }
+x509-ocsp = { version = "0.2", default-features = false }
+humantime = "2.3"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }

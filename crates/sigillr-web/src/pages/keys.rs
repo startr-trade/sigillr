@@ -21,7 +21,7 @@ use sigillr_pki::fingerprint::short;
 use time::macros::format_description;
 
 use crate::AppState;
-use crate::auth::{CertSession, RefusalPage, refusal_response};
+use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
 use crate::pages::{page, presented, see_other};
 
@@ -143,7 +143,7 @@ async fn claimer(
         .map_err(|r| Box::new(r.into_response()))?;
     let checked = st
         .login
-        .certificate(presented(parts).as_deref(), None)
+        .certificate(presented(parts).as_deref(), ocsp_staple(parts).as_deref())
         .await
         .map_err(|r| Box::new(refusal_response(&r, false)))?;
     Ok((session, checked))

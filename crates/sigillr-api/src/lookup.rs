@@ -1,0 +1,256 @@
+//! The REST lookup handlers, and the lookups they share with gRPC.
+
+#![allow(
+    clippy::result_large_err,
+    reason = "Problem is the error the Design names; an error answer is rare and leaves at once"
+)]
+
+use std::str::FromStr;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use http::{HeaderValue, StatusCode, header};
+use serde::Serialize;
+use sigillr_model::{CommitId, Fingerprint, names};
+use sigillr_telemetry::{LookupKey, LookupResult};
+use time::OffsetDateTime;
+
+use crate::ApiState;
+use crate::answer::{CaStatus, IdentityLookup, KeyLookup, Problem};
+use crate::ca::CaVerdict;
+use crate::cache::max_age;
+use crate::fresh::{fresh, index_problem};
+
+/// The header that names the registry commit an answer was read at.
+pub const COMMIT_HEADER: &str = "sigillr-registry-commit";
+
+/// A 200 answer: the JSON body with its cache lifetime and registry commit headers.
+pub struct Answer<T> {
+    body: T,
+    commit: String,
+    cache_max_age: u32,
+}
+
+impl<T: Serialize> IntoResponse for Answer<T> {
+    fn into_response(self) -> Response {
+        let mut r = Json(self.body).into_response();
+        let h = r.headers_mut();
+        h.insert(header::CACHE_CONTROL, public_max_age(self.cache_max_age));
+        if let Ok(v) = HeaderValue::from_str(&self.commit) {
+            h.insert(COMMIT_HEADER, v);
+        }
+        r
+    }
+}
+
+fn public_max_age(n: u32) -> HeaderValue {
+    HeaderValue::from_str(&format!("public, max-age={n}"))
+        .unwrap_or(HeaderValue::from_static("no-store"))
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let commit = self.registry_commit.clone();
+        let cache = self.cache_max_age;
+        let retry = self.retry_after();
+        let mut r = (status, Json(self)).into_response();
+        let h = r.headers_mut();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        } else if let Some(n) = cache {
+            h.insert(header::CACHE_CONTROL, public_max_age(n));
+        }
+        if let Some(n) = retry {
+            h.insert(header::RETRY_AFTER, HeaderValue::from(n));
+        }
+        if let Some(v) = commit.and_then(|c| HeaderValue::from_str(&c).ok()) {
+            h.insert(COMMIT_HEADER, v);
+        }
+        r
+    }
+}
+
+/// The instance origin recorded in the registry at `commit`.
+fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
+    s.reader
+        .snapshot(commit)
+        .and_then(|snap| snap.origin())
+        .map_err(|e| {
+            tracing::error!(error = %e, "registry origin unreadable");
+            Problem::index_unavailable()
+        })
+}
+
+/// The CA status of a CA-issued key (`None` for any other): from the configured source, else
+/// unknown.
+async fn ca_verdict(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaVerdict> {
+    if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
+        return None;
+    }
+    Some(match &s.ca_status {
+        Some(source) => source.status(&k.fingerprint).await,
+        None => CaVerdict::Unknown,
+    })
+}
+
+/// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
+/// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
+pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
+    let fp = Fingerprint::from_str(fp).map_err(|_| Problem::invalid_fingerprint())?;
+    fresh(s).await?;
+    let (answer, commit) = s.index.key(&fp).await.map_err(|e| index_problem(&e))?;
+    let now = OffsetDateTime::now_utc();
+    match answer {
+        None => {
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::NotFound);
+            Err(Problem::key_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
+        Some(a) => {
+            let n = max_age(s.cache_max_age, now, &[&a.key]);
+            let inst = instance(s, commit)?;
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::Found);
+            let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
+            if let Some(v) = ca_verdict(s, &a.key).await {
+                (answer.ca_status, answer.ca_checked_at) = CaStatus::fields(v);
+            }
+            Ok((answer, n))
+        }
+    }
+}
+
+/// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime.
+pub(crate) async fn lookup_identity(
+    s: &ApiState,
+    id: &str,
+) -> Result<(IdentityLookup, u32), Problem> {
+    let id = names::check_user_id(id).map_err(|_| Problem::invalid_user_id())?;
+    fresh(s).await?;
+    let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;
+    let now = OffsetDateTime::now_utc();
+    match answer {
+        None => {
+            s.metrics.lookup(LookupKey::UserId, LookupResult::NotFound);
+            Err(Problem::identity_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
+        Some(a) => {
+            let keys: Vec<_> = a.keys.iter().collect();
+            let n = max_age(s.cache_max_age, now, &keys);
+            let inst = instance(s, commit)?;
+            s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
+            let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
+            for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
+                if let Some(v) = ca_verdict(s, record).await {
+                    (wire.ca_status, wire.ca_checked_at) = CaStatus::fields(v);
+                }
+            }
+            Ok((answer, n))
+        }
+    }
+}
+
+/// Look up a key by fingerprint.
+///
+/// Returns the identity the key is bound to, the key's status and validity, the proofing
+/// level and the registry commit the answer was read at.
+#[utoipa::path(
+    get,
+    path = "/v1/keys/{fingerprint}",
+    tag = "lookup",
+    operation_id = "get_key",
+    params(
+        ("fingerprint" = String, Path,
+         description = "`sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex, case-insensitive")
+    ),
+    responses(
+        (status = 200, description = "The key and its identity", body = KeyLookup,
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 400, description = "`invalid_fingerprint`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 404, description = "`key_not_found`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`no-store`"),
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+         ))
+    )
+)]
+pub(crate) async fn get_key(
+    State(s): State<ApiState>,
+    Path(fp): Path<String>,
+) -> Result<Answer<KeyLookup>, Problem> {
+    let (body, n) = lookup_key(&s, &fp).await?;
+    Ok(Answer {
+        commit: body.registry_commit.clone(),
+        cache_max_age: n,
+        body,
+    })
+}
+
+/// Look up an identity by user_id.
+///
+/// Returns the identity and each of its keys with its status, revoked and expired ones
+/// included, sorted by fingerprint.
+#[utoipa::path(
+    get,
+    path = "/v1/identities/{user_id}",
+    tag = "lookup",
+    operation_id = "get_identity",
+    params(
+        ("user_id" = String, Path, description = "The user_id, folded to lower case")
+    ),
+    responses(
+        (status = 200, description = "The identity and its keys", body = IdentityLookup,
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 400, description = "`invalid_user_id`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 404, description = "`identity_not_found`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`no-store`"),
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+         ))
+    )
+)]
+pub(crate) async fn get_identity(
+    State(s): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<Answer<IdentityLookup>, Problem> {
+    let (body, n) = lookup_identity(&s, &id).await?;
+    Ok(Answer {
+        commit: body.registry_commit.clone(),
+        cache_max_age: n,
+        body,
+    })
+}

@@ -14,3 +14,17 @@ groups:
             Check SIGILLR_TRANSIT_ADDR is reachable from the pod, that the token file named by
             SIGILLR_TRANSIT_TOKEN_FILE is fresh (the platform's agent writes it), and that the
             Transit key exists.
+  - name: sigillr-revocation # FEAT-017
+    rules:
+      - alert: CaStatusUnknown
+        # Keys whose issuing CA gave no fresh OCSP or CRL answer; their holders cannot log in.
+        expr: sigillr_ca_status_unknown_keys > 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} CA-issued keys have had an unknown revocation status for 2 hours"
+          runbook: >-
+            A CA responder is unreachable: check the responder host from the pod; users of that
+            CA cannot log in until it answers. `sigillr jobs run ca-revocation-sweep` re-checks
+            every key once the responder answers.
