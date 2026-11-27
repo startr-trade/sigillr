@@ -21,6 +21,7 @@ use time::{Duration, OffsetDateTime};
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
+use crate::AccountDeps;
 use crate::totp::{matching_step, otpauth_uri};
 
 /// How many recovery codes an identity gets (Q-33).
@@ -148,6 +149,8 @@ pub const DEFAULT_TOTP_ISSUER: &str = "Sigillr";
 pub const DEFAULT_SLOW_HASH_CONCURRENCY: usize = 2;
 /// Bytes of a TOTP secret (160 bits, RFC 4226 §4).
 pub const TOTP_SECRET_BYTES: usize = 20;
+/// The default key reference of the TOTP sealer: `SIGILLR_TRANSIT_MOUNT`/`SIGILLR_TRANSIT_TOTP_KEY`.
+pub const DEFAULT_TOTP_KEY_REF: &str = "transit/sigillr-totp";
 
 /// How many failed second-factor checks lock, within what window, for how long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +214,8 @@ pub enum FactorError {
     /// No unexpired enrolment is waiting for its first code.
     #[error("no enrolment is waiting for confirmation")]
     NoPendingEnrolment,
-    /// The code is wrong, malformed, already used or replayed (a failure was recorded).
+    /// The code is wrong, already used or replayed (a failure was recorded), or not of a code's
+    /// shape (refused without counting).
     #[error("the code is not valid")]
     WrongCode,
     /// Too many failures: refused without checking the code until `until`.
@@ -285,6 +289,9 @@ pub struct SecondFactorConfig {
     pub issuer: String,
     /// The Argon2id cost of recovery-code hashes.
     pub hash: RecoveryHashParams,
+    /// The TOTP sealer's key reference, stored after the scheme in `totp_key_id`
+    /// (`transit/sigillr-totp`).
+    pub key_ref: String,
 }
 
 impl Default for SecondFactorConfig {
@@ -294,6 +301,7 @@ impl Default for SecondFactorConfig {
             enrol_ttl: DEFAULT_ENROL_TTL,
             issuer: DEFAULT_TOTP_ISSUER.to_owned(),
             hash: RecoveryHashParams::default(),
+            key_ref: DEFAULT_TOTP_KEY_REF.to_owned(),
         }
     }
 }
@@ -453,14 +461,11 @@ impl AttemptStore for PrivateStore {
     }
 }
 
-/// Everything a second-factor operation needs. The `&AccountDeps` entry points of the Design
-/// build one of these (open question: how `AccountDeps` carries the sealer and settings).
+/// Everything a second-factor operation needs. The `&AccountDeps` entry points below build one
+/// with [`SecondFactor::of`]; unit tests build one over in-memory stores.
 pub struct SecondFactor<'a> {
     /// The TOTP sealer; enrolment needs it to be [`SealerKind::Kms`].
     pub sealer: &'a dyn Sealer,
-    /// The sealer's key reference, stored after the scheme in `totp_key_id`
-    /// (`transit/sigillr-totp`).
-    pub key_ref: &'a str,
     /// The second factor's tables.
     pub codes: &'a dyn CodeStore,
     /// The attempt counter.
@@ -517,6 +522,77 @@ fn qr_svg(uri: &str) -> Zeroizing<String> {
     )
 }
 
+/// Whether `code` has a TOTP code's shape: six ASCII digits.
+fn totp_shaped(code: &str) -> bool {
+    code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
+}
+
+impl<'a> SecondFactor<'a> {
+    /// The service over `d`: its TOTP sealer, private store, second-factor settings, clock, audit
+    /// sink and slow-hash limit.
+    pub fn of(d: &'a AccountDeps) -> Self {
+        SecondFactor {
+            sealer: d.sealer.as_ref(),
+            codes: &d.private,
+            attempts: &d.private,
+            cfg: &d.cfg.second_factor,
+            clock: d.clock.as_ref(),
+            audit: d.audit.as_ref(),
+            slow_hash: &d.slow_hash,
+        }
+    }
+}
+
+/// Starts an enrolment; see [`SecondFactor::begin_enrolment`].
+pub async fn begin_enrolment(d: &AccountDeps, user: &UserId) -> Result<Enrolment, FactorError> {
+    SecondFactor::of(d).begin_enrolment(user).await
+}
+
+/// Confirms an enrolment and returns the 10 recovery codes, once; see
+/// [`SecondFactor::confirm_enrolment`].
+pub async fn confirm_enrolment(
+    d: &AccountDeps,
+    user: &UserId,
+    code: &str,
+) -> Result<Zeroizing<Vec<String>>, FactorError> {
+    SecondFactor::of(d).confirm_enrolment(user, code).await
+}
+
+/// Checks a TOTP code; see [`SecondFactor::verify_totp`].
+pub async fn verify_totp(
+    d: &AccountDeps,
+    user: &UserId,
+    scope: AttemptScope,
+    code: &str,
+) -> Result<(), FactorError> {
+    SecondFactor::of(d).verify_totp(user, scope, code).await
+}
+
+/// Checks and spends a recovery code; see [`SecondFactor::verify_recovery_code`].
+pub async fn verify_recovery_code(
+    d: &AccountDeps,
+    user: &UserId,
+    scope: AttemptScope,
+    code: &str,
+) -> Result<RecoveryCodeUse, FactorError> {
+    SecondFactor::of(d)
+        .verify_recovery_code(user, scope, code)
+        .await
+}
+
+/// Sets a used recovery code back to unused (FEAT-033's compensation only).
+pub async fn release_recovery_code(
+    d: &AccountDeps,
+    use_: RecoveryCodeUse,
+) -> Result<(), PrivateError> {
+    SecondFactor::of(d).release_recovery_code(use_).await
+}
+
+/// Enrolled when, generation, codes left.
+pub async fn status(d: &AccountDeps, user: &UserId) -> Result<FactorStatus, PrivateError> {
+    SecondFactor::of(d).status(user).await
+}
+
 impl SecondFactor<'_> {
     fn event(&self, kind: &'static str, user: &UserId, now: OffsetDateTime) {
         self.audit.emit(AuditEvent {
@@ -539,8 +615,8 @@ impl SecondFactor<'_> {
         }
     }
 
-    /// Records a failure and answers `WrongCode`; emits `second_factor.locked` when this failure
-    /// set the lock.
+    /// Records a failure and answers `WrongCode`, or `Locked { until }` when this failure set the
+    /// lock (and emits `second_factor.locked`).
     async fn fail(&self, subject: &str, user: &UserId, now: OffsetDateTime) -> FactorError {
         match self
             .attempts
@@ -553,10 +629,13 @@ impl SecondFactor<'_> {
                     failures = state.failures,
                     "second-factor check failed"
                 );
-                if state.locked_until.is_some() {
-                    self.event("second_factor.locked", user, now);
+                match state.locked_until {
+                    Some(until) => {
+                        self.event("second_factor.locked", user, now);
+                        FactorError::Locked { until }
+                    }
+                    None => FactorError::WrongCode,
                 }
-                FactorError::WrongCode
             }
             Err(e) => FactorError::Store(e),
         }
@@ -599,7 +678,7 @@ impl SecondFactor<'_> {
             )
             .await?;
         let stored = SealedSecret {
-            key_id: format!("{}:{}", sealed.scheme, self.key_ref),
+            key_id: format!("{}:{}", sealed.scheme, self.cfg.key_ref),
             ct: sealed.bytes,
         };
         self.codes
@@ -618,7 +697,8 @@ impl SecondFactor<'_> {
     /// Confirms an enrolment with its first code: guards the lockout, opens the pending secret,
     /// matches the code, and in one transaction stores the live factor (last step = the matched
     /// one), deletes the pending row and stores 10 recovery-code hashes. Returns the 10 codes, to
-    /// show once. A wrong code records a failure.
+    /// show once. A wrong code records a failure; a code not of six digits is refused without
+    /// counting.
     pub async fn confirm_enrolment(
         &self,
         user: &UserId,
@@ -633,6 +713,9 @@ impl SecondFactor<'_> {
         let Some(pending) = self.codes.pending_secret(user, now).await? else {
             return Err(FactorError::NoPendingEnrolment);
         };
+        if !totp_shaped(code) {
+            return Err(FactorError::WrongCode);
+        }
         let secret = self.open(user, &pending).await?;
         let Some(step) = matching_step(&secret, code, now) else {
             return Err(self.fail(&subject, user, now).await);
@@ -656,7 +739,8 @@ impl SecondFactor<'_> {
     }
 
     /// Checks a TOTP code: guards the lockout, opens the live secret, matches the code, and
-    /// accepts its step once (a replay is refused). A wrong or replayed code records a failure.
+    /// accepts its step once (a replay is refused). A wrong or replayed code records a failure; a
+    /// code not of six digits is refused without counting.
     pub async fn verify_totp(
         &self,
         user: &UserId,
@@ -669,6 +753,9 @@ impl SecondFactor<'_> {
         let Some(live) = self.codes.live_secret(user).await? else {
             return Err(FactorError::NotEnrolled);
         };
+        if !totp_shaped(code) {
+            return Err(FactorError::WrongCode);
+        }
         let secret = self.open(user, &live).await?;
         let Some(step) = matching_step(&secret, code, now) else {
             return Err(self.fail(&subject, user, now).await);
@@ -684,7 +771,8 @@ impl SecondFactor<'_> {
 
     /// Checks a recovery code: guards the lockout, normalises the input, loads the unused code of
     /// its slot, verifies the Argon2id hash on the blocking pool, and marks it used (single use).
-    /// A wrong, malformed or used code records a failure.
+    /// A wrong or used code records a failure; input not in the issued format is refused without
+    /// counting.
     pub async fn verify_recovery_code(
         &self,
         user: &UserId,
@@ -698,7 +786,7 @@ impl SecondFactor<'_> {
             return Err(FactorError::NotEnrolled);
         }
         let Some((slot, body)) = normalise_recovery_code(code) else {
-            return Err(self.fail(&subject, user, now).await);
+            return Err(FactorError::WrongCode);
         };
         let Some(phc) = self.codes.unused_code(user, slot).await? else {
             return Err(self.fail(&subject, user, now).await);
@@ -1059,7 +1147,6 @@ mod tests {
         fn sf(&self) -> SecondFactor<'_> {
             SecondFactor {
                 sealer: self.sealer.as_ref(),
-                key_ref: "transit/sigillr-totp",
                 codes: &self.codes,
                 attempts: &self.attempts,
                 cfg: &self.cfg,
@@ -1283,14 +1370,26 @@ mod tests {
                 Err(FactorError::WrongCode)
             ));
         }
-        for bad in ["0AAA-AAAA-AAAA-AAAA", "not a code"] {
-            assert!(matches!(
-                rig.sf()
-                    .verify_recovery_code(&u, AttemptScope::Signed, bad)
-                    .await,
-                Err(FactorError::WrongCode)
-            ));
-        }
+        // A malformed recovery code is refused without counting.
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, "not a code")
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        // Two well-formed wrong recovery codes: the fourth failure, then the fifth, which locks.
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, "0AAA-AAAA-AAAA-AAAA")
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, "1AAA-AAAA-AAAA-AAAA")
+                .await,
+            Err(FactorError::Locked { .. })
+        ));
         assert!(
             rig.audit
                 .events()
@@ -1343,7 +1442,7 @@ mod tests {
         let rig = Rig::new(true);
         let u = alice();
         let e = rig.sf().begin_enrolment(&u).await.unwrap();
-        for _ in 0..DEFAULT_MAX_FAILURES {
+        for _ in 1..DEFAULT_MAX_FAILURES {
             assert!(matches!(
                 rig.sf()
                     .confirm_enrolment(&u, &rig.wrong(&e.secret_b32))
@@ -1351,6 +1450,12 @@ mod tests {
                 Err(FactorError::WrongCode)
             ));
         }
+        assert!(matches!(
+            rig.sf()
+                .confirm_enrolment(&u, &rig.wrong(&e.secret_b32))
+                .await,
+            Err(FactorError::Locked { .. })
+        ));
         assert!(matches!(
             rig.sf()
                 .confirm_enrolment(&u, &rig.code(&e.secret_b32))
@@ -1365,6 +1470,123 @@ mod tests {
             .confirm_enrolment(&u, &rig.code(&e.secret_b32))
             .await
             .unwrap();
+    }
+
+    /// A code of the wrong shape is refused without counting; a well-formed wrong code and a
+    /// replayed step each count.
+    #[tokio::test]
+    async fn malformed_code_does_not_count() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let (b32, _) = rig.enrol(&u).await;
+        let subject = AttemptScope::Signed.subject(&u);
+        let failures = |rig: &Rig| {
+            rig.attempts
+                .rows
+                .lock()
+                .unwrap()
+                .get(&subject)
+                .map_or(0, |r| r.0)
+        };
+        // Far more malformed codes than the limit: none counts, nothing locks.
+        for _ in 0..DEFAULT_MAX_FAILURES * 2 {
+            for bad in ["12345", "1234567", "12a456", "１２３４５６", ""] {
+                assert!(matches!(
+                    rig.sf().verify_totp(&u, AttemptScope::Signed, bad).await,
+                    Err(FactorError::WrongCode)
+                ));
+            }
+            for bad in [
+                "4K7Q-M2XZ-9TRP-WD3",
+                "AK7Q-M2XZ-9TRP-WD3H",
+                "4K7Q-M2XZ-9TRP-WD3U",
+            ] {
+                assert!(matches!(
+                    rig.sf()
+                        .verify_recovery_code(&u, AttemptScope::Signed, bad)
+                        .await,
+                    Err(FactorError::WrongCode)
+                ));
+            }
+        }
+        assert_eq!(failures(&rig), 0);
+        // The confirm's own step replayed counts.
+        assert!(matches!(
+            rig.sf()
+                .verify_totp(&u, AttemptScope::Signed, &rig.code(&b32))
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        assert_eq!(failures(&rig), 1);
+        // A well-formed wrong TOTP code counts, and so does a well-formed wrong recovery code.
+        assert!(matches!(
+            rig.sf()
+                .verify_totp(&u, AttemptScope::Signed, &rig.wrong(&b32))
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        assert!(matches!(
+            rig.sf()
+                .verify_recovery_code(&u, AttemptScope::Signed, "2AAA-AAAA-AAAA-AAAA")
+                .await,
+            Err(FactorError::WrongCode)
+        ));
+        assert_eq!(failures(&rig), 3);
+        // A malformed code at confirmation does not count either.
+        let v = UserId::from_registry("bob").unwrap();
+        rig.sf().begin_enrolment(&v).await.unwrap();
+        for _ in 0..DEFAULT_MAX_FAILURES * 2 {
+            assert!(matches!(
+                rig.sf().confirm_enrolment(&v, "abcdef").await,
+                Err(FactorError::WrongCode)
+            ));
+        }
+        assert_eq!(
+            rig.attempts
+                .locked_until(&AttemptScope::Signed.subject(&v), rig.clock.now())
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    /// The failure that reaches the limit answers `Locked { until }`, not `WrongCode`.
+    #[tokio::test]
+    async fn locking_attempt_answers_locked() {
+        let rig = Rig::new(true);
+        let u = alice();
+        let (b32, _) = rig.enrol(&u).await;
+        rig.clock.advance(Duration::seconds(30));
+        for _ in 1..DEFAULT_MAX_FAILURES {
+            assert!(matches!(
+                rig.sf()
+                    .verify_totp(&u, AttemptScope::Signed, &rig.wrong(&b32))
+                    .await,
+                Err(FactorError::WrongCode)
+            ));
+        }
+        assert!(
+            !rig.audit
+                .events()
+                .iter()
+                .any(|ev| ev.kind == "second_factor.locked")
+        );
+        match rig
+            .sf()
+            .verify_totp(&u, AttemptScope::Signed, &rig.wrong(&b32))
+            .await
+        {
+            Err(FactorError::Locked { until }) => {
+                assert_eq!(until, rig.clock.now() + DEFAULT_LOCKOUT);
+            }
+            other => panic!("expected Locked, got {other:?}"),
+        }
+        assert!(
+            rig.audit
+                .events()
+                .iter()
+                .any(|ev| ev.kind == "second_factor.locked")
+        );
     }
 
     #[test]

@@ -65,6 +65,13 @@ impl Site {
             clock: clock.clone(),
             audit: Arc::new(MemoryAuditSink::new()),
             cfg: Arc::new(AccountConfig::default()),
+            sealer: Arc::new(
+                sigillr_pki::LocalSealer::from_base64(
+                    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+                )
+                .unwrap(),
+            ),
+            slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
         };
         let login = LoginCheck::new(
             index,

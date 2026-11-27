@@ -69,7 +69,6 @@ async fn second_factor_service_over_the_private_store() {
     let slow = Arc::new(Semaphore::new(2));
     let sf = SecondFactor {
         sealer: &sealer,
-        key_ref: "transit/sigillr-totp",
         codes: &store,
         attempts: &store,
         cfg: &cfg,

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use sigillr_index::Index;
 use sigillr_model::{AuditSink, Clock, UserId};
+use sigillr_pki::Sealer;
 use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
@@ -21,6 +22,7 @@ pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal, RevocationCheck,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use second_factor::SecondFactorConfig;
 
 /// The default of `SIGILLR_KEY_TICKET_TTL`: time to switch browser profile, set without a
 /// benchmark.
@@ -31,12 +33,15 @@ pub const DEFAULT_KEY_TICKET_TTL: Duration = Duration::minutes(10);
 pub struct AccountConfig {
     /// How long a key ticket stays open (`SIGILLR_KEY_TICKET_TTL`).
     pub key_ticket_ttl: Duration,
+    /// The second factor's settings and the TOTP sealer's key reference (FEAT-032).
+    pub second_factor: SecondFactorConfig,
 }
 
 impl Default for AccountConfig {
     fn default() -> Self {
         AccountConfig {
             key_ticket_ttl: DEFAULT_KEY_TICKET_TTL,
+            second_factor: SecondFactorConfig::default(),
         }
     }
 }
@@ -58,6 +63,10 @@ pub struct AccountDeps {
     pub audit: Arc<dyn AuditSink>,
     /// The account settings.
     pub cfg: Arc<AccountConfig>,
+    /// The TOTP sealer; enrolment needs it to be a KMS (FEAT-032).
+    pub sealer: Arc<dyn Sealer>,
+    /// The limit on concurrent slow hashes (`SIGILLR_SLOW_HASH_CONCURRENCY`, FEAT-032).
+    pub slow_hash: Arc<tokio::sync::Semaphore>,
 }
 
 impl std::fmt::Debug for AccountDeps {
