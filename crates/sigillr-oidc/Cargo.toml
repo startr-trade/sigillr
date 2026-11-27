@@ -27,10 +27,15 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 secrecy.workspace = true
 sigillr-testkit.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[bench]]
+name = "sign"
+harness = false
 
 [lints]
 workspace = true
