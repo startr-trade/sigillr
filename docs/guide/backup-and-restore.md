@@ -36,6 +36,23 @@ Every release, prove the backup works. The test `private_store_restore_round_tri
 steps above against a scratch database: it creates grants, dumps the schema, restores it into a
 fresh database, and checks that the grants compare equal. Run it with `make test-pg`.
 
+## The audit spool on the volume
+
+The audit spool (`SIGILLR_AUDIT_SPOOL_DIR`, `/var/lib/sigillr/audit-spool` in `deploy/k8s`) lives
+on the registry volume. It holds the audit events that are not yet uploaded to the bucket (see
+[Auditing](auditing.md)). Uploaded events are safe in the object-locked bucket and need no backup.
+
+When you rehearse or perform a restore of the registry volume, handle the spool as follows:
+
+1. Before you stop the old instance, let the spool drain. `sigillr audit status` should show 0
+   bytes waiting, and `/readyz` should show `"accepting": true`.
+2. Restore the volume without the spool directory. An older copy of the spool would number new
+   events from an old head. Those events would then collide with objects already stored under the
+   same instance, and uploading would stop (`"upload_halted": true`). Without the directory, the
+   service starts a new instance id with its own chain from seq 1.
+3. After the restored instance starts, check that `sigillr audit status` names a new instance and
+   that `/readyz` reports `"sink": "s3"`.
+
 ## Schedule and retention
 
 Not yet decided: the schedule and how long dumps are kept are open question Q-25. Until it is

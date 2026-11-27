@@ -2222,6 +2222,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -3529,6 +3530,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -3540,6 +3542,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -3690,6 +3693,20 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rusty-s3"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f51a5a6b15f25d3e10c068039ee13befb6110fcb36c2b26317bcbdc23484d96"
+dependencies = [
+ "hmac 0.12.1",
+ "percent-encoding",
+ "sha2 0.10.9",
+ "time",
+ "url",
+ "zeroize",
+]
 
 [[package]]
 name = "ryu"
@@ -3962,6 +3979,7 @@ dependencies = [
  "serde_json",
  "sigillr-account",
  "sigillr-api",
+ "sigillr-audit",
  "sigillr-index",
  "sigillr-model",
  "sigillr-oidc",
@@ -4062,6 +4080,27 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+]
+
+[[package]]
+name = "sigillr-audit"
+version = "0.1.1"
+dependencies = [
+ "criterion",
+ "reqwest",
+ "rusty-s3",
+ "secrecy",
+ "serde_json",
+ "sha2 0.10.9",
+ "sigillr-model",
+ "sigillr-pki",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

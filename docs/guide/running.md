@@ -27,6 +27,7 @@ sigillr index status    # live and next schema hashes, the commit, the lag behin
 
 Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
 `SIGILLR_REGISTRY_PATH`.
+
 ## Run the container image
 
 From 0.2.0 each release is also a container image, `ghcr.io/startr-trade/sigillr:<version>` (and

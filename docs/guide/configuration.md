@@ -82,11 +82,28 @@ or file). Secrets are printed as `(set)`, never their value.
 | concurrent slow hashes | `SIGILLR_SLOW_HASH_CONCURRENCY` | `2` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
+| audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
+| audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |
+| audit writer key id | `SIGILLR_AUDIT_S3_ACCESS_KEY_ID` | unset | read |
+| audit writer secret key (*secret*) | `SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY` | unset | read |
+| audit retention | `SIGILLR_AUDIT_RETENTION` | `2557d` | read |
+| audit spool directory | `SIGILLR_AUDIT_SPOOL_DIR` | unset | read |
+| audit spool limit | `SIGILLR_AUDIT_SPOOL_MAX` | `1GiB` | read |
+| audit batch size | `SIGILLR_AUDIT_BATCH_MAX_BYTES` | `1MiB` | read |
+| audit batch age | `SIGILLR_AUDIT_BATCH_MAX_AGE` | `5s` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
 only by a later release: the code, token and refresh lifetimes, and the
 OCSP/CRL cache limit.
+
+Audit events go to an object-locked S3-compatible bucket when `SIGILLR_AUDIT_S3_ENDPOINT` is set
+(`https://…`; `http://` only for a local test store). `SIGILLR_AUDIT_S3_BUCKET`,
+`SIGILLR_AUDIT_S3_ACCESS_KEY_ID`, `SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY` and
+`SIGILLR_AUDIT_SPOOL_DIR` are then required. `SIGILLR_AUDIT_RETENTION` may only be lengthened.
+Without an endpoint, audit events are only logged, which is for development only; `/readyz` then
+reports `"audit": {"sink": "tracing"}`. See [Auditing](auditing.md).
 
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
 OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The

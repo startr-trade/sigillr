@@ -157,6 +157,16 @@ pub static SETTINGS: &[Setting] = &[
     s("concurrent slow hashes", "SIGILLR_SLOW_HASH_CONCURRENCY", Kind::Count, Value("2"), false, "FEAT-032"),
     s("recovery finaliser interval", "SIGILLR_RECOVERY_FINALISER_INTERVAL", Kind::Duration, Value("60s"), false, "FEAT-033"),
     s("recovery failures a day before lockout", "SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", Kind::Count, Value("20"), false, "FEAT-033"),
+    s("audit object store endpoint", "SIGILLR_AUDIT_S3_ENDPOINT", Kind::Url, Unset, false, "FTR-001"),
+    s("audit bucket", "SIGILLR_AUDIT_S3_BUCKET", Kind::Text, Unset, false, "FTR-001"),
+    s("audit object store region", "SIGILLR_AUDIT_S3_REGION", Kind::Text, Value("us-east-1"), false, "FTR-001"),
+    s("audit writer key id", "SIGILLR_AUDIT_S3_ACCESS_KEY_ID", Kind::Text, Unset, false, "FTR-001"),
+    s("audit writer secret key", "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY", Kind::Text, Unset, true, "FTR-001"),
+    s("audit retention", "SIGILLR_AUDIT_RETENTION", Kind::Duration, Value("2557d"), false, "FTR-001"),
+    s("audit spool directory", "SIGILLR_AUDIT_SPOOL_DIR", Kind::Path, Unset, false, "FTR-001"),
+    s("audit spool limit", "SIGILLR_AUDIT_SPOOL_MAX", Kind::Text, Value("1GiB"), false, "FTR-001"),
+    s("audit batch size", "SIGILLR_AUDIT_BATCH_MAX_BYTES", Kind::Text, Value("1MiB"), false, "FTR-001"),
+    s("audit batch age", "SIGILLR_AUDIT_BATCH_MAX_AGE", Kind::Duration, Value("5s"), false, "FTR-001"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).
@@ -168,6 +178,9 @@ pub const SHORTEN_ONLY: &[&str] = &[
     "SIGILLR_REFRESH_ABSOLUTE",
     "SIGILLR_REVOCATION_CACHE_MAX",
 ];
+
+/// The settings that may only be lengthened from their default (the audit retention, B-078).
+pub const LENGTHEN_ONLY: &[&str] = &["SIGILLR_AUDIT_RETENTION"];
 
 /// The setting whose variable is `env`.
 pub fn setting(env: &str) -> Option<&'static Setting> {

@@ -360,6 +360,10 @@ pub async fn run(
     if let Err(e) = jobs.await {
         tracing::warn!(error = %e, "the job scheduler did not stop cleanly");
     }
+    // The audit uploader is its own task (FTR-001's Design); flush what it can.
+    service
+        .shutdown_audit(service.config.web.shutdown_grace)
+        .await;
     served
 }
 

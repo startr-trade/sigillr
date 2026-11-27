@@ -28,3 +28,18 @@ groups:
             A CA responder is unreachable: check the responder host from the pod; users of that
             CA cannot log in until it answers. `sigillr jobs run ca-revocation-sweep` re-checks
             every key once the responder answers.
+  - name: sigillr-audit # FTR-001
+    rules:
+      - alert: SigillrAuditBacklog
+        # Audit events have waited in the local spool for 15 minutes (placeholder): the object
+        # store is unreachable or refusing uploads.
+        expr: sigillr_audit_oldest_unuploaded_age_seconds > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "The oldest audit event not yet uploaded is {{ $value | humanizeDuration }} old"
+          runbook: >-
+            docs/guide/auditing.md, "Audit sink backlog": check the object store is reachable
+            from the pod and the writer credential is valid, read `sigillr audit status` and the
+            `audit` part of /readyz. Nothing is lost while the spool has room; when it runs
+            short, audited actions answer 503 audit_unavailable until it drains.

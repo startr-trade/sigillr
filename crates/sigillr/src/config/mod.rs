@@ -18,7 +18,8 @@ use sigillr_store::RegistryConfig;
 use url::Url;
 
 pub use settings::{
-    Default, Kind, LOG_FORMAT_DEFAULT, SETTINGS, SHORTEN_ONLY, Setting, Status, setting,
+    Default, Kind, LENGTHEN_ONLY, LOG_FORMAT_DEFAULT, SETTINGS, SHORTEN_ONLY, Setting, Status,
+    setting,
 };
 
 /// The prefix every variable carries.
@@ -237,6 +238,9 @@ pub struct Config {
     pub revocation: RevocationSettings,
     /// Recovery (FEAT-033).
     pub recovery: RecoverySettings,
+    /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
+    /// logged (development only).
+    pub audit: Option<sigillr_audit::AuditConfig>,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -396,6 +400,63 @@ fn second_factor(raw: &mut Raw) -> Option<SecondFactorSettings> {
         argon2_p: p?,
         slow_hash_concurrency: slow?,
     })
+}
+
+/// The audit sink's settings when `SIGILLR_AUDIT_S3_ENDPOINT` is set: the bucket, the writer
+/// credential and the spool directory are then required; the retention may only be lengthened.
+fn audit(raw: &mut Raw) -> Option<Option<sigillr_audit::AuditConfig>> {
+    let region = raw.parse("SIGILLR_AUDIT_S3_REGION", |t| Ok(t.to_owned()));
+    let retention = raw.duration("SIGILLR_AUDIT_RETENTION");
+    let spool_max = raw.parse("SIGILLR_AUDIT_SPOOL_MAX", parse::bytes);
+    let batch_bytes = raw.parse("SIGILLR_AUDIT_BATCH_MAX_BYTES", parse::bytes);
+    let batch_age = raw.duration("SIGILLR_AUDIT_BATCH_MAX_AGE");
+    let retention = retention.and_then(|d| {
+        let s = setting("SIGILLR_AUDIT_RETENTION").expect("in SETTINGS");
+        let Default::Value(dflt) = s.default else {
+            return Some(d);
+        };
+        let min = parse::duration(dflt).expect("SETTINGS defaults parse");
+        if LENGTHEN_ONLY.contains(&s.env) && d < min {
+            raw.err
+                .invalid
+                .push((s, format!("may only be lengthened, at least {dflt}")));
+            return None;
+        }
+        Some(d)
+    });
+    if raw.text("SIGILLR_AUDIT_S3_ENDPOINT").is_none() {
+        return Some(None);
+    }
+    let endpoint = raw.parse("SIGILLR_AUDIT_S3_ENDPOINT", |t| {
+        let url = parse::url(t)?;
+        match url.scheme() {
+            "https" | "http" => Ok(url),
+            _ => Err("must be an https URL".into()),
+        }
+    });
+    let required = |raw: &mut Raw, env: &'static str| {
+        let v = raw.text(env).map(str::to_owned);
+        if v.is_none() {
+            raw.err.missing.push(setting(env).expect("in SETTINGS"));
+        }
+        v
+    };
+    let bucket = required(raw, "SIGILLR_AUDIT_S3_BUCKET");
+    let key_id = required(raw, "SIGILLR_AUDIT_S3_ACCESS_KEY_ID");
+    let secret = required(raw, "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY");
+    let spool_dir = required(raw, "SIGILLR_AUDIT_SPOOL_DIR");
+    Some(Some(sigillr_audit::AuditConfig {
+        endpoint: endpoint?,
+        bucket: bucket?,
+        region: region?,
+        access_key_id: key_id?,
+        secret_access_key: SecretString::from(secret?),
+        retention: retention?,
+        spool_dir: PathBuf::from(spool_dir?),
+        spool_max_bytes: spool_max?,
+        batch_max_bytes: batch_bytes?,
+        batch_max_age: batch_age?,
+    }))
 }
 
 impl Config {
@@ -621,6 +682,7 @@ impl Config {
         let rev_sweep = raw.duration("SIGILLR_REVOCATION_SWEEP_INTERVAL");
         let rev_crl_bytes = raw.parse("SIGILLR_REVOCATION_CRL_CACHE_BYTES", parse::bytes);
         let rev_private = raw.parse("SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES", parse::boolean);
+        let audit = audit(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -712,6 +774,7 @@ impl Config {
                 finaliser_interval: finaliser?,
                 max_failures_per_day: recovery_failures?,
             },
+            audit: audit?,
             web: WebSettings {
                 cert_origin: cert_origin?,
                 tls: TlsFiles {
