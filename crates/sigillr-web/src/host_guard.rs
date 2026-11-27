@@ -3,22 +3,24 @@
 //! connection. The first guard is that each host has its own server certificate, so HTTP/2 never
 //! coalesces one name onto the other's connection.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http::{StatusCode, header};
 
-use crate::conn::ConnInfo;
+/// The host a router's requests must name (the host of its connection role).
+#[derive(Debug, Clone)]
+pub struct ExpectedHost(pub Arc<str>);
 
-/// axum middleware (`axum::middleware::from_fn(host_guard)`). A request without [`ConnInfo`]
-/// (one that did not come through the listener) is refused too.
-pub async fn host_guard(req: Request, next: Next) -> Response {
-    let Some(info) = req.extensions().get::<ConnInfo>() else {
-        return misdirected();
-    };
-    let Some(expected) = info.host.as_deref() else {
-        return next.run(req).await;
-    };
+/// axum middleware: `axum::middleware::from_fn_with_state(ExpectedHost(..), host_guard)`.
+/// `tls::serve` layers it on each router when the two hosts are split.
+pub async fn host_guard(
+    State(expected): State<ExpectedHost>,
+    req: Request,
+    next: Next,
+) -> Response {
     let authority = req
         .uri()
         .authority()
@@ -30,7 +32,7 @@ pub async fn host_guard(req: Request, next: Next) -> Response {
                 .map(str::to_owned)
         });
     match authority {
-        Some(a) if host_matches(expected, &a) => next.run(req).await,
+        Some(a) if host_matches(&expected.0, &a) => next.run(req).await,
         _ => misdirected(),
     }
 }

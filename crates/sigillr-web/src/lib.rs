@@ -10,4 +10,4 @@ pub mod host_guard;
 pub mod tls;
 
 pub use conn::{ConnInfo, HostRole};
-pub use tls::{CertHost, CertPaths, TlsError, TlsListener, TlsSettings};
+pub use tls::{CertFiles, TlsError, TlsListener, TlsSettings, serve};
