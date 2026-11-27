@@ -2,8 +2,14 @@
 //! running instance on a local one-container Grafana stack or on a given Grafana.
 #![allow(dead_code, unused_imports)]
 
+pub mod dashboards;
+pub mod finding;
 pub mod promql;
+pub mod rules;
 pub mod selectors;
 
+pub use dashboards::{DsKind, PanelQuery, dashboard_queries, load_repo_dashboards};
+pub use finding::{Finding, Level, Subject};
 pub use promql::{ExtractError, PromRefs, promql_refs};
+pub use rules::{AlertRule, load_rules};
 pub use selectors::{logql_selectors, traceql_attributes};
