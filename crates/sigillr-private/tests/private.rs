@@ -786,3 +786,63 @@ async fn purge_deletes_grants_ended_past_retention() {
         "tokens cascade"
     );
 }
+
+/// The backup rehearsal of `docs/guide/backup-and-restore.md`: `pg_dump` the private schema,
+/// `pg_restore` it into an empty database, and the grants compare equal.
+#[tokio::test]
+#[ignore = "needs PostgreSQL and pg_dump: make test-pg"]
+async fn private_store_restore_round_trip() {
+    use std::process::Command;
+
+    let src = TestDb::new();
+    let s = store(&src).await;
+    let t = now();
+    let user = user_id(1);
+    let g1 = s
+        .grants()
+        .create(new_grant(&user, "client-a", key(), t), t)
+        .await
+        .expect("g1");
+    let g2 = s
+        .grants()
+        .create(new_grant(&user, "client-b", key(), t), t)
+        .await
+        .expect("g2");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dump = dir.path().join("private.dump");
+    let out = Command::new("pg_dump")
+        .args(["--schema=sigillr_private", "--format=custom", "--no-owner"])
+        .arg(format!("--file={}", dump.display()))
+        .arg(format!("--dbname={}", src.url()))
+        .output()
+        .expect("run pg_dump");
+    assert!(
+        out.status.success(),
+        "pg_dump: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let dst = TestDb::new();
+    let out = Command::new("pg_restore")
+        .args(["--no-owner", "--exit-on-error"])
+        .arg(format!("--dbname={}", dst.url()))
+        .arg(&dump)
+        .output()
+        .expect("run pg_restore");
+    assert!(
+        out.status.success(),
+        "pg_restore: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let restored = PrivateStore::connect(config(&dst)).await.expect("connect");
+    restored
+        .check_migrated()
+        .await
+        .expect("restored is migrated");
+    for g in [&g1, &g2] {
+        let got = restored.grants().get(g.id).await.expect("get");
+        assert_eq!(got.as_ref(), Some(g), "grant {} restored equal", g.id);
+    }
+}

@@ -4210,6 +4210,7 @@ dependencies = [
  "sigillr-pki",
  "sigillr-testkit",
  "sqlx",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",

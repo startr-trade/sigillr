@@ -44,6 +44,8 @@ enum Command {
         #[command(subcommand)]
         command: crate::oidc_cmd::OidcCommand,
     },
+    /// The migration job: apply the private-store migrations, then prepare the index.
+    Migrate,
 }
 
 #[derive(clap::Subcommand)]
@@ -75,6 +77,7 @@ pub fn run() -> ExitCode {
         Some(Command::Registry { command }) => crate::cmd::registry::run(command),
         Some(Command::Index { command }) => crate::cmd::index::run(command),
         Some(Command::Oidc { command }) => crate::oidc_cmd::run(command),
+        Some(Command::Migrate) => crate::cmd::migrate::run(),
     }
 }
 
