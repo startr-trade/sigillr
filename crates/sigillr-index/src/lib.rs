@@ -16,11 +16,12 @@ mod schema;
 
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use secrecy::{ExposeSecret, SecretString};
-use sigillr_model::{CommitId, IdentityRecord, KeyRecord, UserId};
+use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
 use sigillr_store::{Reader, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use time::OffsetDateTime;
 
@@ -181,6 +182,7 @@ struct Inner {
     pool: RwLock<PgPool>,
     apply: tokio::sync::Mutex<()>,
     applied: Mutex<Option<CommitId>>,
+    metrics: Mutex<Metrics>,
 }
 
 impl std::fmt::Debug for Index {
@@ -213,8 +215,26 @@ impl Index {
                 pool: RwLock::new(pool),
                 apply: tokio::sync::Mutex::new(()),
                 applied: Mutex::new(None),
+                metrics: Mutex::new(Metrics::noop()),
             }),
         })
+    }
+
+    /// Records each finished full build on `metrics` (default: nothing).
+    #[must_use]
+    pub fn with_metrics(self, metrics: Metrics) -> Index {
+        *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
+        self
+    }
+
+    fn built(&self, report: &RebuildReport) {
+        let m = self
+            .inner
+            .metrics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        m.index_rebuild_finished(Duration::from_secs_f64(report.seconds), SystemTime::now());
     }
 
     /// The pool in use now.
@@ -290,7 +310,9 @@ impl Index {
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
         reader.verify_chain(None, at)?;
-        schema::build(&self.pool(), reader, at).await
+        let report = schema::build(&self.pool(), reader, at).await?;
+        self.built(&report);
+        Ok(report)
     }
 
     /// A full build at `at` and the swap, in this process. The open registry has already
@@ -311,6 +333,7 @@ impl Index {
     ) -> Result<RebuildReport, IndexError> {
         let pool = self.pool();
         let report = schema::build(&pool, reader, at).await?;
+        self.built(&report);
         schema::swap(&pool).await?;
         self.reopen().await?;
         self.set_applied(at);
@@ -398,6 +421,12 @@ impl Index {
         fp: &sigillr_model::Fingerprint,
     ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
         query::key(&self.pool(), fp).await
+    }
+
+    /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered
+    /// by fingerprint (for the revocation sweep).
+    pub async fn active_ca_keys(&self) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
+        query::active_ca_keys(&self.pool()).await
     }
 
     /// The identity `id` with its keys, and the commit read at (also when absent).
