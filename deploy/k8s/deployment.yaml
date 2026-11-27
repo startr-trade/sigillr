@@ -54,6 +54,23 @@ spec:
             - name: SIGILLR_CSRF_KEY
               valueFrom:
                 secretKeyRef: { name: sigillr, key: SIGILLR_CSRF_KEY }
+            # FTR-001: the audit sink. Optional only so that an instance without object storage
+            # (kind, development) starts with the tracing sink; production must create the Secret.
+            - name: SIGILLR_AUDIT_S3_ENDPOINT
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ENDPOINT, optional: true }
+            - name: SIGILLR_AUDIT_S3_BUCKET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_BUCKET, optional: true }
+            - name: SIGILLR_AUDIT_S3_REGION
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_REGION, optional: true }
+            - name: SIGILLR_AUDIT_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ACCESS_KEY_ID, optional: true }
+            - name: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE, optional: true }
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -91,6 +108,7 @@ spec:
             - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
             - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
             - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
+            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: registry
@@ -107,5 +125,11 @@ spec:
         - name: login-tls
           secret:
             secretName: sigillr-login-tls
+        - name: audit
+          secret:
+            secretName: sigillr-audit
+            optional: true
+            items:
+              - { key: secret-access-key, path: secret-access-key }
         - name: tmp
           emptyDir: {}

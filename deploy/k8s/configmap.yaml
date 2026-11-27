@@ -17,6 +17,9 @@ data:
   SIGILLR_TLS_KEY_FILE: "/run/secrets/sigillr-tls/tls.key"
   SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: "/run/secrets/sigillr-login-tls/tls.crt"
   SIGILLR_CERT_ORIGIN_TLS_KEY_FILE: "/run/secrets/sigillr-login-tls/tls.key"
+  # FTR-001: the audit spool lives on the registry volume (the writer's volume), so events not yet
+  # uploaded survive a restart. Endpoint, bucket and the writer credential are in Secret sigillr-audit.
+  SIGILLR_AUDIT_SPOOL_DIR: "/var/lib/sigillr/audit-spool"
   OTEL_SERVICE_NAME: "sigillr"
   # B-076: the operator's OTLP collector (gRPC); unset, metrics are off (FEAT-024).
   # OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc:4317"
