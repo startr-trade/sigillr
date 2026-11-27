@@ -11,6 +11,7 @@ pub mod cache;
 pub mod docs;
 mod fresh;
 pub mod grpc;
+pub mod key_query;
 mod lookup;
 
 use std::time::Duration;
