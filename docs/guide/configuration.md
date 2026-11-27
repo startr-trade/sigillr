@@ -1,21 +1,94 @@
 # Configuration
 
-Every setting below is **planned**: no code reads any of them yet. The table fixes the intended
-behaviour and defaults so that operators and later releases agree. It mirrors the architecture
-view of configuration; a value marked "open question" is not yet decided.
+sigillr reads its configuration from the environment, once, at start. A change means a restart.
+Every variable is `SIGILLR_<NAME>`. A secret (marked *secret* below) may instead be given as
+`SIGILLR_<NAME>_FILE`, the path of a file holding it, such as a mounted Kubernetes Secret; the
+file's trailing newline is stripped. Setting both forms is an error. An empty value counts as not
+set.
 
-| Setting | Default | Status |
-|---|---|---|
-| accepted certificate issuers | open question | planned |
-| registry repository location | none; required | planned |
-| index database | none; required, disposable | planned |
-| waiting window for recovery and disable requests | 48 hours | planned |
-| authorisation code lifetime | 60 seconds, single use, PKCE (S256) required | planned |
-| ID token lifetime | 5 minutes | planned |
-| access token lifetime | 10 minutes, sender-constrained (RFC 8705 mTLS or RFC 9449 DPoP) | planned |
-| refresh token | rotated on every use; idle limit 7 days; absolute limit 30 days, never past the login certificate's expiry | planned |
-| CA revocation re-check | at every login and every token refresh | planned |
-| cached OCSP/CRL answer reuse | until its nextUpdate, at most 1 hour; no fresh answer means refusal | planned |
+The service refuses to start, exit code 78, when a required setting is missing or any value is
+invalid. It names every problem, one per line, so they can all be fixed in one pass. A `SIGILLR_*`
+variable that names no setting is logged as a warning (it is likely a typo) and otherwise ignored.
 
-The token values follow the OAuth 2.0 Security Best Current Practice (RFC 9700). The index database
-can be deleted at any time: it is rebuilt from the registry repository.
+`sigillr config show` prints each setting's effective value and where it came from (default, env
+or file). Secrets are printed as `(set)`, never their value.
+
+| Setting | Variable | Default | Status |
+|---|---|---|---|
+| registry repository location | `SIGILLR_REGISTRY_PATH` | required | read |
+| registry signing key | `SIGILLR_REGISTRY_SIGNING_KEY_FILE` | required | read |
+| extra trusted registry signers | `SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE` | unset | read |
+| registry housekeeping interval | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| index database (*secret*) | `SIGILLR_INDEX_DATABASE_URL` | required | read |
+| index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
+| index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
+| index catch-up timeout | `SIGILLR_INDEX_CATCHUP_TIMEOUT` | `2s` | read |
+| private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
+| private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
+| ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
+| public origin (OIDC issuer) | `SIGILLR_PUBLIC_ORIGIN` | required | read |
+| listen address | `SIGILLR_LISTEN` | `0.0.0.0:8443` | read |
+| certificate host origin | `SIGILLR_CERT_ORIGIN` | unset | read |
+| public host TLS certificate | `SIGILLR_TLS_CERT_FILE` | required | read |
+| public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
+| certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
+| certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
+| key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
+| shutdown grace | `SIGILLR_SHUTDOWN_GRACE` | `25s` | read |
+| log filter | `SIGILLR_LOG` | `info` | read |
+| log format | `SIGILLR_LOG_FORMAT` | json when stdout is not a terminal, else text | read |
+| lookup cache lifetime | `SIGILLR_LOOKUP_CACHE_MAX_AGE` | `60s` | read |
+| waiting window for recovery and disable | `SIGILLR_WAITING_WINDOW` | `48h` | read |
+| authorisation code lifetime | `SIGILLR_AUTH_CODE_LIFETIME` | `60s` | read |
+| ID token lifetime | `SIGILLR_ID_TOKEN_LIFETIME` | `5m` | read |
+| access token lifetime | `SIGILLR_ACCESS_TOKEN_LIFETIME` | `10m` | read |
+| refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
+| refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
+| cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
+| accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
+
+Status `read` means this release's binary reads and checks the setting; `reserved` means the name
+is documented and accepted, but not read yet. Some settings are read and checked now but used
+only by a later release: the waiting window, the code, token and refresh lifetimes, and the
+OCSP/CRL cache limit.
+
+## Formats
+
+- **Durations** are written as `60s`, `5m`, `48h` or `7d`, and must be longer than zero.
+- **Counts** are whole numbers of at least 1.
+- **The public origin** is `https://host[:port]` with no path, query or fragment. It is also the
+  OpenID Connect issuer. `http://127.0.0.1…` and `http://localhost…` are accepted for local
+  development only.
+- **Database URLs** use the `postgres://` or `postgresql://` scheme. They carry a password, so
+  they are never printed or logged.
+- **The registry signing key** is the path of an OpenSSH Ed25519 private key file. Its content is
+  never printed.
+- **The log format** is `json` or `text`.
+
+## Notes
+
+- The code, token and refresh lifetimes and the OCSP/CRL cache limit follow the OAuth 2.0
+  Security Best Current Practice (RFC 9700). They may only be shortened: a value above the
+  default is refused.
+- The refresh token is rotated on every use, and never outlives the login certificate. The CA
+  revocation status is re-checked at every login and every token refresh; with no fresh OCSP or
+  CRL answer, a login is refused.
+- The housekeeping interval, connection counts and index intervals are starting values, to be
+  tuned by benchmark.
+- `SIGILLR_ACCEPTED_ISSUERS` is the path of a PEM bundle of the certificate authorities whose
+  certificates may log in. Unset, no CA is accepted: only self-signed certificates log in. Which
+  issuers the public instance accepts is an open question.
+- With `SIGILLR_CERT_ORIGIN` unset, one host serves both the public pages and the certificate
+  login (single-host development mode). When it is set, its host is the certificate host's TLS
+  name, and `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` become
+  required: that host's own server certificate and key.
+- `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
+  certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
+  without a restart.
+- `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
+  signs the form tokens.
+- On SIGTERM the service stops accepting connections and gives requests in flight
+  `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
+- The index database can be deleted at any time: it is rebuilt from the registry repository.
+- The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.

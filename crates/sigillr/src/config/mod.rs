@@ -1,0 +1,497 @@
+//! Configuration from the environment (FEAT-022): every setting is `SIGILLR_<NAME>`, a secret
+//! may instead be given as `SIGILLR_<NAME>_FILE`, and every default is the one in
+//! `docs/guide/configuration.md` (R-1). Read once at start; immutable afterwards.
+
+pub mod parse;
+pub mod settings;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use secrecy::SecretString;
+use sigillr_index::IndexConfig;
+use sigillr_private::PrivateConfig;
+use sigillr_store::RegistryConfig;
+use url::Url;
+
+pub use settings::{
+    Default, Kind, LOG_FORMAT_DEFAULT, SETTINGS, SHORTEN_ONLY, Setting, Status, setting,
+};
+
+/// The prefix every variable carries.
+pub const PREFIX: &str = "SIGILLR_";
+
+/// Where a setting's effective value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Its documented default (or unset).
+    Default,
+    /// The variable itself.
+    Env,
+    /// The `<env>_FILE` variable's file.
+    File,
+}
+
+/// The security and protocol lifetimes (ADR-0003, RFC 9700; the waiting window of 2026-11-19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lifetimes {
+    /// Authorisation code (`SIGILLR_AUTH_CODE_LIFETIME`, 60 s).
+    pub auth_code: Duration,
+    /// ID token (`SIGILLR_ID_TOKEN_LIFETIME`, 5 min).
+    pub id_token: Duration,
+    /// Access token (`SIGILLR_ACCESS_TOKEN_LIFETIME`, 10 min).
+    pub access_token: Duration,
+    /// Refresh token idle limit (`SIGILLR_REFRESH_IDLE`, 7 d).
+    pub refresh_idle: Duration,
+    /// Refresh token absolute limit (`SIGILLR_REFRESH_ABSOLUTE`, 30 d).
+    pub refresh_absolute: Duration,
+    /// Waiting window for recovery and disable (`SIGILLR_WAITING_WINDOW`, 48 h).
+    pub waiting_window: Duration,
+    /// Longest reuse of a cached OCSP/CRL answer (`SIGILLR_REVOCATION_CACHE_MAX`, 1 h).
+    pub revocation_cache_max: Duration,
+}
+
+/// The log output format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    /// One JSON object per line.
+    Json,
+    /// Human-readable text.
+    Text,
+}
+
+/// Logging (`SIGILLR_LOG`, `SIGILLR_LOG_FORMAT`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogConfig {
+    /// The `tracing` filter, default `info`.
+    pub filter: String,
+    /// The format; `None` picks JSON when stdout is not a terminal, else text.
+    pub format: Option<LogFormat>,
+}
+
+/// A server certificate chain and its private key, both PEM files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsFiles {
+    /// The certificate chain, leaf first.
+    pub cert_file: PathBuf,
+    /// The private key.
+    pub key_file: PathBuf,
+}
+
+/// The listener and the certificate login (FEAT-016).
+#[derive(Debug, Clone)]
+pub struct WebSettings {
+    /// The certificate host's origin; `None` is single-host development mode.
+    pub cert_origin: Option<Url>,
+    /// The public host's server certificate.
+    pub tls: TlsFiles,
+    /// The certificate host's server certificate: `Some` when both files are given, which is
+    /// required when `cert_origin` is set.
+    pub cert_origin_tls: Option<TlsFiles>,
+    /// A PEM bundle of the accepted certificate issuers; `None` accepts self-signed only.
+    pub accepted_issuers: Option<PathBuf>,
+    /// The form-token key (secret; its `Debug` prints nothing of it).
+    pub csrf_key: sigillr_web::CsrfKey,
+    /// How long a key ticket stays open.
+    pub key_ticket_ttl: Duration,
+    /// How long requests in flight get at shutdown.
+    pub shutdown_grace: Duration,
+}
+
+/// The whole configuration.
+#[derive(Debug)]
+pub struct Config {
+    /// The public origin, also the OIDC issuer.
+    pub public_origin: Url,
+    /// The address the service listens on.
+    pub listen: SocketAddr,
+    /// Logging.
+    pub log: LogConfig,
+    /// The registry (sigillr-store).
+    pub registry: RegistryConfig,
+    /// The index (sigillr-index).
+    pub index: IndexConfig,
+    /// The private store (sigillr-private).
+    pub private: PrivateConfig,
+    /// The lifetimes.
+    pub lifetimes: Lifetimes,
+    /// The listener and the certificate login.
+    pub web: WebSettings,
+    /// How long a lookup answer may be cached (FEAT-021).
+    pub lookup_cache_max_age: Duration,
+    /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
+    pub unknown: Vec<String>,
+    sources: Vec<(&'static Setting, Source)>,
+    shown: BTreeMap<&'static str, String>,
+}
+
+/// Every problem found while loading, so an operator fixes them all in one pass.
+#[derive(Debug, Default)]
+pub struct ConfigError {
+    /// Required settings that were not given.
+    pub missing: Vec<&'static Setting>,
+    /// Settings whose value was refused, with why (never the value of a secret).
+    pub invalid: Vec<(&'static Setting, String)>,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        for s in &self.missing {
+            if !first {
+                writeln!(f)?;
+            }
+            first = false;
+            write!(f, "missing required setting {} ({})", s.env, s.name)?;
+        }
+        for (s, why) in &self.invalid {
+            if !first {
+                writeln!(f)?;
+            }
+            first = false;
+            write!(f, "invalid setting {} ({}): {}", s.env, s.name, why)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// The raw text of each setting, after `_FILE` resolution.
+struct Raw {
+    values: BTreeMap<&'static str, (String, Source)>,
+    err: ConfigError,
+}
+
+impl Raw {
+    fn text(&self, env: &str) -> Option<&str> {
+        self.values.get(env).map(|(v, _)| v.as_str())
+    }
+
+    /// The setting's text, or its default text; `None` if unset or required-and-missing.
+    fn effective(&self, s: &'static Setting) -> Option<&str> {
+        match self.text(s.env) {
+            Some(v) => Some(v),
+            None => match s.default {
+                Default::Value(v) => Some(v),
+                Default::Required | Default::Unset => None,
+            },
+        }
+    }
+
+    fn parse<T>(&mut self, env: &str, f: impl FnOnce(&str) -> Result<T, String>) -> Option<T> {
+        let s = setting(env).expect("a setting in SETTINGS");
+        let text = self.effective(s)?;
+        match f(text) {
+            Ok(v) => Some(v),
+            Err(why) => {
+                self.err.invalid.push((s, why));
+                None
+            }
+        }
+    }
+
+    fn duration(&mut self, env: &str) -> Option<Duration> {
+        let s = setting(env).expect("a setting in SETTINGS");
+        let d = self.parse(env, parse::duration)?;
+        if SHORTEN_ONLY.contains(&env)
+            && let Default::Value(dflt) = s.default
+        {
+            let max = parse::duration(dflt).expect("SETTINGS defaults parse");
+            if d > max {
+                self.err
+                    .invalid
+                    .push((s, format!("may only be shortened, at most {dflt}")));
+                return None;
+            }
+        }
+        Some(d)
+    }
+}
+
+impl Config {
+    /// Loads from the process environment (`std::env::vars_os`); variables that are not
+    /// valid UTF-8 are reported as invalid if they are `SIGILLR_*` settings.
+    pub fn from_env() -> Result<Config, ConfigError> {
+        let mut vars = BTreeMap::new();
+        let mut bad = Vec::new();
+        for (k, v) in std::env::vars_os() {
+            let Some(k) = k.to_str().map(str::to_owned) else {
+                continue;
+            };
+            match v.into_string() {
+                Ok(v) => {
+                    vars.insert(k, v);
+                }
+                Err(_) => bad.push(k),
+            }
+        }
+        let bad: Vec<&'static Setting> = bad
+            .iter()
+            .filter_map(|k| {
+                let base = k.strip_suffix("_FILE").unwrap_or(k);
+                setting(k).or_else(|| setting(base).filter(|s| s.secret))
+            })
+            .collect();
+        let result = Config::from_map(&vars);
+        if bad.is_empty() {
+            return result;
+        }
+        let mut e = result.err().unwrap_or_default();
+        e.missing.retain(|m| !bad.iter().any(|b| b.env == m.env));
+        e.invalid
+            .extend(bad.into_iter().map(|s| (s, "not valid UTF-8".to_owned())));
+        Err(e)
+    }
+
+    /// Loads from `vars` with the same logic as [`Config::from_env`]; tests use it.
+    pub fn from_map(vars: &BTreeMap<String, String>) -> Result<Config, ConfigError> {
+        let mut raw = Raw {
+            values: BTreeMap::new(),
+            err: ConfigError::default(),
+        };
+        // 1. Read each setting, or its `_FILE` form if secret. An empty value counts as unset.
+        for s in SETTINGS {
+            let direct = vars.get(s.env).filter(|v| !v.is_empty());
+            let file_var = format!("{}_FILE", s.env);
+            let file = if s.secret {
+                vars.get(&file_var).filter(|v| !v.is_empty())
+            } else {
+                None
+            };
+            match (direct, file) {
+                (Some(_), Some(_)) => raw
+                    .err
+                    .invalid
+                    .push((s, format!("set either {} or {file_var}, not both", s.env))),
+                (Some(v), None) => {
+                    raw.values.insert(s.env, (v.clone(), Source::Env));
+                }
+                (None, Some(path)) => match parse::secret_file(path.as_ref()) {
+                    Ok(v) => {
+                        raw.values.insert(s.env, (v, Source::File));
+                    }
+                    Err(why) => raw.err.invalid.push((s, why)),
+                },
+                (None, None) => {
+                    // 2. A missing required value; every problem is collected.
+                    if s.default == Default::Required {
+                        raw.err.missing.push(s);
+                    }
+                }
+            }
+        }
+        // 3. Unknown `SIGILLR_*` variables: warnings, not errors.
+        let unknown: Vec<String> = vars
+            .keys()
+            .filter(|k| k.starts_with(PREFIX))
+            .filter(|k| {
+                let base = k.strip_suffix("_FILE");
+                setting(k).is_none() && base.and_then(setting).is_none_or(|s| !s.secret)
+            })
+            .cloned()
+            .collect();
+
+        let config = Config::build(&mut raw, unknown);
+        // 4. Any problem refuses the whole configuration.
+        if !raw.err.missing.is_empty() || !raw.err.invalid.is_empty() {
+            return Err(raw.err);
+        }
+        Ok(config.expect("every setting parsed when there are no problems"))
+    }
+
+    fn build(raw: &mut Raw, unknown: Vec<String>) -> Option<Config> {
+        let public_origin = raw.parse("SIGILLR_PUBLIC_ORIGIN", parse::origin);
+        let listen = raw.parse("SIGILLR_LISTEN", parse::socket_addr);
+        let log_filter = raw.parse("SIGILLR_LOG", |t| Ok(t.to_owned()));
+        let log_format = match raw.text("SIGILLR_LOG_FORMAT") {
+            None => Some(None),
+            Some(_) => raw.parse("SIGILLR_LOG_FORMAT", |t| match t {
+                "json" => Ok(Some(LogFormat::Json)),
+                "text" => Ok(Some(LogFormat::Text)),
+                _ => Err("must be json or text".into()),
+            }),
+        };
+        let registry_path = raw.parse("SIGILLR_REGISTRY_PATH", |t| Ok(PathBuf::from(t)));
+        let signing_key = raw.parse("SIGILLR_REGISTRY_SIGNING_KEY_FILE", |t| {
+            Ok(PathBuf::from(t))
+        });
+        let extra_signers = match raw.text("SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE") {
+            None => Some(None),
+            Some(_) => raw.parse("SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE", |t| {
+                Ok(Some(PathBuf::from(t)))
+            }),
+        };
+        let gc_every = raw.parse("SIGILLR_REGISTRY_GC_EVERY", parse::count);
+        let index_url = raw.parse("SIGILLR_INDEX_DATABASE_URL", |t| {
+            parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
+        });
+        let index_max = raw.parse("SIGILLR_INDEX_MAX_CONNECTIONS", parse::count);
+        let follow = raw.duration("SIGILLR_INDEX_FOLLOW_INTERVAL");
+        let catchup = raw.duration("SIGILLR_INDEX_CATCHUP_TIMEOUT");
+        let private_url = raw.parse("SIGILLR_PRIVATE_DATABASE_URL", |t| {
+            parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
+        });
+        let private_max = raw.parse("SIGILLR_PRIVATE_MAX_CONNECTIONS", parse::count);
+        let keep_ended = raw.duration("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS");
+        let lookup = raw.duration("SIGILLR_LOOKUP_CACHE_MAX_AGE");
+        let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
+        let auth_code = raw.duration("SIGILLR_AUTH_CODE_LIFETIME");
+        let id_token = raw.duration("SIGILLR_ID_TOKEN_LIFETIME");
+        let access = raw.duration("SIGILLR_ACCESS_TOKEN_LIFETIME");
+        let idle = raw.duration("SIGILLR_REFRESH_IDLE");
+        let absolute = raw.duration("SIGILLR_REFRESH_ABSOLUTE");
+        let revocation = raw.duration("SIGILLR_REVOCATION_CACHE_MAX");
+        let cert_origin = match raw.text("SIGILLR_CERT_ORIGIN") {
+            None => Some(None),
+            Some(_) => raw.parse("SIGILLR_CERT_ORIGIN", |t| parse::origin(t).map(Some)),
+        };
+        let tls_cert = raw.parse("SIGILLR_TLS_CERT_FILE", |t| Ok(PathBuf::from(t)));
+        let tls_key = raw.parse("SIGILLR_TLS_KEY_FILE", |t| Ok(PathBuf::from(t)));
+        let cert_origin_cert = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_CERT_FILE")
+            .map(PathBuf::from);
+        let cert_origin_key = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_KEY_FILE")
+            .map(PathBuf::from);
+        // Required when the certificate origin is set.
+        if raw.text("SIGILLR_CERT_ORIGIN").is_some() {
+            for (env, given) in [
+                (
+                    "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE",
+                    cert_origin_cert.is_some(),
+                ),
+                (
+                    "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE",
+                    cert_origin_key.is_some(),
+                ),
+            ] {
+                if !given {
+                    raw.err.missing.push(setting(env).expect("in SETTINGS"));
+                }
+            }
+        }
+        let cert_origin_tls = match (cert_origin_cert, cert_origin_key) {
+            (Some(cert_file), Some(key_file)) => Some(TlsFiles {
+                cert_file,
+                key_file,
+            }),
+            _ => None,
+        };
+        let accepted_issuers = raw.text("SIGILLR_ACCEPTED_ISSUERS").map(PathBuf::from);
+        let csrf_key = raw.parse("SIGILLR_CSRF_KEY", |t| {
+            sigillr_web::CsrfKey::from_base64(t).map_err(|_| "must be 32 bytes in base64".into())
+        });
+        let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
+        let shutdown_grace = raw.duration("SIGILLR_SHUTDOWN_GRACE");
+
+        let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
+            Ok(d) => Some(d),
+            Err(_) => {
+                let s = setting("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS").expect("in SETTINGS");
+                raw.err.invalid.push((s, "is too long".into()));
+                None
+            }
+        });
+
+        let mut sources = Vec::with_capacity(SETTINGS.len());
+        let mut shown = BTreeMap::new();
+        for s in SETTINGS {
+            let (text, source) = match raw.values.get(s.env) {
+                Some((v, src)) => (Some(v.as_str()), *src),
+                None => (raw.effective(s), Source::Default),
+            };
+            let text = match text {
+                None => "(unset)".to_owned(),
+                Some(_) if s.secret || s.kind == Kind::SecretUrl => "(set)".to_owned(),
+                Some(t) => t.to_owned(),
+            };
+            sources.push((s, source));
+            shown.insert(s.env, text);
+        }
+
+        let public_origin = public_origin?;
+        let committer_host = public_origin.host_str()?.to_owned();
+        let origin = parse::origin_text(&public_origin);
+        Some(Config {
+            listen: listen?,
+            log: LogConfig {
+                filter: log_filter?,
+                format: log_format?,
+            },
+            registry: RegistryConfig {
+                path: registry_path?,
+                signing_key: signing_key?,
+                extra_signers: extra_signers?,
+                origin,
+                committer_host,
+                gc_every: gc_every?,
+            },
+            index: IndexConfig {
+                database_url: index_url?,
+                max_connections: index_max?,
+                follow_interval: follow?,
+                catchup_timeout: catchup?,
+            },
+            private: PrivateConfig {
+                database_url: private_url?,
+                max_connections: private_max?,
+                keep_ended_grants: keep_ended?,
+            },
+            lifetimes: Lifetimes {
+                auth_code: auth_code?,
+                id_token: id_token?,
+                access_token: access?,
+                refresh_idle: idle?,
+                refresh_absolute: absolute?,
+                waiting_window: waiting?,
+                revocation_cache_max: revocation?,
+            },
+            lookup_cache_max_age: lookup?,
+            web: WebSettings {
+                cert_origin: cert_origin?,
+                tls: TlsFiles {
+                    cert_file: tls_cert?,
+                    key_file: tls_key?,
+                },
+                cert_origin_tls,
+                accepted_issuers,
+                csrf_key: csrf_key?,
+                key_ticket_ttl: key_ticket_ttl?,
+                shutdown_grace: shutdown_grace?,
+            },
+            public_origin,
+            unknown,
+            sources,
+            shown,
+        })
+    }
+
+    /// Each setting with where its effective value came from.
+    pub fn sources(&self) -> Vec<(&'static Setting, Source)> {
+        self.sources.clone()
+    }
+
+    /// The text `sigillr config show` prints for a setting: its effective value, `(set)` for a
+    /// secret, or `(unset)`.
+    pub fn shown(&self, s: &Setting) -> &str {
+        self.shown.get(s.env).map_or("(unset)", String::as_str)
+    }
+}
+
+/// The lines `sigillr config show` prints: `VARIABLE = value (source)`, one per setting.
+pub fn show(config: &Config) -> String {
+    let mut out = String::new();
+    for (s, source) in config.sources() {
+        let source = match source {
+            Source::Default => "default",
+            Source::Env => "env",
+            Source::File => "file",
+        };
+        out.push_str(&format!("{} = {} ({source})\n", s.env, config.shown(s)));
+    }
+    out
+}

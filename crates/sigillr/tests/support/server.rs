@@ -1,0 +1,243 @@
+//! `TestServer`: the binary's own `Service::start` and `serve::run` on an ephemeral port, in two-
+//! host mode (`sigillr.test` and `login.sigillr.test`, both resolved by the client to the port),
+//! over a temporary registry, a PostgreSQL database from the shared fixture and a fixed clock.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use sigillr::config::Config;
+use sigillr::service::Service;
+use sigillr_model::{CommitId, Fingerprint, FixedClock, UserId};
+use sigillr_testkit::pg::TestDb;
+use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
+use time::OffsetDateTime;
+use time::macros::datetime;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+use super::TestCa;
+use super::client::{CERT_HOST, CertClient};
+
+/// The form-token key every test server uses: 32 bytes of 7.
+pub const CSRF_KEY: [u8; 32] = [7; 32];
+
+/// Where the fixed clock starts: inside the validity of every ten-year fixture.
+pub const START: OffsetDateTime = datetime!(2026-06-01 00:00 UTC);
+
+/// How a test server differs from the default.
+#[derive(Debug, Default)]
+pub struct Options {
+    /// `SIGILLR_ACCEPTED_ISSUERS`; `None`: self-signed only.
+    pub accepted_issuers: Option<PathBuf>,
+    /// Where the clock starts; `None`: [`START`].
+    pub start: Option<OffsetDateTime>,
+}
+
+/// A running server.
+pub struct TestServer {
+    /// The composed service the server runs on.
+    pub service: Service,
+    /// The service's clock.
+    pub clock: Arc<FixedClock>,
+    /// The address the server listens on.
+    pub addr: SocketAddr,
+    stop: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<()>>,
+    registry_path: PathBuf,
+    _registry: TempRegistry,
+    _db: TestDb,
+}
+
+impl TestServer {
+    /// A server with the default options.
+    pub async fn start() -> TestServer {
+        TestServer::start_with(Options::default()).await
+    }
+
+    /// A server with `opts`.
+    pub async fn start_with(opts: Options) -> TestServer {
+        sigillr_pki::provider::install_default_provider();
+        let mut registry = TempRegistry::new();
+        registry.close();
+        let db = TestDb::new();
+        let fixture = |f: &str| TestCa::path(f).to_str().expect("utf-8").to_owned();
+        let mut vars: BTreeMap<String, String> = [
+            (
+                "SIGILLR_REGISTRY_PATH",
+                registry.path().to_str().expect("utf-8").to_owned(),
+            ),
+            (
+                "SIGILLR_REGISTRY_SIGNING_KEY_FILE",
+                registry
+                    .signing_key_path()
+                    .to_str()
+                    .expect("utf-8")
+                    .to_owned(),
+            ),
+            ("SIGILLR_INDEX_DATABASE_URL", db.url().to_owned()),
+            ("SIGILLR_PRIVATE_DATABASE_URL", db.url().to_owned()),
+            ("SIGILLR_PUBLIC_ORIGIN", TEST_ORIGIN.to_owned()),
+            ("SIGILLR_CERT_ORIGIN", format!("https://{CERT_HOST}")),
+            ("SIGILLR_LISTEN", "127.0.0.1:0".to_owned()),
+            ("SIGILLR_TLS_CERT_FILE", fixture("server_public.chain.pem")),
+            (
+                "SIGILLR_TLS_KEY_FILE",
+                fixture("server_public.test-key.pem"),
+            ),
+            (
+                "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE",
+                fixture("server_login.chain.pem"),
+            ),
+            (
+                "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE",
+                fixture("server_login.test-key.pem"),
+            ),
+            ("SIGILLR_CSRF_KEY", data_encoding::BASE64.encode(&CSRF_KEY)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        if let Some(path) = &opts.accepted_issuers {
+            vars.insert(
+                "SIGILLR_ACCEPTED_ISSUERS".into(),
+                path.to_str().expect("utf-8").into(),
+            );
+        }
+        let config = Config::from_map(&vars).expect("test configuration");
+        let clock = FixedClock::new(opts.start.unwrap_or(START));
+        let service = Service::start_with_clock(config, clock.clone())
+            .await
+            .expect("service starts");
+        service
+            .private
+            .migrate()
+            .await
+            .expect("private store migrated");
+
+        let listener = sigillr::serve::bind(&service.config).await.expect("bind");
+        let addr = listener.local_addr().expect("local address");
+        let (stop, stopped) = oneshot::channel::<()>();
+        let running = service.clone();
+        let task = tokio::spawn(async move {
+            sigillr::serve::run(&running, listener, async {
+                let _ = stopped.await;
+            })
+            .await
+            .expect("server runs");
+        });
+        TestServer {
+            service,
+            clock,
+            addr,
+            stop: Some(stop),
+            task: Some(task),
+            registry_path: registry.path().to_path_buf(),
+            _registry: registry,
+            _db: db,
+        }
+    }
+
+    /// A client presenting fixture `identity`, or no certificate.
+    pub fn client(&self, identity: Option<&str>) -> CertClient {
+        CertClient::new(self.addr, identity)
+    }
+
+    /// The registry's head commit.
+    pub fn head(&self) -> CommitId {
+        self.service.registry.head()
+    }
+
+    /// The bare registry repository.
+    pub fn repo(&self) -> &Path {
+        &self.registry_path
+    }
+
+    /// The bytes of `path` at the registry's head.
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.service
+            .registry
+            .reader()
+            .snapshot(self.head())
+            .expect("snapshot")
+            .read(path)
+            .expect("read")
+    }
+
+    /// Who `fp` is bound to at the registry's head.
+    pub fn owner_of(&self, fp: &Fingerprint) -> Option<UserId> {
+        self.service
+            .registry
+            .reader()
+            .snapshot(self.head())
+            .expect("snapshot")
+            .owner_of(fp)
+            .expect("owner_of")
+    }
+
+    /// The paths the head commit changed.
+    pub fn changed_by_head(&self) -> Vec<String> {
+        let head = self.head().to_string();
+        let out = self.git(&["diff-tree", "--no-commit-id", "--name-only", "-r", &head]);
+        out.lines().map(str::to_owned).collect()
+    }
+
+    /// The files at the head that contain `needle`.
+    pub fn files_containing(&self, needle: &str) -> Vec<String> {
+        let head = self.head().to_string();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&self.registry_path)
+            .args(["grep", "-l", "-F", "-i", "-e", needle, &head])
+            .output()
+            .expect("git grep");
+        // exit 1: no match
+        assert!(
+            out.status.code() == Some(0) || out.status.code() == Some(1),
+            "git grep: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&self.registry_path)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// A form token for `identity`'s session, as the server would issue it now.
+    pub fn csrf_token(&self, identity: &str, form: &'static str) -> String {
+        sigillr_web::csrf::issue(
+            &sigillr_web::CsrfKey::new(CSRF_KEY),
+            &TestCa::session(identity),
+            form,
+            self.service.clock.now(),
+        )
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
