@@ -17,7 +17,7 @@ use crate::PrivateError;
 
 /// The columns of a grant row, in the order [`grant_from_row`] reads them.
 pub(crate) const GRANT_COLUMNS: &str = "id, user_id, client_id, scopes, login_key, consented_at, \
-     last_used_at, expires_at, revoked_at, revoked_reason";
+     last_used_at, expires_at, revoked_at, revoked_reason, dpop_jkt";
 
 /// A grant's id (a random UUID; it is never published).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -148,6 +148,8 @@ pub struct Grant {
     pub expires_at: OffsetDateTime,
     /// When and why it was revoked, if it was.
     pub revoked: Option<(OffsetDateTime, RevokeReason)>,
+    /// A public client's DPoP key thumbprint (FEAT-020); `None` for a confidential client.
+    pub dpop_jkt: Option<String>,
 }
 
 impl Grant {
@@ -188,6 +190,7 @@ pub(crate) fn grant_from_row(row: &PgRow) -> Result<Grant, PrivateError> {
         last_used_at: row.try_get("last_used_at")?,
         expires_at: row.try_get("expires_at")?,
         revoked,
+        dpop_jkt: row.try_get("dpop_jkt")?,
     })
 }
 
@@ -372,6 +375,21 @@ impl<'a> Grants<'a> {
         let ended = end_grants(&mut tx, &[id], why, now).await?;
         tx.commit().await?;
         Ok(!ended.is_empty())
+    }
+
+    /// Binds the grant to a public client's DPoP key (its RFC 7638 thumbprint), so its refresh
+    /// tokens are accepted only with a proof from that key (FEAT-020). `Conflict` if there is no
+    /// such grant.
+    pub async fn set_dpop_jkt(&self, id: GrantId, jkt: &str) -> Result<(), PrivateError> {
+        let done = sqlx::query("UPDATE grants SET dpop_jkt = $2 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(jkt)
+            .execute(self.pool)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(PrivateError::Conflict(format!("no grant {id}")));
+        }
+        Ok(())
     }
 
     /// Ends every live grant whose login key is `fp`, and returns them.

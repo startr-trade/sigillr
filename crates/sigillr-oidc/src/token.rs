@@ -25,18 +25,15 @@ use sigillr_model::{Actor, AuditEvent, Subject};
 use sigillr_pki::crypto::{random_bytes, sha256};
 use sigillr_private::{NewAccessToken, NewGrant, PrivateError};
 use sigillr_web::{ConnInfo, HostRole};
-use time::Duration;
 use url::Url;
 
 use crate::client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, authenticate};
+use crate::clients::GrantType;
 use crate::jws::{Alg, peek_header};
 use crate::pkce;
 use crate::rs::AT_TYP;
 use crate::tokens::{Acr, Amr, Scope, access_token_claims, id_token_claims, scope_text};
 use crate::{Provider, clients::ClientId};
-
-/// The longest a grant made at a code exchange lives, before the certificate's own end.
-const GRANT_LIFETIME: Duration = Duration::days(30);
 
 /// The configured URL of `path` on the host the connection was opened for.
 pub(crate) fn endpoint(p: &Provider, conn: Option<&ConnInfo>, path: &str) -> Url {
@@ -351,7 +348,7 @@ async fn code_grant(p: &Provider, auth: &ClientAuth, form: &HashMap<String, Stri
         client_id: client_id.to_owned(),
         scopes: c.scopes.clone(),
         login_key: c.login_key,
-        expires_at: (now + GRANT_LIFETIME).min(c.login_cert_not_after),
+        expires_at: (now + p.cfg.flow.refresh_absolute).min(c.login_cert_not_after),
     };
     let row = NewAccessToken {
         jti: jti.clone(),
@@ -380,19 +377,39 @@ async fn code_grant(p: &Provider, auth: &ClientAuth, form: &HashMap<String, Stri
     });
     issued("id_token", &auth.binding);
     issued("access_token", &auth.binding);
+    // FEAT-020: a refresh token when `offline_access` was granted to a client that may refresh.
+    // If it cannot be issued the login still succeeds, without one.
+    let refresh_token = if scopes.contains(&Scope::OfflineAccess)
+        && auth.client.grant_types.contains(&GrantType::RefreshToken)
+    {
+        match crate::refresh::issue_first(p, &g, &auth.binding).await {
+            Ok(t) => {
+                issued("refresh_token", &auth.binding);
+                Some(t)
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     tracing::info!(client_id, jti = %jti, "tokens issued");
-    let token_type = match auth.binding {
+    let mut body = json!({
+        "access_token": access_token,
+        "token_type": token_type(&auth.binding),
+        "expires_in": life.access_token.whole_seconds(),
+        "id_token": id_token,
+        "scope": scope_text(&scopes),
+    });
+    if let Some(t) = &refresh_token {
+        body["refresh_token"] = json!(t.expose());
+    }
+    uncached(axum::Json(body).into_response())
+}
+
+/// `DPoP` for a DPoP binding, `Bearer` for a certificate binding.
+pub(crate) fn token_type(binding: &Binding) -> &'static str {
+    match binding {
         Binding::Dpop { .. } => "DPoP",
         Binding::Certificate { .. } => "Bearer",
-    };
-    uncached(
-        axum::Json(json!({
-            "access_token": access_token,
-            "token_type": token_type,
-            "expires_in": life.access_token.whole_seconds(),
-            "id_token": id_token,
-            "scope": scope_text(&scopes),
-        }))
-        .into_response(),
-    )
+    }
 }

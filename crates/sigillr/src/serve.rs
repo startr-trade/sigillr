@@ -132,8 +132,8 @@ fn trust_anchors(service: &Service) -> Result<Arc<TrustAnchors>, ServeError> {
     }))
 }
 
-/// The authorisation code flow's settings (FEAT-019): the lifetimes, refused above their
-/// decided bounds, and the screen, DPoP and assertion limits.
+/// The authorisation code flow's settings (FEAT-019): the lifetimes and the refresh limits
+/// (FEAT-020), refused above their decided bounds, and the screen, DPoP and assertion limits.
 pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
     let d = |env: &str, d: std::time::Duration| {
         time::Duration::try_from(d)
@@ -146,9 +146,16 @@ pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
         d("SIGILLR_ACCESS_TOKEN_LIFETIME", l.access_token)?,
     )
     .map_err(|e| ServeError::Oidc(format!("invalid setting {e}")))?;
+    let (refresh_idle, refresh_absolute) = sigillr_oidc::refresh::refresh_limits(
+        d("SIGILLR_REFRESH_IDLE", l.refresh_idle)?,
+        d("SIGILLR_REFRESH_ABSOLUTE", l.refresh_absolute)?,
+    )
+    .map_err(|e| ServeError::Oidc(format!("invalid setting {e}")))?;
     let o = &config.oidc;
     Ok(FlowConfig {
         lifetimes,
+        refresh_idle,
+        refresh_absolute,
         txn_ttl: d("SIGILLR_AUTHORIZE_TXN_TTL", o.authorize_txn_ttl)?,
         dpop_max_age: d("SIGILLR_DPOP_MAX_AGE", o.dpop_max_age)?,
         dpop_skew: d("SIGILLR_DPOP_SKEW", o.dpop_skew)?,

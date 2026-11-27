@@ -24,6 +24,7 @@ pub mod jwks;
 pub mod jws;
 pub mod keys;
 pub mod pkce;
+pub mod refresh;
 pub mod routes;
 pub mod rs;
 pub mod token;
@@ -103,10 +104,15 @@ pub struct FlowConfig {
     pub dpop_skew: time::Duration,
     /// The longest a client assertion may live (`SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME`).
     pub assertion_max_lifetime: time::Duration,
+    /// A grant not refreshed for this long ends (`SIGILLR_REFRESH_IDLE`, FEAT-020).
+    pub refresh_idle: time::Duration,
+    /// The longest a grant lives, before its login certificate's end
+    /// (`SIGILLR_REFRESH_ABSOLUTE`, FEAT-020).
+    pub refresh_absolute: time::Duration,
 }
 
 impl Default for FlowConfig {
-    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min.
+    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d.
     fn default() -> Self {
         Self {
             lifetimes: TokenLifetimes::default(),
@@ -114,6 +120,8 @@ impl Default for FlowConfig {
             dpop_max_age: time::Duration::seconds(60),
             dpop_skew: time::Duration::seconds(5),
             assertion_max_lifetime: time::Duration::minutes(5),
+            refresh_idle: refresh::MAX_REFRESH_IDLE,
+            refresh_absolute: refresh::MAX_REFRESH_ABSOLUTE,
         }
     }
 }
