@@ -12,14 +12,18 @@ use std::sync::Arc;
 use sigillr_account::AccountDeps;
 use url::Url;
 
+pub mod client_auth;
 pub mod clients;
 pub mod dcr;
 pub mod discovery;
 pub mod jwks;
 pub mod jws;
 pub mod keys;
+pub mod pkce;
 pub mod routes;
+pub mod tokens;
 
+pub use client_auth::Binding;
 pub use clients::{
     AuthMethod, Client, ClientFileError, ClientId, ClientMetadata, ClientRegistry, ClientSource,
     ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate,
@@ -30,6 +34,7 @@ pub use jwks::{Jwk, JwkError, JwkParams, JwkSet};
 pub use jws::{Alg, Header, JwsError, sign_compact, verify_compact};
 pub use keys::{KeyError, KeyPolicy, ROTATION_LOCK, RotationReport, SigningKeys, rotation_job};
 pub use routes::{cert_host_routes, public_routes};
+pub use tokens::{Acr, Amr, LifetimeError, Scope, TokenLifetimes};
 
 /// What the provider is configured with.
 #[derive(Debug, Clone)]
