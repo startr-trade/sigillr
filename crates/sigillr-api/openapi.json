@@ -10,6 +10,77 @@
     "version": "1"
   },
   "paths": {
+    "/signup": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …}`). Success is `303` to `/me` for the form and\n`201 {\"user_id\", \"commit\"}` for JSON.",
+        "operationId": "sign_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered: the key of the presented certificate is bound to the user_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_registered` or `user_id_taken`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The user_id or pseudonym is refused (the reason is the code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry or index is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -248,6 +319,33 @@
           "revoked",
           "unknown"
         ]
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The error body of a refused JSON sign-up or ticket route.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "A stable machine-readable code, such as `user_id_taken`."
+          },
+          "key_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The presented key's status, for certificate refusals."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A human-readable explanation (absent for certificate refusals)."
+          }
+        }
       },
       "Identity": {
         "type": "object",
@@ -684,6 +782,44 @@
         "enum": [
           "self-signed"
         ]
+      },
+      "SignupDone": {
+        "type": "object",
+        "description": "The `201` body of a JSON sign-up.",
+        "required": [
+          "user_id",
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The registry commit that recorded the registration."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The registered user_id."
+          }
+        }
+      },
+      "SignupJson": {
+        "type": "object",
+        "description": "The JSON body a command-line client sends.",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "pseudonym": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An optional display pseudonym, checked like the user_id."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The pseudonymous user_id to register; never an email address."
+          }
+        }
       }
     }
   },

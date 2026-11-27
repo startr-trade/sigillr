@@ -65,6 +65,7 @@ impl Env {
             private,
             clock: clock.clone(),
             audit: Arc::new(MemoryAuditSink::new()),
+            metrics: sigillr_telemetry::Metrics::noop(),
             cfg: Arc::new(AccountConfig::default()),
             ca_checks: None,
         };

@@ -16,7 +16,9 @@ use axum::routing::{get, post};
 use http::{StatusCode, header};
 use sigillr_account::{AccountDeps, LoginCheck};
 use sigillr_model::Clock;
+use sigillr_telemetry::Metrics;
 
+pub mod api;
 pub mod auth;
 pub mod conn;
 pub mod csrf;
@@ -41,6 +43,8 @@ pub struct AppState {
     pub csrf: Arc<CsrfKey>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// The recorders (FEAT-024).
+    pub metrics: Metrics,
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, the key ticket pages and the static
@@ -67,6 +71,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::keys::claim_form).post(pages::keys::claim_submit),
         )
         .route("/assets/{name}", get(asset))
+        .merge(api::contract_router())
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)

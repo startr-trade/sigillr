@@ -13,6 +13,7 @@ use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
 use sigillr_pki::revocation::{RevocationChecker, RevocationConfig};
 use sigillr_private::{PrivateError, PrivateStore};
 use sigillr_store::{Committed, Edit, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
 use crate::config::{Config, ConfigError};
@@ -69,6 +70,19 @@ pub fn exit_code(e: &StartError) -> i32 {
 /// Whether the service can answer: the `/readyz` body, defined where the route is.
 pub use sigillr_api::health::Readiness;
 
+/// What a caller may inject into [`Service::start_with`]; every field `None` is the production
+/// default. Later items add a field, so build it from `StartOptions::default()` and set fields.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct StartOptions {
+    /// The clock; `None`: the system clock.
+    pub clock: Option<Arc<dyn Clock>>,
+    /// The CA revocation fetcher; `None`: over HTTP ([`HttpFetch`]).
+    pub fetch: Option<Arc<dyn Fetch>>,
+    /// The recorders; `None`: no-op.
+    pub metrics: Option<Metrics>,
+}
+
 /// The composed service. Cheap to clone.
 #[derive(Clone)]
 pub struct Service {
@@ -85,6 +99,8 @@ pub struct Service {
     /// The account dependencies over the same registry, index and private store; its
     /// `commit_and_index` is the one write path.
     pub account: Arc<AccountDeps>,
+    /// The recorders (FEAT-024), shared with `account`.
+    pub metrics: Metrics,
 }
 
 impl Service {
@@ -92,7 +108,20 @@ impl Service {
     /// registry's head, prepares the private store without connecting and checks its migrations (an
     /// unreachable or unmigrated store is logged, not fatal), then spawns the index follower and the daily purge.
     pub async fn start(config: Config) -> Result<Service, StartError> {
-        Service::start_with_clock(config, Arc::new(SystemClock)).await
+        Service::start_with(config, StartOptions::default()).await
+    }
+
+    /// [`Service::start`] with the given recorders; the exporter's own start-up
+    /// (FEAT-024) hands its `Metrics` in here.
+    pub async fn start_with_metrics(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        metrics: Metrics,
+    ) -> Result<Service, StartError> {
+        let mut o = StartOptions::default();
+        o.clock = Some(clock);
+        o.metrics = Some(metrics);
+        Service::start_with(config, o).await
     }
 
     /// [`Service::start`] with the given clock; tests pass a fixed one.
@@ -103,7 +132,9 @@ impl Service {
         config: Config,
         clock: Arc<dyn Clock>,
     ) -> Result<Service, StartError> {
-        Service::start_with_fetch(config, clock, None).await
+        let mut o = StartOptions::default();
+        o.clock = Some(clock);
+        Service::start_with(config, o).await
     }
 
     /// [`Service::start_with_clock`] with the CA revocation fetcher; `None`: over HTTP
@@ -113,6 +144,17 @@ impl Service {
         clock: Arc<dyn Clock>,
         fetch: Option<Arc<dyn Fetch>>,
     ) -> Result<Service, StartError> {
+        let mut o = StartOptions::default();
+        o.clock = Some(clock);
+        o.fetch = fetch;
+        Service::start_with(config, o).await
+    }
+
+    /// The one start-up body; every other constructor fills a field of `opts` and calls this.
+    pub async fn start_with(config: Config, opts: StartOptions) -> Result<Service, StartError> {
+        let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
+        let fetch = opts.fetch;
+        let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
         let reg_cfg = config.registry.clone();
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
             .await
@@ -184,6 +226,7 @@ impl Service {
             private: private.clone(),
             clock: Arc::clone(&clock),
             audit,
+            metrics: metrics.clone(),
             cfg: Arc::new(AccountConfig { key_ticket_ttl }),
             ca_checks: Some(ca_checks),
         });
@@ -195,6 +238,7 @@ impl Service {
             private,
             clock,
             account,
+            metrics,
         })
     }
 

@@ -1,0 +1,77 @@
+//! The certificate host's JSON routes and their place in the one contract.
+//!
+//! [`routes`] is the OpenAPI-described part of [`crate::cert_host_routes`]; [`openapi`] merges
+//! it into `sigillr_api::openapi()`, so `/openapi.json` (on both hosts) and `sigillr openapi`
+//! describe the lookup API and these routes together. A later item that adds JSON routes adds
+//! one `.merge(<area>::routes())` line to [`routes`].
+
+use axum::Router;
+use axum::http::{HeaderValue, header};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use utoipa::openapi::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::AppState;
+use crate::pages::signup;
+
+/// The JSON routes of the certificate host, with their descriptions.
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(signup::submit))
+}
+
+/// `sigillr_api::openapi()` merged with the paths and schemas of [`routes`]: the one contract.
+pub fn openapi() -> OpenApi {
+    let mut doc = sigillr_api::openapi();
+    doc.merge(routes().split_for_parts().1);
+    doc
+}
+
+/// [`openapi`] as the committed `openapi.json` holds it: pretty-printed, with a final newline.
+pub fn openapi_json() -> String {
+    let mut s = openapi().to_pretty_json().unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// `GET /openapi.json` serving the merged contract; mounted on both hosts.
+pub fn contract_router<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    let body = openapi_json();
+    Router::new().route(
+        "/openapi.json",
+        get(move || {
+            let body = body.clone();
+            async move {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("application/json"),
+                    )],
+                    body,
+                )
+                    .into_response()
+            }
+        }),
+    )
+}
+
+/// Every method (upper case) and path [`routes`] registers, for the contract test.
+pub fn route_table() -> Vec<(&'static str, String)> {
+    let doc = routes().split_for_parts().1;
+    let mut out = Vec::new();
+    for (path, item) in &doc.paths.paths {
+        for (m, op) in [
+            ("GET", &item.get),
+            ("PUT", &item.put),
+            ("POST", &item.post),
+            ("DELETE", &item.delete),
+            ("PATCH", &item.patch),
+        ] {
+            if op.is_some() {
+                out.push((m, path.clone()));
+            }
+        }
+    }
+    out
+}
