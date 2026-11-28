@@ -502,7 +502,7 @@ fn normalise_recovery_code(input: &str) -> Option<(i16, Zeroizing<String>)> {
     Some((i16::from(slot - b'0'), Zeroizing::new(s[1..].to_owned())))
 }
 
-fn sealed_of(secret: &SealedSecret) -> Sealed {
+pub(crate) fn sealed_of(secret: &SealedSecret) -> Sealed {
     let scheme = secret
         .key_id
         .split_once(':')
@@ -523,7 +523,7 @@ fn qr_svg(uri: &str) -> Zeroizing<String> {
 }
 
 /// Whether `code` has a TOTP code's shape: six ASCII digits.
-fn totp_shaped(code: &str) -> bool {
+pub(crate) fn totp_shaped(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -614,7 +614,11 @@ impl SecondFactor<'_> {
     }
 
     /// `Locked` if the subject is locked at `now`.
-    async fn guard(&self, subject: &str, now: OffsetDateTime) -> Result<(), FactorError> {
+    pub(crate) async fn guard(
+        &self,
+        subject: &str,
+        now: OffsetDateTime,
+    ) -> Result<(), FactorError> {
         match self.attempts.locked_until(subject, now).await? {
             Some(until) => {
                 tracing::info!(result = "locked", "second-factor check refused");
@@ -626,7 +630,12 @@ impl SecondFactor<'_> {
 
     /// Records a failure and answers `WrongCode`, or `Locked { until }` when this failure set the
     /// lock (and emits `second_factor.locked`).
-    async fn fail(&self, subject: &str, user: &UserId, now: OffsetDateTime) -> FactorError {
+    pub(crate) async fn fail(
+        &self,
+        subject: &str,
+        user: &UserId,
+        now: OffsetDateTime,
+    ) -> FactorError {
         match self
             .attempts
             .record_failure(subject, user, self.cfg.policy, now)
@@ -650,7 +659,7 @@ impl SecondFactor<'_> {
         }
     }
 
-    async fn open(
+    pub(crate) async fn open(
         &self,
         user: &UserId,
         secret: &SealedSecret,
@@ -697,7 +706,7 @@ impl SecondFactor<'_> {
     }
 
     /// What the enrolment page shows for `secret`.
-    fn enrolment_of(&self, user: &UserId, secret: &[u8]) -> Enrolment {
+    pub(crate) fn enrolment_of(&self, user: &UserId, secret: &[u8]) -> Enrolment {
         let secret_b32 = Zeroizing::new(data_encoding::BASE32_NOPAD.encode(secret));
         let uri = otpauth_uri(&self.cfg.issuer, user, &secret_b32);
         let qr_svg = qr_svg(&uri);
@@ -846,7 +855,10 @@ impl SecondFactor<'_> {
     }
 
     /// Runs Argon2 work on the blocking pool, behind the slow-hash semaphore.
-    async fn slow<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
+    pub(crate) async fn slow<T: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
         let permit = Arc::clone(self.slow_hash)
             .acquire_owned()
             .await

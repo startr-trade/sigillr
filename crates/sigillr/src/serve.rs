@@ -341,6 +341,10 @@ pub async fn run(
         Arc::clone(&service.account),
         service.config.recovery.finaliser_interval,
     ));
+    // Commits queued registry operations, such as renew-2fa (FEAT-034).
+    jobs.add(sigillr_account::renewal::outbox_job(Arc::clone(
+        &service.account,
+    )));
     let stop_jobs = CancellationToken::new();
     let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {

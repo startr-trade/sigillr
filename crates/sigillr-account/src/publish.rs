@@ -74,7 +74,7 @@ pub async fn publish_new(
 }
 
 /// The acknowledged notice version and the ops head of `user` at the registry's head.
-async fn ack_state(
+pub(crate) async fn ack_state(
     d: &AccountDeps,
     user: &UserId,
 ) -> Result<(Option<u32>, Option<sigillr_model::OpSeq>), StoreError> {

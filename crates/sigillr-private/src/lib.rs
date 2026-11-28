@@ -53,8 +53,8 @@ pub use refresh::{
 pub use replay::{Replay, ReplayKind};
 pub use revocation_inputs::RevocationInputsTable;
 pub use second_factor::{
-    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
-    SecondFactorStore,
+    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, PendingRenewal,
+    SealedSecret, SecondFactorStore,
 };
 pub use signing_keys::{SigningKeyRow, SigningKeyStore};
 

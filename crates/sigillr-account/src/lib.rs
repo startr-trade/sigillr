@@ -24,6 +24,7 @@ pub mod notice;
 pub mod publish;
 pub mod recovery;
 pub mod register;
+pub mod renewal;
 pub mod second_factor;
 pub mod totp;
 
@@ -45,6 +46,7 @@ pub use recovery::{
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use renewal::{NewFactors, RenewalConfig, RenewalError};
 pub use second_factor::SecondFactorConfig;
 
 /// The default of `SIGILLR_KEY_TICKET_TTL`: time to switch browser profile, set without a
@@ -60,6 +62,8 @@ pub struct AccountConfig {
     pub second_factor: SecondFactorConfig,
     /// The recovery settings (FEAT-033).
     pub recovery: RecoveryConfig,
+    /// The second-factor renewal settings (FEAT-034).
+    pub renewal: RenewalConfig,
 }
 
 impl Default for AccountConfig {
@@ -68,6 +72,7 @@ impl Default for AccountConfig {
             key_ticket_ttl: DEFAULT_KEY_TICKET_TTL,
             second_factor: SecondFactorConfig::default(),
             recovery: RecoveryConfig::default(),
+            renewal: RenewalConfig::default(),
         }
     }
 }

@@ -365,6 +365,7 @@ impl Service {
                     finaliser_interval: config.recovery.finaliser_interval,
                     max_failures_per_day: config.recovery.max_failures_per_day,
                 },
+                renewal: sigillr_account::RenewalConfig::default(),
             }),
             sealer,
             slow_hash,
