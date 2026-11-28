@@ -15,6 +15,8 @@ pub mod grpc;
 pub mod health;
 mod lookup;
 pub mod registry_git;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 use std::time::Duration;
 
