@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 argon2.workspace = true
 async-trait.workspace = true
+ciborium.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
 getrandom.workspace = true
@@ -39,6 +40,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+proptest.workspace = true
 secrecy.workspace = true
 sigillr-testkit.workspace = true
 rustls.workspace = true
