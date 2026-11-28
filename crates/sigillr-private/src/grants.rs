@@ -231,6 +231,9 @@ pub(crate) async fn end_grants(
     for g in &ended {
         tracing::info!(grant_id = %g.id, reason = why.as_str(), "grant ended");
     }
+    // FEAT-028: the clients are told in the same transaction, so a logout is queued if and
+    // only if the grant was revoked.
+    crate::logout_outbox::enqueue_in(&mut *tx, &ended, why, now).await?;
     Ok(ended)
 }
 
