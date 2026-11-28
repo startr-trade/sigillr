@@ -708,7 +708,8 @@ async fn delete_user_leaves_nothing() {
         .expect("other");
     s.refresh_tokens().issue(other.id, t).await.expect("issue");
 
-    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 3);
+    // The three grants, and the logout queued when one was revoked (FEAT-028's outbox).
+    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 4);
 
     let mut conn = raw(&db).await;
     let tables: Vec<String> = sqlx::query_scalar(
