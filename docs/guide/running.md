@@ -29,10 +29,80 @@ Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--fr
 `SIGILLR_REGISTRY_PATH`.
 
 `sigillr migrate`, the migration job's command, applies the private-store migrations and then
-runs `index prepare` when a registry is configured (`SIGILLR_REGISTRY_PATH`). Without one it
-prints `index pre-build skipped: no registry source` and exits 0; the new version then builds the
-index itself when it starts. The Kubernetes migration Job is run that way: it gets only the two
-database addresses, and no key and no registry volume.
+pre-builds the index from one registry source:
+
+- `SIGILLR_SYNC_UPSTREAM` set: a verified copy of the registry, fetched from the running instance
+  like any outsider would (`sigillr sync`, see [Verifying the registry](verifying-the-registry.md)).
+  This is how the Kubernetes migration Job runs: it holds no signing, TLS or form token key, and
+  never mounts the server's volume.
+- `SIGILLR_REGISTRY_PATH` set: a local registry, as `index prepare` reads it.
+- neither: it prints `index pre-build skipped: no registry source` and exits 0.
+
+Setting both is refused (exit 78). Skipping is always safe: the new version builds the index itself
+when it starts, only more slowly.
+
+### The migration Job's copy
+
+The Job keeps its verified copy on a claim of its own, `sigillr-migrate-copy`, mounted at
+`/var/lib/sigillr-migrate` (`SIGILLR_SYNC_CLONE=/var/lib/sigillr-migrate/registry.git`). It is
+never the server's volume `sigillr-registry`, and the server never mounts it. It holds public
+registry data only, so it needs no backup: losing it costs one full clone. Because it persists,
+each upgrade fetches only the commits made since the last release.
+
+Before every fetch the Job checks the copy: every object in it must match its id, the whole signed
+chain must verify against the pins as they are now, and `.sigillr/format` must name the pinned
+instance. Then it fetches, verifies and adds only what is new, fast-forward only.
+
+**The pins.** ConfigMap `sigillr-sync` carries the clone address (`<public origin>/registry.git`),
+the pinned instance, the in-cluster host to connect to (`sigillr.<namespace>.svc.cluster.local:443`,
+while the certificate is still checked against the public name), the pinned signers
+(`allowed_signers`) and, for a private CA, `ca.pem`. OpenTofu writes them from `public_origin`,
+`registry_allowed_signers` and `sync_ca_pem`. The pinned signers are the registry signing key's
+public line, `sigillr namespaces="git,sigillr-op" ssh-ed25519 …`: take it out of band, from the
+registry's root `.sigillr/allowed_signers` (checked once) or from the signing key itself
+(`ssh-keygen -y -f <key>`). The copy's own signer list is never trusted. When you rotate the
+signing key, add the new line and keep the old one for as long as commits it signed are in the
+copy, because every check re-verifies the whole chain with the current pins.
+
+**What the Job does with the result:**
+
+| Sync result | Job prints | Job exits | Rollout |
+|---|---|---|---|
+| ok (incremental, up to date, or full clone) | `index pre-build from copy at <head> (<n> new commits[, full clone])`, then `prepared at …` | 0 (1 if preparing fails) | proceeds |
+| no instance answered | `warning: index pre-build skipped: no instance answered at <upstream> (<cause>)` | 0 | proceeds |
+| the transfer stopped (slow, too large, too many objects) | `warning: index pre-build skipped: transfer from <upstream> stopped: <cause>; raise SIGILLR_SYNC_TIMEOUT / _MAX_BYTES / _MAX_OBJECTS if it recurs` | 0 | proceeds |
+| another sync holds the copy | `warning: index pre-build skipped: the copy is in use by another sync` | 0 | proceeds |
+| fetched data refused | `registry copy refused: <first bad commit or object>` | 1 | stops |
+| the copy on the claim fails its check | `registry copy invalid: <reason>; see …` | 1 | stops |
+| local I/O or configuration | `registry copy failed: <error>` | 1, or 78 | stops |
+
+**The first deploy** skips: Service `sigillr` does not exist yet when the Job runs, so no instance
+answers, and the Deployment builds the index itself. The next release's Job finds an empty copy and
+makes a full clone within the limits; if it stops at a limit, it skips with a warning and the
+rollout proceeds. A rollback reruns the old release's Job, which reads no `SIGILLR_SYNC_*` and skips;
+the claim stays for the next forward release.
+
+**Sizing the claim.** It must hold the copy plus one sync's quarantine (up to
+`SIGILLR_SYNC_MAX_BYTES`): `migrate_copy_size`, default `2Gi`, a placeholder until the
+`sync_clone_throughput` bench measures disk use per identity (loose objects cost a filesystem block
+each). A full disk fails the Job (exit 1): grow the claim (`migrate_copy_size`, where the storage
+class allows expansion).
+
+### When the migrate job refuses its copy
+
+The Job never repairs its copy. When the copy fails its check (`registry copy invalid`) or the
+instance's history does not descend from it (`registry copy refused: … not a fast-forward`), the
+Job fails, the rollout stops, and the volume is left as it was so you can look at it. Possible
+causes: the volume was altered or corrupted; a signer line was removed from the pins while commits
+it signed are still in the copy; the instance was restored from an older backup or its history was
+rewritten; or the pinned instance changed.
+
+1. Read the Job's log line: `kubectl -n <namespace> logs job/sigillr-migrate-<release>`.
+2. Inspect the copy from a debug pod that mounts the claim and ConfigMap `sigillr-sync`:
+   `sigillr registry verify --path /var/lib/sigillr-migrate/registry.git --signers /etc/sigillr-sync/allowed_signers`.
+3. Fix the cause: restore the missing signer line, or confirm the instance restore. If the copy
+   itself is at fault, discard it: `kubectl -n <namespace> delete pvc sigillr-migrate-copy`, then
+   `tofu apply`. The claim is recreated empty and the next Job makes a full clone.
 
 ## Create the registry, once
 
@@ -113,7 +183,8 @@ image is scanned before it is published, and the latest one is scanned again eve
 
 `deploy/k8s` holds plain manifests: a namespace with the restricted Pod Security level, the
 ConfigMap, the registry volume, a migration Job that runs before each new release starts (it
-holds no key and does not mount the registry volume), the Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
+holds no key, does not mount the registry volume, and keeps its verified copy of the public
+registry on its own claim `sigillr-migrate-copy`, with ConfigMap `sigillr-sync`), the Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
 host names, public and login, are served on that one port; your load balancer or TLS-passthrough
 ingress forwards to it, since sigillr ends its own TLS.
 

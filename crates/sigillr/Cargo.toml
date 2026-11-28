@@ -67,5 +67,10 @@ sigillr-telemetry = { workspace = true }
 tower = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
 
+# FTR-008: sync_clone_throughput (loopback, loose objects); long, run outside the compile lock.
+[[bench]]
+name = "sync"
+harness = false
+
 [lints]
 workspace = true
