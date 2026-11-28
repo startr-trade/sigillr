@@ -447,9 +447,9 @@ async fn service_refuses_start_when_private_store_unreachable() {
     );
     vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
     let config = Config::from_map(&vars).expect("config");
-    let e = sigillr::service::Service::start(config)
-        .await
-        .expect_err("refused without the private store");
+    let Err(e) = sigillr::service::Service::start(config).await else {
+        panic!("started without the private store");
+    };
     assert!(
         matches!(e, sigillr::service::StartError::Private(_)),
         "{e:?}"
