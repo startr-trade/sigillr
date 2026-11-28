@@ -19,9 +19,15 @@ pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
     if s.reader.integrity().not_verified().is_some() {
         return Err(Problem::registry_not_verified());
     }
-    let head = s.reader.head().map_err(|e| {
-        tracing::error!(error = %e, "registry head unreadable");
-        Problem::index_unavailable()
+    // the head is read through the floor (DEF-008): one that went back is not verified
+    let head = s.reader.head().map_err(|e| match e {
+        StoreError::NotVerified { .. } | StoreError::RolledBack { .. } => {
+            Problem::registry_not_verified()
+        }
+        e => {
+            tracing::error!(error = %e, "registry head unreadable");
+            Problem::index_unavailable()
+        }
     })?;
     if s.index.applied() == Some(head) {
         return Ok(());

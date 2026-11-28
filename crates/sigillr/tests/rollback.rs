@@ -159,12 +159,14 @@ fn backup(server: &TestServer, dir: &Path, name: &str) -> PathBuf {
 
 /// Drops the index's live and next schemas on the database at `url`.
 async fn drop_index(url: &str) {
-    Index::connect(IndexConfig::new(secrecy::SecretString::from(url.to_owned())))
-        .await
-        .expect("index")
-        .discard()
-        .await
-        .expect("drop the index");
+    Index::connect(IndexConfig::new(secrecy::SecretString::from(
+        url.to_owned(),
+    )))
+    .await
+    .expect("index")
+    .discard()
+    .await
+    .expect("drop the index");
 }
 
 /// The start error, for a start that must be refused.

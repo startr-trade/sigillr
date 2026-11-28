@@ -10,11 +10,13 @@ use sigillr_account::{AccountConfig, AccountDeps};
 use sigillr_api::health::AuditReadiness;
 use sigillr_audit::{AuditError, S3AuditSink};
 use sigillr_index::{Index, IndexError};
-use sigillr_model::{AuditSink, Clock, SystemClock, TracingAuditSink, UserId};
+use sigillr_model::{
+    Actor, AuditEvent, AuditSink, Clock, CommitId, Subject, SystemClock, TracingAuditSink, UserId,
+};
 use sigillr_pki::revocation::fetch::{Fetch, HttpFetch, HttpFetchError};
 use sigillr_pki::revocation::{RevocationChecker, RevocationConfig};
-use sigillr_private::{PrivateError, PrivateStore};
-use sigillr_store::{Committed, Edit, Registry, StoreError};
+use sigillr_private::{HeadEvent, PrivateError, PrivateStore, RecordedHead};
+use sigillr_store::{AllowedSigners, Committed, Edit, Fault, Reader, Registry, StoreError};
 use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
@@ -32,6 +34,16 @@ const REHASH_FIRST_AFTER: Duration = Duration::from_secs(600);
 const REHASH_EVERY: Duration = Duration::from_secs(86_400);
 /// How often the registry-verified gauge is refreshed from the reader's integrity.
 const INTEGRITY_METRICS_EVERY: Duration = Duration::from_secs(15);
+
+/// The first wait of the record task after the private store failed (DEF-008); it doubles.
+const RECORD_RETRY_FIRST: Duration = Duration::from_secs(1);
+/// The longest wait of the record task between attempts.
+const RECORD_RETRY_MAX: Duration = Duration::from_secs(60);
+/// The first wait between attempts to read the recorded head at start; it doubles while the wait
+/// stays within [`START_RETRY_MAX`] (the index's schedule).
+const START_RETRY_FIRST: Duration = Duration::from_millis(100);
+/// The longest wait between attempts to read the recorded head at start.
+const START_RETRY_MAX: Duration = Duration::from_secs(10);
 
 /// When the in-process full rehash runs; `None` in [`StartOptions`]: the constants.
 #[derive(Clone, Copy, Debug)]
@@ -149,9 +161,11 @@ pub struct Service {
 }
 
 impl Service {
-    /// Opens the registry (on a blocking thread), connects the index and brings it to the
-    /// registry's head, prepares the private store without connecting and checks its migrations (an
-    /// unreachable or unmigrated store is logged, not fatal), then spawns the index follower and the daily purge.
+    /// Connects the index, reads the last verified registry head from the private store (which
+    /// is required at start: unreachable, unmigrated or holding no record, the start is refused),
+    /// opens the registry (on a blocking thread) only if its head descends from that record and
+    /// from the index's commit (DEF-008), brings the index to the head, then spawns the record
+    /// task, the index follower and the daily purge.
     pub async fn start(config: Config) -> Result<Service, StartError> {
         Service::start_with(config, StartOptions::default()).await
     }
@@ -219,8 +233,46 @@ impl Service {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let fetch = opts.fetch;
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
+        let index_cfg = sigillr_index::IndexConfig {
+            database_url: config.index.database_url.clone(),
+            max_connections: config.index.max_connections,
+            follow_interval: config.index.follow_interval,
+            catchup_timeout: config.index.catchup_timeout,
+        };
+        // 1. the index, and its commit: a floor the head must descend from
+        let index = Index::connect(index_cfg)
+            .await
+            .map_err(StartError::Index)?
+            .with_metrics(metrics.clone());
+        let index_floor = index.floor().await.map_err(StartError::Index)?;
+
+        // 2. the private store is required: migrated, and its record read
+        let private =
+            PrivateStore::connect_lazy(config.private.clone()).map_err(StartError::Private)?;
+        let record = read_record(&private).await.map_err(StartError::Private)?;
+        let recorded = match record {
+            Some(r) if r.origin != config.registry.origin => {
+                return Err(StartError::Private(PrivateError::Conflict(format!(
+                    "the private store belongs to {}",
+                    r.origin
+                ))));
+            }
+            Some(r) => r,
+            // 3. no record: refused, naming the commands that write one
+            None => {
+                metrics.registry_verified(false);
+                let head = Reader::open(&config.registry.path, &AllowedSigners::new())
+                    .and_then(|r| r.head())
+                    .map_err(StartError::Registry)?;
+                return Err(StartError::Registry(StoreError::NotRecorded { head }));
+            }
+        };
+
+        // 4. the registry, anchored at the record and the index's commit
+        let mut floors = vec![recorded.head];
+        floors.extend(index_floor);
         let reg_cfg = config.registry.clone();
-        let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
+        let registry = tokio::task::spawn_blocking(move || Registry::open_at(&reg_cfg, &floors))
             .await
             .unwrap_or_else(|e| rethrow(e))
             .map_err(|e| {
@@ -231,16 +283,7 @@ impl Service {
             })?;
         let registry = Arc::new(registry);
 
-        let index_cfg = sigillr_index::IndexConfig {
-            database_url: config.index.database_url.clone(),
-            max_connections: config.index.max_connections,
-            follow_interval: config.index.follow_interval,
-            catchup_timeout: config.index.catchup_timeout,
-        };
-        let index = Index::connect(index_cfg)
-            .await
-            .map_err(StartError::Index)?
-            .with_metrics(metrics.clone());
+        // 5. the index at the head
         let state = index
             .ensure(registry.reader(), registry.head())
             .await
@@ -252,13 +295,22 @@ impl Service {
             })?;
         tracing::info!(commit = %state.commit, "index ready");
 
-        // Lazy: an unreachable private store does not stop start-up (readiness reports it).
-        let private =
-            PrivateStore::connect_lazy(config.private.clone()).map_err(StartError::Private)?;
-        if let Err(e) = private.check_migrated().await {
-            tracing::error!(error = %e, "private store not migrated; the OIDC routes answer 503");
+        // 6. the record catches up with the index
+        if recorded.head != state.commit {
+            private
+                .registry_head()
+                .advance(recorded.head, state.commit)
+                .await
+                .map_err(StartError::Private)?;
         }
 
+        // 7. the record task, then the follower and the purge
+        spawn_record(
+            registry.reader().clone(),
+            &index,
+            private.clone(),
+            state.commit,
+        );
         index.follow(Arc::clone(&registry));
         let purger = private.clone();
         tokio::spawn(async move {
@@ -297,6 +349,13 @@ impl Service {
                 (Arc::new(TracingAuditSink), AuditSinkKind::Tracing)
             }
         };
+        // 8. the event the last change of the record still owes (at least once)
+        if let Some(pending) = &recorded.pending {
+            audit.emit(head_event(pending, recorded.head, clock.now()));
+            if let Err(e) = private.registry_head().clear_pending().await {
+                tracing::warn!(error = %e, "the registry head's pending event is not cleared; it is emitted again at the next start");
+            }
+        }
         let key_ticket_ttl = time::Duration::try_from(config.web.key_ticket_ttl)
             .unwrap_or(sigillr_account::DEFAULT_KEY_TICKET_TTL);
         // FEAT-032: TOTP secrets are sealed by the Transit engine when one is configured; without
@@ -407,7 +466,12 @@ impl Service {
         });
 
         metrics.registry_verified(true);
-        spawn_integrity_metrics(registry.reader().clone(), metrics.clone());
+        spawn_integrity_metrics(
+            registry.reader().clone(),
+            metrics.clone(),
+            Arc::clone(&account.audit),
+            Arc::clone(&clock),
+        );
         spawn_rehash(
             Arc::clone(&registry),
             metrics.clone(),
@@ -471,12 +535,15 @@ impl Service {
         self.account.commit_and_index(user_id, f).await
     }
 
-    /// The registry open and readable; the index reachable and no more than the catch-up
-    /// timeout behind its head; the private store reported but not required.
+    /// The registry open, readable and verified (its head read through the floor, DEF-008); the
+    /// index reachable and no more than the catch-up timeout behind its head; the private store
+    /// reported. The private store is required at start, not for ready: a running server keeps
+    /// answering through its outage and the record catches up afterwards.
     pub async fn readiness(&self) -> Readiness {
         let mut problems = Vec::new();
+        let head_read = self.registry.reader().head();
         let not_verified = self.registry.reader().integrity().not_verified();
-        let registry = match (&not_verified, self.registry.reader().head()) {
+        let registry = match (&not_verified, head_read) {
             (Some(fault), _) => {
                 problems.push(format!("registry: not verified: {fault}"));
                 false
@@ -550,14 +617,140 @@ fn is_integrity(e: &StoreError) -> bool {
 }
 
 /// Refreshes `sigillr.registry.verified` from the reader's integrity every
-/// [`INTEGRITY_METRICS_EVERY`].
-fn spawn_integrity_metrics(reader: sigillr_store::Reader, metrics: Metrics) {
+/// [`INTEGRITY_METRICS_EVERY`]. Each tick first reads the head through the floor (DEF-008), so a
+/// ref moved back on the volume is found within one interval; the first tick that sees the
+/// `RolledBack` fault emits `registry.rollback_refused`, once.
+fn spawn_integrity_metrics(
+    reader: sigillr_store::Reader,
+    metrics: Metrics,
+    audit: Arc<dyn AuditSink>,
+    clock: Arc<dyn Clock>,
+) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(INTEGRITY_METRICS_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut said_rollback = false;
         loop {
             tick.tick().await;
-            metrics.registry_verified(reader.integrity().not_verified().is_none());
+            let r = reader.clone();
+            // a walk over new commits reads objects: off the async threads
+            let _ = tokio::task::spawn_blocking(move || r.head()).await;
+            let fault = reader.integrity().not_verified();
+            if let Some(Fault::RolledBack { recorded, head }) = &fault
+                && !said_rollback
+            {
+                said_rollback = true;
+                audit.emit(AuditEvent {
+                    kind: "registry.rollback_refused",
+                    at: clock.now(),
+                    actor: Actor::Service,
+                    subjects: vec![
+                        Subject::Commit(*head),
+                        Subject::Other("recorded_head", recorded.to_string()),
+                    ],
+                    correlation_id: None,
+                });
+            }
+            metrics.registry_verified(fault.is_none());
+        }
+    });
+}
+
+/// The recorded head at start: the private store migrated (else `NotMigrated`), then its row,
+/// retried from 100 ms, doubling while the wait stays within 10 s, while it is unreachable.
+async fn read_record(private: &PrivateStore) -> Result<Option<RecordedHead>, PrivateError> {
+    let mut wait = START_RETRY_FIRST;
+    loop {
+        let res = match private.check_migrated().await {
+            Ok(()) => private.registry_head().get().await,
+            Err(e) => Err(e),
+        };
+        match res {
+            Err(PrivateError::Unavailable(e)) if wait <= START_RETRY_MAX => {
+                tracing::warn!(error = %e, "private store unavailable; retrying");
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The audit event of a pending record change (DEF-008).
+fn head_event(pending: &HeadEvent, head: CommitId, at: OffsetDateTime) -> AuditEvent {
+    let (kind, subjects) = match pending {
+        HeadEvent::Initialised => ("registry.initialised", vec![Subject::Commit(head)]),
+        HeadEvent::Adopted => ("registry.adopted", vec![Subject::Commit(head)]),
+        HeadEvent::Restored { from, to } => (
+            "registry.restored",
+            vec![
+                Subject::Commit(head),
+                Subject::Other("restored_to", to.to_string()),
+                Subject::Other("discarded_head", from.to_string()),
+            ],
+        ),
+    };
+    AuditEvent {
+        kind,
+        at,
+        actor: Actor::Operator,
+        subjects,
+        correlation_id: None,
+    }
+}
+
+/// The record task (DEF-008): after each change of the index's applied commit, advances the
+/// recorded head to it by compare-and-set. While the private store is unavailable it warns once
+/// per outage and retries, from 1 s doubling to 60 s, with the newest commit. A conflict it
+/// cannot explain (the row holds neither the expected head nor the new one) is a rollback: it
+/// is refused through the reader's integrity, and the task stops.
+fn spawn_record(reader: Reader, index: &Index, private: PrivateStore, start: CommitId) {
+    let mut rx = index.watch_applied();
+    tokio::spawn(async move {
+        let mut last = start;
+        while rx.changed().await.is_ok() {
+            let mut wait = RECORD_RETRY_FIRST;
+            let mut warned = false;
+            loop {
+                let Some(c) = *rx.borrow_and_update() else {
+                    break;
+                };
+                if c == last {
+                    break;
+                }
+                match private.registry_head().advance(last, c).await {
+                    Ok(()) => {
+                        last = c;
+                        break;
+                    }
+                    Err(PrivateError::Conflict(_)) => match private.registry_head().get().await {
+                        Ok(Some(r)) if r.head == c => {
+                            last = c;
+                            break;
+                        }
+                        Ok(r) => {
+                            let recorded = r.map_or(last, |r| r.head);
+                            tracing::error!(%recorded, head = %c, "the recorded registry head is neither the last nor the new head; the registry is not verified");
+                            reader.refuse_rollback(recorded, c);
+                            return;
+                        }
+                        Err(e) => {
+                            if !warned {
+                                warned = true;
+                                tracing::warn!(error = %e, "the registry head is not recorded yet; retrying");
+                            }
+                        }
+                    },
+                    Err(e) => {
+                        if !warned {
+                            warned = true;
+                            tracing::warn!(error = %e, head = %c, "the registry head is not recorded yet; retrying");
+                        }
+                    }
+                }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(RECORD_RETRY_MAX);
+            }
         }
     });
 }
