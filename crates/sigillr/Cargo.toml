@@ -55,6 +55,10 @@ gix = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true, features = ["http2"] }
 rustls = { workspace = true }
+# FTR-007: the observability check reads the rules and known-gaps files and a remote Grafana over https.
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_json = { workspace = true }
 sigillr-pki = { workspace = true, features = ["test-support"] }
 sigillr-testkit = { workspace = true }

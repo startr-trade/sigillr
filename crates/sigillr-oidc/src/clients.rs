@@ -16,6 +16,10 @@
 //!   ES256 (the default) or RS256.
 //! - `client_name` is required, at most 64 characters, and passes the email and phone check
 //!   (FEAT-013), since the consent screen shows it.
+//! - `backchannel_logout_uri` (FEAT-028), if given, is absolute, without a fragment or `*`, and
+//!   passes [`crate::ssrf::check_uri`]: `https` to a public host, or `http` to a loopback host
+//!   only when private targets are allowed (`SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS`, tests and
+//!   kind). It is used exactly as registered.
 //! - Unknown members are dropped. `allowed_resources` (the access-token audiences) is read only
 //!   from the operator file.
 
@@ -140,6 +144,8 @@ pub struct Client {
     pub grant_types: Vec<GrantType>,
     pub allowed_resources: Vec<Url>,
     pub source: ClientSource,
+    /// Where back-channel logout tokens are POSTed (FEAT-028); `None`: the client is not told.
+    pub backchannel_logout_uri: Option<Url>,
 }
 
 impl Client {
@@ -163,6 +169,9 @@ impl Client {
         }
         if let Some(dn) = &self.tls_client_auth_subject_dn {
             obj.insert("tls_client_auth_subject_dn".into(), dn.clone().into());
+        }
+        if let Some(uri) = &self.backchannel_logout_uri {
+            obj.insert("backchannel_logout_uri".into(), uri.as_str().into());
         }
         m
     }
@@ -198,6 +207,10 @@ pub struct ClientMetadata {
     /// The access-token audiences; the operator file's only.
     #[serde(default)]
     pub allowed_resources: Option<Vec<String>>,
+    /// The back-channel logout URI (OpenID Connect Back-Channel Logout 1.0 §2.2): `https`, no
+    /// fragment, used exactly.
+    #[serde(default)]
+    pub backchannel_logout_uri: Option<String>,
 }
 
 /// The RFC 7591 error code of a refusal.
@@ -255,7 +268,18 @@ impl fmt::Display for MetadataError {
 impl std::error::Error for MetadataError {}
 
 /// Validates `meta` from `source` into a [`Client`]. A DCR client's id is set by the caller.
+/// Private logout targets are refused; see [`validate_with`].
 pub fn validate(meta: ClientMetadata, source: ClientSource) -> Result<Client, MetadataError> {
+    validate_with(meta, source, false)
+}
+
+/// [`validate`], with `allow_private_targets` (`SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS`) deciding
+/// whether `backchannel_logout_uri` may name an internal address or loopback `http`.
+pub fn validate_with(
+    meta: ClientMetadata,
+    source: ClientSource,
+    allow_private_targets: bool,
+) -> Result<Client, MetadataError> {
     // client_id: the operator writes it; DCR assigns one later.
     let client_id = match source {
         ClientSource::Operator => match meta.client_id.as_deref().map(str::trim) {
@@ -415,6 +439,11 @@ pub fn validate(meta: ClientMetadata, source: ClientSource) -> Result<Client, Me
         _ => Vec::new(),
     };
 
+    let backchannel_logout_uri = match meta.backchannel_logout_uri.as_deref() {
+        None => None,
+        Some(text) => Some(logout_uri(text, allow_private_targets)?),
+    };
+
     Ok(Client {
         client_id,
         client_name,
@@ -427,7 +456,31 @@ pub fn validate(meta: ClientMetadata, source: ClientSource) -> Result<Client, Me
         grant_types,
         allowed_resources,
         source,
+        backchannel_logout_uri,
     })
+}
+
+/// The back-channel logout URI, checked: absolute, no fragment, no wildcard, and the
+/// destination rule of [`crate::ssrf::check_uri`].
+fn logout_uri(text: &str, allow_private_targets: bool) -> Result<Url, MetadataError> {
+    const FIELD: &str = "backchannel_logout_uri";
+    if text.contains('*') {
+        return Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: wildcards are not allowed"),
+        ));
+    }
+    let url = Url::parse(text)
+        .map_err(|e| MetadataError::meta(FIELD, format!("{text} is not an absolute URL: {e}")))?;
+    if url.fragment().is_some() {
+        return Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: a fragment is not allowed"),
+        ));
+    }
+    crate::ssrf::check_uri(&url, allow_private_targets)
+        .map_err(|e| MetadataError::meta(FIELD, format!("{text} {e}")))?;
+    Ok(url)
 }
 
 /// A client's JWK set: EC P-256 or RSA keys of at least 2048 bits, at least one.
@@ -563,6 +616,7 @@ pub enum DcrError {
 pub struct ClientRegistry {
     operator: HashMap<ClientId, Client>,
     store: Option<(PrivateStore, Arc<dyn Clock>)>,
+    allow_private_targets: bool,
 }
 
 impl fmt::Debug for ClientRegistry {
@@ -577,9 +631,15 @@ impl fmt::Debug for ClientRegistry {
 impl ClientRegistry {
     /// A registry with no operator clients.
     pub fn empty() -> Self {
+        Self::empty_with(false)
+    }
+
+    /// [`ClientRegistry::empty`], with `allow_private_targets` applied at DCR registration.
+    pub fn empty_with(allow_private_targets: bool) -> Self {
         Self {
             operator: HashMap::new(),
             store: None,
+            allow_private_targets,
         }
     }
 
@@ -587,12 +647,29 @@ impl ClientRegistry {
     /// refuses the whole file on any invalid entry, naming its index and member. Duplicate ids
     /// are refused.
     pub fn from_file(path: &Path) -> Result<Self, ClientFileError> {
+        Self::from_file_with(path, false)
+    }
+
+    /// [`ClientRegistry::from_file`], with `allow_private_targets` applied to every client's
+    /// `backchannel_logout_uri`, here and at DCR registration (see [`validate_with`]).
+    pub fn from_file_with(
+        path: &Path,
+        allow_private_targets: bool,
+    ) -> Result<Self, ClientFileError> {
         let bytes = std::fs::read(path).map_err(ClientFileError::Read)?;
-        Self::from_yaml(&bytes)
+        Self::from_yaml_with(&bytes, allow_private_targets)
     }
 
     /// [`ClientRegistry::from_file`] over the file's bytes.
     pub fn from_yaml(bytes: &[u8]) -> Result<Self, ClientFileError> {
+        Self::from_yaml_with(bytes, false)
+    }
+
+    /// [`ClientRegistry::from_file_with`] over the file's bytes.
+    pub fn from_yaml_with(
+        bytes: &[u8],
+        allow_private_targets: bool,
+    ) -> Result<Self, ClientFileError> {
         let file: ClientsFile =
             serde_saphyr::from_slice(bytes).map_err(|e| ClientFileError::Syntax(e.to_string()))?;
         let mut operator = HashMap::new();
@@ -603,8 +680,8 @@ impl ClientRegistry {
                     field: "entry",
                     why: format!("is not client metadata: {e}"),
                 })?;
-            let client =
-                validate(meta, ClientSource::Operator).map_err(|e| ClientFileError::Entry {
+            let client = validate_with(meta, ClientSource::Operator, allow_private_targets)
+                .map_err(|e| ClientFileError::Entry {
                     index,
                     field: e.field,
                     why: e.why,
@@ -621,6 +698,7 @@ impl ClientRegistry {
         Ok(Self {
             operator,
             store: None,
+            allow_private_targets,
         })
     }
 
@@ -651,7 +729,7 @@ impl ClientRegistry {
         }
         let meta: ClientMetadata = serde_json::from_value(row.metadata)
             .map_err(|e| PrivateError::Corrupt(format!("client {}: {e}", row.client_id)))?;
-        let mut client = validate(meta, ClientSource::Dcr)
+        let mut client = validate_with(meta, ClientSource::Dcr, self.allow_private_targets)
             .map_err(|e| PrivateError::Corrupt(format!("client {}: {e}", row.client_id)))?;
         client.client_id = ClientId(row.client_id);
         Ok(Some(client))
@@ -664,7 +742,8 @@ impl ClientRegistry {
         meta: ClientMetadata,
         initial_token: &InitialToken,
     ) -> Result<(Client, time::OffsetDateTime), DcrError> {
-        let mut client = validate(meta, ClientSource::Dcr).map_err(DcrError::Metadata)?;
+        let mut client = validate_with(meta, ClientSource::Dcr, self.allow_private_targets)
+            .map_err(DcrError::Metadata)?;
         let Some((store, clock)) = &self.store else {
             return Err(DcrError::Unavailable);
         };
@@ -781,6 +860,66 @@ mod tests {
                 assert_eq!((index, field), (1, "redirect_uris"));
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// R-1 support: a bad `backchannel_logout_uri` is refused at registration (DCR and the
+    /// operator file), a good one is kept exactly and echoed; loopback `http` only when private
+    /// targets are allowed.
+    #[test]
+    fn registration_rejects_bad_logout_uri() {
+        let with = |uri: &str| ClientMetadata {
+            backchannel_logout_uri: Some(uri.into()),
+            ..meta("none", "https://rp.example/cb")
+        };
+        for bad in [
+            "http://rp.example/logout",
+            "https://rp.example/logout#frag",
+            "https://*.example/logout",
+            "/logout",
+            "https://10.1.2.3/logout",
+            "https://169.254.169.254/logout",
+            "http://127.0.0.1:9000/logout",
+            "ftp://rp.example/logout",
+        ] {
+            let e = validate(with(bad), ClientSource::Dcr).expect_err(bad);
+            assert_eq!(
+                (e.error_code(), e.field),
+                ("invalid_client_metadata", "backchannel_logout_uri"),
+                "{bad}"
+            );
+        }
+        let ok = validate(with("https://rp.example/logout?x=1"), ClientSource::Dcr).unwrap();
+        assert_eq!(
+            ok.backchannel_logout_uri.as_ref().map(Url::as_str),
+            Some("https://rp.example/logout?x=1")
+        );
+        assert_eq!(
+            ok.metadata_json()["backchannel_logout_uri"],
+            "https://rp.example/logout?x=1"
+        );
+        assert!(
+            validate(meta("none", "https://rp.example/cb"), ClientSource::Dcr)
+                .unwrap()
+                .backchannel_logout_uri
+                .is_none()
+        );
+        let local = validate_with(
+            with("http://127.0.0.1:9000/logout"),
+            ClientSource::Dcr,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            local.backchannel_logout_uri.map(String::from).as_deref(),
+            Some("http://127.0.0.1:9000/logout")
+        );
+        let yaml = b"clients:\n  - client_id: a\n    client_name: A\n    token_endpoint_auth_method: none\n    redirect_uris: [https://a.example/cb]\n    backchannel_logout_uri: http://a.example/logout\n";
+        match ClientRegistry::from_yaml(yaml) {
+            Err(ClientFileError::Entry { index, field, .. }) => {
+                assert_eq!((index, field), (0, "backchannel_logout_uri"));
+            }
+            other => panic!("expected an entry error, got {other:?}"),
         }
     }
 }

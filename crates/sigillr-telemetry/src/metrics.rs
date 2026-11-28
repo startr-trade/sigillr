@@ -28,7 +28,7 @@ pub const TOKEN_REVOCATIONS: &str = "sigillr.token.revocations";
 pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 /// `sigillr.index.rebuild.duration` (`sigillr_index_rebuild_duration_seconds`).
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
-/// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_timestamp_seconds`).
+/// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_seconds`).
 pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success";
 /// `sigillr.revocation.checks` (`sigillr_revocation_checks_total`).
 pub const REVOCATION_CHECKS: &str = "sigillr.revocation.checks";

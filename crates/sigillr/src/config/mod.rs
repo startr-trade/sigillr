@@ -238,6 +238,8 @@ pub struct Config {
     pub revocation: RevocationSettings,
     /// Recovery (FEAT-033).
     pub recovery: RecoverySettings,
+    /// Back-channel logout delivery (FEAT-028).
+    pub logout: sigillr_oidc::logout::LogoutConfig,
     /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
     /// logged (development only).
     pub audit: Option<sigillr_audit::AuditConfig>,
@@ -702,6 +704,22 @@ impl Config {
         let rev_crl_bytes = raw.parse("SIGILLR_REVOCATION_CRL_CACHE_BYTES", parse::bytes);
         let rev_private = raw.parse("SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES", parse::boolean);
         let audit = audit(raw);
+        let logout_timeout = raw.parse("SIGILLR_LOGOUT_TIMEOUT_SECS", parse::count);
+        let logout_ttl = raw.parse("SIGILLR_LOGOUT_TOKEN_TTL_SECS", parse::count);
+        let logout_backoff = raw.parse("SIGILLR_LOGOUT_BACKOFF_SECS", |t| {
+            t.split(',')
+                .map(|n| {
+                    parse::count(n.trim())
+                        .map(|n| Duration::from_secs(u64::from(n)))
+                        .map_err(|_| {
+                            "must be a comma-separated list of whole seconds of at least 1"
+                                .to_owned()
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let logout_in_flight = raw.parse("SIGILLR_LOGOUT_MAX_IN_FLIGHT", parse::count);
+        let logout_private = raw.parse("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", parse::boolean);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -794,6 +812,14 @@ impl Config {
                 max_failures_per_day: recovery_failures?,
             },
             audit: audit?,
+            logout: sigillr_oidc::logout::LogoutConfig {
+                timeout: Duration::from_secs(u64::from(logout_timeout?)),
+                token_ttl: Duration::from_secs(u64::from(logout_ttl?)),
+                backoff: logout_backoff?,
+                max_in_flight: usize::try_from(logout_in_flight?).unwrap_or(usize::MAX),
+                allow_private_targets: logout_private?,
+                ..sigillr_oidc::logout::LogoutConfig::default()
+            },
             web: WebSettings {
                 cert_origin: cert_origin?,
                 tls: TlsFiles {

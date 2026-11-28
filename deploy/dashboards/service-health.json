@@ -288,7 +288,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max(sigillr_index_rebuild_last_success_timestamp_seconds)",
+          "expr": "time() - max(sigillr_index_rebuild_last_success_seconds)",
           "legendFormat": "since last rebuild",
           "refId": "A"
         }

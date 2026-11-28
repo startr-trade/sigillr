@@ -25,6 +25,7 @@ mod codes;
 mod grants;
 mod key_tickets;
 mod lock;
+mod logout_outbox;
 mod oidc_clients;
 mod purge;
 mod refresh;
@@ -43,6 +44,7 @@ pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
 };
 pub use lock::AdvisoryGuard;
+pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
@@ -235,6 +237,11 @@ impl PrivateStore {
     /// The grants and their consents.
     pub fn grants(&self) -> Grants<'_> {
         Grants::new(&self.pool)
+    }
+
+    /// The back-channel logout outbox (FEAT-028).
+    pub fn logout_outbox(&self) -> LogoutOutbox<'_> {
+        LogoutOutbox::new(&self.pool)
     }
 
     /// The OIDC clients registered through Dynamic Client Registration (FEAT-018).

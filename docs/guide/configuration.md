@@ -108,6 +108,11 @@ or file). Secrets are printed as `(set)`, never their value.
 | audit spool limit | `SIGILLR_AUDIT_SPOOL_MAX` | `1GiB` | read |
 | audit batch size | `SIGILLR_AUDIT_BATCH_MAX_BYTES` | `1MiB` | read |
 | audit batch age | `SIGILLR_AUDIT_BATCH_MAX_AGE` | `5s` | read |
+| logout delivery timeout (seconds) | `SIGILLR_LOGOUT_TIMEOUT_SECS` | `5` | read |
+| logout token lifetime (seconds) | `SIGILLR_LOGOUT_TOKEN_TTL_SECS` | `120` | read |
+| logout retry waits (seconds) | `SIGILLR_LOGOUT_BACKOFF_SECS` | `10,60,300,1800,7200` | read |
+| logout deliveries in flight | `SIGILLR_LOGOUT_MAX_IN_FLIGHT` | `8` | read |
+| logout deliveries to private addresses | `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS` | `false` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
@@ -120,6 +125,14 @@ Audit events go to an object-locked S3-compatible bucket when `SIGILLR_AUDIT_S3_
 `SIGILLR_AUDIT_SPOOL_DIR` are then required. `SIGILLR_AUDIT_RETENTION` may only be lengthened.
 Without an endpoint, audit events are only logged, which is for development only; `/readyz` then
 reports `"audit": {"sink": "tracing"}`. See [Auditing](auditing.md).
+
+When an authorisation, a key or a certificate is revoked, each client that registered a
+`backchannel_logout_uri` is sent an OpenID Connect Back-Channel Logout token. A delivery that
+fails is retried five times over about two and a half hours (after 10 s, 1 min, 5 min, 30 min
+and 2 h, `SIGILLR_LOGOUT_BACKOFF_SECS`, a comma-separated list of seconds), then given up.
+Receivers must be `https` with a certificate from a public CA, on a public address;
+`SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS=true` also allows internal addresses and loopback `http`,
+for tests and local clusters only.
 
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
 OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The

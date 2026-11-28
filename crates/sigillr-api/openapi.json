@@ -672,6 +672,13 @@
             },
             "description": "The access-token audiences; the operator file's only."
           },
+          "backchannel_logout_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The back-channel logout URI (OpenID Connect Back-Channel Logout 1.0 §2.2): `https`, no\nfragment, used exactly."
+          },
           "client_id": {
             "type": [
               "string",
@@ -771,7 +778,9 @@
           "authorization_response_iss_parameter_supported",
           "tls_client_certificate_bound_access_tokens",
           "dpop_signing_alg_values_supported",
-          "mtls_endpoint_aliases"
+          "mtls_endpoint_aliases",
+          "backchannel_logout_supported",
+          "backchannel_logout_session_supported"
         ],
         "properties": {
           "acr_values_supported": {
@@ -785,6 +794,14 @@
           },
           "authorization_response_iss_parameter_supported": {
             "type": "boolean"
+          },
+          "backchannel_logout_session_supported": {
+            "type": "boolean",
+            "description": "No `sid` is sent: a logout token for `sub` ends every session of the user at the client."
+          },
+          "backchannel_logout_supported": {
+            "type": "boolean",
+            "description": "Back-Channel Logout 1.0 (FEAT-028): logout tokens go to each client's\n`backchannel_logout_uri`."
           },
           "claims_supported": {
             "type": "array",
