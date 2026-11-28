@@ -167,6 +167,11 @@ pub static SETTINGS: &[Setting] = &[
     s("audit spool limit", "SIGILLR_AUDIT_SPOOL_MAX", Kind::Text, Value("1GiB"), false, "FTR-001"),
     s("audit batch size", "SIGILLR_AUDIT_BATCH_MAX_BYTES", Kind::Text, Value("1MiB"), false, "FTR-001"),
     s("audit batch age", "SIGILLR_AUDIT_BATCH_MAX_AGE", Kind::Duration, Value("5s"), false, "FTR-001"),
+    s("logout delivery timeout (seconds)", "SIGILLR_LOGOUT_TIMEOUT_SECS", Kind::Count, Value("5"), false, "FEAT-028"),
+    s("logout token lifetime (seconds)", "SIGILLR_LOGOUT_TOKEN_TTL_SECS", Kind::Count, Value("120"), false, "FEAT-028"),
+    s("logout retry waits (seconds)", "SIGILLR_LOGOUT_BACKOFF_SECS", Kind::Text, Value("10,60,300,1800,7200"), false, "FEAT-028"),
+    s("logout deliveries in flight", "SIGILLR_LOGOUT_MAX_IN_FLIGHT", Kind::Count, Value("8"), false, "FEAT-028"),
+    s("logout deliveries to private addresses", "SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", Kind::Text, Value("false"), false, "FEAT-028"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).
