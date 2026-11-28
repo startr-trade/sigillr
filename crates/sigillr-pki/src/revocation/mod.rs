@@ -398,15 +398,23 @@ pub struct CaStatusRow {
     pub revoked_at: Option<OffsetDateTime>,
     /// The CA's reason, for revoked, when it gave one.
     pub reason: Option<CrlReason>,
+    /// The serial of the certificate the answer is about (FTR-011). The row is keyed by the
+    /// key's fingerprint, and several certificates can share a key (a renewal), so an answer
+    /// is reused only for the same serial. `None`: a row written before the column existed,
+    /// never reused.
+    pub serial: Option<Vec<u8>>,
 }
 
 impl CaStatusRow {
-    /// The row recording `status`, checked at `checked_at` and reusable until `fresh_until`.
+    /// The row recording `status` for the certificate with `subject_serial`, checked at
+    /// `checked_at` and reusable until `fresh_until`.
     pub fn from_status(
         status: &CaStatus,
+        subject_serial: &[u8],
         checked_at: OffsetDateTime,
         fresh_until: Option<OffsetDateTime>,
     ) -> CaStatusRow {
+        let serial = Some(subject_serial.to_vec());
         match status {
             CaStatus::Good { source, .. } => CaStatusRow {
                 status: RowStatus::Good,
@@ -415,6 +423,7 @@ impl CaStatusRow {
                 fresh_until,
                 revoked_at: None,
                 reason: None,
+                serial,
             },
             CaStatus::Revoked {
                 source,
@@ -428,6 +437,7 @@ impl CaStatusRow {
                 fresh_until,
                 revoked_at: Some(*revoked_at),
                 reason: reason.clone(),
+                serial,
             },
             CaStatus::Unknown { .. } => CaStatusRow {
                 status: RowStatus::Unknown,
@@ -436,13 +446,23 @@ impl CaStatusRow {
                 fresh_until: None,
                 revoked_at: None,
                 reason: None,
+                serial,
             },
         }
     }
 
-    /// The status the row records, if it is a reusable answer at `now`. `issuer_dn` fills a
-    /// revoked answer's issuer.
-    pub fn reusable_status(&self, now: OffsetDateTime, issuer_dn: &str) -> Option<CaStatus> {
+    /// The status the row records, if it is a reusable answer at `now` for the certificate
+    /// with `serial`. A row about another certificate over the same key (or a legacy row with
+    /// no serial) is never reused. `issuer_dn` fills a revoked answer's issuer.
+    pub fn reusable_status(
+        &self,
+        now: OffsetDateTime,
+        issuer_dn: &str,
+        serial: &[u8],
+    ) -> Option<CaStatus> {
+        if self.serial.as_deref() != Some(serial) {
+            return None;
+        }
         if !cache::reusable(self.fresh_until, now) {
             return None;
         }
@@ -657,7 +677,7 @@ impl RevocationChecker {
         // 3. The shared cache.
         match self.shared.load(&subject.fingerprint).await {
             Ok(Some(row)) => {
-                if let Some(status) = row.reusable_status(now, &issuer.dn) {
+                if let Some(status) = row.reusable_status(now, &issuer.dn, &subject.serial) {
                     self.answers
                         .put(key, Fresh::new(status.clone(), row.fresh_until), now)
                         .await;
@@ -859,7 +879,7 @@ impl RevocationChecker {
         until: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) {
-        let row = CaStatusRow::from_status(status, now, until);
+        let row = CaStatusRow::from_status(status, &subject.serial, now, until);
         if let Err(e) = self.shared.save(&subject.fingerprint, &row).await {
             tracing::warn!(error = %e, "shared revocation status not written");
         }
@@ -1192,6 +1212,57 @@ pub(crate) mod tests {
         let (three, _) = checker_at(f.clone(), shared);
         assert!(matches!(three.check(&s, None).await, CaStatus::Good { .. }));
         assert_eq!(f.kinds(), vec![FetchKind::Ocsp]);
+    }
+
+    #[tokio::test]
+    async fn shared_status_reused_only_for_same_serial() {
+        // FTR-011 T1: a row saved for one certificate is not another certificate's answer,
+        // even over the same key (a renewal keeps the key and changes the serial).
+        let shared = MemorySharedStatus::new();
+        let f = serving();
+        let (one, _) = checker_at(f.clone(), shared.clone());
+        let a = subject("ca_good");
+        one.check(&a, None).await;
+        let row = shared.row(&a.fingerprint).expect("ca_status written");
+        assert_eq!(row.serial.as_deref(), Some(a.serial.as_slice()));
+
+        let mut b = a.clone();
+        b.serial.push(0x01);
+        let now = row.checked_at;
+        assert!(row.reusable_status(now, "CN=x", &a.serial).is_some());
+        assert!(
+            row.reusable_status(now, "CN=x", &b.serial).is_none(),
+            "another serial's answer is not reused"
+        );
+        let legacy = CaStatusRow {
+            serial: None,
+            ..row.clone()
+        };
+        assert!(
+            legacy.reusable_status(now, "CN=x", &a.serial).is_none(),
+            "a row with no serial is never reused"
+        );
+
+        // Through the checker: the old certificate over a key is revoked, and the new one over
+        // the same key (same fingerprint, another serial) is good. Replica two must ask the CA
+        // and not reuse the old certificate's "revoked".
+        let shared = MemorySharedStatus::new();
+        let f = serving();
+        let old = subject("ca_revoked");
+        let mut new = subject("ca_good");
+        new.fingerprint = old.fingerprint;
+        let (one, _) = checker_at(f.clone(), shared.clone());
+        assert!(matches!(
+            one.check(&old, None).await,
+            CaStatus::Revoked { .. }
+        ));
+        let (two, _) = checker_at(f.clone(), shared.clone());
+        assert!(
+            matches!(two.check(&new, None).await, CaStatus::Good { .. }),
+            "the new certificate's own answer, not the old one's"
+        );
+        let row = shared.row(&old.fingerprint).expect("ca_status written");
+        assert_eq!(row.serial.as_deref(), Some(new.serial.as_slice()));
     }
 
     /// A fetcher that never answers.

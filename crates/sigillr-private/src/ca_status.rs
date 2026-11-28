@@ -39,7 +39,7 @@ impl CaStatusTable {
     /// The last answer recorded for `fp`.
     pub async fn get(&self, fp: &Fingerprint) -> Result<Option<CaStatusRow>, PrivateError> {
         let row = sqlx::query(
-            "SELECT status, source, checked_at, fresh_until, revoked_at, reason \
+            "SELECT status, source, checked_at, fresh_until, revoked_at, reason, serial \
              FROM ca_status WHERE fingerprint = $1",
         )
         .bind(fp.to_string())
@@ -69,6 +69,7 @@ impl CaStatusTable {
                         .ok_or_else(|| PrivateError::Corrupt(format!("ca_status reason {r:?}")))
                 })
                 .transpose()?,
+            serial: row.try_get("serial")?,
         }))
     }
 
@@ -78,13 +79,14 @@ impl CaStatusTable {
     pub async fn put(&self, fp: &Fingerprint, row: &CaStatusRow) -> Result<bool, PrivateError> {
         let written = sqlx::query(
             "INSERT INTO ca_status (fingerprint, user_id, status, source, checked_at, \
-             fresh_until, revoked_at, reason) \
-             SELECT fingerprint, user_id, $2, $3, $4, $5, $6, $7 \
+             fresh_until, revoked_at, reason, serial) \
+             SELECT fingerprint, user_id, $2, $3, $4, $5, $6, $7, $8 \
              FROM revocation_inputs WHERE fingerprint = $1 \
              ON CONFLICT (fingerprint) DO UPDATE SET user_id = EXCLUDED.user_id, \
              status = EXCLUDED.status, source = EXCLUDED.source, \
              checked_at = EXCLUDED.checked_at, fresh_until = EXCLUDED.fresh_until, \
-             revoked_at = EXCLUDED.revoked_at, reason = EXCLUDED.reason",
+             revoked_at = EXCLUDED.revoked_at, reason = EXCLUDED.reason, \
+             serial = EXCLUDED.serial",
         )
         .bind(fp.to_string())
         .bind(row.status.name())
@@ -93,6 +95,7 @@ impl CaStatusTable {
         .bind(row.fresh_until)
         .bind(row.revoked_at)
         .bind(row.reason.as_ref().map(CrlReason::name))
+        .bind(row.serial.as_deref())
         .execute(&self.pool)
         .await?
         .rows_affected();
