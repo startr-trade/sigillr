@@ -51,4 +51,6 @@ sigillr is licensed under MIT OR Apache-2.0. Unless you explicitly state otherwi
 contribution intentionally submitted for inclusion in sigillr by you, as defined in the Apache-2.0
 licence, is dual licensed as above, without any additional terms or conditions.
 
+Contributions are licensed MIT OR Apache-2.0.
+
 The maintainers in [CONTRIBUTORS](CONTRIBUTORS) review every pull request.
