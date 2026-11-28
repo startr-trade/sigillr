@@ -166,6 +166,12 @@ k -n tuf-system get secret tuf-root -o jsonpath='{.data.root}' | base64 -d >"$st
 
 # 11. Sigillr, through FEAT-023's kind env with this cluster's kubeconfig and its own state.
 run sigillr tofu -chdir="$kind_env" init -input=false
+# The registration-token hash is set on the Deployment after the apply (below); take it off first,
+# or the provider finds an env entry it did not write and fails the apply on a rerun.
+if k -n sigillr get deploy sigillr >/dev/null 2>&1 &&
+  k -n sigillr set env deploy/sigillr --list | grep -q '^SIGILLR_DCR_INITIAL_TOKEN_HASHES='; then
+  run sigillr k -n sigillr set env deploy/sigillr SIGILLR_DCR_INITIAL_TOKEN_HASHES-
+fi
 run sigillr tofu -chdir="$kind_env" apply -auto-approve -input=false -state="$state/tofu.tfstate" \
   -var image_tag=dev -var kubeconfig_path="$kc"
 run sigillr k -n sigillr wait --for=condition=Available deploy/sigillr --timeout=300s
