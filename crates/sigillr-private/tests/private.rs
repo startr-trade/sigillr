@@ -8,8 +8,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use secrecy::SecretString;
 use sigillr_model::{Fingerprint, UserId};
 use sigillr_private::{
-    Grant, NewGrant, PrivateConfig, PrivateError, PrivateStore, RefreshPolicy, RefreshRefusal,
-    RevokeReason, RotateOutcome, TokenHash,
+    Grant, HeadEvent, NewGrant, PrivateConfig, PrivateError, PrivateStore, RefreshPolicy,
+    RefreshRefusal, RevokeReason, RotateOutcome, TokenHash,
 };
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_n, register_request, user_id};
@@ -846,4 +846,145 @@ async fn private_store_restore_round_trip() {
         let got = restored.grants().get(g.id).await.expect("get");
         assert_eq!(got.as_ref(), Some(g), "grant {} restored equal", g.id);
     }
+}
+
+/// A commit id made of one repeated hex digit (DEF-008's tests need ids, not commits).
+fn commit(d: char) -> sigillr_model::CommitId {
+    std::iter::repeat_n(d, 40)
+        .collect::<String>()
+        .parse()
+        .expect("a commit id")
+}
+
+const ORIGIN: &str = "https://sigillr.test";
+
+/// The first record, its compare-and-set advance, and the pending event (DEF-008 R-1, R-5).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn registry_head_first_advance_and_cas() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let heads = s.registry_head();
+    assert!(heads.get().await.expect("get").is_none());
+    let (c1, c2, c3) = (commit('1'), commit('2'), commit('3'));
+
+    heads
+        .record_first(ORIGIN, c1, Some(HeadEvent::Initialised))
+        .await
+        .expect("first record");
+    let r = heads.get().await.expect("get").expect("a record");
+    assert_eq!(r.origin, ORIGIN);
+    assert_eq!(r.head, c1);
+    assert_eq!(r.pending, Some(HeadEvent::Initialised));
+
+    // a second first record is refused and changes nothing
+    match heads.record_first(ORIGIN, c2, None).await {
+        Err(PrivateError::Conflict(m)) => {
+            assert_eq!(m, format!("registry head already recorded: {c1}"))
+        }
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+
+    heads.advance(c1, c2).await.expect("advance");
+    // a stale expectation is refused
+    match heads.advance(c1, c3).await {
+        Err(PrivateError::Conflict(m)) => assert_eq!(m, format!("recorded head is not {c1}")),
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+    let r = heads.get().await.expect("get").expect("a record");
+    assert_eq!(r.head, c2);
+    assert_eq!(r.pending, Some(HeadEvent::Initialised));
+    heads.clear_pending().await.expect("clear");
+    assert_eq!(
+        heads.get().await.expect("get").expect("a record").pending,
+        None
+    );
+    assert!(heads.restores().await.expect("restores").is_empty());
+
+    // a corrupt pending value is refused when read
+    sqlx::query("UPDATE sigillr_private.registry_head SET pending = 'restored'")
+        .execute(
+            &mut <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+                .await
+                .expect("connect"),
+        )
+        .await
+        .expect("corrupt the row");
+    assert!(matches!(heads.get().await, Err(PrivateError::Corrupt(_))));
+}
+
+/// Only a restore from the recorded head moves the record back, and it is kept (DEF-008 R-3).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn registry_head_restore_needs_matching_from() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let heads = s.registry_head();
+    let (c1, c2, c3, n) = (commit('1'), commit('2'), commit('3'), commit('a'));
+    let at = now();
+
+    // nothing recorded: nothing to restore
+    assert!(matches!(
+        heads.restore(c3, c1, n, at).await,
+        Err(PrivateError::Conflict(_))
+    ));
+    heads.record_first(ORIGIN, c3, None).await.expect("record");
+    match heads.restore(c2, c1, n, at).await {
+        Err(PrivateError::Conflict(m)) => assert_eq!(m, format!("recorded head is not {c2}")),
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+    assert_eq!(heads.get().await.expect("get").expect("a record").head, c3);
+    assert!(heads.restores().await.expect("restores").is_empty());
+
+    heads.restore(c3, c1, n, at).await.expect("restore");
+    let r = heads.get().await.expect("get").expect("a record");
+    assert_eq!(r.head, n);
+    assert_eq!(r.pending, Some(HeadEvent::Restored { from: c3, to: c1 }));
+    assert_eq!(
+        heads.restores().await.expect("restores"),
+        vec![(c3, c1, n, at)]
+    );
+    heads.clear_pending().await.expect("clear");
+    assert_eq!(
+        heads.get().await.expect("get").expect("a record").pending,
+        None
+    );
+
+    // adopt --from on an empty store: the first record is the notice, and the restore is kept
+    let db2 = TestDb::new();
+    let s2 = store(&db2).await;
+    let heads2 = s2.registry_head();
+    heads2
+        .adopt_restored(ORIGIN, c2, c1, n, at)
+        .await
+        .expect("adopt restored");
+    let r = heads2.get().await.expect("get").expect("a record");
+    assert_eq!(r.head, n);
+    assert_eq!(r.pending, Some(HeadEvent::Restored { from: c2, to: c1 }));
+    assert_eq!(
+        heads2.restores().await.expect("restores"),
+        vec![(c2, c1, n, at)]
+    );
+    assert!(matches!(
+        heads2.adopt_restored(ORIGIN, c2, c1, n, at).await,
+        Err(PrivateError::Conflict(_))
+    ));
+    assert_eq!(heads2.restores().await.expect("restores").len(), 1);
+}
+
+/// The record has no `user_id`: deleting a user's private data leaves it (DEF-008).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn delete_user_leaves_registry_head() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let c1 = commit('1');
+    s.registry_head()
+        .record_first(ORIGIN, c1, Some(HeadEvent::Adopted))
+        .await
+        .expect("record");
+    s.delete_user(&user_id(7)).await.expect("delete_user");
+    let r = s.registry_head().get().await.expect("get").expect("kept");
+    assert_eq!(r.head, c1);
+    assert_eq!(r.pending, Some(HeadEvent::Adopted));
 }

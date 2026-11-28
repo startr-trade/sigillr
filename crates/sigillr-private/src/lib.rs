@@ -30,6 +30,7 @@ mod oidc_clients;
 mod op_outbox;
 mod purge;
 mod refresh;
+mod registry_head;
 mod replay;
 mod signing_keys;
 
@@ -52,6 +53,7 @@ pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
 };
+pub use registry_head::{HeadEvent, RecordedHead, RegistryHeadStore};
 pub use replay::{Replay, ReplayKind};
 pub use revocation_inputs::RevocationInputsTable;
 pub use second_factor::{
@@ -244,6 +246,11 @@ impl PrivateStore {
     /// The back-channel logout outbox (FEAT-028).
     pub fn logout_outbox(&self) -> LogoutOutbox<'_> {
         LogoutOutbox::new(&self.pool)
+    }
+
+    /// The last verified registry head and the restores (DEF-008).
+    pub fn registry_head(&self) -> RegistryHeadStore<'_> {
+        RegistryHeadStore::new(&self.pool)
     }
 
     /// The OIDC clients registered through Dynamic Client Registration (FEAT-018).
