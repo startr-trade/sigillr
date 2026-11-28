@@ -199,6 +199,7 @@ ok "port-forwards: Fulcio 5555, Rekor 3000, TSA 3001, TUF 8081"
 umask 077
 cat >"$state/env" <<EOF
 SIGILLR_ISSUER=https://sigillr.localhost:8443
+SIGSTORE_HOST_IP=$host_ip
 SIGILLR_HOST_ADDR=$host_ip:8443
 LOCAL_FULCIO_URL=http://$host_ip:5555
 LOCAL_REKOR_URL=http://$host_ip:3000

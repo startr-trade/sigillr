@@ -13,6 +13,10 @@ mkdir -p "$state"
 
 # The loopback address the kind port mapping and the port-forwards listen on: 127.0.0.1 unless
 # another process holds one of their ports there (any 127.x keeps them on the machine, B-070).
+# A later script (configure-fulcio.sh, run by the test) keeps the address up.sh chose.
+if [ -z "${SIGSTORE_HOST_IP:-}" ] && [ -f "$state/env" ]; then
+  SIGSTORE_HOST_IP="$(sed -n 's/^SIGSTORE_HOST_IP=//p' "$state/env")"
+fi
 host_ip="${SIGSTORE_HOST_IP:-127.0.0.1}"
 [[ "$host_ip" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || {
   echo "FAIL: SIGSTORE_HOST_IP must be a 127.x loopback address"
@@ -85,10 +89,18 @@ forward() {
   local cmd=(kubectl --kubeconfig "$kc" --context kind-sigillr -n "$ns" port-forward
     --address "$host_ip" "pod/$pod" "$lport:$pport")
   if [ -n "${SIGSTORE_BGJOB:-}" ] && command -v bgjob >/dev/null 2>&1; then
-    setsid bgjob run "$SIGSTORE_BGJOB" "${cmd[@]}" >"$state/pf-$name.log" 2>&1 </dev/null &
-  else
-    setsid "${cmd[@]}" >"$state/pf-$name.log" 2>&1 </dev/null &
+    cmd=(bgjob run "$SIGSTORE_BGJOB" "${cmd[@]}")
   fi
+  # The port-forward outlives this script, so it must not inherit any descriptor but the three
+  # standard ones: a wrapper's lock (heavy, flock, a CI runner's) held open by it would stay held
+  # for as long as the forward runs.
+  (
+    for fd in /proc/"$BASHPID"/fd/*; do
+      fd="${fd##*/}"
+      if [ "$fd" -gt 2 ] 2>/dev/null; then eval "exec $fd>&-"; fi
+    done
+    exec setsid "${cmd[@]}"
+  ) >"$state/pf-$name.log" 2>&1 </dev/null &
   echo "$name $!" >>"$state/pids"
 }
 
