@@ -34,19 +34,15 @@ spec:
         - name: migrate
           image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
           args: ["migrate"]
-          envFrom:
-            - configMapRef:
-                name: sigillr
+          # Only what `sigillr migrate` reads: the two database addresses, as files (`_FILE`), so no
+          # password is in the container's environment. No ConfigMap (so no SIGILLR_REGISTRY_PATH:
+          # the index pre-build is skipped and the server builds the index at start), no other key
+          # and no server volume (FEAT-023 T15, T16).
           env:
-            - name: SIGILLR_INDEX_DATABASE_URL
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_URL }
-            - name: SIGILLR_PRIVATE_DATABASE_URL
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_URL }
-            - name: SIGILLR_CSRF_KEY
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_CSRF_KEY }
+            - name: SIGILLR_INDEX_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_INDEX_DATABASE_URL
+            - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -64,25 +60,15 @@ spec:
             limits:
               memory: 512Mi
           volumeMounts:
-            # The registry volume stays with the Deployment (ReadWriteOnce); the Job gets scratch space.
-            - { name: registry, mountPath: /var/lib/sigillr }
-            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
-            - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
-            - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
+            - { name: database, mountPath: /run/secrets/sigillr-db, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
-        - name: registry
-          emptyDir: {}
-        - name: signing-key
+        # Just the two database addresses of Secret sigillr: no signing key, no TLS key.
+        - name: database
           secret:
             secretName: sigillr
             items:
-              - { key: registry-signing-key, path: registry-signing-key }
-        - name: tls
-          secret:
-            secretName: sigillr-tls
-        - name: login-tls
-          secret:
-            secretName: sigillr-login-tls
+              - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
         - name: tmp
           emptyDir: {}

@@ -22,6 +22,10 @@ pub enum RegistryCommand {
         /// The instance origin (default `SIGILLR_PUBLIC_ORIGIN`).
         #[arg(long)]
         origin: Option<String>,
+        /// When the path already holds a registry, print its root commit and exit 0. A folder
+        /// that is not empty and holds no registry still fails.
+        #[arg(long)]
+        if_absent: bool,
     },
     /// Verify every commit of a registry or any clone of it, from head to the root. Prints
     /// `verified <n> commits up to <head>`; exits 1 with the failing commit on any failure.
@@ -42,7 +46,8 @@ pub fn run(cmd: RegistryCommand) -> ExitCode {
             path,
             signing_key,
             origin,
-        } => init(path, signing_key, origin),
+            if_absent,
+        } => init(path, signing_key, origin, if_absent),
         RegistryCommand::Verify { path, signers } => verify(path, signers),
     }
 }
@@ -52,7 +57,12 @@ fn env_path(arg: Option<PathBuf>, var: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{var} is not set (or pass the flag)"))
 }
 
-fn init(path: Option<PathBuf>, signing_key: Option<PathBuf>, origin: Option<String>) -> ExitCode {
+fn init(
+    path: Option<PathBuf>,
+    signing_key: Option<PathBuf>,
+    origin: Option<String>,
+    if_absent: bool,
+) -> ExitCode {
     let cfg = (|| {
         let path = env_path(path, "SIGILLR_REGISTRY_PATH")?;
         let signing_key = env_path(signing_key, "SIGILLR_REGISTRY_SIGNING_KEY_FILE")?;
@@ -80,6 +90,21 @@ fn init(path: Option<PathBuf>, signing_key: Option<PathBuf>, origin: Option<Stri
             return ExitCode::from(EXIT_CONFIG);
         }
     };
+    if if_absent && is_non_empty_dir(&cfg.path) {
+        return match existing_root(&cfg.path) {
+            Ok(root) => {
+                println!("{root}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!(
+                    "{} is not empty and holds no registry: {e}",
+                    cfg.path.display()
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
     match Registry::init(&cfg) {
         Ok(root) => {
             println!("{root}");
@@ -90,6 +115,16 @@ fn init(path: Option<PathBuf>, signing_key: Option<PathBuf>, origin: Option<Stri
             ExitCode::FAILURE
         }
     }
+}
+
+fn is_non_empty_dir(path: &std::path::Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
+}
+
+/// The root commit of the registry at `path`, or why there is none.
+fn existing_root(path: &std::path::Path) -> Result<sigillr_model::CommitId, StoreError> {
+    let reader = Reader::open(path, &AllowedSigners::new())?;
+    reader.root(reader.head()?)
 }
 
 fn verify(path: Option<PathBuf>, signers: Option<PathBuf>) -> ExitCode {

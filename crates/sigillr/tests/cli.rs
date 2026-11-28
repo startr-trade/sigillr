@@ -60,3 +60,82 @@ fn sync_without_signers_exits_78() {
         "nothing is created before the configuration is accepted"
     );
 }
+
+/// FEAT-023 T16: `migrate`, `index prepare` and `index status` read their database addresses as
+/// `serve` does: `<NAME>_FILE` is accepted, both forms set is refused (exit 78), and the value is
+/// never printed. The address in the file is not a valid one, so each command fails at once past
+/// the configuration (exit 1, not 78) without any network.
+#[test]
+fn one_off_commands_read_database_url_file() {
+    const SECRET: &str = "s3cr3t-pw";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("db-url");
+    std::fs::write(&file, format!("not-an-address-{SECRET}\n")).unwrap();
+    let missing = dir.path().join("missing");
+    let from = dir.path().to_str().unwrap();
+    let cmd = |args: &[&str], vars: &[(&str, &std::path::Path)], plain: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+        c.args(args);
+        for v in [
+            "SIGILLR_REGISTRY_PATH",
+            "SIGILLR_INDEX_DATABASE_URL",
+            "SIGILLR_INDEX_DATABASE_URL_FILE",
+            "SIGILLR_PRIVATE_DATABASE_URL",
+            "SIGILLR_PRIVATE_DATABASE_URL_FILE",
+        ] {
+            c.env_remove(v);
+        }
+        for (k, p) in vars {
+            c.env(k, p);
+        }
+        if let Some(k) = plain {
+            c.env(k, format!("postgres://u:{SECRET}@127.0.0.1/x"));
+        }
+        let out = c.output().expect("sigillr binary runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !said.contains(SECRET),
+            "a database address was printed: {said}"
+        );
+        (out.status.code(), said)
+    };
+
+    for (args, var) in [
+        (&["migrate"][..], "SIGILLR_PRIVATE_DATABASE_URL"),
+        (
+            &["index", "prepare", "--from", from][..],
+            "SIGILLR_INDEX_DATABASE_URL",
+        ),
+        (
+            &["index", "status", "--from", from][..],
+            "SIGILLR_INDEX_DATABASE_URL",
+        ),
+    ] {
+        let file_var = format!("{var}_FILE");
+        let (code, said) = cmd(args, &[(&file_var, &file)], None);
+        assert_eq!(
+            code,
+            Some(1),
+            "{args:?} read {file_var} past the configuration: {said}"
+        );
+
+        let (code, said) = cmd(args, &[(&file_var, &file)], Some(var));
+        assert_eq!(code, Some(78), "{args:?} with both forms: {said}");
+        assert!(said.contains("not both"), "{args:?}: {said}");
+
+        let (code, said) = cmd(args, &[(&file_var, &missing)], None);
+        assert_eq!(code, Some(78), "{args:?} with a missing file: {said}");
+        assert!(said.contains("cannot read"), "{args:?}: {said}");
+
+        let (code, said) = cmd(args, &[], None);
+        assert_eq!(code, Some(78), "{args:?} with neither: {said}");
+        assert!(
+            said.contains(&file_var),
+            "{args:?} names the _FILE form: {said}"
+        );
+    }
+}

@@ -459,6 +459,41 @@ fn audit(raw: &mut Raw) -> Option<Option<sigillr_audit::AuditConfig>> {
     }))
 }
 
+/// One setting's text: the variable itself, or (for a secret) the file `<env>_FILE` names. An
+/// empty value counts as unset; both set is refused. The error never holds the value.
+fn read_setting(
+    s: &Setting,
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Option<(String, Source)>, String> {
+    let direct = get(s.env).filter(|v| !v.is_empty());
+    let file_var = format!("{}_FILE", s.env);
+    let file = if s.secret {
+        get(&file_var).filter(|v| !v.is_empty())
+    } else {
+        None
+    };
+    match (direct, file) {
+        (Some(_), Some(_)) => Err(format!("set either {} or {file_var}, not both", s.env)),
+        (Some(v), None) => Ok(Some((v, Source::Env))),
+        (None, Some(path)) => parse::secret_file(path.as_ref()).map(|v| Some((v, Source::File))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Reads one setting from the process environment the way `serve` does ([`Config::from_env`]):
+/// `<env>_FILE` is accepted for a secret, the plain variable still works, both set is refused.
+/// The one-off commands (`migrate`, `index prepare`, `index status`) use it for their database
+/// addresses. `Err` says what is wrong without the value.
+pub fn setting_from_env(env: &str) -> Result<String, String> {
+    let s = setting(env).ok_or_else(|| format!("{env} names no setting"))?;
+    match read_setting(s, |k| std::env::var(k).ok()) {
+        Ok(Some((v, _))) => Ok(v),
+        Ok(None) if s.secret => Err(format!("{env} is not set (or set {env}_FILE)")),
+        Ok(None) => Err(format!("{env} is not set")),
+        Err(why) => Err(format!("{env}: {why}")),
+    }
+}
+
 impl Config {
     /// Loads from the process environment (`std::env::vars_os`); variables that are not
     /// valid UTF-8 are reported as invalid if they are `SIGILLR_*` settings.
@@ -502,28 +537,12 @@ impl Config {
         };
         // 1. Read each setting, or its `_FILE` form if secret. An empty value counts as unset.
         for s in SETTINGS {
-            let direct = vars.get(s.env).filter(|v| !v.is_empty());
-            let file_var = format!("{}_FILE", s.env);
-            let file = if s.secret {
-                vars.get(&file_var).filter(|v| !v.is_empty())
-            } else {
-                None
-            };
-            match (direct, file) {
-                (Some(_), Some(_)) => raw
-                    .err
-                    .invalid
-                    .push((s, format!("set either {} or {file_var}, not both", s.env))),
-                (Some(v), None) => {
-                    raw.values.insert(s.env, (v.clone(), Source::Env));
+            match read_setting(s, |k| vars.get(k).cloned()) {
+                Ok(Some(v)) => {
+                    raw.values.insert(s.env, v);
                 }
-                (None, Some(path)) => match parse::secret_file(path.as_ref()) {
-                    Ok(v) => {
-                        raw.values.insert(s.env, (v, Source::File));
-                    }
-                    Err(why) => raw.err.invalid.push((s, why)),
-                },
-                (None, None) => {
+                Err(why) => raw.err.invalid.push((s, why)),
+                Ok(None) => {
                     // 2. A missing required value; every problem is collected.
                     if s.default == Default::Required {
                         raw.err.missing.push(s);
