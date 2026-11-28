@@ -39,10 +39,10 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
     let setup = (|| {
         let path = from
             .or_else(|| std::env::var_os("SIGILLR_REGISTRY_PATH").map(PathBuf::from))
-            .ok_or("SIGILLR_REGISTRY_PATH is not set (or pass --from)")?;
-        let url = std::env::var("SIGILLR_INDEX_DATABASE_URL")
-            .map_err(|_| "SIGILLR_INDEX_DATABASE_URL is not set")?;
-        Ok::<_, &str>((path, url))
+            .ok_or_else(|| "SIGILLR_REGISTRY_PATH is not set (or pass --from)".to_owned())?;
+        // As `serve` reads it: the variable or `SIGILLR_INDEX_DATABASE_URL_FILE`.
+        let url = crate::config::setting_from_env("SIGILLR_INDEX_DATABASE_URL")?;
+        Ok::<_, String>((path, url))
     })();
     let (path, url) = match setup {
         Ok(v) => v,

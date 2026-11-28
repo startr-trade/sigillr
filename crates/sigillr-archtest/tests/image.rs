@@ -496,32 +496,35 @@ fn k8s_manifests_meet_baseline() {
         "the module must name dev/registry-init only under `if var.dev_postgres`: {refs:?}"
     );
 
-    // FEAT-023 T15: the migration Job holds no key: no Secret volume, no ConfigMap, and no Secret
-    // key other than the two database addresses.
+    // FEAT-023 T15, T16: the migration Job holds no key: no ConfigMap, not the server's volume,
+    // and it mounts no Secret key other than the two database addresses.
     let (_, migrate) = docs
         .iter()
         .find(|(p, _)| p == "deploy/k8s/migrate-job.yaml")
         .expect("the migration Job");
     let volumes = migrate.split("\n      volumes:").nth(1).unwrap_or("");
     assert!(
-        !volumes.contains("secret:") && !volumes.contains("persistentVolumeClaim:"),
-        "the migration Job mounts a Secret or the server's volume"
+        !volumes.contains("persistentVolumeClaim:"),
+        "the migration Job mounts the server's volume"
     );
     assert!(
         !migrate.contains("envFrom:") && !migrate.contains("configMapKeyRef"),
         "the migration Job reads the ConfigMap (it must not get SIGILLR_REGISTRY_PATH)"
     );
+    assert_eq!(
+        volumes.matches("secret:").count(),
+        volumes.matches("items:").count(),
+        "the migration Job mounts a whole Secret"
+    );
     let keys: Vec<&str> = migrate
         .lines()
-        .filter_map(|l| {
-            l.split_once("key: ")
-                .map(|(_, k)| k.trim_end_matches([' ', '}']))
-        })
+        .filter_map(|l| l.split_once("key: "))
+        .map(|(_, k)| k.split([',', ' ', '}']).next().unwrap_or(""))
         .collect();
     assert_eq!(
         keys,
         ["SIGILLR_INDEX_DATABASE_URL", "SIGILLR_PRIVATE_DATABASE_URL"],
-        "the migration Job references a key other than the two database addresses"
+        "the migration Job mounts a Secret key other than the two database addresses"
     );
 }
 
