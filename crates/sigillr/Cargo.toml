@@ -36,6 +36,12 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
 http = { workspace = true }
+# FTR-008: the registry clone client (reqwest 0.12 over rustls with graviola) and its state file.
+reqwest = { workspace = true }
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 # FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
@@ -44,6 +50,8 @@ base64 = { workspace = true }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 data-encoding = { workspace = true }
+# FTR-008: tests/support/forge.rs writes forged commits straight into a registry.
+gix = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true, features = ["http2"] }
 rustls = { workspace = true }

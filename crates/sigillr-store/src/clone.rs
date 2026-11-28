@@ -46,7 +46,7 @@ fn open_repo(path: &Path) -> Result<gix::Repository, StoreError> {
 fn is_empty_dir(path: &Path) -> Result<bool, StoreError> {
     for entry in std::fs::read_dir(path)? {
         let name = entry?.file_name();
-        if name != SYNC_LOCK_FILE {
+        if name != SYNC_LOCK_FILE && name != INIT_DIR {
             return Ok(false);
         }
     }
@@ -55,10 +55,28 @@ fn is_empty_dir(path: &Path) -> Result<bool, StoreError> {
 
 fn init_bare_main(path: &Path) -> Result<(), StoreError> {
     std::fs::create_dir_all(path)?;
-    gix::init_bare(path).map_err(git)?;
+    if std::fs::read_dir(path)?.next().is_none() {
+        gix::init_bare(path).map_err(git)?;
+    } else {
+        // gix refuses a non-empty directory for a bare repository, and sync's lock file is
+        // already there: make it beside the lock, then move its entries up
+        let tmp = path.join(INIT_DIR);
+        if tmp.exists() {
+            std::fs::remove_dir_all(&tmp)?;
+        }
+        gix::init_bare(&tmp).map_err(git)?;
+        for entry in std::fs::read_dir(&tmp)? {
+            let entry = entry?;
+            std::fs::rename(entry.path(), path.join(entry.file_name()))?;
+        }
+        std::fs::remove_dir(&tmp)?;
+    }
     std::fs::write(path.join("HEAD"), format!("ref: {MAIN}\n"))?;
     Ok(())
 }
+
+/// Where a copy is initialised beside an existing lock file, then moved up.
+const INIT_DIR: &str = "sigillr-init.tmp";
 
 /// A signature for ref edits in a copy (no reflog is kept, but gix wants a committer).
 fn sync_signature() -> gix::actor::Signature {

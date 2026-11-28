@@ -1,0 +1,467 @@
+//! The fetch walk: one sync, in the order of the Design's Algorithms (steps 1 to 8).
+//!
+//! Nothing is indexed, served or referenced before step 7, and every failure before step 8
+//! leaves `refs/heads/main`, `sigillr-mirror.json` and `<clone>/objects` as they were.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sigillr_model::CommitId;
+use sigillr_store::StoreError;
+use sigillr_store::clone::{Incoming, LocalCopy, ObjectId, VerifiedObject};
+use tokio::sync::{Mutex, Semaphore};
+use tokio::task::{JoinSet, block_in_place};
+
+use super::state::{self, MirrorState, SyncLock};
+use super::upstream::{self, RemotePath, Upstream};
+use super::{
+    MAX_IDX_BYTES, MAX_LIST_BYTES, MAX_LOOSE_BYTES, MAX_OBJECT_BYTES, SyncError, SyncOptions,
+    SyncReport,
+};
+
+/// A store error met while reading fetched data: a refusal, unless it is local I/O.
+fn refused(e: StoreError) -> SyncError {
+    match e {
+        StoreError::Io(io) => SyncError::Local(io.to_string()),
+        other => SyncError::Refused(other.to_string()),
+    }
+}
+
+/// A store error met on the copy already on disk.
+fn copy_invalid(e: StoreError) -> SyncError {
+    match e {
+        StoreError::Io(io) => SyncError::Local(io.to_string()),
+        StoreError::NotInitialised => {
+            SyncError::CopyInvalid("the directory is not a bare repository".to_owned())
+        }
+        other => SyncError::CopyInvalid(other.to_string()),
+    }
+}
+
+/// A store error met while promoting or advancing.
+fn promote_err(e: StoreError) -> SyncError {
+    match e {
+        StoreError::Io(io) => SyncError::Local(io.to_string()),
+        StoreError::NotFastForward { .. } | StoreError::ObjectMismatch { .. } => {
+            SyncError::Refused(e.to_string())
+        }
+        other => SyncError::Local(other.to_string()),
+    }
+}
+
+/// What the pack branch of `obtain` has learned so far in this sync.
+#[derive(Default)]
+struct Packs {
+    /// `objects/info/packs`, once fetched.
+    listed: Option<Vec<String>>,
+    /// Downloaded `.idx` files not yet moved in, by pack hash.
+    idx: HashMap<String, PathBuf>,
+    /// Packs already moved into the quarantine.
+    fetched: HashSet<String>,
+}
+
+/// Shared by the walk's tasks.
+struct Fetcher {
+    up: Upstream,
+    incoming: Incoming,
+    packs: Mutex<Packs>,
+    objects: AtomicU64,
+    max_objects: u64,
+}
+
+impl Fetcher {
+    fn read(&self, id: &ObjectId) -> Result<Option<VerifiedObject>, SyncError> {
+        block_in_place(|| self.incoming.object(id, MAX_OBJECT_BYTES)).map_err(refused)
+    }
+
+    fn count(&self) -> Result<(), SyncError> {
+        let n = self.objects.fetch_add(1, Ordering::SeqCst) + 1;
+        if n > self.max_objects {
+            return Err(SyncError::Transfer(format!(
+                "more than {} new objects (SIGILLR_SYNC_MAX_OBJECTS)",
+                self.max_objects
+            )));
+        }
+        Ok(())
+    }
+
+    /// The object `id`, from the quarantine, else as a loose object, else from the first pack
+    /// whose index lists it. Always hash-checked and parsed by [`Incoming::object`].
+    async fn obtain(&self, id: ObjectId) -> Result<VerifiedObject, SyncError> {
+        if let Some(o) = self.read(&id)? {
+            return Ok(o);
+        }
+        self.count()?;
+        if let Some(body) = self.up.get(&RemotePath::Loose(id), MAX_LOOSE_BYTES).await? {
+            block_in_place(|| self.incoming.put_loose(&id, &body)).map_err(refused)?;
+            return self
+                .read(&id)?
+                .ok_or_else(|| refused(StoreError::MissingObject { id: id.to_string() }));
+        }
+        self.obtain_packed(id).await
+    }
+
+    async fn obtain_packed(&self, id: ObjectId) -> Result<VerifiedObject, SyncError> {
+        let mut packs = self.packs.lock().await;
+        // another task may have moved in the pack that holds it
+        if let Some(o) = self.read(&id)? {
+            return Ok(o);
+        }
+        if packs.listed.is_none() {
+            let body = self
+                .up
+                .get(&RemotePath::InfoPacks, MAX_LIST_BYTES)
+                .await?
+                .unwrap_or_default();
+            packs.listed = Some(upstream::parse_info_packs(&body)?);
+        }
+        let listed = packs.listed.clone().unwrap_or_default();
+        let tmp = self.incoming.tmp_dir();
+        for hash in listed {
+            if packs.fetched.contains(&hash) {
+                continue;
+            }
+            let idx_path = match packs.idx.get(&hash) {
+                Some(p) => p.clone(),
+                None => {
+                    let dest = upstream::download_path(&tmp, &hash, "idx");
+                    let cap = MAX_IDX_BYTES.min(self.up.bytes_left());
+                    if !self
+                        .up
+                        .get_to_file(&RemotePath::PackIdx(hash.clone()), cap, &dest)
+                        .await?
+                    {
+                        return Err(SyncError::Transfer(format!(
+                            "objects/info/packs lists pack-{hash} but its index is missing"
+                        )));
+                    }
+                    packs.idx.insert(hash.clone(), dest.clone());
+                    dest
+                }
+            };
+            let lists = block_in_place(|| Incoming::idx_lists(&idx_path, &id)).map_err(refused)?;
+            if !lists {
+                continue;
+            }
+            let pack_path = upstream::download_path(&tmp, &hash, "pack");
+            let cap = self.up.bytes_left();
+            if !self
+                .up
+                .get_to_file(&RemotePath::Pack(hash.clone()), cap, &pack_path)
+                .await?
+            {
+                return Err(SyncError::Transfer(format!(
+                    "objects/info/packs lists pack-{hash} but it is missing"
+                )));
+            }
+            block_in_place(|| self.incoming.put_pack(&hash, &idx_path, &pack_path))
+                .map_err(refused)?;
+            packs.idx.remove(&hash);
+            packs.fetched.insert(hash.clone());
+            return self
+                .read(&id)?
+                .ok_or_else(|| refused(StoreError::MissingObject { id: id.to_string() }));
+        }
+        Err(refused(StoreError::MissingObject { id: id.to_string() }))
+    }
+}
+
+/// Children before parents over the fetched objects reachable from `roots`.
+fn post_order(roots: &[ObjectId], known: &HashMap<ObjectId, VerifiedObject>) -> Vec<ObjectId> {
+    let mut out = Vec::with_capacity(known.len());
+    let mut done: HashSet<ObjectId> = HashSet::with_capacity(known.len());
+    for root in roots {
+        let mut stack = vec![(*root, false)];
+        while let Some((id, expanded)) = stack.pop() {
+            if done.contains(&id) {
+                continue;
+            }
+            let Some(obj) = known.get(&id) else {
+                continue;
+            };
+            if expanded {
+                done.insert(id);
+                out.push(id);
+            } else {
+                stack.push((id, true));
+                for l in &obj.links {
+                    if !done.contains(l) && known.contains_key(l) {
+                        stack.push((*l, false));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One sync, as in the Design's Algorithms. Never touches `refs/heads/main` or
+/// `sigillr-mirror.json` unless every check passed. Gix calls run inside
+/// `tokio::task::block_in_place`, so it needs a multi-thread runtime.
+pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
+    // 1. the lock, the copy and its check
+    std::fs::create_dir_all(&opts.clone)
+        .map_err(|e| SyncError::Local(format!("{}: {e}", opts.clone.display())))?;
+    let _lock = SyncLock::take(&opts.clone)?;
+    let copy = block_in_place(|| LocalCopy::open_or_init(&opts.clone)).map_err(copy_invalid)?;
+    let local = block_in_place(|| copy.head()).map_err(copy_invalid)?;
+    let prior = state::read(&opts.clone)?;
+    let verified_before = match local {
+        None => 0,
+        Some(_) => {
+            let st = prior.as_ref().ok_or_else(|| {
+                SyncError::CopyInvalid(format!(
+                    "the copy has a head but no {}",
+                    sigillr_store::clone::STATE_FILE
+                ))
+            })?;
+            if st.instance != opts.instance {
+                return Err(SyncError::CopyInvalid(format!(
+                    "the copy follows `{}`, not `{}`",
+                    st.instance, opts.instance
+                )));
+            }
+            block_in_place(|| copy.check(&opts.trusted, &opts.instance, st.head))
+                .map_err(copy_invalid)?;
+            st.verified_commits
+        }
+    };
+
+    // 2. where the upstream's main is
+    let up = Upstream::new(opts).await?;
+    let body = up
+        .get(&RemotePath::InfoRefs, MAX_LIST_BYTES)
+        .await?
+        .ok_or_else(|| SyncError::Transfer("info/refs is missing".to_owned()))?;
+    let remote = upstream::parse_info_refs(&body)?;
+    let upstream_text = opts.upstream.as_str().to_owned();
+    if Some(remote) == local {
+        state::write(
+            &opts.clone,
+            &MirrorState {
+                upstream: upstream_text,
+                instance: opts.instance.clone(),
+                head: remote,
+                synced_at: state::now_rfc3339(),
+                verified_commits: verified_before,
+            },
+        )?;
+        tracing::info!(upstream = %opts.upstream, head = %remote, "registry copy up to date");
+        return Ok(SyncReport {
+            head: remote,
+            up_to_date: true,
+            full_clone: false,
+            new_commits: 0,
+            objects: 0,
+            bytes: up.bytes_read(),
+        });
+    }
+
+    // 3. the commit walk, into the quarantine
+    let incoming = block_in_place(|| copy.incoming()).map_err(promote_err)?;
+    let fetcher = Arc::new(Fetcher {
+        up,
+        incoming,
+        packs: Mutex::new(Packs::default()),
+        objects: AtomicU64::new(0),
+        max_objects: u64::from(opts.max_objects),
+    });
+    let result = walk_and_verify(opts, &copy, &fetcher, local, remote).await;
+    let fetcher = match Arc::try_unwrap(fetcher) {
+        Ok(f) => f,
+        Err(_) => return Err(SyncError::Local("the walk's tasks outlived it".to_owned())),
+    };
+    let (n, order) = result?;
+
+    // 7. promote, then move the ref
+    block_in_place(|| copy.promote(&fetcher.incoming, &order)).map_err(promote_err)?;
+    block_in_place(|| copy.advance(local, remote)).map_err(promote_err)?;
+
+    // 8. the state, then the quarantine goes
+    let objects = fetcher.objects.load(Ordering::SeqCst);
+    let bytes = fetcher.up.bytes_read();
+    state::write(
+        &opts.clone,
+        &MirrorState {
+            upstream: upstream_text,
+            instance: opts.instance.clone(),
+            head: remote,
+            synced_at: state::now_rfc3339(),
+            verified_commits: verified_before + n,
+        },
+    )?;
+    drop(fetcher);
+    tracing::info!(
+        upstream = %opts.upstream, head = %remote, new_commits = n, objects, bytes,
+        full_clone = local.is_none(), "registry copy synced"
+    );
+    Ok(SyncReport {
+        head: remote,
+        up_to_date: false,
+        full_clone: local.is_none(),
+        new_commits: n,
+        objects,
+        bytes,
+    })
+}
+
+/// Steps 3 to 6: the commit walk, the chain check, the content walk and the origin check.
+/// Returns the number of verified commits and the promotion order.
+async fn walk_and_verify(
+    opts: &SyncOptions,
+    copy: &LocalCopy,
+    fetcher: &Arc<Fetcher>,
+    local: Option<CommitId>,
+    remote: CommitId,
+) -> Result<(u64, Vec<ObjectId>), SyncError> {
+    // 3. first parents from the remote head, until the copy has one
+    let mut commits = Vec::new(); // newest first
+    let mut trees = Vec::new();
+    let mut next = Some(remote.object_id());
+    while let Some(id) = next {
+        if block_in_place(|| copy.has(&id)).map_err(local_err)? {
+            break;
+        }
+        let obj = fetcher.obtain(id).await?;
+        if obj.kind != sigillr_store::clone::Kind::Commit {
+            return Err(SyncError::Refused(format!("{id} is not a commit")));
+        }
+        if obj.links.len() > 2 {
+            return Err(SyncError::Refused(
+                StoreError::MergeCommit(CommitId::new(id)).to_string(),
+            ));
+        }
+        commits.push(id);
+        trees.push(obj.links[0]);
+        next = obj.links.get(1).copied();
+    }
+
+    // 4. the signatures, before any tree or blob is downloaded
+    block_in_place(|| fetcher.incoming.set_head(remote)).map_err(refused)?;
+    let n = block_in_place(|| {
+        fetcher
+            .incoming
+            .reader(&opts.trusted)?
+            .verify_chain(local, remote)
+    })
+    .map_err(refused)?;
+
+    // 5. the content walk, breadth first, `parallel` objects in flight
+    let mut known: HashMap<ObjectId, VerifiedObject> = HashMap::new();
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut frontier: VecDeque<ObjectId> = trees.iter().copied().collect();
+    let sem = Arc::new(Semaphore::new(opts.parallel.max(1) as usize));
+    let mut set: JoinSet<Result<VerifiedObject, SyncError>> = JoinSet::new();
+    let outcome: Result<(), SyncError> = async {
+        loop {
+            while let Some(id) = frontier.pop_front() {
+                if !seen.insert(id) || block_in_place(|| copy.has(&id)).map_err(local_err)? {
+                    continue;
+                }
+                let permit = sem
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|e| SyncError::Local(e.to_string()))?;
+                let f = fetcher.clone();
+                set.spawn(async move {
+                    let _permit = permit;
+                    f.obtain(id).await
+                });
+            }
+            match set.join_next().await {
+                None => return Ok(()),
+                Some(joined) => {
+                    let obj = joined.map_err(|e| SyncError::Local(e.to_string()))??;
+                    match obj.kind {
+                        sigillr_store::clone::Kind::Tree | sigillr_store::clone::Kind::Blob => {}
+                        _ => {
+                            return Err(SyncError::Refused(format!(
+                                "{} is a {} where a tree entry belongs",
+                                obj.id, obj.kind
+                            )));
+                        }
+                    }
+                    frontier.extend(obj.links.iter().copied());
+                    known.insert(obj.id, obj);
+                }
+            }
+        }
+    }
+    .await;
+    set.shutdown().await;
+    outcome?;
+
+    // 6. the origin and format at the fetched head
+    block_in_place(|| -> Result<(), SyncError> {
+        let format = fetcher
+            .incoming
+            .reader(&opts.trusted)
+            .and_then(|r| r.snapshot(remote)?.format())
+            .map_err(refused)?;
+        if format.origin != opts.instance {
+            return Err(SyncError::Refused(
+                StoreError::InstanceMismatch {
+                    registry: format.origin,
+                    configured: opts.instance.clone(),
+                }
+                .to_string(),
+            ));
+        }
+        Ok(())
+    })?;
+
+    let mut order = post_order(&trees, &known);
+    order.extend(commits.iter().rev().copied());
+    Ok((n, order))
+}
+
+fn local_err(e: StoreError) -> SyncError {
+    match e {
+        StoreError::Io(io) => SyncError::Local(io.to_string()),
+        other => SyncError::Local(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u8) -> ObjectId {
+        ObjectId::from_bytes_or_panic(&[n; 20])
+    }
+
+    #[test]
+    fn post_order_puts_children_first() {
+        let mut known = HashMap::new();
+        let leaf = |i| VerifiedObject {
+            id: id(i),
+            kind: sigillr_store::clone::Kind::Blob,
+            links: vec![],
+        };
+        known.insert(id(3), leaf(3));
+        known.insert(id(4), leaf(4));
+        known.insert(
+            id(2),
+            VerifiedObject {
+                id: id(2),
+                kind: sigillr_store::clone::Kind::Tree,
+                links: vec![id(3), id(9)],
+            },
+        );
+        known.insert(
+            id(1),
+            VerifiedObject {
+                id: id(1),
+                kind: sigillr_store::clone::Kind::Tree,
+                links: vec![id(2), id(4), id(3)],
+            },
+        );
+        let order = post_order(&[id(1)], &known);
+        let pos = |x| order.iter().position(|o| *o == id(x)).expect("listed");
+        assert_eq!(order.len(), 4);
+        assert!(pos(3) < pos(2) && pos(2) < pos(1) && pos(4) < pos(1));
+    }
+}

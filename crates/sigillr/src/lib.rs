@@ -11,3 +11,4 @@ pub mod oidc_cmd;
 mod readiness;
 pub mod serve;
 pub mod service;
+pub mod sync;
