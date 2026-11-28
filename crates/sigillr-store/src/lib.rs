@@ -14,7 +14,7 @@ mod reader;
 mod registry;
 pub mod sign;
 
-pub use checked::Integrity;
+pub use checked::{Fault, Integrity};
 #[doc(hidden)]
 pub use edit::EDIT_OPERATIONS;
 pub use edit::{Edit, Precondition};

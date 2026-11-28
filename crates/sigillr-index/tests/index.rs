@@ -364,7 +364,9 @@ async fn index_refuses_substituted_registry_object() {
 
     // (2) the reader is now not verified: the next apply reads nothing
     match ix.apply(reader, c2).await.expect_err("apply refused again") {
-        IndexError::Store(StoreError::NotVerified { id }) => assert_eq!(id, k.to_string()),
+        IndexError::Store(StoreError::NotVerified { fault }) => {
+            assert_eq!(fault, sigillr_store::Fault::ObjectMismatch(k))
+        }
         other => panic!("expected NotVerified, got {other:?}"),
     }
 

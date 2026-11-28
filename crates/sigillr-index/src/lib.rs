@@ -166,12 +166,11 @@ pub enum IndexError {
 }
 
 /// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
-/// not match its content (DEF-007): nothing more is read or indexed from it.
+/// not match its content (DEF-007) or a head that went back (DEF-008): nothing more is read or
+/// indexed from it.
 fn refuse_not_verified(reader: &Reader) -> Result<(), IndexError> {
     match reader.integrity().not_verified() {
-        Some(id) => Err(IndexError::Store(StoreError::NotVerified {
-            id: id.to_string(),
-        })),
+        Some(fault) => Err(IndexError::Store(StoreError::NotVerified { fault })),
         None => Ok(()),
     }
 }

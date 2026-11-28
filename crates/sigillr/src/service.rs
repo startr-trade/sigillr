@@ -476,11 +476,9 @@ impl Service {
     pub async fn readiness(&self) -> Readiness {
         let mut problems = Vec::new();
         let not_verified = self.registry.reader().integrity().not_verified();
-        let registry = match (not_verified, self.registry.reader().head()) {
-            (Some(id), _) => {
-                problems.push(format!(
-                    "registry: not verified: object {id} does not match its content"
-                ));
+        let registry = match (&not_verified, self.registry.reader().head()) {
+            (Some(fault), _) => {
+                problems.push(format!("registry: not verified: {fault}"));
                 false
             }
             (None, Ok(_)) => true,
@@ -540,11 +538,14 @@ fn spawn_audit_metrics(sink: Arc<S3AuditSink>, clock: Arc<dyn Clock>, metrics: M
     });
 }
 
-/// Whether `e` says the registry's content does not match its names (DEF-007).
+/// Whether `e` says the registry is not verified: its content does not match its names
+/// (DEF-007), or its head went back (DEF-008).
 fn is_integrity(e: &StoreError) -> bool {
     matches!(
         e,
-        StoreError::ObjectMismatch { .. } | StoreError::NotVerified { .. }
+        StoreError::ObjectMismatch { .. }
+            | StoreError::NotVerified { .. }
+            | StoreError::RolledBack { .. }
     )
 }
 

@@ -12,14 +12,43 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use gix::ObjectId;
+use sigillr_model::CommitId;
 
 use crate::error::{StoreError, git};
 
+/// Why a registry is not verified: the first fault this process found in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// An object's content does not hash to its id (DEF-007).
+    ObjectMismatch(ObjectId),
+    /// The head read from the volume is not `recorded` or a first-parent descendant of it
+    /// (DEF-008).
+    RolledBack {
+        /// The last head this process, the private store or the index verified.
+        recorded: CommitId,
+        /// The head the volume holds.
+        head: CommitId,
+    },
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::ObjectMismatch(id) => write!(f, "object {id} does not match its content"),
+            Fault::RolledBack { recorded, head } => write!(
+                f,
+                "head {head} does not descend from the last verified head {recorded}"
+            ),
+        }
+    }
+}
+
 /// The integrity of one registry as this process has read it: verified until a read finds
-/// an object whose content does not hash to its id; from then on, not verified for the
-/// life of the process. Cheap to clone; clones share the state.
+/// an object whose content does not hash to its id, or a head that does not descend from the
+/// last verified one; from then on, not verified for the life of the process. Cheap to clone;
+/// clones share the state.
 #[derive(Clone, Default)]
-pub struct Integrity(Arc<OnceLock<ObjectId>>);
+pub struct Integrity(Arc<OnceLock<Fault>>);
 
 impl std::fmt::Debug for Integrity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,26 +57,35 @@ impl std::fmt::Debug for Integrity {
 }
 
 impl Integrity {
-    /// `None` while verified; the first object found not to match, after.
-    pub fn not_verified(&self) -> Option<ObjectId> {
-        self.0.get().copied()
+    /// `None` while verified; the first fault found, after.
+    pub fn not_verified(&self) -> Option<Fault> {
+        self.0.get().cloned()
     }
 
-    /// Records `id` if nothing is recorded yet and logs once, at error. A second call keeps the
-    /// first id and logs nothing.
-    pub(crate) fn record(&self, id: ObjectId) {
-        if self.0.set(id).is_ok() {
-            tracing::error!(
-                object = %id,
-                "registry object does not match its content; the registry is not verified"
-            );
+    /// Records `fault` if nothing is recorded yet and logs once, at error. A second call keeps
+    /// the first fault and logs nothing.
+    pub(crate) fn record(&self, fault: Fault) {
+        let logged = fault.clone();
+        if self.0.set(fault).is_ok() {
+            match logged {
+                Fault::ObjectMismatch(id) => tracing::error!(
+                    object = %id,
+                    "registry object does not match its content; the registry is not verified"
+                ),
+                Fault::RolledBack { recorded, head } => tracing::error!(
+                    recorded = %recorded,
+                    head = %head,
+                    "registry head does not descend from the last verified head; the registry \
+                     is not verified"
+                ),
+            }
         }
     }
 
-    /// `Err(NotVerified)` naming the recorded object, if one is recorded.
+    /// `Err(NotVerified)` naming the recorded fault, if one is recorded.
     pub(crate) fn check(&self) -> Result<(), StoreError> {
         match self.not_verified() {
-            Some(x) => Err(StoreError::NotVerified { id: x.to_string() }),
+            Some(fault) => Err(StoreError::NotVerified { fault }),
             None => Ok(()),
         }
     }
@@ -74,9 +112,9 @@ pub(crate) struct CheckedObject {
 }
 
 /// Reads `id` through `repo` and checks it. In order:
-/// 1. `integrity.not_verified()` is `Some(x)`: `Err(NotVerified { id: x })`, nothing is read;
+/// 1. `integrity.not_verified()` is `Some(f)`: `Err(NotVerified { fault: f })`, nothing is read;
 /// 2. `repo.try_find_object(id)`: an error is `StoreError::Git`, absent is `MissingObject`;
-/// 3. `verify_object`: on mismatch, `integrity.record(id)` and `Err(ObjectMismatch { id })`.
+/// 3. `verify_object`: on mismatch, `integrity.record(ObjectMismatch(id))` and `Err(ObjectMismatch { id })`.
 pub(crate) fn find(
     repo: &gix::Repository,
     id: ObjectId,
@@ -90,7 +128,7 @@ pub(crate) fn find(
     let obj = obj.detach();
     if let Err(e) = verify_object(&id, obj.kind, &obj.data) {
         if matches!(e, StoreError::ObjectMismatch { .. }) {
-            integrity.record(id);
+            integrity.record(Fault::ObjectMismatch(id));
         }
         return Err(e);
     }
@@ -127,10 +165,9 @@ pub(crate) struct CheckingOdb<'a> {
 }
 
 /// What `CheckingOdb` remembers of a refusal.
-#[derive(Clone, Copy)]
 enum StoreErrorKind {
     Mismatch(ObjectId),
-    NotVerified(ObjectId),
+    NotVerified(Fault),
 }
 
 impl gix::objs::Find for CheckingOdb<'_> {
@@ -155,12 +192,10 @@ impl gix::objs::Find for CheckingOdb<'_> {
                 self.mismatch.set(Some(StoreErrorKind::Mismatch(id)));
                 Err(refusal(format!("object {id} does not match its content")))
             }
-            Err(StoreError::NotVerified { .. }) => {
-                let first = self.integrity.not_verified().unwrap_or(id);
-                self.mismatch.set(Some(StoreErrorKind::NotVerified(first)));
-                Err(refusal(format!(
-                    "the registry is not verified: object {first} does not match its content"
-                )))
+            Err(StoreError::NotVerified { fault }) => {
+                let msg = format!("the registry is not verified: {fault}");
+                self.mismatch.set(Some(StoreErrorKind::NotVerified(fault)));
+                Err(refusal(msg))
             }
             Err(e) => Err(refusal(e.to_string())),
         }
@@ -183,9 +218,9 @@ impl CheckingOdb<'_> {
     // the Design's name: it turns the refusal a helper met into the store's error
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn into_error(&self, e: impl std::fmt::Display) -> StoreError {
-        match self.mismatch.get() {
+        match self.mismatch.take() {
             Some(StoreErrorKind::Mismatch(id)) => StoreError::ObjectMismatch { id: id.to_string() },
-            Some(StoreErrorKind::NotVerified(id)) => StoreError::NotVerified { id: id.to_string() },
+            Some(StoreErrorKind::NotVerified(fault)) => StoreError::NotVerified { fault },
             None => git(e),
         }
     }
@@ -321,10 +356,10 @@ mod tests {
             Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
             Ok(_) => panic!("expected ObjectMismatch, got the substituted bytes"),
         }
-        assert_eq!(integrity.not_verified(), Some(a));
+        assert_eq!(integrity.not_verified(), Some(Fault::ObjectMismatch(a)));
         // nothing more is read through this integrity, not even a genuine object
         match find(&repo, b, &integrity) {
-            Err(StoreError::NotVerified { id }) => assert_eq!(id, a.to_string()),
+            Err(StoreError::NotVerified { fault }) => assert_eq!(fault, Fault::ObjectMismatch(a)),
             Err(e) => panic!("expected NotVerified, got {e:?}"),
             Ok(_) => panic!("expected NotVerified"),
         }
@@ -416,7 +451,7 @@ mod tests {
                 String::from_utf8_lossy(&o.data)
             ),
         }
-        assert_eq!(integrity.not_verified(), Some(a));
+        assert_eq!(integrity.not_verified(), Some(Fault::ObjectMismatch(a)));
     }
 
     #[test]
@@ -428,12 +463,12 @@ mod tests {
         let shared = i.clone();
         assert_eq!(i.not_verified(), None);
         assert!(i.check().is_ok());
-        i.record(x);
-        shared.record(y);
-        assert_eq!(i.not_verified(), Some(x));
-        assert_eq!(shared.not_verified(), Some(x));
+        i.record(Fault::ObjectMismatch(x));
+        shared.record(Fault::ObjectMismatch(y));
+        assert_eq!(i.not_verified(), Some(Fault::ObjectMismatch(x)));
+        assert_eq!(shared.not_verified(), Some(Fault::ObjectMismatch(x)));
         match shared.check() {
-            Err(StoreError::NotVerified { id }) => assert_eq!(id, x.to_string()),
+            Err(StoreError::NotVerified { fault }) => assert_eq!(fault, Fault::ObjectMismatch(x)),
             other => panic!("expected NotVerified, got {other:?}"),
         }
         // a fresh integrity (a restart) starts verified
@@ -467,13 +502,13 @@ mod tests {
             StoreError::ObjectMismatch { id } => assert_eq!(id, d.to_string()),
             other => panic!("expected ObjectMismatch, got {other:?}"),
         }
-        assert_eq!(integrity.not_verified(), Some(d));
+        assert_eq!(integrity.not_verified(), Some(Fault::ObjectMismatch(d)));
         // through the same integrity, the next helper read is NotVerified
         let odb = CheckingOdb::new(&repo, &integrity);
         let mut buf = Vec::new();
         let e = gix::objs::Find::try_find(&odb, &f, &mut buf).expect_err("refused");
         match odb.into_error(e) {
-            StoreError::NotVerified { id } => assert_eq!(id, d.to_string()),
+            StoreError::NotVerified { fault } => assert_eq!(fault, Fault::ObjectMismatch(d)),
             other => panic!("expected NotVerified, got {other:?}"),
         }
     }
@@ -506,6 +541,46 @@ mod tests {
             Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, b1.to_string()),
             other => panic!("expected ObjectMismatch, got {other:?}"),
         }
-        assert_eq!(integrity.not_verified(), Some(b1));
+        assert_eq!(integrity.not_verified(), Some(Fault::ObjectMismatch(b1)));
+    }
+
+    #[test]
+    fn fault_display_keeps_def007_text() {
+        let (_dir, repo) = scratch();
+        let x = blob(&repo, b"x\n");
+        let mismatch = Fault::ObjectMismatch(x);
+        assert_eq!(
+            mismatch.to_string(),
+            StoreError::ObjectMismatch { id: x.to_string() }.to_string()
+        );
+        assert_eq!(
+            StoreError::NotVerified { fault: mismatch }.to_string(),
+            format!("the registry is not verified: object {x} does not match its content")
+        );
+        let r = CommitId::new(blob(&repo, b"r\n"));
+        let h = CommitId::new(blob(&repo, b"h\n"));
+        let rolled = Fault::RolledBack {
+            recorded: r,
+            head: h,
+        };
+        assert_eq!(
+            rolled.to_string(),
+            format!("head {h} does not descend from the last verified head {r}")
+        );
+        assert_eq!(
+            StoreError::NotVerified { fault: rolled }.to_string(),
+            format!(
+                "the registry is not verified: head {h} does not descend from the last \
+                 verified head {r}"
+            )
+        );
+        assert_eq!(
+            StoreError::RolledBack {
+                recorded: r,
+                head: h
+            }
+            .to_string(),
+            format!("the registry head {h} does not descend from the last verified head {r}")
+        );
     }
 }

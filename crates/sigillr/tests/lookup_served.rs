@@ -382,7 +382,10 @@ async fn periodic_rehash_marks_not_verified() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
-    assert_eq!(registry.reader().integrity().not_verified(), Some(old));
+    assert_eq!(
+        registry.reader().integrity().not_verified(),
+        Some(sigillr_store::Fault::ObjectMismatch(old))
+    );
     let c = anonymous(&server);
     let (status, body) = get(&c, &server, "/readyz").await;
     assert_eq!(status, 503, "{body}");

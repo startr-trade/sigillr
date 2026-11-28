@@ -4,6 +4,8 @@ use std::io;
 
 use sigillr_model::{CommitId, Fingerprint, FormatError, UserId};
 
+use crate::checked::Fault;
+
 /// Why a registry operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -96,12 +98,39 @@ pub enum StoreError {
         /// The object.
         id: String,
     },
-    /// The registry was found not to match its content earlier in this process; nothing more is
-    /// read from it until it is repaired and the process restarts.
-    #[error("the registry is not verified: object {id} does not match its content")]
+    /// The registry was found not to be verified earlier in this process (an object that does
+    /// not match its content, or a head that went back); nothing more is read from it until it
+    /// is repaired and the process restarts.
+    #[error("the registry is not verified: {fault}")]
     NotVerified {
-        /// The first object found not to match.
-        id: String,
+        /// The first fault found.
+        fault: Fault,
+    },
+    /// The head read from the volume is not the last verified head or a descendant of it
+    /// (DEF-008).
+    #[error("the registry head {head} does not descend from the last verified head {recorded}")]
+    RolledBack {
+        /// The last verified head.
+        recorded: CommitId,
+        /// The head the volume holds.
+        head: CommitId,
+    },
+    /// The private store records no verified head for this registry (DEF-008).
+    #[error(
+        "no verified registry head is recorded: for a new registry run `sigillr registry init`; \
+         for this existing registry run `sigillr registry adopt --head {head}`"
+    )]
+    NotRecorded {
+        /// The volume's head.
+        head: CommitId,
+    },
+    /// A commit claims to be a restore notice and is not a valid one (DEF-008).
+    #[error("commit {commit} is not a valid restore notice: {reason}")]
+    BadRestoreNotice {
+        /// The commit.
+        commit: CommitId,
+        /// The check it failed.
+        reason: String,
     },
     /// A git object or ref error.
     #[error("git: {0}")]

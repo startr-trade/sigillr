@@ -37,9 +37,11 @@ pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
 pub(crate) fn index_problem(e: &IndexError) -> Problem {
     match e {
         IndexError::Behind { .. } => Problem::index_behind(),
-        IndexError::Store(StoreError::NotVerified { .. } | StoreError::ObjectMismatch { .. }) => {
-            Problem::registry_not_verified()
-        }
+        IndexError::Store(
+            StoreError::NotVerified { .. }
+            | StoreError::ObjectMismatch { .. }
+            | StoreError::RolledBack { .. },
+        ) => Problem::registry_not_verified(),
         // a row's text may hold the identifiers asked about, which logs never carry
         IndexError::Corrupt(_) => {
             tracing::error!("index cannot answer: corrupt index row");

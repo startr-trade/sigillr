@@ -504,11 +504,16 @@ mod tests {
             Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, dot.to_string()),
             other => panic!("expected ObjectMismatch, got {other:?}"),
         }
-        assert_eq!(reader.integrity().not_verified(), Some(dot));
+        assert_eq!(
+            reader.integrity().not_verified(),
+            Some(crate::Fault::ObjectMismatch(dot))
+        );
         // the reader's clones and new snapshots read nothing more
         let clone = reader.clone();
         match clone.snapshot(head) {
-            Err(StoreError::NotVerified { id }) => assert_eq!(id, dot.to_string()),
+            Err(StoreError::NotVerified { fault }) => {
+                assert_eq!(fault, crate::Fault::ObjectMismatch(dot))
+            }
             other => panic!("expected NotVerified, got {other:?}"),
         }
         // and the writer's own reader, separate, is still verified
