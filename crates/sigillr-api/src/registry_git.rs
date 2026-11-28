@@ -2,6 +2,9 @@
 //! `git clone` it from the service on its one port. The file is chosen by
 //! [`sigillr_store::publish::Target::parse`] from the validated path, never by joining the URL
 //! to a directory; every other path is 404 and only `GET` and `HEAD` are accepted.
+//!
+//! Files are served as stored, not rehashed (a client's own checks cover them); once the
+//! registry is not verified (DEF-007) every path answers 503.
 
 use axum::Router;
 use axum::body::Body;
@@ -9,21 +12,36 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use http::{HeaderValue, Method, StatusCode, header};
-use sigillr_store::Reader;
 use sigillr_store::publish::{Published, Served, Target};
+use sigillr_store::{Integrity, Reader};
 use tokio_util::io::ReaderStream;
 
 /// The route, mounted at `/registry.git/{*rest}`; it needs only the registry reader.
 pub fn router(reader: Reader) -> Router {
+    let integrity = reader.integrity().clone();
     Router::new()
         .route("/registry.git/{*rest}", get(serve))
-        .with_state(Published::new(reader))
+        .with_state((Published::new(reader), integrity))
 }
 
 /// Bytes per read when streaming a file: the most memory one request holds for its body.
 pub const STREAM_BUFFER: usize = 64 * 1024;
 
-async fn serve(State(p): State<Published>, method: Method, Path(rest): Path<String>) -> Response {
+async fn serve(
+    State((p, integrity)): State<(Published, Integrity)>,
+    method: Method,
+    Path(rest): Path<String>,
+) -> Response {
+    if integrity.not_verified().is_some() {
+        let mut r = (StatusCode::SERVICE_UNAVAILABLE, "registry not verified").into_response();
+        let h = r.headers_mut();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return r;
+    }
     let Some(target) = Target::parse(&rest) else {
         return StatusCode::NOT_FOUND.into_response();
     };

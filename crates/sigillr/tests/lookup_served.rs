@@ -341,3 +341,54 @@ async fn altered_record_is_never_served() {
     let err = server.start_on_copy().await.expect_err("start refused");
     assert!(err.contains(&blob), "the start error names the blob: {err}");
 }
+
+/// DEF-007: the in-process full rehash finds an altered object nobody reads at the head (an old
+/// `identities` tree) and the instance stops answering.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn periodic_rehash_marks_not_verified() {
+    use sigillr_store::layout;
+    use sigillr_testkit::tamper;
+
+    // the first pass waits long enough for the history below to be written and altered
+    let server = TestServer::start_with(support::Options {
+        rehash: Some(sigillr::service::RehashSchedule {
+            first_after: std::time::Duration::from_secs(5),
+            every: std::time::Duration::from_secs(3600),
+        }),
+        ..support::Options::default()
+    })
+    .await;
+    let now = server.service.clock.now();
+    let registry = std::sync::Arc::clone(&server.service.registry);
+    let c1 = registry
+        .register(sigillr_testkit::fixtures::register_request(1, now), now)
+        .expect("register 1")
+        .commit;
+    let c2 = registry
+        .register(sigillr_testkit::fixtures::register_request(2, now), now)
+        .expect("register 2")
+        .commit;
+    let old = tamper::blob_at(server.repo(), c1, layout::IDENTITIES);
+    let other = tamper::blob_at(server.repo(), c2, layout::IDENTITIES);
+    tamper::substitute(server.repo(), &old, &other);
+    assert_eq!(registry.reader().integrity().not_verified(), None);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while registry.reader().integrity().not_verified().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the rehash did not find the altered tree"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(registry.reader().integrity().not_verified(), Some(old));
+    let c = anonymous(&server);
+    let (status, body) = get(&c, &server, "/readyz").await;
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains(&old.to_string()), "{body}");
+    let who = sigillr_testkit::fixtures::user_id(1);
+    let (status, body) = get(&c, &server, &format!("/v1/identities/{}", who.as_str())).await;
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("registry_not_verified"), "{body}");
+}

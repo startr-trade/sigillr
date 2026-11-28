@@ -467,7 +467,7 @@
             }
           },
           "503": {
-            "description": "`index_behind` or `index_unavailable`",
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -481,7 +481,7 @@
                   "format": "int32",
                   "minimum": 0
                 },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`"
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
               }
             },
             "content": {
@@ -574,7 +574,7 @@
             }
           },
           "503": {
-            "description": "`index_behind` or `index_unavailable`",
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -588,7 +588,7 @@
                   "format": "int32",
                   "minimum": 0
                 },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`"
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
               }
             },
             "content": {
@@ -1542,7 +1542,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind` or `index_unavailable`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`."
           },
           "detail": {
             "type": "string",

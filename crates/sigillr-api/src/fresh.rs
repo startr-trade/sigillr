@@ -7,12 +7,18 @@
 )]
 
 use sigillr_index::IndexError;
+use sigillr_store::StoreError;
 
 use crate::ApiState;
 use crate::answer::Problem;
 
 /// Makes the index catch up to the registry head, within the catch-up timeout.
 pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
+    // a registry found not to match its content answers nothing, even from an index at its
+    // head (DEF-007)
+    if s.reader.integrity().not_verified().is_some() {
+        return Err(Problem::registry_not_verified());
+    }
     let head = s.reader.head().map_err(|e| {
         tracing::error!(error = %e, "registry head unreadable");
         Problem::index_unavailable()
@@ -31,6 +37,9 @@ pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
 pub(crate) fn index_problem(e: &IndexError) -> Problem {
     match e {
         IndexError::Behind { .. } => Problem::index_behind(),
+        IndexError::Store(StoreError::NotVerified { .. } | StoreError::ObjectMismatch { .. }) => {
+            Problem::registry_not_verified()
+        }
         // a row's text may hold the identifiers asked about, which logs never carry
         IndexError::Corrupt(_) => {
             tracing::error!("index cannot answer: corrupt index row");

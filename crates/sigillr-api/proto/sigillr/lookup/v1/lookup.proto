@@ -5,7 +5,7 @@
 //
 // Errors: INVALID_ARGUMENT, NOT_FOUND and UNAVAILABLE, with the JSON problem's `code`
 // (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found, index_behind,
-// index_unavailable) in the `sigillr-code` metadata key.
+// index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
 
 syntax = "proto3";
 

@@ -26,6 +26,22 @@ const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often the audit backlog gauges are refreshed.
 const AUDIT_METRICS_EVERY: Duration = Duration::from_secs(15);
 
+/// When the first in-process full rehash of the registry runs after start (DEF-007).
+const REHASH_FIRST_AFTER: Duration = Duration::from_secs(600);
+/// How often the full rehash runs after the first.
+const REHASH_EVERY: Duration = Duration::from_secs(86_400);
+/// How often the registry-verified gauge is refreshed from the reader's integrity.
+const INTEGRITY_METRICS_EVERY: Duration = Duration::from_secs(15);
+
+/// When the in-process full rehash runs; `None` in [`StartOptions`]: the constants.
+#[derive(Clone, Copy, Debug)]
+pub struct RehashSchedule {
+    /// The wait before the first pass.
+    pub first_after: Duration,
+    /// The wait between passes.
+    pub every: Duration,
+}
+
 /// Why the service did not start.
 #[derive(Debug)]
 pub enum StartError {
@@ -94,6 +110,9 @@ pub struct StartOptions {
     /// The audit sink; `None`: from the configuration, the S3 sink when
     /// `SIGILLR_AUDIT_S3_ENDPOINT` is set, else the tracing sink (development only).
     pub audit: Option<Arc<dyn AuditSink>>,
+    /// The full-rehash schedule (DEF-007), a test hook; `None`: once 10 minutes after start,
+    /// then every 24 hours.
+    pub rehash: Option<RehashSchedule>,
 }
 
 /// Which audit sink the service writes to.
@@ -204,7 +223,12 @@ impl Service {
         let registry = tokio::task::spawn_blocking(move || Registry::open(&reg_cfg))
             .await
             .unwrap_or_else(|e| rethrow(e))
-            .map_err(StartError::Registry)?;
+            .map_err(|e| {
+                if is_integrity(&e) {
+                    metrics.registry_verified(false);
+                }
+                StartError::Registry(e)
+            })?;
         let registry = Arc::new(registry);
 
         let index_cfg = sigillr_index::IndexConfig {
@@ -220,7 +244,12 @@ impl Service {
         let state = index
             .ensure(registry.reader(), registry.head())
             .await
-            .map_err(StartError::Index)?;
+            .map_err(|e| {
+                if matches!(&e, IndexError::Store(s) if is_integrity(s)) {
+                    metrics.registry_verified(false);
+                }
+                StartError::Index(e)
+            })?;
         tracing::info!(commit = %state.commit, "index ready");
 
         // Lazy: an unreachable private store does not stop start-up (readiness reports it).
@@ -371,6 +400,17 @@ impl Service {
             ca_checks: Some(ca_checks),
         });
 
+        metrics.registry_verified(true);
+        spawn_integrity_metrics(registry.reader().clone(), metrics.clone());
+        spawn_rehash(
+            Arc::clone(&registry),
+            metrics.clone(),
+            opts.rehash.unwrap_or(RehashSchedule {
+                first_after: REHASH_FIRST_AFTER,
+                every: REHASH_EVERY,
+            }),
+        );
+
         Ok(Service {
             config: Arc::new(config),
             registry,
@@ -429,9 +469,16 @@ impl Service {
     /// timeout behind its head; the private store reported but not required.
     pub async fn readiness(&self) -> Readiness {
         let mut problems = Vec::new();
-        let registry = match self.registry.reader().head() {
-            Ok(_) => true,
-            Err(e) => {
+        let not_verified = self.registry.reader().integrity().not_verified();
+        let registry = match (not_verified, self.registry.reader().head()) {
+            (Some(id), _) => {
+                problems.push(format!(
+                    "registry: not verified: object {id} does not match its content"
+                ));
+                false
+            }
+            (None, Ok(_)) => true,
+            (None, Err(e)) => {
                 problems.push(format!("registry: {e}"));
                 false
             }
@@ -439,6 +486,11 @@ impl Service {
         let head = self.registry.head();
         let index = match self.index.state().await {
             Ok(s) if s.commit == head => true,
+            // nothing more is read from a registry that is not verified: no catch-up
+            Ok(_) if not_verified.is_some() => {
+                problems.push("index: not updated while the registry is not verified".into());
+                false
+            }
             Ok(_) => match self.index.catch_up(self.registry.reader(), head).await {
                 Ok(_) => true,
                 Err(e) => {
@@ -478,6 +530,73 @@ fn spawn_audit_metrics(sink: Arc<S3AuditSink>, clock: Arc<dyn Clock>, metrics: M
                 .oldest_unuploaded_at
                 .and_then(|t| Duration::try_from(clock.now() - t).ok());
             metrics.audit_backlog(h.spooled_bytes, age);
+        }
+    });
+}
+
+/// Whether `e` says the registry's content does not match its names (DEF-007).
+fn is_integrity(e: &StoreError) -> bool {
+    matches!(
+        e,
+        StoreError::ObjectMismatch { .. } | StoreError::NotVerified { .. }
+    )
+}
+
+/// Refreshes `sigillr.registry.verified` from the reader's integrity every
+/// [`INTEGRITY_METRICS_EVERY`].
+fn spawn_integrity_metrics(reader: sigillr_store::Reader, metrics: Metrics) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(INTEGRITY_METRICS_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            metrics.registry_verified(reader.integrity().not_verified().is_none());
+        }
+    });
+}
+
+/// The full rehash (DEF-007): after `first_after`, then every `every`, every object reachable
+/// from the head is read and checked, on a blocking thread and with no lock. A mismatch is
+/// recorded (and logged) by the reader's integrity, and the task stops. A missing object gets
+/// one retry after 1 s (a concurrent `git gc` may be packing it); a second one, or any other
+/// error, is logged at warn and the next pass is awaited.
+fn spawn_rehash(registry: Arc<Registry>, metrics: Metrics, schedule: RehashSchedule) {
+    tokio::spawn(async move {
+        tokio::time::sleep(schedule.first_after).await;
+        loop {
+            let mut retried = false;
+            loop {
+                let reader = registry.reader().clone();
+                let head = registry.head();
+                let started = std::time::Instant::now();
+                let res = tokio::task::spawn_blocking(move || reader.rehash_all(head))
+                    .await
+                    .unwrap_or_else(|e| rethrow(e));
+                match res {
+                    Ok(n) => {
+                        let took = started.elapsed();
+                        metrics.registry_rehash_finished(took, std::time::SystemTime::now());
+                        tracing::info!(
+                            objects = n,
+                            seconds = took.as_secs_f64(),
+                            "registry rehash passed"
+                        );
+                    }
+                    Err(StoreError::ObjectMismatch { .. } | StoreError::NotVerified { .. }) => {
+                        return;
+                    }
+                    Err(StoreError::MissingObject { .. }) if !retried => {
+                        retried = true;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "registry rehash did not finish; next pass as scheduled");
+                    }
+                }
+                break;
+            }
+            tokio::time::sleep(schedule.every).await;
         }
     });
 }

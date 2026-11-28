@@ -189,11 +189,11 @@ pub(crate) async fn lookup_identity(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
              ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
          )),
-        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
          content_type = "application/problem+json",
          headers(
              ("Cache-Control" = String, description = "`no-store`"),
-             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
          ))
     )
 )]
@@ -235,11 +235,11 @@ pub(crate) async fn get_key(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
              ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
          )),
-        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
          content_type = "application/problem+json",
          headers(
              ("Cache-Control" = String, description = "`no-store`"),
-             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
          ))
     )
 )]

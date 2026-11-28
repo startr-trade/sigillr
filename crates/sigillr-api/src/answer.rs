@@ -337,7 +337,7 @@ pub struct Problem {
     /// What went wrong, for people.
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
-    /// `identity_not_found`, `index_behind` or `index_unavailable`.
+    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,11 +428,22 @@ impl Problem {
         )
     }
 
+    /// 503 `registry_not_verified` (DEF-007): retry after 60 s, never stored.
+    pub fn registry_not_verified() -> Problem {
+        Problem::new(
+            503,
+            "Service Unavailable",
+            "registry_not_verified",
+            "The registry failed its integrity check; this instance answers again once its operator has repaired it.",
+        )
+    }
+
     /// The seconds a client should wait before retrying, for a 503.
     pub fn retry_after(&self) -> Option<u32> {
         match self.code.as_str() {
             "index_behind" => Some(1),
             "index_unavailable" => Some(5),
+            "registry_not_verified" => Some(60),
             _ => None,
         }
     }

@@ -46,6 +46,8 @@ pub struct Options {
     pub metrics: Option<sigillr_telemetry::Metrics>,
     /// The audit sink (FTR-001); `None`: from the configuration (the tracing sink here).
     pub audit: Option<Arc<dyn sigillr_model::AuditSink>>,
+    /// The full-rehash schedule (DEF-007); `None`: the service's constants.
+    pub rehash: Option<sigillr::service::RehashSchedule>,
 }
 
 /// A running server.
@@ -141,6 +143,7 @@ impl TestServer {
         start.fetch = Some(fetch.clone());
         start.metrics = opts.metrics.clone();
         start.audit = opts.audit.clone();
+        start.rehash = opts.rehash;
         let service = Service::start_with(config, start)
             .await
             .expect("service starts");
