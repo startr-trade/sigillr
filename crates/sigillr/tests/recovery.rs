@@ -7,6 +7,7 @@ use serde_json::json;
 use sigillr_account::totp::{hotp, matching_step, step};
 use sigillr_model::{Clock as _, CommitId, OpRecord, UserId};
 use support::client::{Answer, CertClient, csrf_for};
+use support::oidc::{OidcTestClient, RpKind};
 use support::transit::FakeTransit;
 use support::{Options, TestCa, TestServer};
 use time::macros::datetime;
@@ -17,9 +18,25 @@ const EARLY: OffsetDateTime = datetime!(2026-01-15 00:00 UTC);
 /// The default `SIGILLR_WAITING_WINDOW`.
 const WINDOW: Duration = Duration::hours(48);
 
-async fn server(start: Option<OffsetDateTime>) -> (FakeTransit, TestServer) {
+/// The fake KMS, the OIDC clients file's directory (kept while the server runs) and the server.
+type Started = (FakeTransit, tempfile::TempDir, TestServer);
+
+async fn server(start: Option<OffsetDateTime>) -> Started {
+    server_with(Options {
+        start,
+        ..Options::default()
+    })
+    .await
+}
+
+async fn server_with(options: Options) -> Started {
     let kms = FakeTransit::start().await;
+    let (clients, clients_file) = support::oidc::clients_file(None);
     let env = vec![
+        (
+            "SIGILLR_CLIENTS_FILE",
+            clients_file.to_str().expect("utf-8").to_owned(),
+        ),
         ("SIGILLR_TRANSIT_ADDR", kms.addr.to_string()),
         (
             "SIGILLR_TRANSIT_TOKEN_FILE",
@@ -30,15 +47,8 @@ async fn server(start: Option<OffsetDateTime>) -> (FakeTransit, TestServer) {
             kms.ca_file.to_str().expect("utf-8").to_owned(),
         ),
     ];
-    let server = TestServer::start_with_env(
-        Options {
-            start,
-            ..Options::default()
-        },
-        &env,
-    )
-    .await;
-    (kms, server)
+    let server = TestServer::start_with_env(options, &env).await;
+    (kms, clients, server)
 }
 
 async fn sign_up(c: &CertClient, user_id: &str) -> UserId {
@@ -155,7 +165,7 @@ async fn expired_identity(server: &TestServer, user_id: &str) -> (UserId, Vec<u8
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn recovery_commits_pending_op() {
-    let (_kms, server) = server(Some(EARLY)).await;
+    let (_kms, _clients, server) = server(Some(EARLY)).await;
     let (x, secret, _) = expired_identity(&server, "xavier-1").await;
     let s2 = server.client(Some("s2"));
     let now = server.clock.now();
@@ -213,7 +223,7 @@ async fn recovery_commits_pending_op() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn recovery_effective_after_48h() {
-    let (_kms, server) = server(Some(EARLY)).await;
+    let (_kms, _clients, server) = server(Some(EARLY)).await;
     let (x, secret, _) = expired_identity(&server, "xavier-1").await;
     let s2 = server.client(Some("s2"));
     let requested = server.clock.now();
@@ -257,7 +267,7 @@ async fn recovery_effective_after_48h() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn bound_key_cancels_recovery() {
-    let (_kms, server) = server(None).await;
+    let (_kms, _clients, server) = server(None).await;
     let s1 = server.client(Some("s1"));
     let x = sign_up(&s1, "xavier-1").await;
     let (secret, _) = enrol(&server, &s1).await;
@@ -324,10 +334,20 @@ async fn bound_key_cancels_recovery() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn pending_recovery_shown_and_reported() {
-    let (_kms, server) = server(None).await;
+    let (_kms, _clients, server) = server(None).await;
     let s1 = server.client(Some("s1"));
     let x = sign_up(&s1, "xavier-1").await;
     let (secret, _) = enrol(&server, &s1).await;
+    // A live grant: before the recovery, a second authorisation skips the screen.
+    let rp = OidcTestClient::new(server.addr, RpKind::Public).await;
+    let v = support::oidc::verifier(1);
+    let code = rp.authorize(&s1, &v, "n").await;
+    let tokens = rp
+        .exchange(&code, &v, server.clock.now().unix_timestamp())
+        .await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let skipped = s1.get(&rp.authorize_path(&v, "n", &[])).await;
+    assert_eq!(skipped.status, 303, "the live grant skips the screen");
     server.clock.advance(Duration::minutes(1));
     let s2 = server.client(Some("s2"));
     let requested = server.clock.now();
@@ -346,6 +366,17 @@ async fn pending_recovery_shown_and_reported() {
     // Every logged-in page.
     let tf = s1.get("/me/2fa").await;
     assert!(tf.body.contains("A recovery was requested"), "{}", tf.body);
+    // The OIDC screen is never skipped while it is pending, and shows the same notice.
+    let screen = s1.get(&rp.authorize_path(&v, "n", &[])).await;
+    assert_eq!(screen.status, 200, "{}", screen.body);
+    assert!(screen.body.contains("Log in to"), "{}", screen.body);
+    assert!(
+        screen.body.contains("A recovery was requested"),
+        "{}",
+        screen.body
+    );
+    assert!(screen.body.contains(&short), "{}", screen.body);
+    assert!(screen.body.contains(&format!("/me/recoveries/{id}/cancel")));
 
     // FEAT-021's lookups, served on the public host, by user_id and by s1's fingerprint.
     let c = anonymous(&server);
@@ -371,6 +402,82 @@ async fn pending_recovery_shown_and_reported() {
             "{wire}"
         );
     }
+}
+
+/// T8: cancelling a recovery, or its lapsing at the deadline, deletes the revocation inputs
+/// stored for its CA-issued new key, which stays unbound.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn cancelled_recovery_leaves_no_revocation_inputs() {
+    let (_kms, _clients, server) = server_with(Options {
+        start: Some(TestCa::epoch() + Duration::minutes(1)),
+        accepted_issuers: Some(TestCa::root_path()),
+        ..Options::default()
+    })
+    .await;
+    TestCa::serve_all(&server.fetch);
+    let inputs = || server.service.private.revocation_inputs();
+
+    // Cancelled by the owner's bound key.
+    let s1 = server.client(Some("s1"));
+    let x = sign_up(&s1, "xavier-1").await;
+    let (secret, _) = enrol(&server, &s1).await;
+    server.clock.advance(Duration::minutes(1));
+    let good = TestCa::fingerprint("ca_good");
+    let ca = server.client(Some("ca_good"));
+    let done = recover(
+        &ca,
+        "xavier-1",
+        "totp",
+        &code_at(&secret, server.clock.now()),
+    )
+    .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert!(inputs().get(&good).await.expect("read").is_some(), "stored");
+    let id = text(&last_op(&server, &x), "recovery_id").to_owned();
+    let me = s1.get("/me").await;
+    let token = csrf_for(&me.body, &format!("/me/recoveries/{id}/cancel"));
+    let cancelled = s1
+        .post_form(
+            &format!("/me/recoveries/{id}/cancel"),
+            &format!("csrf={token}"),
+            false,
+        )
+        .await;
+    assert_eq!(cancelled.status, 303, "{}", cancelled.body);
+    assert_eq!(text(&last_op(&server, &x), "state"), "cancelled");
+    assert_eq!(inputs().get(&good).await.expect("read"), None, "deleted");
+    assert_eq!(server.owner_of(&good), None);
+
+    // Lapsed: the new key's CA revoked it before the deadline.
+    let s3 = server.client(Some("s3"));
+    let y = sign_up(&s3, "yara-1").await;
+    let (secret, _) = enrol(&server, &s3).await;
+    server.clock.advance(Duration::minutes(1));
+    let revoked = TestCa::fingerprint("ca_revoked");
+    let now = server.clock.now();
+    sigillr_account::recovery::request(
+        &server.service.account,
+        TestCa::checked("ca_revoked", now),
+        sigillr_account::RecoveryRequest {
+            user_id: "yara-1".to_owned(),
+            factor: sigillr_account::Factor::Totp(code_at(&secret, now)),
+            notice: None,
+        },
+    )
+    .await
+    .expect("requested");
+    assert!(
+        inputs().get(&revoked).await.expect("read").is_some(),
+        "stored"
+    );
+    server.clock.set(now + WINDOW + Duration::minutes(1));
+    server.run_finaliser().await.expect("finaliser");
+    let op = last_op(&server, &y);
+    assert_eq!(text(&op, "state"), "cancelled");
+    assert_eq!(text(&op, "cancelled_by"), "lapsed");
+    assert_eq!(inputs().get(&revoked).await.expect("read"), None, "deleted");
+    assert_eq!(server.owner_of(&revoked), None);
 }
 
 /// A client of the public host that presents no certificate.
