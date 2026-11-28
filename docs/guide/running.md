@@ -100,6 +100,39 @@ The kind environment runs its own PostgreSQL and generates a local CA, server ce
 `*.localhost` to your machine, so `https://sigillr.localhost:8443` works once you trust the local
 CA (`kubectl -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d`).
 
+### Testing with a local Sigstore
+
+`make sigstore-test` proves that Sigstore accepts Sigillr as an OpenID Connect issuer, before any
+public instance relies on it. It starts a throwaway kind cluster (`sigillr-sigstore`) with Sigstore's
+own test stack: Fulcio, Rekor v2, a CT log, a timestamp authority and a TUF root, on Knative.
+Fulcio is configured to trust the Sigillr from the kind environment above. The test then does the
+following:
+
+1. It registers a random identity with a new certificate.
+2. It logs in through the authorisation code flow and gets an ID token.
+3. It signs a file with `cosign`.
+4. It checks that the certificate Fulcio issued names Sigillr's `iss` and the user_id. The
+   signature must verify, and must fail for another issuer or a changed file.
+
+Nothing leaves the machine: the cluster and the port-forwards listen on 127.0.0.1 only, and cosign
+runs with its own home, so your own Sigstore settings are not touched.
+
+You need docker, kubectl, OpenTofu, openssl, jq and curl, about 5 GiB of free memory, and port 8443
+free, so run `make kind-down` first if the kind environment above is up. kind and cosign themselves
+are downloaded at pinned versions and checked against their sha256 (`scripts/sigstore/versions.env`).
+
+```sh
+make image           # the image under test
+make sigstore-test   # starts the stack (make sigstore-up) if needed, then runs the test
+make sigstore-down   # deletes the cluster
+```
+
+Each step prints one `OK:` or `FAIL:` line; the long output and the port-forward logs are in
+`.sigstore/*.log`. A failed run leaves the cluster up so you can look at it (the test prints the
+relevant log tails and the Fulcio and Sigillr pod logs). Rerunning `make sigstore-test` against a
+running cluster takes a few minutes. The test runs nightly in CI (`.github/workflows/sigstore.yml`),
+never on a pull request.
+
 ## What later releases add
 
 The current build is the workspace skeleton: it has the command-line entry point and nothing that
