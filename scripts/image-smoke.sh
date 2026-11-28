@@ -27,6 +27,10 @@ trap cleanup EXIT
 
 fail() { echo "image-smoke: FAIL: $*" >&2; exit 1; }
 
+# The run is a two-host instance (FEAT-023 T18): with SIGILLR_CERT_ORIGIN set the server answers 421
+# to any host but its own, so `sigillr healthcheck` passing below proves it names the public host.
+grep -q '^SIGILLR_CERT_ORIGIN=https://' "$env_file" || fail "$env_file must set SIGILLR_CERT_ORIGIN (the two-host case)"
+
 # TLS material and the registry signing key, generated here; never committed, never in the image.
 mkdir -p "$tmp/tls" "$tmp/login-tls" "$tmp/secrets"
 gen_cert() { # <dir> <host>
