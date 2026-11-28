@@ -27,10 +27,11 @@ locals {
     })
   })
 
-  dev_postgres = var.dev_postgres ? [
-    for d in split("\n---\n", replace(file("${local.dir}/dev/postgres.yaml"),
-    "namespace: sigillr\n", "namespace: ${var.namespace}\n")) : yamldecode(d)
-  ] : []
+  # The condition picks between two lists of strings: two tuples of different length do not unify.
+  dev_postgres = [
+    for d in(var.dev_postgres ? split("\n---\n", replace(file("${local.dir}/dev/postgres.yaml"),
+    "namespace: sigillr\n", "namespace: ${var.namespace}\n")) : []) : yamldecode(d)
+  ]
 }
 
 resource "kubernetes_manifest" "namespace" {
