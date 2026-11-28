@@ -1,0 +1,104 @@
+//! `sigillr registry verify` (FEAT-011 R-3) and `registry init --if-absent` (FEAT-023).
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use sigillr_testkit::TempRegistry;
+use sigillr_testkit::fixtures::register_n;
+use time::macros::datetime;
+
+fn sigillr(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .args(args)
+        .env_remove("SIGILLR_REGISTRY_PATH")
+        .output()
+        .expect("sigillr binary runs")
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("--git-dir")
+        .arg(dir)
+        .args(["-c", "user.name=x", "-c", "user.email=x@example.org"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn write_outside_service_refused() {
+    let tr = TempRegistry::new();
+    register_n(tr.registry(), 2, datetime!(2026-01-01 00:00 UTC));
+    let path = tr.path().to_str().unwrap().to_owned();
+
+    let ok = sigillr(&["registry", "verify", "--path", &path]);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let said = String::from_utf8_lossy(&ok.stdout);
+    assert!(said.starts_with("verified 3 commits up to "), "{said}");
+
+    // A commit made outside the service: unsigned, on top of head.
+    let head = git(tr.path(), &["rev-parse", "refs/heads/main"]);
+    let tree = git(tr.path(), &["rev-parse", "refs/heads/main^{tree}"]);
+    let foreign = git(
+        tr.path(),
+        &["commit-tree", &tree, "-p", &head, "-m", "outside"],
+    );
+    git(tr.path(), &["update-ref", "refs/heads/main", &foreign]);
+
+    let bad = sigillr(&["registry", "verify", "--path", &path]);
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(err.contains(&foreign), "failing commit named: {err}");
+}
+
+/// `registry init --if-absent` (FEAT-023 T15): a new registry, the same root again, and a
+/// non-empty folder that holds no registry still refused. Without the flag an existing registry
+/// is refused as before.
+#[test]
+fn registry_init_if_absent_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("signing-key");
+    sigillr_testkit::write_ed25519_key(&key);
+    let key = key.to_str().unwrap().to_owned();
+    let repo = dir.path().join("registry");
+    let repo = repo.to_str().unwrap().to_owned();
+    let init = |path: &str, extra: &[&str]| {
+        let mut args = vec![
+            "registry",
+            "init",
+            "--path",
+            path,
+            "--signing-key",
+            &key,
+            "--origin",
+            "https://sigillr.example.org",
+        ];
+        args.extend_from_slice(extra);
+        sigillr(&args)
+    };
+
+    let first = init(&repo, &["--if-absent"]);
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let root = String::from_utf8_lossy(&first.stdout).trim().to_owned();
+    assert_eq!(root.len(), 40, "root commit printed: {root}");
+
+    let again = init(&repo, &["--if-absent"]);
+    assert_eq!(again.status.code(), Some(0), "{again:?}");
+    assert_eq!(String::from_utf8_lossy(&again.stdout).trim(), root);
+
+    let plain = init(&repo, &[]);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+
+    let junk = dir.path().join("junk");
+    std::fs::create_dir(&junk).unwrap();
+    std::fs::write(junk.join("lost+found"), b"x").unwrap();
+    let refused = init(junk.to_str().unwrap(), &["--if-absent"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("holds no registry"),
+        "{refused:?}"
+    );
+}

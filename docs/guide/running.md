@@ -12,6 +12,168 @@ cargo build --release --locked
 ./target/release/sigillr --help
 ```
 
+## Preparing the index
+
+The relational index is disposable and is rebuilt from the registry. `sigillr index prepare`
+can run before a rollout. It verifies the registry, builds the next index schema
+from its head and exits 0 printing `prepared at <commit>: <n> identities, <k> keys in <s> s`. It
+never swaps, so a running service is not disturbed; the new version swaps the schema in when it
+starts. Running it twice is safe.
+
+```sh
+SIGILLR_INDEX_DATABASE_URL=postgres://… sigillr index prepare --from /var/lib/sigillr/registry
+sigillr index status    # live and next schema hashes, the commit, the lag behind the head
+```
+
+Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
+`SIGILLR_REGISTRY_PATH`.
+
+`sigillr migrate`, the migration job's command, applies the private-store migrations and then
+runs `index prepare` when a registry is configured (`SIGILLR_REGISTRY_PATH`). Without one it
+prints `index pre-build skipped: no registry source` and exits 0; the new version then builds the
+index itself when it starts. The Kubernetes migration Job is run that way: it gets only the two
+database addresses, and no key and no registry volume.
+
+## Create the registry, once
+
+A new instance needs its registry created once, before its first start. In production the
+operator does this by hand; nothing in the deployment does it for you:
+
+```sh
+sigillr registry init \
+  --path /var/lib/sigillr/registry \
+  --signing-key /run/secrets/sigillr/registry-signing-key \
+  --origin https://sigillr.example.org
+```
+
+Each flag defaults to its setting (`SIGILLR_REGISTRY_PATH`, `SIGILLR_REGISTRY_SIGNING_KEY_FILE`,
+`SIGILLR_PUBLIC_ORIGIN`). It prints the root commit, and refuses a folder that is not empty. With
+the container image, run it with the registry and signing-key volumes the service uses:
+
+```sh
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/registry:/var/lib/sigillr" \
+  -v "$PWD/secrets:/run/secrets/sigillr:ro" \
+  --env-file sigillr.env \
+  ghcr.io/startr-trade/sigillr:0.2.0 registry init
+```
+
+On Kubernetes, run it once in a pod that mounts the `sigillr-registry` claim and the signing
+key the way `deploy/k8s/dev/registry-init.yaml` does, before the first `tofu apply` rolls out the
+Deployment.
+
+Never create a registry on an empty volume in place of a restore. A new registry is a new
+history, with a new root commit and no link to the old one: every published identity and key
+would be gone, and every clone of the old registry would stop matching. When the registry volume
+is lost, restore it from a clone ([Backup and restore](backup-and-restore.md)).
+
+## Run the container image
+
+From 0.2.0 each release is also a container image, `ghcr.io/startr-trade/sigillr:<version>` (and
+`:<major>.<minor>`). There is no `latest` tag: a deployment names the release it runs. The image
+holds only the `sigillr` binary on a distroless base, runs as uid 65532, needs no capabilities, and
+writes nothing to its root filesystem, so it runs with a read-only root.
+
+Every setting comes from the environment ([Configuration](configuration.md)).
+`deploy/sigillr.env.example` lists them with safe samples. Secrets and certificates are files you
+mount read-only; the registry repository lives in a directory owned by uid 65532
+(`sudo chown 65532:65532 registry`):
+
+```sh
+docker run -d --name sigillr \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp \
+  -v "$PWD/registry:/var/lib/sigillr" \
+  -v "$PWD/secrets:/run/secrets/sigillr:ro" \
+  -v "$PWD/tls:/run/secrets/sigillr-tls:ro" \
+  -v "$PWD/login-tls:/run/secrets/sigillr-login-tls:ro" \
+  --env-file sigillr.env \
+  -p 8443:8443 \
+  ghcr.io/startr-trade/sigillr:0.2.0
+```
+
+The image has no shell and no `curl`, so the probe is the binary: `sigillr healthcheck` exits 0
+when the service answers ready on `/readyz`, and 1 otherwise. Use it as the health command
+(`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe.
+
+### Check the image you run
+
+The release notes list the image's digest. Pull by digest, and check the build provenance that
+the release workflow attested:
+
+```sh
+docker pull ghcr.io/startr-trade/sigillr@sha256:<digest from the notes>
+gh attestation verify oci://ghcr.io/startr-trade/sigillr:0.2.0 --repo startr-trade/sigillr
+```
+
+Each release also carries the image's CycloneDX SBOM (`sigillr-<version>-image.cdx.json`). Every
+image is scanned before it is published, and the latest one is scanned again every week.
+
+### Deploy to Kubernetes
+
+`deploy/k8s` holds plain manifests: a namespace with the restricted Pod Security level, the
+ConfigMap, the registry volume, a migration Job that runs before each new release starts (it
+holds no key and does not mount the registry volume), the Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
+host names, public and login, are served on that one port; your load balancer or TLS-passthrough
+ingress forwards to it, since sigillr ends its own TLS.
+
+`deploy/tofu/modules/sigillr` applies them with OpenTofu, and `deploy/tofu/envs/example` is an
+environment to copy. It takes your public and login origins, the names of the Secrets you created
+(their shape is `deploy/k8s/secrets.example.yaml`) and the release to deploy; it has no default
+instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
+bucket. It does not create the registry: do that once by hand first (see above). To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
+
+### The secrets to create
+
+Every secret is a key of a Kubernetes Secret, mounted as a file and named by a `_FILE` entry of
+the ConfigMap; none is put in a container's environment. Create these before the first
+`tofu apply` (their shape is `deploy/k8s/secrets.example.yaml`):
+
+| Secret | Key | What it is | How to make it |
+|---|---|---|---|
+| `sigillr` | `SIGILLR_INDEX_DATABASE_URL` | the index database | `postgres://user:password@host:5432/db` from your PostgreSQL |
+| `sigillr` | `SIGILLR_PRIVATE_DATABASE_URL` | the private store database | the same form |
+| `sigillr` | `SIGILLR_CSRF_KEY` | the form token key | `openssl rand -base64 32` |
+| `sigillr` | `SIGILLR_SEAL_KEY` | the local sealer's key (`SIGILLR_SEALER=local`, the default) | `openssl rand -base64 32` |
+| `sigillr` | `registry-signing-key` | the registry signing key | `ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key` |
+| `sigillr-tls` | `tls.crt`, `tls.key`, `client-ca.crt` | the public host's certificate | cert-manager or your CA |
+| `sigillr-login-tls` | `tls.crt`, `tls.key` | the login host's certificate | cert-manager or your CA |
+| `sigillr-audit` | see [Auditing](auditing.md) | the audit bucket and its writer | your object store |
+
+```sh
+ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key
+kubectl -n sigillr create secret generic sigillr \
+  --from-literal=SIGILLR_INDEX_DATABASE_URL='postgres://…' \
+  --from-literal=SIGILLR_PRIVATE_DATABASE_URL='postgres://…' \
+  --from-literal=SIGILLR_CSRF_KEY="$(openssl rand -base64 32)" \
+  --from-literal=SIGILLR_SEAL_KEY="$(openssl rand -base64 32)" \
+  --from-file=registry-signing-key=registry-signing-key
+```
+
+Keep the seal key apart from the private store's backups ([Configuration](configuration.md)).
+The kind environment generates its own for each cluster.
+
+### Try it on kind
+
+With docker, [kind](https://kind.sigs.k8s.io/), kubectl and OpenTofu installed, from a checkout:
+
+```sh
+make image      # docker build, tagged sigillr:dev
+make kind-up    # a local cluster, reachable on 127.0.0.1:8443 only
+make kind-test  # tofu apply of deploy/tofu/envs/kind, then scripts/kind-smoke.sh
+make kind-down
+```
+
+The kind environment is the development switch (`dev_postgres = true`): it runs its own
+PostgreSQL, and a registry-init Job (`deploy/k8s/dev/registry-init.yaml`) that runs
+`sigillr registry init --if-absent` on the registry volume before the migration Job. On the first
+apply it creates the registry; later it prints the existing root and changes nothing. It also
+generates a local CA, server certificates for `sigillr.localhost` and `login.sigillr.localhost`, a
+client certificate, the registry signing key, and a random form token key and seal key, all per
+cluster. Browsers resolve
+`*.localhost` to your machine, so `https://sigillr.localhost:8443` works once you trust the local
+CA (`kubectl -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d`).
+
 ## What later releases add
 
 The current build is the workspace skeleton: it has the command-line entry point and nothing that

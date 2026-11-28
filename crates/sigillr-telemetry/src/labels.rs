@@ -1,0 +1,243 @@
+//! The closed label sets. Every label value is a variant of one of these enums; no constructor
+//! takes a string, so no identifying value can become a label.
+
+/// The attribute key of [`RegistrationOutcome`].
+pub const OUTCOME: &str = "outcome";
+/// The attribute key of [`RevokedBy`].
+pub const BY: &str = "by";
+/// The attribute key of [`LookupKey`].
+pub const KEY: &str = "key";
+/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`] and [`RecoveryResult`].
+pub const RESULT: &str = "result";
+/// The attribute key of an introspection's answer: `"true"` or `"false"`.
+pub const ACTIVE: &str = "active";
+/// The attribute key of [`TokenKind`].
+pub const KIND: &str = "kind";
+/// The attribute key of [`CheckSource`].
+pub const SOURCE: &str = "source";
+/// The attribute key of [`KmsOperation`].
+pub const OPERATION: &str = "operation";
+
+/// The label value of an introspection's `active`.
+pub const fn active_as_str(active: bool) -> &'static str {
+    if active { "true" } else { "false" }
+}
+
+/// How a registration attempt ended at the decision point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistrationOutcome {
+    Accepted,
+    Refused,
+}
+
+impl RegistrationOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Accepted, Self::Refused];
+
+    /// The label value: `"accepted"` or `"refused"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// Who revoked a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevokedBy {
+    User,
+    Ca,
+}
+
+impl RevokedBy {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::User, Self::Ca];
+
+    /// The label value: `"user"` or `"ca"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Ca => "ca",
+        }
+    }
+}
+
+/// What a public lookup was keyed by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookupKey {
+    Fingerprint,
+    UserId,
+}
+
+impl LookupKey {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Fingerprint, Self::UserId];
+
+    /// The label value: `"fingerprint"` or `"user_id"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fingerprint => "fingerprint",
+            Self::UserId => "user_id",
+        }
+    }
+}
+
+/// Whether a public lookup found a binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookupResult {
+    Found,
+    NotFound,
+}
+
+impl LookupResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Found, Self::NotFound];
+
+    /// The label value: `"found"` or `"not_found"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Found => "found",
+            Self::NotFound => "not_found",
+        }
+    }
+}
+
+/// How one back-channel logout delivery to a client ended (FEAT-028).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogoutResult {
+    Delivered,
+    Retry,
+    Failed,
+    NoUri,
+}
+
+impl LogoutResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 4] = [Self::Delivered, Self::Retry, Self::Failed, Self::NoUri];
+
+    /// The label value: `"delivered"`, `"retry"`, `"failed"` or `"no_uri"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delivered => "delivered",
+            Self::Retry => "retry",
+            Self::Failed => "failed",
+            Self::NoUri => "no_uri",
+        }
+    }
+}
+
+/// The kind of OAuth token revoked (FEAT-029).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenKind {
+    Access,
+    Refresh,
+}
+
+impl TokenKind {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Access, Self::Refresh];
+
+    /// The label value: `"access"` or `"refresh"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Access => "access",
+            Self::Refresh => "refresh",
+        }
+    }
+}
+
+/// Where a CA revocation check got its answer (FEAT-017); `None` when no source answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckSource {
+    Staple,
+    Ocsp,
+    Crl,
+    None,
+}
+
+impl CheckSource {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 4] = [Self::Staple, Self::Ocsp, Self::Crl, Self::None];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Staple => "staple",
+            Self::Ocsp => "ocsp",
+            Self::Crl => "crl",
+            Self::None => "none",
+        }
+    }
+}
+
+/// What a CA revocation check answered (FEAT-017).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckResult {
+    Good,
+    Revoked,
+    Unknown,
+}
+
+impl CheckResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Good, Self::Revoked, Self::Unknown];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Revoked => "revoked",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// The key-management operation that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KmsOperation {
+    Seal,
+    Open,
+}
+
+impl KmsOperation {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Seal, Self::Open];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seal => "seal",
+            Self::Open => "open",
+        }
+    }
+}
+
+/// The stage of an account recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryResult {
+    Requested,
+    Effective,
+    Cancelled,
+    Lapsed,
+}
+
+impl RecoveryResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::Requested,
+        Self::Effective,
+        Self::Cancelled,
+        Self::Lapsed,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Effective => "effective",
+            Self::Cancelled => "cancelled",
+            Self::Lapsed => "lapsed",
+        }
+    }
+}

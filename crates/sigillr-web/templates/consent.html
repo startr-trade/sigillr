@@ -1,0 +1,25 @@
+{% extends "layout.html" %}
+{% block title %}Log in to {{ client_name }}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Log in to {{ client_name }}</h1>
+<p class="mt-4"><strong>{{ client_name }}</strong> (<code class="font-mono">{{ redirect_host }}</code>) asks to:</p>
+<ul class="mt-2 space-y-4">
+{% for s in scopes %}<li>{{ s }}</li>{% endfor %}
+</ul>
+<p class="mt-2 text-sm text-muted">Your user_id: <code class="font-mono">{{ user_id }}</code></p>
+{% for n in notices %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ n }}</p>
+{% endfor %}
+<form method="post" action="/oauth2/authorize/decision" class="mt-6 space-y-4">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="txn" value="{{ txn }}">
+{% if needs_otp %}
+<div>
+<label for="otp" class="block text-sm font-semibold">Code from your authenticator app</label>
+<input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+{% endif %}
+<button type="submit" name="decision" value="approve" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Approve</button>
+<button type="submit" name="decision" value="deny" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Deny</button>
+</form>
+{% endblock %}

@@ -1,0 +1,145 @@
+// The sigillr lookup service: the gRPC form of GET /v1/keys/{fingerprint} and
+// GET /v1/identities/{user_id}. Its messages mirror the JSON answers field for field (see
+// openapi.json); string fields that hold one of a set of values carry the same values as the
+// JSON. Adding a field is compatible; removing or renaming one needs v2.
+//
+// Errors: INVALID_ARGUMENT, NOT_FOUND and UNAVAILABLE, with the JSON problem's `code`
+// (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found, index_behind,
+// index_unavailable) in the `sigillr-code` metadata key.
+
+syntax = "proto3";
+
+package sigillr.lookup.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service Lookup {
+  // Look up a key by fingerprint: `sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex,
+  // case-insensitive.
+  rpc GetKey(GetKeyRequest) returns (KeyLookup);
+  // Look up an identity by user_id, folded to lower case.
+  rpc GetIdentity(GetIdentityRequest) returns (IdentityLookup);
+}
+
+message GetKeyRequest {
+  string fingerprint = 1;
+}
+
+message GetIdentityRequest {
+  string user_id = 1;
+}
+
+// How a key was revoked.
+message Revocation {
+  google.protobuf.Timestamp at = 1;
+  // `user`, `ca` or `service`.
+  string by = 2;
+  // A literal code: `user`, `key_compromise`, `ca:<crl reason>` or `identity_disabled`.
+  string reason = 3;
+}
+
+// A certificate authority, named by its distinguished name.
+message CaIssuer {
+  string dn = 1;
+}
+
+// The issuer of the key's certificate: self-signed, or the CA.
+message Issuer {
+  oneof issuer {
+    // JSON `"self-signed"`; always true when set.
+    bool self_signed = 1;
+    // JSON `{"dn": …}`.
+    CaIssuer ca = 2;
+  }
+}
+
+// An identity.
+message Identity {
+  string user_id = 1;
+  // `person` or `organisation`.
+  string kind = 2;
+  // Absent once blanked by a retire or disable.
+  optional string pseudonym = 3;
+  // `self-asserted` or `verified`.
+  string proofing = 4;
+  // `active`, `disabling`, `disabled` or `retired`.
+  string status = 5;
+  // The recovery waiting for its deadline; absent when none is pending.
+  PendingRecovery pending_recovery = 6;
+}
+
+// A recovery waiting for its deadline: the key it will bind, the second factor that
+// authorised it, and when it takes effect unless one of the identity's bound keys cancels it.
+message PendingRecovery {
+  // The recovery's id: 26 Crockford base32 characters.
+  string recovery_id = 1;
+  // The fingerprint of the key it will bind.
+  string new_key = 2;
+  // `totp` or `recovery_code`.
+  string authorised_by = 3;
+  google.protobuf.Timestamp requested_at = 4;
+  // When it takes effect unless cancelled.
+  google.protobuf.Timestamp effective_after = 5;
+}
+
+// A key, as listed in an identity lookup.
+message Key {
+  // `sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`.
+  string fingerprint = 1;
+  // `x509`, `ssh` or `openpgp`.
+  string key_type = 2;
+  // `login` or `signing`.
+  string usage = 3;
+  // `active`, `not_yet_valid`, `expired` or `revoked`, at `checked_at`. Clients must treat
+  // any value they do not know as not valid.
+  string status = 4;
+  google.protobuf.Timestamp not_before = 5;
+  // Absent when the key does not expire.
+  google.protobuf.Timestamp not_after = 6;
+  // Absent unless revoked.
+  Revocation revoked = 7;
+  Issuer issuer = 8;
+  // CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
+  // check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+  // treat any value but `good` as not valid.
+  optional string ca_status = 9;
+  // When the CA's `good` answer was checked; absent otherwise.
+  google.protobuf.Timestamp ca_checked_at = 10;
+}
+
+// The answer to GetKey.
+message KeyLookup {
+  string fingerprint = 1;
+  string key_type = 2;
+  string usage = 3;
+  string status = 4;
+  google.protobuf.Timestamp not_before = 5;
+  google.protobuf.Timestamp not_after = 6;
+  Revocation revoked = 7;
+  Issuer issuer = 8;
+  // The user_id the key is bound to.
+  string user_id = 9;
+  Identity identity = 10;
+  // The registry commit the answer was read at (40 hex).
+  string registry_commit = 11;
+  google.protobuf.Timestamp checked_at = 12;
+  // How many seconds the answer may be cached.
+  uint32 cache_max_age_seconds = 13;
+  // The instance that answered: its origin, the same value as its OpenID Connect `iss`.
+  string instance = 14;
+  // As in Key.
+  optional string ca_status = 15;
+  // As in Key.
+  google.protobuf.Timestamp ca_checked_at = 16;
+}
+
+// The answer to GetIdentity.
+message IdentityLookup {
+  Identity identity = 1;
+  // Sorted by fingerprint, revoked and expired ones included.
+  repeated Key keys = 2;
+  string registry_commit = 3;
+  google.protobuf.Timestamp checked_at = 4;
+  uint32 cache_max_age_seconds = 5;
+  string instance = 6;
+}

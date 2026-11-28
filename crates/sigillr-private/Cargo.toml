@@ -1,0 +1,44 @@
+[package]
+name = "sigillr-private"
+description = "sigillr: the private store (grants, consents and refresh tokens), never in git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+# Crate rule (FEAT-014): never a normal or build dependency on sigillr-store, so no private-store
+# code can reach the registry writer (archtest `private_store_never_depends_on_store`).
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+sigillr-model.workspace = true
+sigillr-pki.workspace = true
+sqlx = { workspace = true, features = ["migrate", "macros", "uuid"] }
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+gix.workspace = true
+rustls.workspace = true
+sigillr-pki = { workspace = true, features = ["test-support"] }
+sigillr-testkit.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[[bench]]
+name = "rotate"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,513 @@
+//! FEAT-022: configuration from the environment with the documented defaults.
+
+use std::collections::BTreeMap;
+use std::process::Command;
+use std::time::Duration;
+
+use secrecy::ExposeSecret;
+use sigillr::config::{Config, Default, SETTINGS, Source, parse, setting};
+
+const INDEX_URL: &str = "postgres://sigillr:index-pw@db.internal/index";
+const PRIVATE_URL: &str = "postgresql://sigillr:private-pw@db.internal/private";
+/// 32 bytes (0 to 31) in base64.
+const CSRF_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+/// The sealing key (FEAT-018): the same 32 bytes.
+const SEAL_KEY: &str = CSRF_KEY;
+
+/// Only the required settings.
+fn required() -> BTreeMap<String, String> {
+    [
+        ("SIGILLR_REGISTRY_PATH", "/var/lib/sigillr/registry.git"),
+        (
+            "SIGILLR_REGISTRY_SIGNING_KEY_FILE",
+            "/run/secrets/signing_key",
+        ),
+        ("SIGILLR_INDEX_DATABASE_URL", INDEX_URL),
+        ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
+        ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
+        ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
+        ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
+        ("SIGILLR_CSRF_KEY", CSRF_KEY),
+        ("SIGILLR_SEAL_KEY", SEAL_KEY),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+/// The guide's table: (variable, default text) per row, backticks stripped.
+fn documented() -> Vec<(String, String)> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/guide/configuration.md"
+    );
+    let text = std::fs::read_to_string(path).expect("docs/guide/configuration.md");
+    let mut rows = Vec::new();
+    let mut header: Option<Vec<String>> = None;
+    for line in text.lines().filter(|l| l.starts_with('|')) {
+        let cells: Vec<String> = line
+            .trim_matches('|')
+            .split('|')
+            .map(|c| c.trim().trim_matches('`').to_owned())
+            .collect();
+        match &header {
+            None => header = Some(cells),
+            Some(_) if cells.iter().all(|c| c.chars().all(|ch| ch == '-')) => {}
+            Some(h) => {
+                let col = |name: &str| h.iter().position(|c| c == name).expect(name);
+                rows.push((
+                    cells[col("Variable")].clone(),
+                    cells[col("Default")].clone(),
+                ));
+            }
+        }
+    }
+    rows
+}
+
+fn dur(text: &str) -> Duration {
+    parse::duration(text).expect("a duration")
+}
+
+fn default_text(env: &str) -> &'static str {
+    match setting(env).expect("a setting").default {
+        Default::Value(v) => v,
+        d => panic!("{env} has no default value: {d:?}"),
+    }
+}
+
+/// R-1: the guide's variables and defaults are SETTINGS', and `from_map` applies them.
+#[test]
+fn defaults_match_configuration_doc() {
+    let doc = documented();
+    let doc_vars: Vec<&str> = doc.iter().map(|(v, _)| v.as_str()).collect();
+    let code_vars: Vec<&str> = SETTINGS.iter().map(|s| s.env).collect();
+    assert_eq!(doc_vars, code_vars, "the guide's variables are SETTINGS'");
+    for (var, text) in &doc {
+        let s = setting(var).expect("in SETTINGS");
+        let expected = match text.as_str() {
+            "required" => Default::Required,
+            "unset" => Default::Unset,
+            _ => Default::Value(Box::leak(text.clone().into_boxed_str())),
+        };
+        assert_eq!(s.default, expected, "{var}'s documented default");
+    }
+
+    let c = Config::from_map(&required()).expect("required settings suffice");
+    let w = &c.web;
+    assert_eq!(w.cert_origin, None);
+    assert_eq!(w.tls.cert_file.to_str(), Some("/run/secrets/tls/tls.crt"));
+    assert_eq!(w.tls.key_file.to_str(), Some("/run/secrets/tls/tls.key"));
+    assert_eq!(w.cert_origin_tls, None);
+    assert_eq!(w.accepted_issuers, None);
+    assert_eq!(
+        w.key_ticket_ttl,
+        dur(default_text("SIGILLR_KEY_TICKET_TTL"))
+    );
+    assert_eq!(
+        w.shutdown_grace,
+        dur(default_text("SIGILLR_SHUTDOWN_GRACE"))
+    );
+    let csrf = setting("SIGILLR_CSRF_KEY").expect("in SETTINGS");
+    assert_eq!(
+        c.shown(csrf),
+        "(set)",
+        "the form token key is never printed"
+    );
+    assert_eq!(c.public_origin.as_str(), "https://sigillr.example/");
+    assert_eq!(c.listen, default_text("SIGILLR_LISTEN").parse().unwrap());
+    assert_eq!(c.log.filter, default_text("SIGILLR_LOG"));
+    assert_eq!(c.log.format, None);
+    assert_eq!(
+        c.registry.path.to_str(),
+        Some("/var/lib/sigillr/registry.git")
+    );
+    assert_eq!(
+        c.registry.signing_key.to_str(),
+        Some("/run/secrets/signing_key")
+    );
+    assert_eq!(c.registry.extra_signers, None);
+    assert_eq!(c.registry.origin, "https://sigillr.example");
+    assert_eq!(c.registry.committer_host, "sigillr.example");
+    assert_eq!(
+        c.registry.gc_every.to_string(),
+        default_text("SIGILLR_REGISTRY_GC_EVERY")
+    );
+    assert_eq!(c.index.database_url.expose_secret(), INDEX_URL);
+    assert_eq!(
+        c.index.max_connections.to_string(),
+        default_text("SIGILLR_INDEX_MAX_CONNECTIONS")
+    );
+    assert_eq!(c.index.max_connections, 10);
+    assert_eq!(
+        c.index.follow_interval,
+        dur(default_text("SIGILLR_INDEX_FOLLOW_INTERVAL"))
+    );
+    assert_eq!(
+        c.index.catchup_timeout,
+        dur(default_text("SIGILLR_INDEX_CATCHUP_TIMEOUT"))
+    );
+    assert_eq!(c.private.database_url.expose_secret(), PRIVATE_URL);
+    assert_eq!(
+        c.private.max_connections.to_string(),
+        default_text("SIGILLR_PRIVATE_MAX_CONNECTIONS")
+    );
+    assert_eq!(
+        Duration::try_from(c.private.keep_ended_grants).unwrap(),
+        dur(default_text("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS"))
+    );
+    assert_eq!(
+        c.lookup_cache_max_age,
+        dur(default_text("SIGILLR_LOOKUP_CACHE_MAX_AGE"))
+    );
+    let l = &c.lifetimes;
+    assert_eq!(
+        l.waiting_window,
+        dur(default_text("SIGILLR_WAITING_WINDOW"))
+    );
+    assert_eq!(l.auth_code, dur(default_text("SIGILLR_AUTH_CODE_LIFETIME")));
+    assert_eq!(l.id_token, dur(default_text("SIGILLR_ID_TOKEN_LIFETIME")));
+    assert_eq!(
+        l.access_token,
+        dur(default_text("SIGILLR_ACCESS_TOKEN_LIFETIME"))
+    );
+    assert_eq!(l.access_token, Duration::from_secs(600));
+    assert_eq!(l.refresh_idle, dur(default_text("SIGILLR_REFRESH_IDLE")));
+    assert_eq!(
+        l.refresh_absolute,
+        dur(default_text("SIGILLR_REFRESH_ABSOLUTE"))
+    );
+    assert_eq!(
+        l.revocation_cache_max,
+        dur(default_text("SIGILLR_REVOCATION_CACHE_MAX"))
+    );
+    assert!(c.unknown.is_empty());
+    for (s, source) in c.sources() {
+        let given = required().contains_key(s.env);
+        assert_eq!(
+            source,
+            if given { Source::Env } else { Source::Default },
+            "{}",
+            s.env
+        );
+    }
+}
+
+/// A secret given as `_FILE` is read (trailing newline stripped) and never printed.
+#[test]
+fn secret_file_variant_is_read_and_never_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("index_url");
+    std::fs::write(&file, format!("{INDEX_URL}\n")).unwrap();
+    let mut vars = required();
+    vars.remove("SIGILLR_INDEX_DATABASE_URL");
+    vars.insert(
+        "SIGILLR_INDEX_DATABASE_URL_FILE".into(),
+        file.to_str().unwrap().into(),
+    );
+    let c = Config::from_map(&vars).expect("valid");
+    assert_eq!(c.index.database_url.expose_secret(), INDEX_URL);
+    let idx = setting("SIGILLR_INDEX_DATABASE_URL").unwrap();
+    assert!(
+        c.sources()
+            .iter()
+            .any(|(s, src)| s.env == idx.env && *src == Source::File)
+    );
+    assert!(
+        c.unknown.is_empty(),
+        "the _FILE form is known: {:?}",
+        c.unknown
+    );
+
+    let shown = sigillr::config::show(&c);
+    assert!(
+        shown.contains("SIGILLR_INDEX_DATABASE_URL = (set) (file)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("SIGILLR_PRIVATE_DATABASE_URL = (set) (env)"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("index-pw") && !shown.contains("private-pw"),
+        "{shown}"
+    );
+    assert!(
+        !format!("{c:?}").contains("index-pw"),
+        "Debug leaks a secret"
+    );
+
+    // An invalid secret's error never repeats it.
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        "mysql://u:private-pw@h/db".into(),
+    );
+    let e = Config::from_map(&vars).unwrap_err().to_string();
+    assert!(
+        e.contains("SIGILLR_PRIVATE_DATABASE_URL") && !e.contains("private-pw"),
+        "{e}"
+    );
+
+    // `config show` prints the same, from the real environment.
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .args(["config", "show"])
+        .env_clear()
+        .envs(&required())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("SIGILLR_LISTEN = 0.0.0.0:8443 (default)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("index-pw"), "{stdout}");
+}
+
+/// Setting both `X` and `X_FILE` is invalid.
+#[test]
+fn both_value_and_file_is_invalid() {
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_INDEX_DATABASE_URL_FILE".into(),
+        "/run/secrets/index".into(),
+    );
+    let e = Config::from_map(&vars).unwrap_err();
+    assert!(e.missing.is_empty());
+    assert_eq!(e.invalid.len(), 1);
+    assert_eq!(e.invalid[0].0.env, "SIGILLR_INDEX_DATABASE_URL");
+    assert!(
+        e.to_string().contains(
+            "set either SIGILLR_INDEX_DATABASE_URL or SIGILLR_INDEX_DATABASE_URL_FILE, not both"
+        ),
+        "{e}"
+    );
+}
+
+/// Security lifetimes may only be shortened from their defaults.
+#[test]
+fn lifetimes_may_only_be_shortened() {
+    let mut vars = required();
+    vars.insert("SIGILLR_ACCESS_TOKEN_LIFETIME".into(), "5m".into());
+    let c = Config::from_map(&vars).expect("shorter is accepted");
+    assert_eq!(c.lifetimes.access_token, Duration::from_secs(300));
+
+    vars.insert("SIGILLR_ACCESS_TOKEN_LIFETIME".into(), "11m".into());
+    vars.insert("SIGILLR_REFRESH_ABSOLUTE".into(), "31d".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert_eq!(e.invalid.len(), 2, "{text}");
+    assert!(
+        text.contains("SIGILLR_ACCESS_TOKEN_LIFETIME")
+            && text.contains("may only be shortened, at most 10m"),
+        "{text}"
+    );
+    assert!(text.contains("SIGILLR_REFRESH_ABSOLUTE"), "{text}");
+}
+
+/// An unknown `SIGILLR_*` variable is reported for a warning, and is not an error.
+#[test]
+fn unknown_sigillr_variable_warns() {
+    let mut vars = required();
+    vars.insert("SIGILLR_LISTENN".into(), "0.0.0.0:1".into());
+    vars.insert("SIGILLR_LISTEN_FILE".into(), "/x".into());
+    vars.insert("SIGILLR_ACCEPTED_ISSUERS".into(), "reserved".into());
+    vars.insert("PATH".into(), "/bin".into());
+    let c = Config::from_map(&vars).expect("unknown variables are not errors");
+    assert_eq!(
+        c.unknown,
+        vec![
+            "SIGILLR_LISTENN".to_owned(),
+            "SIGILLR_LISTEN_FILE".to_owned()
+        ]
+    );
+
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .args(["config", "show"])
+        .env_clear()
+        .envs(&required())
+        .env("SIGILLR_LISTENN", "0.0.0.0:1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("SIGILLR_LISTENN"), "{stderr}");
+}
+
+/// A free loopback address: bound, then released.
+fn free_addr() -> std::net::SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn serve(vars: &[(&str, &str)]) -> (std::process::Output, Duration) {
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .arg("serve")
+        .env_clear()
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    (out, started.elapsed())
+}
+
+/// R-2: without the registry location or the index database, `serve` exits 78 at once, names
+/// each missing setting on its own line, and binds nothing.
+#[test]
+fn missing_required_setting_refuses_start() {
+    let addr = free_addr().to_string();
+    let base = [
+        ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
+        ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
+        ("SIGILLR_LISTEN", addr.as_str()),
+    ];
+    let (out, took) = serve(&base);
+    assert_eq!(out.status.code(), Some(78));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    for var in ["SIGILLR_REGISTRY_PATH", "SIGILLR_INDEX_DATABASE_URL"] {
+        assert_eq!(
+            lines.iter().filter(|l| l.contains(var)).count(),
+            1,
+            "{var}: {stderr}"
+        );
+    }
+    assert!(
+        std::net::TcpStream::connect(&addr).is_err(),
+        "nothing listens on {addr}"
+    );
+
+    // Only the index database missing: only it is named. (The registry signing key, required
+    // since the design was written, is given too.)
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().to_str().unwrap();
+    let key = dir.path().join("signing_key");
+    let key = key.to_str().unwrap();
+    let mut vars = base.to_vec();
+    vars.push(("SIGILLR_REGISTRY_PATH", registry));
+    vars.push(("SIGILLR_REGISTRY_SIGNING_KEY_FILE", key));
+    vars.push(("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"));
+    vars.push(("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"));
+    vars.push(("SIGILLR_CSRF_KEY", CSRF_KEY));
+    vars.push(("SIGILLR_SEAL_KEY", SEAL_KEY));
+    let (out, took) = serve(&vars);
+    assert_eq!(out.status.code(), Some(78));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "missing required setting SIGILLR_INDEX_DATABASE_URL (index database)"
+    );
+    assert!(
+        std::net::TcpStream::connect(&addr).is_err(),
+        "nothing listens on {addr}"
+    );
+}
+
+/// Durations take the `humantime` notation and refuse zero and nonsense.
+#[test]
+fn durations_parse_in_humantime_notation() {
+    assert_eq!(dur("60s"), Duration::from_secs(60));
+    assert_eq!(dur("5m"), Duration::from_secs(300));
+    assert_eq!(dur("48h"), Duration::from_secs(48 * 3600));
+    assert_eq!(dur("7d"), Duration::from_secs(7 * 86_400));
+    assert_eq!(dur("1h 30m"), Duration::from_secs(5400));
+    assert_eq!(dur("250ms"), Duration::from_millis(250));
+    for bad in ["", "0s", "5", "m", "5x", "-5s", "99999999999999999999s"] {
+        assert!(parse::duration(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// FEAT-022 R-2 (failure handling): an unreachable private store does not stop start-up; it is
+/// reported by `readiness`. `Service::start` needs an index, so this uses the index's `TestDb`.
+#[tokio::test]
+async fn service_starts_when_private_store_unreachable() {
+    let mut reg = sigillr_testkit::TempRegistry::new();
+    reg.close();
+    let db = sigillr_testkit::pg::TestDb::new();
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_REGISTRY_PATH".into(),
+        reg.path().to_str().expect("utf8").into(),
+    );
+    vars.insert(
+        "SIGILLR_REGISTRY_SIGNING_KEY_FILE".into(),
+        reg.signing_key_path().to_str().expect("utf8").into(),
+    );
+    vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().into());
+    vars.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        "postgres://u:p@127.0.0.1:1/private".into(),
+    );
+    vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
+    let config = Config::from_map(&vars).expect("config");
+    let service = sigillr::service::Service::start(config)
+        .await
+        .expect("starts without the private store");
+    let r = service.readiness().await;
+    assert!(r.registry && r.index, "{:?}", r.problems);
+    assert!(!r.private);
+    assert!(r.ready(), "the private store is not required for ready");
+    assert!(r.problems.iter().any(|p| p.starts_with("private store")));
+}
+
+/// FTR-001: without an endpoint there is no audit sink configuration (development); with one,
+/// the bucket, the writer credential and the spool directory are required, the secret is never
+/// shown, and the retention may only be lengthened.
+#[test]
+fn audit_settings_required_with_endpoint() {
+    let c = Config::from_map(&required()).expect("required settings suffice");
+    assert!(c.audit.is_none());
+
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_AUDIT_S3_ENDPOINT".into(),
+        "https://s3.example".into(),
+    );
+    let e = Config::from_map(&vars).expect_err("incomplete audit settings");
+    let missing: Vec<&str> = e.missing.iter().map(|s| s.env).collect();
+    for env in [
+        "SIGILLR_AUDIT_S3_BUCKET",
+        "SIGILLR_AUDIT_S3_ACCESS_KEY_ID",
+        "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY",
+        "SIGILLR_AUDIT_SPOOL_DIR",
+    ] {
+        assert!(missing.contains(&env), "{env} missing: {missing:?}");
+    }
+
+    for (k, v) in [
+        ("SIGILLR_AUDIT_S3_BUCKET", "sigillr-audit"),
+        ("SIGILLR_AUDIT_S3_ACCESS_KEY_ID", "writer"),
+        ("SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY", "s3cr3t"),
+        ("SIGILLR_AUDIT_SPOOL_DIR", "/var/lib/sigillr/audit"),
+    ] {
+        vars.insert(k.into(), v.into());
+    }
+    let c = Config::from_map(&vars).expect("complete audit settings");
+    let a = c.audit.as_ref().expect("the S3 sink is configured");
+    assert_eq!(a.bucket, "sigillr-audit");
+    assert_eq!(a.region, "us-east-1");
+    assert_eq!(a.retention, std::time::Duration::from_secs(2557 * 86_400));
+    assert_eq!(a.spool_max_bytes, 1 << 30);
+    assert_eq!(a.batch_max_bytes, 1 << 20);
+    assert_eq!(a.batch_max_age, std::time::Duration::from_secs(5));
+    let secret = setting("SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY").expect("in SETTINGS");
+    assert_eq!(c.shown(secret), "(set)");
+    assert!(
+        !format!("{a:?}").contains("s3cr3t"),
+        "Debug redacts the secret"
+    );
+
+    vars.insert("SIGILLR_AUDIT_RETENTION".into(), "365d".into());
+    let e = Config::from_map(&vars).expect_err("a shorter retention");
+    assert!(
+        e.invalid
+            .iter()
+            .any(|(s, why)| s.env == "SIGILLR_AUDIT_RETENTION" && why.contains("lengthened")),
+        "{e}"
+    );
+}

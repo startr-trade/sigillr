@@ -1,0 +1,861 @@
+//! The container image, its release jobs, its scan exceptions and the reference deployment (FEAT-023).
+
+use sigillr_archtest::read;
+use std::collections::BTreeMap;
+
+struct Job {
+    needs: Vec<String>,
+    body: String,
+}
+
+/// The jobs of a workflow: name -> (`needs`, raw text), read by indentation (no YAML dependency).
+fn jobs(text: &str) -> BTreeMap<String, Job> {
+    let mut out: BTreeMap<String, Job> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    let mut in_jobs = false;
+    for line in text.lines() {
+        if line.starts_with("jobs:") {
+            in_jobs = true;
+            continue;
+        }
+        if !in_jobs {
+            continue;
+        }
+        if line.starts_with("  ") && !line.starts_with("   ") && line.trim_end().ends_with(':') {
+            let name = line.trim().trim_end_matches(':').to_string();
+            out.insert(
+                name.clone(),
+                Job {
+                    needs: vec![],
+                    body: String::new(),
+                },
+            );
+            current = Some(name);
+            continue;
+        }
+        if let Some(job) = current.as_ref().and_then(|n| out.get_mut(n)) {
+            job.body.push_str(line);
+            job.body.push('\n');
+            if let Some(v) = line.strip_prefix("    needs:") {
+                job.needs = v
+                    .trim()
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
+        }
+    }
+    out
+}
+
+fn job<'a>(jobs: &'a BTreeMap<String, Job>, name: &str) -> &'a Job {
+    jobs.get(name)
+        .unwrap_or_else(|| panic!("release.yml has no `{name}` job"))
+}
+
+/// The Dockerfile's instructions, comments dropped and `\` continuations joined.
+fn instructions(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if cur.is_empty() && (t.is_empty() || t.starts_with('#')) {
+            continue;
+        }
+        if let Some(head) = t.strip_suffix('\\') {
+            cur.push_str(head.trim_end());
+            cur.push(' ');
+        } else {
+            cur.push_str(t);
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn is_sha256_pin(image: &str) -> bool {
+    image.split_once("@sha256:").is_some_and(|(_, d)| {
+        d.len() == 64 && d.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+    })
+}
+
+/// R-1 supporting (B-025, B-039). Every `FROM` of an image is pinned by digest and none says
+/// `latest`; the last stage runs as a numeric non-root user; `ENTRYPOINT` is exec form; the
+/// dependency and binary builds are `--locked`.
+#[test]
+fn dockerfile_is_hardened() {
+    let text = read("Dockerfile");
+    let ins = instructions(&text);
+    let mut stages: Vec<String> = vec![];
+    let mut last_stage_start = 0;
+    for (i, l) in ins.iter().enumerate() {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        if !words
+            .first()
+            .is_some_and(|w| w.eq_ignore_ascii_case("FROM"))
+        {
+            continue;
+        }
+        last_stage_start = i;
+        let image = words
+            .iter()
+            .skip(1)
+            .find(|w| !w.starts_with("--"))
+            .expect("FROM names an image");
+        assert!(
+            !image.to_ascii_lowercase().contains(":latest"),
+            "`{l}` uses a latest tag"
+        );
+        if !stages.iter().any(|s| s == image) {
+            assert!(is_sha256_pin(image), "`{l}` is not pinned by @sha256:");
+        }
+        if let Some(pos) = words.iter().position(|w| w.eq_ignore_ascii_case("AS")) {
+            stages.push(words[pos + 1].to_string());
+        }
+    }
+    assert!(stages.len() >= 2, "expected a multi-stage Dockerfile");
+    let last = &ins[last_stage_start..];
+    let user = last
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("USER "))
+        .expect("the last stage sets USER");
+    let uid = user.trim().split(':').next().expect("uid");
+    let uid: u32 = uid
+        .parse()
+        .unwrap_or_else(|_| panic!("USER `{user}` is not numeric"));
+    assert_ne!(uid, 0, "the last stage runs as root");
+    let entry = last
+        .iter()
+        .find_map(|l| l.strip_prefix("ENTRYPOINT "))
+        .expect("the last stage sets ENTRYPOINT");
+    assert!(
+        entry.trim_start().starts_with('['),
+        "ENTRYPOINT is not exec form: {entry}"
+    );
+    for step in ["cargo chef cook", "cargo build"] {
+        let l = ins
+            .iter()
+            .find(|l| l.contains(step))
+            .unwrap_or_else(|| panic!("no `{step}` step"));
+        assert!(l.contains("--locked"), "`{step}` does not run --locked");
+    }
+}
+
+/// R-1 supporting (B-020). The `image` job waits for `ci-green` and builds the commit it was
+/// triggered on (no other ref is checked out).
+#[test]
+fn release_workflow_builds_image_from_tag_commit() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let image = job(&jobs, "image");
+    assert!(
+        image.needs.iter().any(|n| n == "ci-green"),
+        "image does not need ci-green"
+    );
+    assert!(
+        !image.body.lines().any(|l| l.trim().starts_with("ref:")),
+        "image checks out another ref"
+    );
+    assert!(
+        image.body.contains("docker/build-push-action@")
+            && image
+                .body
+                .contains("outputs: type=oci,dest=sigillr-image.tar"),
+        "image does not build the OCI archive"
+    );
+    assert!(
+        image.body.contains("REVISION=${{ github.sha }}"),
+        "image does not label the revision"
+    );
+}
+
+/// R-2 (B-023, B-041, B-043, B-050, B-051). `image-scan` runs Trivy over the image archive
+/// (HIGH,CRITICAL, fixable only, failing the job, the recorded exceptions only) and runs in a dry
+/// run; `publish-image` needs the scan and the smoke test, is skipped unless a tag was pushed,
+/// pushes the scanned archive and attests it; every image job has a timeout; image-scan.yml scans
+/// the published image weekly and on a Dockerfile, lockfile or exception change.
+#[test]
+fn release_workflow_scans_image_before_push() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let scan = job(&jobs, "image-scan");
+    for needle in [
+        "aquasecurity/trivy-action@",
+        "scan-type: image",
+        "input: sigillr-image.tar",
+        "severity: HIGH,CRITICAL",
+        "ignore-unfixed: true",
+        "exit-code: \"1\"",
+        "trivyignores: .trivyignore.yaml",
+    ] {
+        assert!(scan.body.contains(needle), "image-scan lacks `{needle}`");
+    }
+    assert!(
+        !scan.body.contains("dry_run") && !scan.body.contains("    if:"),
+        "image-scan must run in a dry run too"
+    );
+    let publish = job(&jobs, "publish-image");
+    for need in ["image-scan", "image-smoke"] {
+        assert!(
+            publish.needs.iter().any(|n| n == need),
+            "publish-image does not need {need}"
+        );
+    }
+    assert!(
+        publish
+            .body
+            .contains("    if: ${{ github.event_name == 'push' }}"),
+        "publish-image is not skipped outside a tag push"
+    );
+    assert!(
+        publish.body.contains("oci-archive:sigillr-image.tar"),
+        "publish-image does not push the scanned archive"
+    );
+    assert!(
+        publish.body.contains("actions/attest-build-provenance@")
+            && publish.body.contains("push-to-registry: true"),
+        "publish-image does not attest the image in the registry"
+    );
+    for name in [
+        "image",
+        "image-scan",
+        "image-scan-selftest",
+        "image-smoke",
+        "publish-image",
+    ] {
+        assert!(
+            job(&jobs, name).body.contains("    timeout-minutes:"),
+            "job `{name}` has no timeout"
+        );
+    }
+    let selftest = job(&jobs, "image-scan-selftest");
+    assert!(selftest.body.contains("scripts/image-scan-selftest.sh"));
+    assert!(selftest.body.contains("inputs.scan_selftest"));
+
+    let weekly = read(".github/workflows/image-scan.yml");
+    for needle in [
+        "schedule:",
+        "cron:",
+        "workflow_dispatch:",
+        "- Dockerfile",
+        "- Cargo.lock",
+        "- .trivyignore.yaml",
+        "aquasecurity/trivy-action@",
+        "scan-type: image",
+        "severity: HIGH,CRITICAL",
+        "ignore-unfixed: true",
+        "exit-code: \"1\"",
+        "trivyignores: .trivyignore.yaml",
+        "timeout-minutes:",
+    ] {
+        assert!(weekly.contains(needle), "image-scan.yml lacks `{needle}`");
+    }
+    assert!(
+        !weekly.contains("build-push-action") && !weekly.contains("docker build"),
+        "image-scan.yml must not rebuild the image"
+    );
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_date(s: &str) -> Option<i64> {
+    let s = s.trim().trim_matches(['"', '\'']);
+    let date = s.get(..10)?;
+    let mut parts = date.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| days_from_civil(y, m, d))
+}
+
+/// Longest life of a recorded exception, in days (placeholder pending Q-40).
+const MAX_EXCEPTION_DAYS: i64 = 90;
+
+/// R-2 supporting. Every `.trivyignore.yaml` entry names its `id`, says why in `statement`, and
+/// expires (`expired_at`) no more than 90 days from today.
+#[test]
+fn trivy_exceptions_are_recorded() {
+    let text = read(".trivyignore.yaml");
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_secs() as i64
+        / 86_400;
+    let mut entries: Vec<BTreeMap<String, String>> = vec![];
+    let mut in_vulns = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.starts_with('-') {
+            in_vulns = line.starts_with("vulnerabilities:");
+            continue;
+        }
+        if !in_vulns {
+            continue;
+        }
+        let t = line.trim_start();
+        let kv = if let Some(rest) = t.strip_prefix("- ") {
+            entries.push(BTreeMap::new());
+            rest
+        } else {
+            t
+        };
+        if let (Some(entry), Some((k, v))) = (entries.last_mut(), kv.split_once(':')) {
+            entry.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    for e in &entries {
+        let id = e.get("id").filter(|v| !v.is_empty());
+        let id = id.unwrap_or_else(|| panic!("an exception has no id: {e:?}"));
+        assert!(
+            e.get("statement")
+                .is_some_and(|v| !v.trim_matches(['"', '\'']).is_empty()),
+            "exception {id} has no statement"
+        );
+        let expiry = e
+            .get("expired_at")
+            .and_then(|v| parse_date(v))
+            .unwrap_or_else(|| panic!("exception {id} has no valid expired_at"));
+        assert!(
+            expiry - today <= MAX_EXCEPTION_DAYS,
+            "exception {id} expires more than {MAX_EXCEPTION_DAYS} days out"
+        );
+    }
+}
+
+/// The YAML documents of every manifest under `deploy/k8s`: (path, document text).
+fn k8s_docs() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("deploy/k8s") {
+            let p = e.expect("entry").path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "yaml") {
+                out.push(p);
+            }
+        }
+    }
+    let root = sigillr_archtest::repo_root();
+    let mut files = vec![];
+    walk(&root.join("deploy/k8s"), &mut files);
+    files.sort();
+    let mut out = vec![];
+    for p in files {
+        let rel = p
+            .strip_prefix(&root)
+            .expect("under the repository")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&p).expect("manifest");
+        for doc in text.split("\n---\n") {
+            out.push((rel.clone(), doc.to_string()));
+        }
+    }
+    out
+}
+
+fn kind_of(doc: &str) -> Option<&str> {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("kind: "))
+        .map(str::trim)
+}
+
+/// Pending Q-15, R-1 supporting (B-037, B-045, B-046, B-062, B-063). Every workload under
+/// `deploy/k8s` sets CPU and memory requests and a memory limit, runs non-root on a read-only root
+/// with no capabilities and no privilege escalation; every Deployment has a readiness probe;
+/// sigillr's own workloads use the `IMAGE_TAG` sentinel and any other image is pinned by digest; the
+/// sigillr Service has one port; the Secrets example holds no value.
+#[test]
+fn k8s_manifests_meet_baseline() {
+    let docs = k8s_docs();
+    let mut workloads = 0;
+    for (path, doc) in &docs {
+        let Some(kind) = kind_of(doc) else { continue };
+        let name = doc
+            .lines()
+            .find_map(|l| l.strip_prefix("  name: "))
+            .unwrap_or("?")
+            .trim();
+        let what = format!("{path}: {kind} {name}");
+        if matches!(kind, "Deployment" | "Job" | "StatefulSet" | "DaemonSet") {
+            workloads += 1;
+            let req = doc
+                .split("requests:")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{what} sets no resource requests"));
+            let req: String = req.lines().take(3).collect::<Vec<_>>().join("\n");
+            assert!(
+                req.contains("cpu:") && req.contains("memory:"),
+                "{what} lacks a cpu or memory request"
+            );
+            let lim = doc
+                .split("limits:")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{what} sets no resource limits"));
+            assert!(
+                lim.lines().take(3).any(|l| l.contains("memory:")),
+                "{what} lacks a memory limit"
+            );
+            for needle in [
+                "runAsNonRoot: true",
+                "readOnlyRootFilesystem: true",
+                "allowPrivilegeEscalation: false",
+                "drop: [\"ALL\"]",
+                "type: RuntimeDefault",
+            ] {
+                assert!(doc.contains(needle), "{what} lacks `{needle}`");
+            }
+            if kind == "Deployment" {
+                assert!(
+                    doc.contains("readinessProbe:"),
+                    "{what} has no readiness probe"
+                );
+            }
+            for image in doc.lines().filter_map(|l| l.trim().strip_prefix("image: ")) {
+                let image = image.trim();
+                if image.starts_with("ghcr.io/startr-trade/sigillr") {
+                    assert_eq!(
+                        image, "ghcr.io/startr-trade/sigillr:IMAGE_TAG",
+                        "{what} does not use the IMAGE_TAG sentinel"
+                    );
+                } else {
+                    assert!(
+                        path.starts_with("deploy/k8s/dev/"),
+                        "{what} runs a foreign image outside dev/"
+                    );
+                    assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
+                }
+            }
+        }
+        if kind == "Service" && name == "sigillr" {
+            assert_eq!(
+                doc.matches("targetPort:").count(),
+                1,
+                "{what} must have exactly one port (B-037)"
+            );
+        }
+        if kind == "Secret" {
+            assert_eq!(
+                path, "deploy/k8s/secrets.example.yaml",
+                "{what}: Secrets live only in the example, never with values"
+            );
+            let values = doc
+                .split_once("stringData:")
+                .map(|(_, v)| v)
+                .unwrap_or_else(|| panic!("{what} has no stringData"));
+            for l in values.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                if let Some((_, v)) = l.split_once(':') {
+                    assert_eq!(v.trim(), "\"\"", "{what} holds a value: {l}");
+                }
+            }
+        }
+    }
+    assert!(
+        workloads >= 3,
+        "expected the Deployment, the Job and the dev PostgreSQL"
+    );
+
+    // FEAT-023 T15: the registry-init Job is development only, and the module applies it only
+    // under the development switch.
+    let inits: Vec<&String> = docs
+        .iter()
+        .filter(|(_, d)| d.contains("app.kubernetes.io/component: registry-init"))
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(
+        inits,
+        ["deploy/k8s/dev/registry-init.yaml"],
+        "the registry-init Job must be in deploy/k8s/dev/ only"
+    );
+    let main = std::fs::read_to_string(
+        sigillr_archtest::repo_root().join("deploy/tofu/modules/sigillr/main.tf"),
+    )
+    .expect("main.tf");
+    let refs: Vec<&str> = main
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("registry-init"))
+        .collect();
+    assert!(
+        !refs.is_empty() && refs.iter().all(|l| l.contains("if var.dev_postgres")),
+        "the module must name dev/registry-init only under `if var.dev_postgres`: {refs:?}"
+    );
+
+    // FEAT-023 T15, T16: the migration Job holds no key: no ConfigMap, not the server's volume,
+    // and it mounts no Secret key other than the two database addresses.
+    let (_, migrate) = docs
+        .iter()
+        .find(|(p, _)| p == "deploy/k8s/migrate-job.yaml")
+        .expect("the migration Job");
+    let volumes = migrate.split("\n      volumes:").nth(1).unwrap_or("");
+    assert!(
+        !volumes.contains("persistentVolumeClaim:"),
+        "the migration Job mounts the server's volume"
+    );
+    assert!(
+        !migrate.contains("envFrom:") && !migrate.contains("configMapKeyRef"),
+        "the migration Job reads the ConfigMap (it must not get SIGILLR_REGISTRY_PATH)"
+    );
+    assert_eq!(
+        volumes.matches("secret:").count(),
+        volumes.matches("items:").count(),
+        "the migration Job mounts a whole Secret"
+    );
+    let keys: Vec<&str> = migrate
+        .lines()
+        .filter_map(|l| l.split_once("key: "))
+        .map(|(_, k)| k.split([',', ' ', '}']).next().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        keys,
+        ["SIGILLR_INDEX_DATABASE_URL", "SIGILLR_PRIVATE_DATABASE_URL"],
+        "the migration Job mounts a Secret key other than the two database addresses"
+    );
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).expect("create dir");
+    for e in std::fs::read_dir(from).expect("read dir") {
+        let e = e.expect("entry");
+        let name = e.file_name();
+        if name == ".terraform" || name.to_string_lossy().contains(".tfstate") {
+            continue;
+        }
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(name));
+        } else {
+            std::fs::copy(&p, to.join(name)).expect("copy file");
+        }
+    }
+}
+
+/// The OpenTofu roots `tofu validate` checks.
+const TOFU_ROOTS: &[&str] = &[
+    "tofu/modules/sigillr",
+    "tofu/envs/kind",
+    "tofu/envs/example",
+];
+
+/// Pending Q-15, R-1 supporting (B-012). `tofu validate` passes for the module and each env. Runs
+/// only when `tofu` is on PATH (set `$TOFU` to use another binary), on a copy of `deploy/` so no
+/// `.terraform` or lock file lands in the repository; providers are cached in
+/// `$TF_PLUGIN_CACHE_DIR` (default `~/.cache/sigillr-tofu-plugins`).
+#[test]
+fn tofu_module_validates() {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if std::process::Command::new(&tofu)
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        println!("tofu_module_validates: skipped, `{tofu}` is not on PATH");
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-validate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{home}/.cache/sigillr-tofu-plugins")
+    });
+    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    for root in TOFU_ROOTS {
+        let dir = work.join(root);
+        for args in [
+            &["init", "-backend=false", "-input=false", "-no-color"][..],
+            &["validate", "-no-color"][..],
+        ] {
+            let out = std::process::Command::new(&tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", &cache)
+                .env("TF_IN_AUTOMATION", "1")
+                .output()
+                .expect("run tofu");
+            assert!(
+                out.status.success(),
+                "tofu {} failed in deploy/{root}:\n{}{}",
+                args[0],
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The body of `variable "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
+fn tf_variable<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("variable \"{name}\" {{"))?;
+    let body = &text[start..];
+    let end = body.find("\n}").map_or(body.len(), |e| e + 2);
+    Some(&body[..end])
+}
+
+/// R-3. The module takes `public_origin` and `login_origin` with no default, writes them as
+/// `SIGILLR_PUBLIC_ORIGIN` and `SIGILLR_CERT_ORIGIN`, mounts both TLS Secrets and outputs both
+/// names; no module default names an instance, domain or upstream; `envs/example` names no host
+/// outside `example.org`.
+#[test]
+fn tofu_module_takes_both_origins() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    for name in ["public_origin", "login_origin", "image_tag"] {
+        let body =
+            tf_variable(&vars, name).unwrap_or_else(|| panic!("the module lacks variable {name}"));
+        assert!(
+            !body.lines().any(|l| l.trim_start().starts_with("default")),
+            "variable {name} must have no default"
+        );
+    }
+    for l in vars
+        .lines()
+        .filter(|l| l.trim_start().starts_with("default"))
+    {
+        assert!(
+            !l.contains("://")
+                && !l.contains("provr")
+                && !l.contains(".dev")
+                && !l.contains(".org"),
+            "a module default names an instance, domain or upstream: {l}"
+        );
+    }
+    for name in ["tls_secret_name", "login_tls_secret_name"] {
+        assert!(
+            tf_variable(&vars, name).is_some(),
+            "the module lacks variable {name}"
+        );
+    }
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    assert!(main.contains("SIGILLR_PUBLIC_ORIGIN = var.public_origin"));
+    assert!(main.contains("SIGILLR_CERT_ORIGIN   = var.login_origin"));
+    assert!(
+        main.contains("${var.tls_secret_name}") && main.contains("${var.login_tls_secret_name}")
+    );
+    let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
+    assert!(
+        outputs.contains("output \"dns_names\""),
+        "no dns_names output"
+    );
+
+    let deployment = read("deploy/k8s/deployment.yaml");
+    for (secret, mount) in [
+        (
+            "secretName: sigillr-tls\n",
+            "mountPath: /run/secrets/sigillr-tls, readOnly: true",
+        ),
+        (
+            "secretName: sigillr-login-tls\n",
+            "mountPath: /run/secrets/sigillr-login-tls, readOnly: true",
+        ),
+    ] {
+        assert!(
+            deployment.contains(secret),
+            "the Deployment lacks `{secret}`"
+        );
+        assert!(deployment.contains(mount), "the Deployment lacks `{mount}`");
+    }
+    let config = read("deploy/k8s/configmap.yaml");
+    for key in [
+        "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: \"/run/secrets/sigillr-login-tls/tls.crt\"",
+        "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE: \"/run/secrets/sigillr-login-tls/tls.key\"",
+    ] {
+        assert!(config.contains(key), "the ConfigMap lacks `{key}`");
+    }
+
+    for file in [
+        "deploy/tofu/envs/example/main.tf",
+        "deploy/tofu/envs/example/variables.tf",
+        "deploy/tofu/envs/example/terraform.tfvars.example",
+    ] {
+        let text = read(file);
+        for (i, _) in text.match_indices("://") {
+            let host: String = text[i + 3..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || ".-".contains(*c))
+                .collect();
+            // A sentence may end right after the URL: its full stop is not part of the host.
+            let host = host.trim_end_matches('.');
+            let allowed = host == "example.org"
+                || host.ends_with(".example.org")
+                || host == "github.com"
+                    && text[i..].starts_with("://github.com/startr-trade/sigillr");
+            assert!(allowed, "{file} names a host outside example.org: {host}");
+        }
+        assert!(!text.contains("provr"), "{file} names an instance");
+    }
+    let example_vars = read("deploy/tofu/envs/example/variables.tf");
+    for name in [
+        "public_origin",
+        "login_origin",
+        "database_url_secret",
+        "kubeconfig_path",
+    ] {
+        let body = tf_variable(&example_vars, name)
+            .unwrap_or_else(|| panic!("envs/example lacks variable {name}"));
+        assert!(
+            !body.lines().any(|l| l.trim_start().starts_with("default")),
+            "envs/example variable {name} must have no default"
+        );
+    }
+}
+
+/// The settings that are required only when another one is in force: (needed, when). The second
+/// is in force when the deploy files give it a value or its default is a value (as
+/// `SIGILLR_SEALER=local` is). Kept beside `Config::build`'s own checks
+/// (`crates/sigillr/src/config/mod.rs`); a new conditional requirement adds its row here.
+const REQUIRED_WHEN: &[(&str, &str)] = &[
+    ("SIGILLR_SEAL_KEY", "SIGILLR_SEALER"),
+    ("SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", "SIGILLR_CERT_ORIGIN"),
+    ("SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", "SIGILLR_CERT_ORIGIN"),
+    ("SIGILLR_TRANSIT_TOKEN_FILE", "SIGILLR_TRANSIT_ADDR"),
+    ("SIGILLR_AUDIT_S3_BUCKET", "SIGILLR_AUDIT_S3_ENDPOINT"),
+    (
+        "SIGILLR_AUDIT_S3_ACCESS_KEY_ID",
+        "SIGILLR_AUDIT_S3_ENDPOINT",
+    ),
+    (
+        "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY",
+        "SIGILLR_AUDIT_S3_ENDPOINT",
+    ),
+];
+
+/// FEAT-023 T17. Every row of the settings table that the server requires (its default is
+/// `Required`, or it is required under another row that is in force, [`REQUIRED_WHEN`]) has a
+/// source in the deploy files: a ConfigMap entry (or one the module writes), or a Deployment env
+/// entry, as the variable itself or its `_FILE` form. A `_FILE` path into Secret sigillr is an item
+/// the Deployment mounts, a key of `secrets.example.yaml` and a key the kind environment generates.
+#[test]
+fn required_settings_have_a_deploy_source() {
+    let root = sigillr_archtest::repo_root();
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|_| panic!("{p}"));
+    let table = read("crates/sigillr/src/config/settings.rs");
+    let configmap = read("deploy/k8s/configmap.yaml");
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let module = read("deploy/tofu/modules/sigillr/main.tf");
+    let example = read("deploy/k8s/secrets.example.yaml");
+    let kind = read("deploy/tofu/envs/kind/main.tf");
+
+    // (env, name, default): "required", "value" or "unset".
+    let rows: Vec<(&str, &str, &str)> = table
+        .lines()
+        .filter(|l| l.trim_start().starts_with("s(\""))
+        .map(|l| {
+            let parts: Vec<&str> = l.split('"').collect();
+            let rest = parts.get(4).copied().unwrap_or("");
+            let default = if rest.contains(" Required,") {
+                "required"
+            } else if rest.contains(" Value(") {
+                "value"
+            } else {
+                "unset"
+            };
+            (parts[3], parts[1], default)
+        })
+        .collect();
+    assert!(
+        rows.len() > 50 && rows.iter().any(|r| r.0 == "SIGILLR_SEAL_KEY"),
+        "the settings table was not read: {} rows",
+        rows.len()
+    );
+
+    // What the server's container is given: the ConfigMap (with what the module writes into it)
+    // and the Deployment's own env entries.
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    for l in configmap.lines().filter(|l| l.starts_with("  SIGILLR_")) {
+        if let Some((k, v)) = l.trim().split_once(':') {
+            given.insert(k.to_owned(), v.trim().trim_matches('"').to_owned());
+        }
+    }
+    for l in module
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("SIGILLR_"))
+    {
+        if let Some((k, _)) = l.split_once('=') {
+            given.insert(k.trim().to_owned(), String::new());
+        }
+    }
+    for l in deployment.lines().map(str::trim) {
+        if let Some(k) = l.strip_prefix("- name: SIGILLR_") {
+            given.insert(format!("SIGILLR_{}", k.trim()), String::new());
+        }
+    }
+    let source = |env: &str| {
+        given
+            .get(env)
+            .or_else(|| given.get(&format!("{env}_FILE")))
+            .cloned()
+    };
+    let in_force =
+        |env: &str| source(env).is_some() || rows.iter().any(|r| r.0 == env && r.2 == "value");
+
+    let mut needed: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r.2 == "required")
+        .map(|r| (r.0, r.1))
+        .collect();
+    for (env, when) in REQUIRED_WHEN {
+        let row = rows
+            .iter()
+            .find(|r| r.0 == *env)
+            .unwrap_or_else(|| panic!("REQUIRED_WHEN names {env}, which is not a setting"));
+        if in_force(when) {
+            needed.push((row.0, row.1));
+        }
+    }
+
+    let mut gaps = vec![];
+    for (env, name) in needed {
+        let Some(value) = source(env) else {
+            gaps.push(format!("{env} ({name}) has no source in deploy/"));
+            continue;
+        };
+        // A file in Secret sigillr: mounted, documented and generated for kind.
+        if let Some(file) = value.strip_prefix("/run/secrets/sigillr/") {
+            if !deployment.contains(&format!("path: {file} }}")) {
+                gaps.push(format!(
+                    "{env} ({name}): the Deployment does not mount key {file}"
+                ));
+            }
+            if !example.contains(&format!("\n  {file}: \"\"")) {
+                gaps.push(format!(
+                    "{env} ({name}): secrets.example.yaml has no key {file}"
+                ));
+            }
+            if !kind.contains(&format!(" {file} ")) && !kind.contains(&format!("\"{file}\"")) {
+                gaps.push(format!(
+                    "{env} ({name}): the kind environment does not set key {file}"
+                ));
+            }
+        } else if let Some(dir) = value
+            .strip_prefix("/run/secrets/")
+            .and_then(|r| r.split('/').next())
+            && !deployment.contains(&format!("mountPath: /run/secrets/{dir},"))
+        {
+            gaps.push(format!(
+                "{env} ({name}): the Deployment mounts nothing at /run/secrets/{dir}"
+            ));
+        }
+    }
+    assert!(
+        gaps.is_empty(),
+        "required settings without a source:\n{}",
+        gaps.join("\n")
+    );
+}

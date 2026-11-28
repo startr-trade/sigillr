@@ -1,0 +1,47 @@
+[package]
+name = "sigillr-oidc"
+description = "sigillr: the OpenID Connect provider (discovery, JWKS, signing keys, client registry)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+data-encoding.workspace = true
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+sigillr-account.workspace = true
+sigillr-model.workspace = true
+sigillr-pki.workspace = true
+sigillr-private.workspace = true
+sigillr-web.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+utoipa = { version = "6", features = ["time", "uuid"] }
+
+[dev-dependencies]
+criterion.workspace = true
+secrecy.workspace = true
+sigillr-testkit.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[bench]]
+name = "sign"
+harness = false
+
+[[bench]]
+name = "token"
+harness = false
+
+[lints]
+workspace = true

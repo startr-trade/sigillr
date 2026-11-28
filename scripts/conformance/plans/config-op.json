@@ -1,0 +1,9 @@
+{
+  "_plan": "oidcc-config-certification-test-plan",
+  "_note": "Config OP: the discovery document and the JWKS. @PLACEHOLDERS@ are filled in by run.sh.",
+  "alias": "sigillr-config-op",
+  "description": "sigillr local instance, Config OP",
+  "server": {
+    "discoveryUrl": "@ISSUER@/.well-known/openid-configuration"
+  }
+}

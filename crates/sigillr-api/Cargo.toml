@@ -8,5 +8,42 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "matched-path", "query", "tokio", "tower-log", "tracing"] }
+http = "1"
+prost = "0.14"
+prost-types = "0.14"
+serde.workspace = true
+serde_json.workspace = true
+sigillr-index.workspace = true
+sigillr-model.workspace = true
+sigillr-store.workspace = true
+sigillr-telemetry.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router"] }
+tonic-prost = "0.14"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "set-header", "trace"] }
+tracing.workspace = true
+utoipa = { version = "6", features = ["time", "uuid"] }
+utoipa-axum = "0.3"
+
+[build-dependencies]
+protox = "0.9"
+tonic-prost-build = "0.14"
+
+[dev-dependencies]
+http-body-util = "0.1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+secrecy.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+sigillr-testkit.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
 [lints]
 workspace = true

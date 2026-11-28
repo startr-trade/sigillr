@@ -1,0 +1,45 @@
+{
+  "_plan": "oidcc-test-plan[client_auth_type=mtls][response_type=code][response_mode=default][server_metadata=discovery][client_registration=static_client]",
+  "_note": "Basic OP: the code flow with PKCE S256. sigillr offers no shared client secret, so the plan runs with client_auth_type=mtls (self_signed_tls_client_auth) instead of the certification plan's client_secret_basic. @PLACEHOLDERS@ are filled in by run.sh.",
+  "alias": "sigillr-basic-op",
+  "description": "sigillr local instance, Basic OP",
+  "server": {
+    "discoveryUrl": "@ISSUER@/.well-known/openid-configuration"
+  },
+  "client": {
+    "client_id": "conformance-1",
+    "scope": "openid"
+  },
+  "mtls": {
+    "cert": "@CLIENT1_CERT@",
+    "key": "@CLIENT1_KEY@"
+  },
+  "client2": {
+    "client_id": "conformance-2",
+    "scope": "openid"
+  },
+  "mtls2": {
+    "cert": "@CLIENT2_CERT@",
+    "key": "@CLIENT2_KEY@"
+  },
+  "consent": {},
+  "browser": [
+    {
+      "match": "@CERT_ORIGIN@/oauth2/authorize*",
+      "tasks": [
+        {
+          "task": "Approve on the consent screen",
+          "match": "@CERT_ORIGIN@/oauth2/authorize*",
+          "commands": [
+            ["click", "xpath", "//button[@value='approve']"]
+          ]
+        },
+        {
+          "task": "Back to the suite",
+          "match": "*/test/a/sigillr-basic-op/callback*",
+          "commands": [["wait", "id", "submission_complete", 10]]
+        }
+      ]
+    }
+  ]
+}

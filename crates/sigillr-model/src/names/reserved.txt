@@ -1,0 +1,14 @@
+# Reserved user_ids (Q-1 answer (a), design/questions-2026-11-22.md), lowercase, sorted.
+abuse
+admin
+api
+koshr
+provr
+registry
+root
+security
+sigillr
+startr
+support
+well-known
+www

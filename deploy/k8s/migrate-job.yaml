@@ -1,0 +1,74 @@
+# Migrations run as a Job with the new image before the new version starts (B-065, ADR-0028). The
+# name carries the release. A rollback, or an apply after the TTL removed the Job, reruns it; that
+# is safe because migrations are idempotent (B-066, decided 2026-11-23).
+# IMAGE_TAG is replaced by OpenTofu; never apply this file with the sentinel.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-migrate-IMAGE_TAG
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: migrate
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: migrate
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["migrate"]
+          # Only what `sigillr migrate` reads: the two database addresses, as files (`_FILE`), so no
+          # password is in the container's environment. No ConfigMap (so no SIGILLR_REGISTRY_PATH:
+          # the index pre-build is skipped and the server builds the index at start), no other key
+          # and no server volume (FEAT-023 T15, T16).
+          env:
+            - name: SIGILLR_INDEX_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_INDEX_DATABASE_URL
+            - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # Placeholders until FEAT-021's load benchmark measures steady-state use.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - { name: database, mountPath: /run/secrets/sigillr-db, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        # Just the two database addresses of Secret sigillr: no signing key, no TLS key.
+        - name: database
+          secret:
+            secretName: sigillr
+            items:
+              - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+        - name: tmp
+          emptyDir: {}
