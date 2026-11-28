@@ -1,7 +1,9 @@
 //! `sigillr migrate`: the migration job's one command (FEAT-014).
 //!
-//! It applies the private-store migrations, then runs `index prepare` (FEAT-012). It exits 0
-//! printing the applied versions, and 1 naming the failing step.
+//! It applies the private-store migrations, then runs `index prepare` (FEAT-012) when a
+//! registry source is configured (`SIGILLR_REGISTRY_PATH`). Without one it says the pre-build is
+//! skipped: the server builds the index itself at start. It exits 0 printing the applied
+//! versions, and 1 naming the failing step.
 
 use std::process::ExitCode;
 
@@ -45,6 +47,10 @@ pub fn run() -> ExitCode {
             eprintln!("private store migration failed: {e}");
             return ExitCode::FAILURE;
         }
+    }
+    if std::env::var_os("SIGILLR_REGISTRY_PATH").is_none() {
+        println!("index pre-build skipped: no registry source");
+        return ExitCode::SUCCESS;
     }
     index::run(IndexCommand::Prepare { from: None })
 }
