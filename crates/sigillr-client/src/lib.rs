@@ -40,6 +40,8 @@ pub mod clock;
 mod error;
 mod fetch;
 mod pin;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod transport;
 pub mod wire;
 

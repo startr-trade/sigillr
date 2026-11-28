@@ -217,3 +217,36 @@ proptest! {
         decode_all(&body);
     }
 }
+
+/// T11: `public_key` is decoded when the server sends it (FTR-005 T1) and is `None` when it
+/// does not (the server as built today), on a key answer and on an identity's key entries.
+#[test]
+fn client_decodes_public_key_when_present() {
+    let key: KeyLookup = serde_json::from_str(KEY).expect("key.json decodes");
+    assert!(key.public_key.is_none(), "absent from the server as built");
+    let id: IdentityLookup = serde_json::from_str(IDENTITY).expect("identity.json decodes");
+    assert!(id.keys.iter().all(|k| k.public_key.is_none()));
+
+    let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    let mut v: Value = serde_json::from_str(KEY).expect("JSON");
+    v["fingerprint"] = Value::from(format!("ssh:{}", "ab".repeat(32)));
+    v["key_type"] = Value::from("ssh");
+    v["usage"] = Value::from("signing");
+    v["algorithm"] = Value::from("ssh-ed25519");
+    v["public_key"] = Value::from(line);
+    let with = serde_json::to_string(&v).expect("JSON");
+    let key: KeyLookup = round_trip("key with public_key", &with);
+    assert_eq!(key.public_key.as_deref(), Some(line));
+
+    let mut v: Value = serde_json::from_str(IDENTITY).expect("JSON");
+    v["keys"][2]["public_key"] = Value::from(line);
+    let with = serde_json::to_string(&v).expect("JSON");
+    let id: IdentityLookup = round_trip("identity with public_key", &with);
+    assert_eq!(id.keys[2].public_key.as_deref(), Some(line));
+    assert!(id.keys[0].public_key.is_none());
+
+    let mut v: Value = serde_json::from_str(KEY).expect("JSON");
+    v["public_key"] = Value::Null;
+    let key: KeyLookup = serde_json::from_value(v).expect("null decodes");
+    assert!(key.public_key.is_none());
+}

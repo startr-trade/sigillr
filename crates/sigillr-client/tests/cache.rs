@@ -1,81 +1,12 @@
 //! Builder, cache and lookup tests with a fake transport and clock: no network.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use sigillr_client::{
-    Client, Clock, ConfigError, HttpResponse, Transport, TransportError, TransportErrorKind,
-};
-use time::OffsetDateTime;
+use sigillr_client::testing::{FakeClock, FakeTransport};
+use sigillr_client::{Client, ConfigError, HttpResponse, TransportError, TransportErrorKind};
 
 const INSTANCE: &str = "https://sigillr.provr.dev";
-
-/// A transport that records every URL and plays back canned results, repeating the last.
-#[derive(Default)]
-struct FakeTransport {
-    calls: Mutex<Vec<String>>,
-    replies: Mutex<VecDeque<Result<HttpResponse, TransportError>>>,
-    last: Mutex<Option<Result<HttpResponse, TransportError>>>,
-}
-
-impl FakeTransport {
-    fn new() -> Arc<Self> {
-        Arc::new(FakeTransport::default())
-    }
-
-    fn push(&self, r: Result<HttpResponse, TransportError>) {
-        self.replies.lock().unwrap().push_back(r);
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.lock().unwrap().len()
-    }
-}
-
-impl Transport for FakeTransport {
-    fn get(
-        &self,
-        url: &str,
-        _timeout: Duration,
-        _max_body: usize,
-    ) -> Result<HttpResponse, TransportError> {
-        self.calls.lock().unwrap().push(url.to_owned());
-        let next = self.replies.lock().unwrap().pop_front();
-        let mut last = self.last.lock().unwrap();
-        if let Some(r) = next {
-            *last = Some(r);
-        }
-        last.clone().expect("a canned reply")
-    }
-}
-
-/// A clock that moves only when told.
-struct FakeClock {
-    now: Mutex<Duration>,
-}
-
-impl FakeClock {
-    fn new() -> Arc<Self> {
-        Arc::new(FakeClock {
-            now: Mutex::new(Duration::from_secs(1000)),
-        })
-    }
-
-    fn advance(&self, d: Duration) {
-        *self.now.lock().unwrap() += d;
-    }
-}
-
-impl Clock for FakeClock {
-    fn monotonic(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn now_utc(&self) -> OffsetDateTime {
-        OffsetDateTime::UNIX_EPOCH + *self.now.lock().unwrap()
-    }
-}
 
 #[test]
 fn client_rejects_plain_http_except_loopback() {
@@ -270,7 +201,7 @@ fn client_serves_cached_answer_within_lifetime() {
     assert!(!cl.identity("ALICE").unwrap().from_cache);
     assert!(cl.identity("alice").unwrap().from_cache);
     assert_eq!(t.calls(), 1);
-    assert!(t.calls.lock().unwrap()[0].ends_with("/v1/identities/ALICE"));
+    assert!(t.urls()[0].ends_with("/v1/identities/ALICE"));
 
     // clear_cache drops everything.
     cl.clear_cache();

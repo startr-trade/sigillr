@@ -40,6 +40,10 @@ pub struct KeyLookup {
     /// Whether the query matched the primary key or a subkey (OpenPGP).
     #[serde(default)]
     pub matched_via: Option<MatchedVia>,
+    /// The public key itself; `None` from a server that does not send it (FEAT-021 as built,
+    /// before FTR-005 T1).
+    #[serde(default)]
+    pub public_key: Option<String>,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -87,6 +91,9 @@ pub struct KeyEntry {
     /// Whether the key is a primary key or a subkey (OpenPGP).
     #[serde(default)]
     pub matched_via: Option<MatchedVia>,
+    /// The public key itself; `None` from a server that does not send it.
+    #[serde(default)]
+    pub public_key: Option<String>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.

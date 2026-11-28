@@ -15,6 +15,13 @@ publish = true
 [lints]
 workspace = true
 
+[features]
+# Exports `testing::{FakeTransport, FakeClock}` for a dependent crate's tests; adds no dependency.
+testing = []
+
+[package.metadata.docs.rs]
+features = ["testing"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -29,4 +36,6 @@ rustls-native-certs = { workspace = true }
 rustls-pki-types = { workspace = true }
 
 [dev-dependencies]
+# The crate's own tests use the fakes it exports.
+sigillr-client = { path = ".", features = ["testing"] }
 proptest = { workspace = true }
