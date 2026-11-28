@@ -34,7 +34,7 @@ HEAVY_DOCKER := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes
 endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg actionlint docs no-c css image kind-up kind-test kind-down
+.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css image kind-up kind-test kind-down
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -51,6 +51,7 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 	@$(MAKE) --no-print-directory cross
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-pg
+	@$(MAKE) --no-print-directory obs-check
 	@if [ -z "$(NO_C_BASE)" ]; then echo "no-c: neither $(BASE) nor $(BASE_FALLBACK) resolves; running it"; \
 	 $(MAKE) --no-print-directory no-c; \
 	 elif [ -n "$(NO_C_CHANGED)" ]; then $(MAKE) --no-print-directory no-c; \
@@ -94,9 +95,33 @@ endif
 
 test-pg: ## The PostgreSQL tests (the #[ignore]d ones; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast
+	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability)'
 else
-	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored
+	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored \
+	  --skip dashboards_show_data_from_running_instance --skip alert_rules_read_only_emitted_metrics \
+	  --skip observability_check_runs_against_given_grafana --skip check_given_grafana_from_env
+endif
+
+# The observability check (FTR-007): the dashboards and alert rules in deploy/ proven against a
+# running instance. Local mode starts the pinned otel-lgtm stack, one at a time; afterwards the
+# containers carrying its label are removed whatever the result, and the tests' exit code is kept.
+OBS_LEFTOVERS = docker ps -aq --filter label=sigillr-test=observability | xargs -r docker rm -f -v >/dev/null
+
+obs-check: ## The observability check, local mode (FTR-007; needs Docker and the pinned otel-lgtm image).
+ifeq ($(NEXTEST),yes)
+	@rc=0; $(HEAVY_EXCL) cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'not test(=check_given_grafana_from_env)' || rc=$$?; \
+	 $(OBS_LEFTOVERS); exit $$rc
+else
+	@rc=0; $(HEAVY_EXCL) cargo test -p sigillr --locked --test observability -- --ignored --test-threads 1 --nocapture --skip check_given_grafana_from_env || rc=$$?; \
+	 $(OBS_LEFTOVERS); exit $$rc
+endif
+
+# The SIGILLR_OBS_* settings come from the environment and pass through to the test as they are.
+obs-check-remote: ## The observability check against a given Grafana: SIGILLR_OBS_GRAFANA_URL, a Viewer token (FTR-007).
+ifeq ($(NEXTEST),yes)
+	cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --success-output immediate -E 'test(=check_given_grafana_from_env)'
+else
+	cargo test -p sigillr --locked --test observability -- --ignored --nocapture --exact check_given_grafana_from_env
 endif
 
 actionlint: ## Lint the workflow files.
