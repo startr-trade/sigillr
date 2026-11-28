@@ -429,7 +429,8 @@ async fn sync_verifies_tls_name_through_connect_to() {
     .await;
     let ca = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki/root.cert.pem");
     let mut opts = fx.opts();
-    opts.upstream = Url::parse(&format!("https://sigillr.test:{port}/registry.git")).expect("url");
+    // the URL names the public origin's own port (here 1); connect_to's port is the one used
+    opts.upstream = Url::parse("https://sigillr.test:1/registry.git").expect("url");
     opts.connect_to = Some(("127.0.0.1".to_owned(), port));
     opts.ca_file = Some(ca.clone());
     let r = sigillr::sync::sync(&opts)

@@ -230,12 +230,21 @@ impl Upstream {
             let name = opts.upstream.host_str().unwrap_or_default().to_owned();
             builder = builder.resolve_to_addrs(&name, &addrs);
         }
+        // reqwest always connects to the URL's own port, so `connect_to`'s port goes into the
+        // request URL. The TLS name and the Host header's host stay the public name (the server
+        // matches the host, not the port): e.g. an origin on :8443 reached through Service :443.
+        let mut base = opts.upstream.clone();
+        if let Some((_, port)) = &opts.connect_to {
+            base.set_port(Some(*port)).map_err(|()| {
+                SyncError::Config("SIGILLR_SYNC_UPSTREAM has no port to set".into())
+            })?;
+        }
         let client = builder
             .build()
             .map_err(|e| SyncError::Config(format!("HTTP client: {e}")))?;
         Ok(Upstream {
             client,
-            base: opts.upstream.as_str().trim_end_matches('/').to_owned(),
+            base: base.as_str().trim_end_matches('/').to_owned(),
             deadline: Instant::now() + opts.timeout,
             bytes_left: AtomicU64::new(opts.max_bytes),
             bytes_read: AtomicU64::new(0),

@@ -65,12 +65,7 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
         let reader = open_reader(&path).map_err(IndexError::Store)?;
         let index = Index::connect(IndexConfig::new(SecretString::from(url))).await?;
         if prepare {
-            let head = reader.head()?;
-            let r = index.prepare(&reader, head).await?;
-            Ok(format!(
-                "prepared at {}: {} identities, {} keys in {:.1} s",
-                r.commit, r.identities, r.keys, r.seconds
-            ))
+            prepare_on(&index, &reader).await
         } else {
             status(&index, &reader).await
         }
@@ -85,6 +80,23 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prepares the next schema at `reader`'s head and returns the `prepared at …` line.
+async fn prepare_on(index: &Index, reader: &Reader) -> Result<String, IndexError> {
+    let head = reader.head()?;
+    let r = index.prepare(reader, head).await?;
+    Ok(format!(
+        "prepared at {}: {} identities, {} keys in {:.1} s",
+        r.commit, r.identities, r.keys, r.seconds
+    ))
+}
+
+/// The body `Prepare` runs, over a reader the caller opened (the migrate job's verified copy,
+/// opened with the pinned signers).
+pub(crate) async fn prepare_with(reader: &Reader, index_url: &str) -> Result<String, IndexError> {
+    let index = Index::connect(IndexConfig::new(SecretString::from(index_url.to_owned()))).await?;
+    prepare_on(&index, reader).await
 }
 
 async fn status(index: &Index, reader: &Reader) -> Result<String, IndexError> {
