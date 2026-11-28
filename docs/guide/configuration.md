@@ -6,6 +6,12 @@ Every variable is `SIGILLR_<NAME>`. A secret (marked *secret* below) may instead
 file's trailing newline is stripped. Setting both forms is an error. An empty value counts as not
 set.
 
+The one-off commands read their database addresses the same way: `sigillr migrate` takes
+`SIGILLR_PRIVATE_DATABASE_URL` or `SIGILLR_PRIVATE_DATABASE_URL_FILE`, and `sigillr index prepare`
+and `sigillr index status` take `SIGILLR_INDEX_DATABASE_URL` or `SIGILLR_INDEX_DATABASE_URL_FILE`,
+with the same rules. The Kubernetes migration Job mounts the two addresses as files, so no
+database password is in its environment.
+
 The service refuses to start, exit code 78, when a required setting is missing or any value is
 invalid. It names every problem, one per line, so they can all be fixed in one pass. A `SIGILLR_*`
 variable that names no setting is logged as a warning (it is likely a typo) and otherwise ignored.

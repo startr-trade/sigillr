@@ -15,9 +15,13 @@ use crate::cmd::index::{self, IndexCommand};
 
 /// Runs `sigillr migrate`.
 pub fn run() -> ExitCode {
-    let Ok(url) = std::env::var("SIGILLR_PRIVATE_DATABASE_URL") else {
-        eprintln!("SIGILLR_PRIVATE_DATABASE_URL is not set");
-        return ExitCode::from(EXIT_CONFIG);
+    // As `serve` reads it: the variable or `SIGILLR_PRIVATE_DATABASE_URL_FILE`.
+    let url = match crate::config::setting_from_env("SIGILLR_PRIVATE_DATABASE_URL") {
+        Ok(url) => url,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(EXIT_CONFIG);
+        }
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
