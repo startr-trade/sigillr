@@ -3,7 +3,8 @@
 //! - [`TempRegistry`]: a fresh registry in a temporary directory, with its own service key;
 //! - [`keys::random_spki`]: a random P-256 or Ed25519 SubjectPublicKeyInfo;
 //! - [`fixtures::register_n`]: register `n` identities in one go;
-//! - [`pg::TestDb`]: a fresh PostgreSQL database per test.
+//! - [`pg::TestDb`]: a fresh PostgreSQL database per test;
+//! - [`tamper`]: substitute a registry object's file, as a volume writer would (DEF-007).
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,7 @@ pub const TEST_ORIGIN: &str = "https://sigillr.test";
 pub const TEST_HOST: &str = "sigillr.test";
 
 pub mod pg;
+pub mod tamper;
 
 /// 32 random bytes from the operating system.
 pub(crate) fn random_32() -> [u8; 32] {

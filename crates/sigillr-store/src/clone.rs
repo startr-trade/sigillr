@@ -19,6 +19,7 @@ use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use sigillr_model::CommitId;
 
+use crate::checked::{self, Integrity};
 use crate::error::{StoreError, git};
 use crate::reader::{MAIN, Reader};
 use crate::sign::AllowedSigners;
@@ -173,52 +174,7 @@ impl LocalCopy {
     /// (`ObjectMismatch`) or that is missing (`MissingObject`). Returns how many it checked.
     pub fn rehash(&self, head: CommitId) -> Result<u64, StoreError> {
         let repo = self.repo()?;
-        let mut seen: std::collections::HashSet<ObjectId> = std::collections::HashSet::new();
-        let mut stack = vec![head.object_id()];
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let obj = repo
-                .try_find_object(id)
-                .map_err(|_| StoreError::ObjectMismatch { id: id.to_string() })?
-                .ok_or_else(|| StoreError::MissingObject { id: id.to_string() })?;
-            let actual =
-                gix::objs::compute_hash(gix::hash::Kind::Sha1, obj.kind, &obj.data).map_err(git)?;
-            if actual != id {
-                return Err(StoreError::ObjectMismatch { id: id.to_string() });
-            }
-            match obj.kind {
-                gix::object::Kind::Commit => {
-                    let c = gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
-                        .map_err(git)?;
-                    stack.push(c.tree());
-                    stack.extend(c.parents());
-                }
-                gix::object::Kind::Tree => {
-                    let t = gix::objs::TreeRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
-                        .map_err(git)?;
-                    for e in &t.entries {
-                        if e.mode.is_commit() {
-                            return Err(StoreError::Git(format!(
-                                "tree {id} holds a gitlink; a registry has none"
-                            )));
-                        }
-                        let child = e.oid.to_owned();
-                        if !seen.contains(&child) {
-                            stack.push(child);
-                        }
-                    }
-                }
-                gix::object::Kind::Blob => {}
-                gix::object::Kind::Tag => {
-                    return Err(StoreError::Git(format!(
-                        "object {id} is a tag; a registry has none"
-                    )));
-                }
-            }
-        }
-        Ok(seen.len() as u64)
+        checked::rehash_reachable(&repo, head.object_id(), &Integrity::default())
     }
 
     /// Whether the copy's own object store (not the quarantine) holds `id`.
@@ -260,10 +216,12 @@ impl LocalCopy {
             if repo.has_object(id) {
                 continue;
             }
-            let obj = src
-                .try_find_object(*id)
-                .map_err(git)?
-                .ok_or_else(|| StoreError::MissingObject { id: id.to_string() })?;
+            // checked on the way out of the quarantine too; an object that does not inflate
+            // or decode is a refusal, as a mismatch is (never a transfer failure)
+            let obj = checked::find(&src, *id, &Integrity::default()).map_err(|e| match e {
+                StoreError::Git(_) => StoreError::ObjectMismatch { id: id.to_string() },
+                other => other,
+            })?;
             let written = repo.objects.write_buf(obj.kind, &obj.data).map_err(git)?;
             if written != *id {
                 return Err(StoreError::ObjectMismatch { id: id.to_string() });
@@ -444,17 +402,16 @@ impl Incoming {
                 size: header.size(),
             });
         }
-        let Some(obj) = repo
-            .try_find_object(*id)
-            .map_err(|_| StoreError::ObjectMismatch { id: id.to_string() })?
-        else {
-            return Ok(None);
+        // a read error (an object that does not inflate or decode) is a refusal, as a mismatch
+        // is: the sync refuses it, never treats it as a transfer failure
+        let obj = match checked::find(&repo, *id, &Integrity::default()) {
+            Ok(obj) => obj,
+            Err(StoreError::MissingObject { .. }) => return Ok(None),
+            Err(StoreError::Git(_)) => {
+                return Err(StoreError::ObjectMismatch { id: id.to_string() });
+            }
+            Err(e) => return Err(e),
         };
-        let actual =
-            gix::objs::compute_hash(gix::hash::Kind::Sha1, obj.kind, &obj.data).map_err(git)?;
-        if actual != *id {
-            return Err(StoreError::ObjectMismatch { id: id.to_string() });
-        }
         let links = match obj.kind {
             gix::object::Kind::Commit => {
                 let c = gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)

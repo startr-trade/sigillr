@@ -1,0 +1,512 @@
+//! The checked read (DEF-007): the only code in the workspace that reads a registry object's
+//! bytes. Every object is rehashed when it is read and refused if its content does not hash to
+//! its id, whether it is loose or packed (the comparison runs over the inflated, delta-resolved
+//! content gix returns).
+//!
+//! A mismatch found through a reader is recorded in that reader's [`Integrity`]: from then on,
+//! every checked read through it refuses with [`StoreError::NotVerified`], for the life of the
+//! process.
+#![cfg_attr(not(test), allow(dead_code))] // until T2 and T3 call it (DEF-007)
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
+
+use gix::ObjectId;
+
+use crate::error::{StoreError, git};
+
+/// The integrity of one registry as this process has read it: verified until a read finds
+/// an object whose content does not hash to its id; from then on, not verified for the
+/// life of the process. Cheap to clone; clones share the state.
+#[derive(Clone, Default)]
+pub struct Integrity(Arc<OnceLock<ObjectId>>);
+
+impl std::fmt::Debug for Integrity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Integrity").field(&self.0.get()).finish()
+    }
+}
+
+impl Integrity {
+    /// `None` while verified; the first object found not to match, after.
+    pub fn not_verified(&self) -> Option<ObjectId> {
+        self.0.get().copied()
+    }
+
+    /// Records `id` if nothing is recorded yet and logs once, at error. A second call keeps the
+    /// first id and logs nothing.
+    pub(crate) fn record(&self, id: ObjectId) {
+        if self.0.set(id).is_ok() {
+            tracing::error!(
+                object = %id,
+                "registry object does not match its content; the registry is not verified"
+            );
+        }
+    }
+
+    /// `Err(NotVerified)` naming the recorded object, if one is recorded.
+    pub(crate) fn check(&self) -> Result<(), StoreError> {
+        match self.not_verified() {
+            Some(x) => Err(StoreError::NotVerified { id: x.to_string() }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Checks that `data` of `kind` hashes to `id` (SHA-1, git's object hash).
+/// `Err(ObjectMismatch { id })` when it does not. The only hash comparison in the workspace.
+pub(crate) fn verify_object(
+    id: &gix::oid,
+    kind: gix::object::Kind,
+    data: &[u8],
+) -> Result<(), StoreError> {
+    let actual = gix::objs::compute_hash(gix::hash::Kind::Sha1, kind, data).map_err(git)?;
+    if actual != id {
+        return Err(StoreError::ObjectMismatch { id: id.to_string() });
+    }
+    Ok(())
+}
+
+/// One object whose content was checked against its id.
+pub(crate) struct CheckedObject {
+    pub(crate) kind: gix::object::Kind,
+    pub(crate) data: Vec<u8>,
+}
+
+/// Reads `id` through `repo` and checks it. In order:
+/// 1. `integrity.not_verified()` is `Some(x)`: `Err(NotVerified { id: x })`, nothing is read;
+/// 2. `repo.try_find_object(id)`: an error is `StoreError::Git`, absent is `MissingObject`;
+/// 3. `verify_object`: on mismatch, `integrity.record(id)` and `Err(ObjectMismatch { id })`.
+pub(crate) fn find(
+    repo: &gix::Repository,
+    id: ObjectId,
+    integrity: &Integrity,
+) -> Result<CheckedObject, StoreError> {
+    integrity.check()?;
+    let obj = repo
+        .try_find_object(id)
+        .map_err(git)?
+        .ok_or_else(|| StoreError::MissingObject { id: id.to_string() })?;
+    let obj = obj.detach();
+    if let Err(e) = verify_object(&id, obj.kind, &obj.data) {
+        if matches!(e, StoreError::ObjectMismatch { .. }) {
+            integrity.record(id);
+        }
+        return Err(e);
+    }
+    Ok(CheckedObject {
+        kind: obj.kind,
+        data: obj.data,
+    })
+}
+
+/// `find`, then `StoreError::Git("{id} is not a {kind}")` if the kind differs.
+pub(crate) fn find_kind(
+    repo: &gix::Repository,
+    id: ObjectId,
+    kind: gix::object::Kind,
+    integrity: &Integrity,
+) -> Result<Vec<u8>, StoreError> {
+    let obj = find(repo, id, integrity)?;
+    if obj.kind != kind {
+        return Err(StoreError::Git(format!("{id} is not a {kind}")));
+    }
+    Ok(obj.data)
+}
+
+/// A `gix::objs::Find` over `repo` that checks every object it returns, for gix helpers that
+/// read objects themselves (tree lookups, the tree editor). On a mismatch it records it in
+/// `integrity`, remembers the id, and returns a `gix::error::Error` (message "object <id>
+/// does not match its content"). After the helper returns an error, the caller calls
+/// `into_error(e)`, which yields `ObjectMismatch { id }` or `NotVerified` when one was
+/// remembered, else `StoreError::Git(e)`.
+pub(crate) struct CheckingOdb<'a> {
+    repo: &'a gix::Repository,
+    integrity: &'a Integrity,
+    mismatch: Cell<Option<StoreErrorKind>>,
+}
+
+/// What `CheckingOdb` remembers of a refusal.
+#[derive(Clone, Copy)]
+enum StoreErrorKind {
+    Mismatch(ObjectId),
+    NotVerified(ObjectId),
+}
+
+impl gix::objs::Find for CheckingOdb<'_> {
+    fn try_find<'b>(
+        &self,
+        id: &gix::oid,
+        buffer: &'b mut Vec<u8>,
+    ) -> gix::error::Result<Option<gix::objs::Data<'b>>> {
+        let id = id.to_owned();
+        match find(self.repo, id, self.integrity) {
+            Ok(obj) => {
+                buffer.clear();
+                buffer.extend_from_slice(&obj.data);
+                Ok(Some(gix::objs::Data::new(
+                    buffer,
+                    obj.kind,
+                    gix::hash::Kind::Sha1,
+                )))
+            }
+            Err(StoreError::MissingObject { .. }) => Ok(None),
+            Err(StoreError::ObjectMismatch { .. }) => {
+                self.mismatch.set(Some(StoreErrorKind::Mismatch(id)));
+                Err(refusal(format!("object {id} does not match its content")))
+            }
+            Err(StoreError::NotVerified { .. }) => {
+                let first = self.integrity.not_verified().unwrap_or(id);
+                self.mismatch.set(Some(StoreErrorKind::NotVerified(first)));
+                Err(refusal(format!(
+                    "the registry is not verified: object {first} does not match its content"
+                )))
+            }
+            Err(e) => Err(refusal(e.to_string())),
+        }
+    }
+}
+
+fn refusal(msg: String) -> gix::error::Error {
+    gix::error::Error::from_error(std::io::Error::other(msg))
+}
+
+impl CheckingOdb<'_> {
+    pub(crate) fn new<'a>(repo: &'a gix::Repository, integrity: &'a Integrity) -> CheckingOdb<'a> {
+        CheckingOdb {
+            repo,
+            integrity,
+            mismatch: Cell::new(None),
+        }
+    }
+
+    // the Design's name: it turns the refusal a helper met into the store's error
+    #[allow(clippy::wrong_self_convention)]
+    pub(crate) fn into_error(&self, e: impl std::fmt::Display) -> StoreError {
+        match self.mismatch.get() {
+            Some(StoreErrorKind::Mismatch(id)) => StoreError::ObjectMismatch { id: id.to_string() },
+            Some(StoreErrorKind::NotVerified(id)) => StoreError::NotVerified { id: id.to_string() },
+            None => git(e),
+        }
+    }
+}
+
+/// Reads every object reachable from `head` (commits, their trees and parents, tree
+/// entries, blobs; loose or packed) once each, through `find`. Order: a stack seeded with
+/// `head`; a commit pushes its tree, then its parents; a tree pushes its entries in tree
+/// order; pop from the end (FTR-008's order, unchanged). A gitlink or a tag is
+/// `StoreError::Git` as in FTR-008. Returns how many objects it checked. The first mismatch
+/// in that order is the one named.
+pub(crate) fn rehash_reachable(
+    repo: &gix::Repository,
+    head: ObjectId,
+    integrity: &Integrity,
+) -> Result<u64, StoreError> {
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut stack = vec![head];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let obj = find(repo, id, integrity)?;
+        match obj.kind {
+            gix::object::Kind::Commit => {
+                let c = gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
+                    .map_err(git)?;
+                stack.push(c.tree());
+                stack.extend(c.parents());
+            }
+            gix::object::Kind::Tree => {
+                let t = gix::objs::TreeRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
+                    .map_err(git)?;
+                for e in &t.entries {
+                    if e.mode.is_commit() {
+                        return Err(StoreError::Git(format!(
+                            "tree {id} holds a gitlink; a registry has none"
+                        )));
+                    }
+                    let child = e.oid.to_owned();
+                    if !seen.contains(&child) {
+                        stack.push(child);
+                    }
+                }
+            }
+            gix::object::Kind::Blob => {}
+            gix::object::Kind::Tag => {
+                return Err(StoreError::Git(format!(
+                    "object {id} is a tag; a registry has none"
+                )));
+            }
+        }
+    }
+    Ok(seen.len() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gix::objs::Write as _;
+    use gix::objs::tree::{Entry, EntryKind};
+    use sigillr_testkit::tamper;
+
+    use super::*;
+
+    fn scratch() -> (tempfile::TempDir, gix::Repository) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        gix::init_bare(dir.path()).expect("init");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).expect("open");
+        (dir, repo)
+    }
+
+    fn blob(repo: &gix::Repository, data: &[u8]) -> ObjectId {
+        repo.objects
+            .write_buf(gix::object::Kind::Blob, data)
+            .expect("blob")
+    }
+
+    fn tree(repo: &gix::Repository, entries: &[(&str, EntryKind, ObjectId)]) -> ObjectId {
+        let mut entries: Vec<Entry> = entries
+            .iter()
+            .map(|(n, k, id)| Entry {
+                mode: (*k).into(),
+                filename: (*n).into(),
+                oid: *id,
+            })
+            .collect();
+        entries.sort();
+        repo.write_object(gix::objs::Tree { entries })
+            .expect("tree")
+            .detach()
+    }
+
+    fn commit(repo: &gix::Repository, tree: ObjectId, parent: Option<ObjectId>) -> ObjectId {
+        let who = gix::actor::Signature {
+            name: "t".into(),
+            email: "t@sigillr.invalid".into(),
+            time: gix::date::Time::new(0, 0),
+        };
+        repo.write_object(gix::objs::Commit {
+            tree,
+            parents: parent.into_iter().collect(),
+            author: who.clone(),
+            committer: who,
+            encoding: None,
+            message: "m\n".into(),
+            extra_headers: Vec::new(),
+        })
+        .expect("commit")
+        .detach()
+    }
+
+    /// A fresh handle, so nothing read earlier is cached.
+    fn reopen(path: &Path) -> gix::Repository {
+        gix::open_opts(path, gix::open::Options::isolated()).expect("open")
+    }
+
+    #[test]
+    fn find_refuses_substituted_loose_object() {
+        let (dir, repo) = scratch();
+        let a = blob(&repo, b"a\n");
+        let b = blob(&repo, b"b\n");
+        let integrity = Integrity::default();
+        assert_eq!(
+            find_kind(&repo, a, gix::object::Kind::Blob, &integrity).expect("a"),
+            b"a\n"
+        );
+        tamper::substitute(dir.path(), &a, &b);
+        let repo = reopen(dir.path());
+        match find(&repo, a, &integrity) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, a.to_string()),
+            Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
+            Ok(_) => panic!("expected ObjectMismatch, got the substituted bytes"),
+        }
+        assert_eq!(integrity.not_verified(), Some(a));
+        // nothing more is read through this integrity, not even a genuine object
+        match find(&repo, b, &integrity) {
+            Err(StoreError::NotVerified { id }) => assert_eq!(id, a.to_string()),
+            Err(e) => panic!("expected NotVerified, got {e:?}"),
+            Ok(_) => panic!("expected NotVerified"),
+        }
+        // a missing object is not a mismatch
+        let fresh = Integrity::default();
+        let (absent, _) = tamper::compress(gix::object::Kind::Blob, b"absent\n");
+        assert!(matches!(
+            find(&repo, absent, &fresh),
+            Err(StoreError::MissingObject { .. })
+        ));
+        assert_eq!(fresh.not_verified(), None);
+    }
+
+    #[test]
+    fn find_refuses_substituted_packed_object() {
+        let git_ok = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !git_ok {
+            println!("skipped: the git CLI is not installed");
+            return;
+        }
+        let (dir, repo) = scratch();
+        let a = blob(&repo, b"first blob\n");
+        let b = blob(&repo, b"second blob\n");
+        let t = tree(
+            &repo,
+            &[("a", EntryKind::Blob, a), ("b", EntryKind::Blob, b)],
+        );
+        let c = commit(&repo, t, None);
+        std::fs::create_dir_all(dir.path().join("refs/heads")).expect("refs");
+        std::fs::write(dir.path().join("refs/heads/main"), format!("{c}\n")).expect("ref");
+        let st = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["repack", "-a", "-d", "-q"])
+            .status()
+            .expect("git repack");
+        assert!(st.success());
+        let st = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["prune-packed", "-q"])
+            .status()
+            .expect("git prune-packed");
+        assert!(st.success());
+        assert!(!tamper::loose_path(dir.path(), &a).exists(), "a is packed");
+        let pack_dir = dir.path().join("objects").join("pack");
+        let idx = std::fs::read_dir(&pack_dir)
+            .expect("pack dir")
+            .map(|e| e.expect("entry").path())
+            .find(|p| p.extension().is_some_and(|x| x == "idx"))
+            .expect("an idx");
+        let mut bytes = std::fs::read(&idx).expect("read idx");
+        assert_eq!(&bytes[..8], b"\xfftOc\0\0\0\x02", "idx v2");
+        let n = u32::from_be_bytes(bytes[8 + 255 * 4..8 + 256 * 4].try_into().expect("4")) as usize;
+        let names = 8 + 256 * 4;
+        let crcs = names + n * 20;
+        let offsets = crcs + n * 4;
+        let pos = |id: &ObjectId| {
+            (0..n)
+                .find(|i| &bytes[names + i * 20..names + i * 20 + 20] == id.as_bytes())
+                .expect("listed")
+        };
+        let (ia, ib) = (pos(&a), pos(&b));
+        for base in [crcs, offsets] {
+            for k in 0..4 {
+                bytes.swap(base + ia * 4 + k, base + ib * 4 + k);
+            }
+        }
+        let body = bytes.len() - 20;
+        let mut h = gix::hash::hasher(gix::hash::Kind::Sha1);
+        h.update(&bytes[..body]);
+        let sum = h.try_finalize().expect("sha1");
+        bytes[body..].copy_from_slice(sum.as_bytes());
+        let mut perms = std::fs::metadata(&idx).expect("meta").permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&idx, perms).expect("writable");
+        std::fs::write(&idx, &bytes).expect("write idx");
+        let repo = reopen(dir.path());
+        let integrity = Integrity::default();
+        match find(&repo, a, &integrity) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, a.to_string()),
+            Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
+            Ok(o) => panic!(
+                "expected ObjectMismatch, got {:?}",
+                String::from_utf8_lossy(&o.data)
+            ),
+        }
+        assert_eq!(integrity.not_verified(), Some(a));
+    }
+
+    #[test]
+    fn integrity_is_sticky_and_keeps_first() {
+        let (_dir, repo) = scratch();
+        let x = blob(&repo, b"x\n");
+        let y = blob(&repo, b"y\n");
+        let i = Integrity::default();
+        let shared = i.clone();
+        assert_eq!(i.not_verified(), None);
+        assert!(i.check().is_ok());
+        i.record(x);
+        shared.record(y);
+        assert_eq!(i.not_verified(), Some(x));
+        assert_eq!(shared.not_verified(), Some(x));
+        match shared.check() {
+            Err(StoreError::NotVerified { id }) => assert_eq!(id, x.to_string()),
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+        // a fresh integrity (a restart) starts verified
+        assert_eq!(Integrity::default().not_verified(), None);
+    }
+
+    #[test]
+    fn checking_odb_names_mismatch_through_editor() {
+        let (dir, repo) = scratch();
+        let f = blob(&repo, b"f\n");
+        let g = blob(&repo, b"g\n");
+        let d = tree(&repo, &[("f", EntryKind::Blob, f)]);
+        let other = tree(&repo, &[("g", EntryKind::Blob, g)]);
+        let root = tree(&repo, &[("d", EntryKind::Tree, d)]);
+        tamper::substitute(dir.path(), &d, &other);
+        let repo = reopen(dir.path());
+        let integrity = Integrity::default();
+        let root_tree: gix::objs::Tree = gix::objs::TreeRef::from_bytes(
+            &find_kind(&repo, root, gix::object::Kind::Tree, &integrity).expect("root"),
+            gix::hash::Kind::Sha1,
+        )
+        .expect("parse")
+        .into();
+        let odb = CheckingOdb::new(&repo, &integrity);
+        let mut editor = gix::objs::tree::Editor::new(root_tree, &odb, gix::hash::Kind::Sha1);
+        let err = match editor.upsert(["d", "new"], EntryKind::Blob, g) {
+            Err(e) => odb.into_error(e),
+            Ok(_) => panic!("the editor built on a substituted tree"),
+        };
+        match err {
+            StoreError::ObjectMismatch { id } => assert_eq!(id, d.to_string()),
+            other => panic!("expected ObjectMismatch, got {other:?}"),
+        }
+        assert_eq!(integrity.not_verified(), Some(d));
+        // through the same integrity, the next helper read is NotVerified
+        let odb = CheckingOdb::new(&repo, &integrity);
+        let mut buf = Vec::new();
+        let e = gix::objs::Find::try_find(&odb, &f, &mut buf).expect_err("refused");
+        match odb.into_error(e) {
+            StoreError::NotVerified { id } => assert_eq!(id, d.to_string()),
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rehash_reachable_counts_and_names_first() {
+        let (dir, repo) = scratch();
+        let b1 = blob(&repo, b"one\n");
+        let t1 = tree(&repo, &[("x", EntryKind::Blob, b1)]);
+        let c1 = commit(&repo, t1, None);
+        let b2 = blob(&repo, b"two\n");
+        let t2 = tree(
+            &repo,
+            &[("x", EntryKind::Blob, b1), ("y", EntryKind::Blob, b2)],
+        );
+        let c2 = commit(&repo, t2, Some(c1));
+        let spare = blob(&repo, b"spare\n");
+        // c2, t2, b2, c1, t1, b1: six distinct objects (b1 is shared)
+        assert_eq!(
+            rehash_reachable(&repo, c2, &Integrity::default()).expect("all genuine"),
+            6
+        );
+        // two bad objects: the parent's blob is met first (a commit's parents are popped
+        // before its tree)
+        tamper::substitute(dir.path(), &b2, &spare);
+        tamper::substitute(dir.path(), &b1, &spare);
+        let repo = reopen(dir.path());
+        let integrity = Integrity::default();
+        match rehash_reachable(&repo, c2, &integrity) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, b1.to_string()),
+            other => panic!("expected ObjectMismatch, got {other:?}"),
+        }
+        assert_eq!(integrity.not_verified(), Some(b1));
+    }
+}

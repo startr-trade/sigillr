@@ -76,7 +76,7 @@ pub enum StoreError {
     /// A file-system error.
     #[error(transparent)]
     Io(#[from] io::Error),
-    /// A fetched object's content does not hash to its id.
+    /// An object's content does not hash to its id.
     #[error("object {id} does not match its content")]
     ObjectMismatch {
         /// The id it was fetched as.
@@ -94,6 +94,13 @@ pub enum StoreError {
     #[error("the upstream does not have object {id}")]
     MissingObject {
         /// The object.
+        id: String,
+    },
+    /// The registry was found not to match its content earlier in this process; nothing more is
+    /// read from it until it is repaired and the process restarts.
+    #[error("the registry is not verified: object {id} does not match its content")]
+    NotVerified {
+        /// The first object found not to match.
         id: String,
     },
     /// A git object or ref error.

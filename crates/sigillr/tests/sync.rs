@@ -261,6 +261,44 @@ async fn sync_refuses_object_not_matching_its_id() {
     assert!(!fx.clone_dir().join(INCOMING_DIR).exists());
 }
 
+/// DEF-007: an object whose file does not inflate is a refusal (exit 3, nothing kept), exactly
+/// as a hash mismatch is, never a transfer failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_refuses_object_with_invalid_zlib() {
+    let target: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let t2 = target.clone();
+    let fx = Fixture::with_app(2, move |reader| {
+        sigillr_api::registry_git::router(reader).layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let t = t2.lock().expect("lock").clone();
+                async move {
+                    if t.as_deref() == Some(req.uri().path()) {
+                        use axum::response::IntoResponse;
+                        return b"this is not zlib at all".to_vec().into_response();
+                    }
+                    next.run(req).await
+                }
+            },
+        ))
+    })
+    .await;
+    let blob = forge::blob_at(fx.tr.path(), fx.head(), ".sigillr/format");
+    let hex = blob.to_hex().to_string();
+    *target.lock().expect("lock") =
+        Some(format!("/registry.git/objects/{}/{}", &hex[..2], &hex[2..]));
+    let err = sigillr::sync::sync(&fx.opts()).await.expect_err("refused");
+    assert_eq!(err.exit_code(), 3, "{err}");
+    assert_eq!(
+        LocalCopy::open_or_init(&fx.clone_dir())
+            .expect("copy")
+            .head()
+            .expect("head"),
+        None
+    );
+    assert!(state::read(&fx.clone_dir()).expect("state").is_none());
+    assert!(!fx.clone_dir().join(INCOMING_DIR).exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_reads_packed_upstream() {
     let fx = Fixture::new(4).await;
