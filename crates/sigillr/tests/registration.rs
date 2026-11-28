@@ -205,3 +205,36 @@ async fn signup_records_registration_outcome() {
     assert_eq!(registrations(&provider, &exporter, "refused"), 1);
     provider.shutdown().expect("shutdown");
 }
+
+/// T16: signing up again with an already-registered certificate answers `409 already_registered`
+/// to a JSON sign-up, as the route's contract says, and still redirects a browser to `/me`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn signup_again_json_conflict_form_redirects() {
+    let server = TestServer::start().await;
+    let s1 = server.client(Some("s1"));
+    let first = s1
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-1"})))
+        .await;
+    assert_eq!(first.status, 201, "{}", first.body);
+
+    let again = s1
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-2"})))
+        .await;
+    assert_eq!(again.status, 409, "{}", again.body);
+    assert_eq!(
+        again.json(),
+        json!({
+            "error": "already_registered",
+            "message": "This certificate's key is already registered.",
+        })
+    );
+
+    let form = s1.post_form("/signup", "user_id=alice-2", false).await;
+    assert_eq!(form.status, 303, "{}", form.body);
+    assert_eq!(form.location.as_deref(), Some("/me"));
+
+    let get = s1.get("/signup").await;
+    assert_eq!(get.status, 303, "{}", get.body);
+    assert_eq!(get.location.as_deref(), Some("/me"));
+}
