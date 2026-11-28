@@ -113,6 +113,17 @@ impl Reader {
         Ok(CommitId::new(r.peel_to_id().map_err(git)?.detach()))
     }
 
+    /// The checked commit `id`: its tree, its parents and its message (DEF-008's notice check).
+    pub(crate) fn commit_parts(
+        &self,
+        id: CommitId,
+    ) -> Result<(ObjectId, Vec<ObjectId>, Vec<u8>), StoreError> {
+        let repo = self.local();
+        let bytes = self.commit_bytes(&repo, id.object_id())?;
+        let c = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+        Ok((c.tree(), c.parents().collect(), c.message.to_vec()))
+    }
+
     /// The root commit of the first-parent chain that ends at `head`.
     pub fn root(&self, head: CommitId) -> Result<CommitId, StoreError> {
         let repo = self.local();

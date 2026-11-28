@@ -29,6 +29,8 @@ pub const README: &str = "README.md";
 pub const FORMAT: &str = ".sigillr/format";
 /// The allowed-signers file of the service key.
 pub const ALLOWED_SIGNERS: &str = ".sigillr/allowed_signers";
+/// The directory of the restore notices (DEF-008).
+pub const RESTORES: &str = ".sigillr/restores";
 /// The directory of every identity.
 pub const IDENTITIES: &str = "identities";
 /// The directory of every fingerprint file.
@@ -77,6 +79,16 @@ pub fn op_file(id: &UserId, seq: OpSeq) -> String {
 /// `identities/<h0h1>/<user_id>/ops/<seq:06>.yaml.sig`
 pub fn op_sig_file(id: &UserId, seq: OpSeq) -> String {
     format!("{}.sig", op_file(id, seq))
+}
+
+/// `.sigillr/restores/<seq:06>.yaml`: restore notice `seq` (DEF-008).
+pub fn restore_file(seq: u32) -> String {
+    format!("{RESTORES}/{seq:06}.yaml")
+}
+
+/// `.sigillr/restores/<seq:06>.yaml.sig`
+pub fn restore_sig_file(seq: u32) -> String {
+    format!("{}.sig", restore_file(seq))
 }
 
 /// The two-hex bucket of a fingerprint: its first byte.

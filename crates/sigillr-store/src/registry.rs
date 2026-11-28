@@ -15,7 +15,7 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use sigillr_model::names;
 use sigillr_model::{
     Bound, By, CommitId, Fingerprint, IdentityRecord, Issuer, KeyRecord, KeyStatus, KeyType,
-    KeyUsage, Kind, Mapping, OpKind, Pseudonym, Revocation, UserId,
+    KeyUsage, Kind, Mapping, OpKind, Pseudonym, RestoreNotice, Revocation, UserId, to_yaml,
 };
 use time::OffsetDateTime;
 
@@ -523,6 +523,108 @@ impl Registry {
         let snap = self.reader.snapshot(old)?;
         let mut edit = Edit::new(&snap, &self.signer, user_id.clone(), now)?;
         f(&mut edit)?;
+        let head_op = edit.pushed().last().map_or("edit", |k| k.as_str());
+        let reflog = format!("sigillr: {head_op} {user_id}");
+        let staged: Vec<(String, Vec<u8>)> = edit
+            .staged()
+            .iter()
+            .map(|(p, b)| (p.clone(), b.clone()))
+            .collect();
+        let new = self.write_commit(
+            &mut state,
+            old,
+            &staged,
+            message(edit.pushed(), user_id),
+            &reflog,
+            now,
+        )?;
+        // 10. housekeeping, in the background and outside this mutex's work
+        self.housekeeping.committed();
+        Ok(Committed {
+            commit: new,
+            parent: old,
+            changed: vec![user_id.clone()],
+        })
+    }
+
+    /// Writes the restore notice (DEF-008) as one signed commit on the current head `T`:
+    /// `.sigillr/restores/<seq:06>.yaml` (seq, at, origin, from, to = T) and its `.yaml.sig`
+    /// (`Signer::op` over the exact file bytes), with the message "restore registry" and the
+    /// `Sigillr-Op: restore`, `Sigillr-Restored-From` and `Sigillr-Restored-To` trailers. `seq`
+    /// is one more than the notices at `T`. Returns the notice commit; `changed` is empty.
+    pub fn write_restore_notice(
+        &self,
+        from: CommitId,
+        at: OffsetDateTime,
+    ) -> Result<Committed, StoreError> {
+        let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        let old = self.reader.head()?;
+        if old != state.head {
+            self.reader.verify_chain(Some(state.head), old)?;
+        }
+        let snap = self.reader.snapshot(old)?;
+        let seq = 1 + restore_count(&snap)?;
+        let notice = RestoreNotice {
+            seq,
+            at,
+            origin: snap.origin()?,
+            from,
+            to: old,
+        };
+        let bytes = to_yaml(&notice);
+        let sig = self
+            .signer
+            .op(&bytes)
+            .map_err(|e| StoreError::Git(e.to_string()))?;
+        let staged = vec![
+            (layout::restore_file(seq), bytes),
+            (layout::restore_sig_file(seq), sig),
+        ];
+        let message = format!(
+            "restore registry\n\nSigillr-Op: restore\nSigillr-Restored-From: {from}\n\
+             Sigillr-Restored-To: {old}\n"
+        );
+        let new = self.write_commit(&mut state, old, &staged, message, "sigillr: restore", at)?;
+        self.housekeeping.committed();
+        Ok(Committed {
+            commit: new,
+            parent: old,
+            changed: Vec::new(),
+        })
+    }
+
+    /// A signed commit of `staged` on the head, with no checks of what it holds: for tests
+    /// that forge registry content (DEF-008's notice tests).
+    #[cfg(test)]
+    pub(crate) fn forge_commit(
+        &self,
+        staged: &[(String, Vec<u8>)],
+        message: String,
+        now: OffsetDateTime,
+    ) -> Result<CommitId, StoreError> {
+        let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        let old = self.reader.head()?;
+        self.write_commit(&mut state, old, staged, message, "sigillr: test", now)
+    }
+
+    /// The service signer, for tests that sign forged content.
+    #[cfg(test)]
+    pub(crate) fn signer_for_tests(&self) -> &Signer {
+        &self.signer
+    }
+
+    /// Steps 3 to 9 of [`Registry::commit`], shared with the restore notice: the staged blobs
+    /// and the tree on `old`'s tree, the signed commit, the compare-and-swap of main, the
+    /// fsync of the ref, and the marker. Called with the write mutex held (`state`).
+    fn write_commit(
+        &self,
+        state: &mut WriteState,
+        old: CommitId,
+        staged: &[(String, Vec<u8>)],
+        message: String,
+        reflog: &str,
+        now: OffsetDateTime,
+    ) -> Result<CommitId, StoreError> {
         // 3-4. blobs (records and ops serialised and signed as staged), then the tree
         // every object this reads (the base commit, the trees the editor loads, the directory
         // lookups) is checked: the edit never builds on, or signs over, an altered tree
@@ -542,7 +644,7 @@ impl Registry {
         let odb = CheckingOdb::new(&repo, integrity);
         let mut editor = gix::objs::tree::Editor::new(root, &odb, gix::hash::Kind::Sha1);
         let mut dirs: Vec<&str> = Vec::new();
-        for (path, bytes) in edit.staged() {
+        for (path, bytes) in staged {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
             sync_object(&objects, &id);
             editor
@@ -577,7 +679,7 @@ impl Registry {
             author: who.clone(),
             committer: who.clone(),
             encoding: None,
-            message: message(edit.pushed(), user_id).into(),
+            message: message.into(),
             extra_headers: Vec::new(),
         };
         self.signer
@@ -586,9 +688,7 @@ impl Registry {
         let id = repo.write_object(&commit).map_err(git)?.detach();
         sync_object(&objects, &id);
         // 7. compare-and-swap of refs/heads/main (R-4)
-        let head_op = edit.pushed().last().map_or("edit", |k| k.as_str());
-        let reflog = format!("sigillr: {head_op} {user_id}");
-        if let Err(e) = move_main(&repo, &who, Some(old.object_id()), id, &reflog) {
+        if let Err(e) = move_main(&repo, &who, Some(old.object_id()), id, reflog) {
             let found = self.reader.head()?;
             if found != old {
                 return Err(StoreError::NotFastForward {
@@ -600,19 +700,23 @@ impl Registry {
         }
         // 8. durability
         sync_ref(&self.cfg.path);
-        // 9. the verified marker
+        // 9. the verified marker (still written for the previous release; nothing reads it)
         let new = CommitId::new(id);
         state.head = new;
         *self.head.write().unwrap_or_else(|p| p.into_inner()) = new;
         write_marker(&self.cfg.path, new)?;
-        // 10. housekeeping, in the background and outside this mutex's work
-        self.housekeeping.committed();
-        Ok(Committed {
-            commit: new,
-            parent: old,
-            changed: vec![user_id.clone()],
-        })
+        Ok(new)
     }
+}
+
+/// How many restore notices (`.sigillr/restores/*.yaml`) `snap` holds.
+pub(crate) fn restore_count(snap: &crate::reader::Snapshot) -> Result<u32, StoreError> {
+    let n = snap
+        .list(snap.subtree(layout::RESTORES)?)?
+        .iter()
+        .filter(|(name, _)| name.ends_with(".yaml"))
+        .count();
+    Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// The id of the entry at `path` under the tree `root`, walked one checked tree per component
@@ -683,6 +787,72 @@ pub(crate) mod tests {
         reg.commit(&uid, now, move |e| {
             e.put_identity(IdentityRecord::new(u, Kind::Person, p, Vec::new(), now))
         })
+    }
+
+    #[test]
+    fn write_restore_notice_writes_two_files_and_signs() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let at = OffsetDateTime::from_unix_timestamp(1_795_000_200).expect("time");
+        let n = reg.write_restore_notice(c1, at).expect("notice");
+        assert_eq!(n.parent, c2);
+        assert!(n.changed.is_empty());
+        assert_eq!(reg.head(), n.commit);
+        assert_eq!(reg.reader().head().expect("head"), n.commit);
+        // one signed commit on c2
+        assert_eq!(
+            reg.reader()
+                .verify_chain(Some(c2), n.commit)
+                .expect("chain"),
+            1
+        );
+        let (_, parents, message) = reg.reader().commit_parts(n.commit).expect("commit");
+        assert_eq!(parents, vec![c2.object_id()]);
+        assert_eq!(
+            String::from_utf8(message).expect("utf-8"),
+            format!(
+                "restore registry\n\nSigillr-Op: restore\nSigillr-Restored-From: {c1}\n\
+                 Sigillr-Restored-To: {c2}\n"
+            )
+        );
+        // the two files: the notice, and its signature over the exact bytes
+        let snap = reg.reader().snapshot(n.commit).expect("snapshot");
+        let bytes = snap
+            .read(&layout::restore_file(1))
+            .expect("read")
+            .expect("notice");
+        let sig = snap
+            .read(&layout::restore_sig_file(1))
+            .expect("read")
+            .expect("sig");
+        let notice: RestoreNotice = sigillr_model::from_yaml(&bytes).expect("parse");
+        assert_eq!(
+            notice,
+            RestoreNotice {
+                seq: 1,
+                at,
+                origin: cfg.origin.clone(),
+                from: c1,
+                to: c2
+            }
+        );
+        reg.reader()
+            .trusted()
+            .verify(crate::sign::OP_NAMESPACE, &bytes, &sig)
+            .expect("the notice is signed");
+        assert_eq!(
+            snap.list(snap.subtree(layout::RESTORES).expect("dir"))
+                .expect("list")
+                .len(),
+            2
+        );
+        // the identities are untouched
+        let before = reg.reader().snapshot(c2).expect("snapshot");
+        assert_eq!(
+            before.subtree(layout::IDENTITIES).expect("ids"),
+            snap.subtree(layout::IDENTITIES).expect("ids")
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod edit;
 mod error;
 pub mod housekeeping;
 pub mod layout;
+pub mod notice;
 pub mod publish;
 mod reader;
 mod registry;

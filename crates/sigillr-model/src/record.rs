@@ -195,7 +195,7 @@ impl<'de> Deserialize<'de> for OpKind {
 }
 
 /// A timestamp serialised as RFC 3339 in UTC.
-struct Ts<'a>(&'a OffsetDateTime);
+pub(crate) struct Ts<'a>(pub(crate) &'a OffsetDateTime);
 
 impl Serialize for Ts<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -203,7 +203,7 @@ impl Serialize for Ts<'_> {
     }
 }
 
-mod ts {
+pub(crate) mod ts {
     use serde::{Deserialize, Deserializer, Serializer};
     use time::OffsetDateTime;
 
