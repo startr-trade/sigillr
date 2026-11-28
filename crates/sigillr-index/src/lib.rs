@@ -6,6 +6,11 @@
 //! ([`Index::ensure`]) or by an in-process [`Index::rebuild`]; after that, each registry commit
 //! is applied incrementally ([`Index::apply`]). Every row is a pure function of the snapshot at
 //! the recorded commit, whichever way it got there.
+//!
+//! The index never goes back (DEF-008): its live commit is a floor. An apply or a rebuild at a
+//! head that does not descend from it is refused (`StoreError::RolledBack`, recorded in the
+//! reader's integrity) and nothing is rebuilt; only a deliberate [`Index::discard`] (the
+//! operator's `registry restore` or `adopt --from`) gives it up.
 
 mod apply;
 mod core;
@@ -402,6 +407,18 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        // never back past the live commit, whatever its schema hash (DEF-008)
+        if let Some(i) = self.floor().await?
+            && i != at
+        {
+            match reader.verify_chain(Some(i), at) {
+                Ok(_) => {}
+                Err(StoreError::NotFastForward { .. }) => {
+                    return Err(IndexError::Store(reader.refuse_rollback(i, at)));
+                }
+                Err(e) => return Err(IndexError::Store(e)),
+            }
+        }
         let pool = self.pool();
         let report = schema::build(&pool, reader, at).await?;
         self.built(&report);
@@ -412,7 +429,8 @@ impl Index {
     }
 
     /// Applies the registry's changes from the index's commit to `to` (R-2), single-flight.
-    /// If the index's commit is not an ancestor of `to`, logs an error and rebuilds.
+    /// If the index's commit is not an ancestor of `to`, the head went back: refused with
+    /// `Store(RolledBack)`, recorded in `reader`'s integrity, and nothing is rebuilt (DEF-008).
     pub async fn apply(&self, reader: &Reader, to: CommitId) -> Result<IndexState, IndexError> {
         refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
@@ -422,9 +440,7 @@ impl Index {
                 Ok(state)
             }
             Err(IndexError::NotAncestor { index, head }) => {
-                tracing::error!(%index, %head, "index commit is not an ancestor of head; rebuilding");
-                self.rebuild_locked(reader, to).await?;
-                self.state().await
+                Err(IndexError::Store(reader.refuse_rollback(index, head)))
             }
             Err(e) => Err(e),
         }
