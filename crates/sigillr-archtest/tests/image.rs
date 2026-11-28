@@ -470,6 +470,59 @@ fn k8s_manifests_meet_baseline() {
         workloads >= 3,
         "expected the Deployment, the Job and the dev PostgreSQL"
     );
+
+    // FEAT-023 T15: the registry-init Job is development only, and the module applies it only
+    // under the development switch.
+    let inits: Vec<&String> = docs
+        .iter()
+        .filter(|(_, d)| d.contains("app.kubernetes.io/component: registry-init"))
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(
+        inits,
+        ["deploy/k8s/dev/registry-init.yaml"],
+        "the registry-init Job must be in deploy/k8s/dev/ only"
+    );
+    let main = std::fs::read_to_string(
+        sigillr_archtest::repo_root().join("deploy/tofu/modules/sigillr/main.tf"),
+    )
+    .expect("main.tf");
+    let refs: Vec<&str> = main
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("registry-init"))
+        .collect();
+    assert!(
+        !refs.is_empty() && refs.iter().all(|l| l.contains("if var.dev_postgres")),
+        "the module must name dev/registry-init only under `if var.dev_postgres`: {refs:?}"
+    );
+
+    // FEAT-023 T15: the migration Job holds no key: no Secret volume, no ConfigMap, and no Secret
+    // key other than the two database addresses.
+    let (_, migrate) = docs
+        .iter()
+        .find(|(p, _)| p == "deploy/k8s/migrate-job.yaml")
+        .expect("the migration Job");
+    let volumes = migrate.split("\n      volumes:").nth(1).unwrap_or("");
+    assert!(
+        !volumes.contains("secret:") && !volumes.contains("persistentVolumeClaim:"),
+        "the migration Job mounts a Secret or the server's volume"
+    );
+    assert!(
+        !migrate.contains("envFrom:") && !migrate.contains("configMapKeyRef"),
+        "the migration Job reads the ConfigMap (it must not get SIGILLR_REGISTRY_PATH)"
+    );
+    let keys: Vec<&str> = migrate
+        .lines()
+        .filter_map(|l| {
+            l.split_once("key: ")
+                .map(|(_, k)| k.trim_end_matches([' ', '}']))
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        ["SIGILLR_INDEX_DATABASE_URL", "SIGILLR_PRIVATE_DATABASE_URL"],
+        "the migration Job references a key other than the two database addresses"
+    );
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {

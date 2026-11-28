@@ -30,6 +30,17 @@ sigillr migrate
 Users who disabled their identity before the backup was taken have their private data deleted
 again by the next purge; nothing is resurrected for them.
 
+## Restore the registry
+
+The registry is restored from a copy or clone of it, never created anew. Check what you restored
+with `sigillr registry verify` before the service starts on it.
+
+Never run `sigillr registry init` on an empty volume in place of a restore. A new registry is a
+new history: a new root commit with no link to the old one. Every published identity, key and
+revocation would be gone, and every clone verifiers hold would stop matching it. In production
+`registry init` is run once, by hand, for a new instance only ([Running an
+instance](running.md)); the development environment's `--if-absent` Job exists for kind alone.
+
 ## Rehearse it
 
 Every release, prove the backup works. The test `private_store_restore_round_trip` does the

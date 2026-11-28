@@ -20,7 +20,7 @@ variable "manifest_dir" {
 }
 
 variable "dev_postgres" {
-  description = "Also run the single-pod PostgreSQL of deploy/k8s/dev (kind only, never a real instance)."
+  description = "Development only (kind, never a real instance): also run the single-pod PostgreSQL of deploy/k8s/dev and the registry-init Job that creates the registry when none is there."
   type        = bool
   default     = false
 }

@@ -14,8 +14,8 @@ cargo build --release --locked
 
 ## Preparing the index
 
-The relational index is disposable and is rebuilt from the registry. A migration job runs
-`sigillr index prepare` before a rollout. It verifies the registry, builds the next index schema
+The relational index is disposable and is rebuilt from the registry. `sigillr index prepare`
+can run before a rollout. It verifies the registry, builds the next index schema
 from its head and exits 0 printing `prepared at <commit>: <n> identities, <k> keys in <s> s`. It
 never swaps, so a running service is not disturbed; the new version swaps the schema in when it
 starts. Running it twice is safe.
@@ -27,6 +27,45 @@ sigillr index status    # live and next schema hashes, the commit, the lag behin
 
 Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
 `SIGILLR_REGISTRY_PATH`.
+
+`sigillr migrate`, the migration job's command, applies the private-store migrations and then
+runs `index prepare` when a registry is configured (`SIGILLR_REGISTRY_PATH`). Without one it
+prints `index pre-build skipped: no registry source` and exits 0; the new version then builds the
+index itself when it starts. The Kubernetes migration Job is run that way: it gets only the two
+database addresses, and no key and no registry volume.
+
+## Create the registry, once
+
+A new instance needs its registry created once, before its first start. In production the
+operator does this by hand; nothing in the deployment does it for you:
+
+```sh
+sigillr registry init \
+  --path /var/lib/sigillr/registry \
+  --signing-key /run/secrets/sigillr/registry-signing-key \
+  --origin https://sigillr.example.org
+```
+
+Each flag defaults to its setting (`SIGILLR_REGISTRY_PATH`, `SIGILLR_REGISTRY_SIGNING_KEY_FILE`,
+`SIGILLR_PUBLIC_ORIGIN`). It prints the root commit, and refuses a folder that is not empty. With
+the container image, run it with the registry and signing-key volumes the service uses:
+
+```sh
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/registry:/var/lib/sigillr" \
+  -v "$PWD/secrets:/run/secrets/sigillr:ro" \
+  --env-file sigillr.env \
+  ghcr.io/startr-trade/sigillr:0.2.0 registry init
+```
+
+On Kubernetes, run it once in a pod that mounts the `sigillr-registry` claim and the signing
+key the way `deploy/k8s/dev/registry-init.yaml` does, before the first `tofu apply` rolls out the
+Deployment.
+
+Never create a registry on an empty volume in place of a restore. A new registry is a new
+history, with a new root commit and no link to the old one: every published identity and key
+would be gone, and every clone of the old registry would stop matching. When the registry volume
+is lost, restore it from a clone ([Backup and restore](backup-and-restore.md)).
 
 ## Run the container image
 
@@ -73,8 +112,8 @@ image is scanned before it is published, and the latest one is scanned again eve
 ### Deploy to Kubernetes
 
 `deploy/k8s` holds plain manifests: a namespace with the restricted Pod Security level, the
-ConfigMap, the registry volume, a migration Job that runs before each new release starts, the
-Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
+ConfigMap, the registry volume, a migration Job that runs before each new release starts (it
+holds no key and does not mount the registry volume), the Deployment (one replica: only one process writes the registry) and a Service on port 443. Both
 host names, public and login, are served on that one port; your load balancer or TLS-passthrough
 ingress forwards to it, since sigillr ends its own TLS.
 
@@ -82,7 +121,7 @@ ingress forwards to it, since sigillr ends its own TLS.
 environment to copy. It takes your public and login origins, the names of the Secrets you created
 (their shape is `deploy/k8s/secrets.example.yaml`) and the release to deploy; it has no default
 instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
-bucket. To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
+bucket. It does not create the registry: do that once by hand first (see above). To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
 
 ### Try it on kind
 
@@ -95,7 +134,11 @@ make kind-test  # tofu apply of deploy/tofu/envs/kind, then scripts/kind-smoke.s
 make kind-down
 ```
 
-The kind environment runs its own PostgreSQL and generates a local CA, server certificates for
+The kind environment is the development switch (`dev_postgres = true`): it runs its own
+PostgreSQL, and a registry-init Job (`deploy/k8s/dev/registry-init.yaml`) that runs
+`sigillr registry init --if-absent` on the registry volume before the migration Job. On the first
+apply it creates the registry; later it prints the existing root and changes nothing. It also
+generates a local CA, server certificates for
 `sigillr.localhost` and `login.sigillr.localhost`, and a client certificate. Browsers resolve
 `*.localhost` to your machine, so `https://sigillr.localhost:8443` works once you trust the local
 CA (`kubectl -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d`).
