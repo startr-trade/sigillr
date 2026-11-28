@@ -46,6 +46,11 @@ pub struct Discovery {
     pub tls_client_certificate_bound_access_tokens: bool,
     pub dpop_signing_alg_values_supported: Vec<&'static str>,
     pub mtls_endpoint_aliases: MtlsAliases,
+    /// Back-Channel Logout 1.0 (FEAT-028): logout tokens go to each client's
+    /// `backchannel_logout_uri`.
+    pub backchannel_logout_supported: bool,
+    /// No `sid` is sent: a logout token for `sub` ends every session of the user at the client.
+    pub backchannel_logout_session_supported: bool,
 }
 
 /// The signing algorithms, everywhere one is advertised.
@@ -98,6 +103,8 @@ impl Discovery {
                 token_endpoint: cfg.cert_url("/oauth2/token"),
                 userinfo_endpoint: cfg.cert_url("/oauth2/userinfo"),
             },
+            backchannel_logout_supported: true,
+            backchannel_logout_session_supported: false,
         }
     }
 }
@@ -128,5 +135,13 @@ mod tests {
             d.mtls_endpoint_aliases.token_endpoint,
             "https://login.sigillr.provr.dev/oauth2/token"
         );
+    }
+
+    /// R-1 support: the document advertises back-channel logout, without sessions.
+    #[test]
+    fn discovery_advertises_backchannel_logout() {
+        let v = serde_json::to_value(Discovery::new(&cfg())).unwrap();
+        assert_eq!(v["backchannel_logout_supported"], true);
+        assert_eq!(v["backchannel_logout_session_supported"], false);
     }
 }
