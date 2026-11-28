@@ -75,7 +75,15 @@ pub fn write(clone: &Path, state: &MirrorState) -> Result<(), SyncError> {
 /// when the process ends.
 #[derive(Debug)]
 pub struct SyncLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for SyncLock {
+    /// Unlocks before the file closes: a child forked by another thread holds a copy of the open
+    /// file description until it execs, and closing alone would leave the lock held meanwhile.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl SyncLock {
@@ -89,7 +97,7 @@ impl SyncLock {
             .open(&path)
             .map_err(|e| SyncError::Local(format!("{}: {e}", path.display())))?;
         match file.try_lock() {
-            Ok(()) => Ok(SyncLock { _file: file }),
+            Ok(()) => Ok(SyncLock { file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(SyncError::Busy),
             Err(std::fs::TryLockError::Error(e)) => {
                 Err(SyncError::Local(format!("{}: {e}", path.display())))

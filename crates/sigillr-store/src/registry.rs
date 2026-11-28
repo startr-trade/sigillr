@@ -114,7 +114,22 @@ pub struct Registry {
     head: RwLock<CommitId>,
     housekeeping: Housekeeping,
     metrics: sigillr_telemetry::Metrics,
-    _lock: File,
+    _lock: WriterLock,
+}
+
+/// The writer's lock on `<path>/sigillr.lock`, released explicitly on drop.
+///
+/// The lock belongs to the open file description, not to this `File`. A child process forked
+/// by any thread of this process (housekeeping's `git`, or `git --version` at open) holds a
+/// copy of that description until it execs, so closing the file alone can leave the lock held
+/// for a moment after the registry is dropped, and an immediate reopen then meets `Locked`.
+/// Unlocking first releases it whoever else still holds the description.
+struct WriterLock(File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 impl std::fmt::Debug for Registry {
@@ -152,14 +167,22 @@ fn signature(cfg: &RegistryConfig, now: OffsetDateTime) -> gix::actor::Signature
     }
 }
 
-/// The one place `refs/heads/main` is moved: a compare-and-swap with a reflog entry.
-fn move_main(
+/// The one place `refs/heads/main` is moved, in the registry and in a sync's local copy: a
+/// compare-and-swap with a reflog entry. `expected` `None` means the ref must not exist yet, else
+/// it must still point at `expected`. Callers only pass a `new` that descends from `expected`
+/// (the registry commits on top of its head; a sync verifies the chain first, R-2), so every move
+/// is a fast-forward.
+pub(crate) fn move_main(
     repo: &gix::Repository,
     who: &gix::actor::Signature,
-    expected: PreviousValue,
+    expected: Option<ObjectId>,
     new: ObjectId,
     message: &str,
 ) -> Result<(), StoreError> {
+    let expected = match expected {
+        None => PreviousValue::MustNotExist,
+        Some(e) => PreviousValue::MustExistAndMatch(Target::Object(e)),
+    };
     let edit = RefEdit {
         change: Change::Update {
             log: LogChange {
@@ -289,13 +312,7 @@ impl Registry {
             .map_err(|e| StoreError::Git(e.to_string()))?;
         let id = repo.write_object(&commit).map_err(git)?.detach();
         sync_object(&objects, &id);
-        move_main(
-            &repo,
-            &who,
-            PreviousValue::MustNotExist,
-            id,
-            "sigillr: init",
-        )?;
+        move_main(&repo, &who, None, id, "sigillr: init")?;
         sync_ref(&cfg.path);
         let root = CommitId::new(id);
         write_marker(&cfg.path, root)?;
@@ -318,6 +335,8 @@ impl Registry {
             Err(std::fs::TryLockError::WouldBlock) => return Err(StoreError::Locked),
             Err(std::fs::TryLockError::Error(e)) => return Err(StoreError::Io(e)),
         }
+        // held from here, so a refusal below releases it too
+        let lock = WriterLock(lock);
         let signer = load_signer(&cfg.signing_key)?;
         let trusted = trusted_signers(cfg, &signer)?;
         let reader = Reader::open(&cfg.path, &trusted)?;
@@ -569,13 +588,7 @@ impl Registry {
         // 7. compare-and-swap of refs/heads/main (R-4)
         let head_op = edit.pushed().last().map_or("edit", |k| k.as_str());
         let reflog = format!("sigillr: {head_op} {user_id}");
-        if let Err(e) = move_main(
-            &repo,
-            &who,
-            PreviousValue::MustExistAndMatch(Target::Object(old.object_id())),
-            id,
-            &reflog,
-        ) {
+        if let Err(e) = move_main(&repo, &who, Some(old.object_id()), id, &reflog) {
             let found = self.reader.head()?;
             if found != old {
                 return Err(StoreError::NotFastForward {

@@ -15,8 +15,6 @@ use std::sync::Mutex;
 pub use gix::ObjectId;
 pub use gix::object::Kind;
 use gix::objs::Write as _;
-use gix::refs::Target;
-use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use sigillr_model::CommitId;
 
 use crate::checked::{self, Integrity};
@@ -230,31 +228,20 @@ impl LocalCopy {
         Ok(())
     }
 
-    /// Moves `refs/heads/main` from `expected` to `new`: `PreviousValue::MustNotExist` when
-    /// `expected` is `None`, else `MustExistAndMatch(expected)`; a lost race is
-    /// `NotFastForward`.
+    /// Moves `refs/heads/main` from `expected` to `new` through the store's one compare-and-swap
+    /// (`registry::move_main`): the ref must not exist when `expected` is `None`, else it must
+    /// still point at `expected`; a lost race is `NotFastForward`. The caller has verified that
+    /// `new` descends from `expected` (R-2), so the move is a fast-forward.
     pub fn advance(&self, expected: Option<CommitId>, new: CommitId) -> Result<(), StoreError> {
         let repo = self.repo()?;
-        let previous = match expected {
-            None => PreviousValue::MustNotExist,
-            Some(e) => PreviousValue::MustExistAndMatch(Target::Object(e.object_id())),
-        };
-        let edit = RefEdit {
-            change: Change::Update {
-                log: LogChange {
-                    mode: RefLog::AndReference,
-                    force_create_reflog: false,
-                    message: "sigillr sync: fast-forward".into(),
-                },
-                expected: previous,
-                new: Target::Object(new.object_id()),
-            },
-            name: MAIN.try_into().map_err(git)?,
-            deref: false,
-        };
         let who = sync_signature();
-        let mut time = gix::date::parse::TimeBuf::default();
-        match repo.edit_references_as([edit], Some(who.to_ref(&mut time))) {
+        match crate::registry::move_main(
+            &repo,
+            &who,
+            expected.map(|e| e.object_id()),
+            new.object_id(),
+            "sigillr sync: fast-forward",
+        ) {
             Ok(_) => {
                 sync_dir(&self.path.join("refs").join("heads"));
                 Ok(())
@@ -267,7 +254,7 @@ impl LocalCopy {
                         found: now.unwrap_or(new),
                     })
                 } else {
-                    Err(git(e))
+                    Err(e)
                 }
             }
         }
