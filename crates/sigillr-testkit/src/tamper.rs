@@ -1,6 +1,7 @@
 //! Helpers that alter a registry's object files the way someone with write access to the volume
-//! would (DEF-007): overwrite the loose file of an object with the zlib bytes of other content.
-//! They read with plain gix on purpose; they are test helpers, not product code.
+//! would (DEF-007): overwrite the loose file of an object with the zlib bytes of other content,
+//! or move the registry's head back to an older commit (DEF-008). They read with plain gix on
+//! purpose; they are test helpers, not product code.
 
 use std::path::{Path, PathBuf};
 
@@ -83,9 +84,115 @@ pub fn blob_at(repo: &Path, commit: CommitId, path: &str) -> ObjectId {
         .object_id()
 }
 
+/// Points the registry at `repo` back (or anywhere) at `to`, the way a writer of the volume
+/// would: writes `refs/heads/main` as a loose ref, which takes precedence over `packed-refs`,
+/// and the `sigillr-verified` marker, each as `<hex>\n`. Every object stays genuine.
+pub fn rewind_main(repo: &Path, to: CommitId) {
+    let line = format!("{to}\n");
+    let main = sigillr_store::MAIN
+        .split('/')
+        .fold(repo.to_path_buf(), |p, part| p.join(part));
+    if let Some(dir) = main.parent() {
+        std::fs::create_dir_all(dir).expect("create the refs directory");
+    }
+    std::fs::write(&main, &line).expect("write refs/heads/main");
+    std::fs::write(repo.join(sigillr_store::VERIFIED_MARKER), &line).expect("write the marker");
+}
+
+/// Copies the registry volume at `from` to `to` (a backup taken at the current head), file by
+/// file, skipping the writer's lock file. `to` is created; it must not exist or be empty.
+pub fn copy_registry(from: &Path, to: &Path) {
+    fn walk(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).expect("create the copy's directory");
+        for entry in std::fs::read_dir(from).expect("read the registry directory") {
+            let entry = entry.expect("a directory entry");
+            let name = entry.file_name();
+            if name == sigillr_store::LOCK_FILE {
+                continue;
+            }
+            let ty = entry.file_type().expect("the entry's type");
+            let target = to.join(&name);
+            if ty.is_dir() {
+                walk(&entry.path(), &target);
+            } else if ty.is_file() {
+                std::fs::copy(entry.path(), &target).expect("copy a registry file");
+            }
+        }
+    }
+    walk(from, to);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A commit object over the empty tree, written raw (no signature: gix is not the store).
+    fn raw_commit(repo: &gix::Repository, parent: Option<ObjectId>, msg: &str) -> ObjectId {
+        use gix::objs::Write as _;
+        let tree = repo.objects.write_buf(Kind::Tree, b"").expect("tree");
+        let mut body = format!("tree {tree}\n");
+        if let Some(p) = parent {
+            body.push_str(&format!("parent {p}\n"));
+        }
+        body.push_str("author t <t> 0 +0000\ncommitter t <t> 0 +0000\n\n");
+        body.push_str(msg);
+        repo.objects
+            .write_buf(Kind::Commit, body.as_bytes())
+            .expect("commit")
+    }
+
+    fn resolve_main(path: &Path) -> ObjectId {
+        let r = gix::open_opts(path, gix::open::Options::isolated()).expect("open");
+        r.find_reference(sigillr_store::MAIN)
+            .expect("main")
+            .into_fully_peeled_id()
+            .expect("peeled")
+            .detach()
+    }
+
+    #[test]
+    fn rewind_main_moves_head_over_packed_refs() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            println!("skipped: `git` is not on PATH, so the ref cannot be packed");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = gix::init_bare(dir.path()).expect("init");
+        let c1 = raw_commit(&repo, None, "one\n");
+        let c2 = raw_commit(&repo, Some(c1), "two\n");
+        rewind_main(dir.path(), CommitId::new(c2));
+        assert_eq!(resolve_main(dir.path()), c2);
+        let gc = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["gc", "--quiet"])
+            .status()
+            .expect("run git gc");
+        assert!(gc.success(), "git gc failed");
+        let packed = std::fs::read_to_string(dir.path().join("packed-refs")).expect("packed-refs");
+        assert!(packed.contains(&c2.to_string()), "{packed}");
+        assert!(!dir.path().join("refs").join("heads").join("main").exists());
+
+        rewind_main(dir.path(), CommitId::new(c1));
+        assert_eq!(resolve_main(dir.path()), c1);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(sigillr_store::VERIFIED_MARKER))
+                .expect("marker"),
+            format!("{c1}\n")
+        );
+
+        // a backup copy skips the lock and keeps the head
+        std::fs::write(dir.path().join(sigillr_store::LOCK_FILE), b"held").expect("lock");
+        let backup = tempfile::tempdir().expect("tempdir");
+        let to = backup.path().join("copy");
+        copy_registry(dir.path(), &to);
+        assert!(!to.join(sigillr_store::LOCK_FILE).exists());
+        assert_eq!(resolve_main(&to), c1);
+    }
 
     #[test]
     fn substitute_swaps_loose_file() {
