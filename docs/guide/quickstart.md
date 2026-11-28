@@ -165,7 +165,7 @@ openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/client/client.key" 
 
 ```sh
 # doc: registry init
-docker compose -p "$project" -f "$compose" run --rm sigillr registry init
+docker compose -p "$project" -f "$compose" run --rm sigillr registry init --if-absent
 # doc: migrations
 docker compose -p "$project" -f "$compose" run --rm sigillr migrate
 # doc: start
@@ -266,7 +266,7 @@ subjectKeyIdentifier = hash
 
 ```powershell
 # doc: registry init
-& docker compose -p $project -f $compose run --rm sigillr registry init
+& docker compose -p $project -f $compose run --rm sigillr registry init --if-absent
 # doc: migrations
 & docker compose -p $project -f $compose run --rm sigillr migrate
 # doc: start

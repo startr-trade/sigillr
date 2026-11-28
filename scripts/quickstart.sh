@@ -252,7 +252,7 @@ fi
 say "registry"
 if [ ! -f "$dir/registry/HEAD" ]; then
   # doc: registry init
-  docker compose -p "$project" -f "$compose" run --rm sigillr registry init
+  docker compose -p "$project" -f "$compose" run --rm sigillr registry init --if-absent
 fi
 
 # 6. Migrations, safe to repeat.
