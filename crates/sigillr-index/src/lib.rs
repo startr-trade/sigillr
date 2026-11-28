@@ -165,6 +165,17 @@ pub enum IndexError {
     Corrupt(String),
 }
 
+/// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
+/// not match its content (DEF-007): nothing more is read or indexed from it.
+fn refuse_not_verified(reader: &Reader) -> Result<(), IndexError> {
+    match reader.integrity().not_verified() {
+        Some(id) => Err(IndexError::Store(StoreError::NotVerified {
+            id: id.to_string(),
+        })),
+        None => Ok(()),
+    }
+}
+
 impl From<sqlx::Error> for IndexError {
     fn from(e: sqlx::Error) -> Self {
         // A missing schema or table means nothing was ever built there.
@@ -282,6 +293,7 @@ impl Index {
     /// At service start: apply to `head` if the live schema is this binary's; else catch up
     /// and swap in a prepared next schema if it is this binary's; else rebuild.
     pub async fn ensure(&self, reader: &Reader, head: CommitId) -> Result<IndexState, IndexError> {
+        refuse_not_verified(reader)?;
         let mut wait = RETRY_FIRST;
         loop {
             match self.ensure_once(reader, head).await {
@@ -322,6 +334,7 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        refuse_not_verified(reader)?;
         reader.verify_chain(None, at)?;
         let report = schema::build(&self.pool(), reader, at).await?;
         self.built(&report);
@@ -335,6 +348,7 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
         self.rebuild_locked(reader, at).await
     }
@@ -356,6 +370,7 @@ impl Index {
     /// Applies the registry's changes from the index's commit to `to` (R-2), single-flight.
     /// If the index's commit is not an ancestor of `to`, logs an error and rebuilds.
     pub async fn apply(&self, reader: &Reader, to: CommitId) -> Result<IndexState, IndexError> {
+        refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
         match apply::apply_in(&self.pool(), schema::LIVE, reader, to).await {
             Ok(state) => {
@@ -426,14 +441,26 @@ impl Index {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(ix.inner.cfg.follow_interval);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // once the registry is not verified, the follower says so once and stays quiet
+            // (Integrity has logged the object); apply then reads nothing
+            let mut said_not_verified = false;
             loop {
                 tick.tick().await;
                 let head = registry.head();
                 if ix.applied() == Some(head) {
                     continue;
                 }
-                if let Err(e) = ix.apply(registry.reader(), head).await {
-                    tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
+                match ix.apply(registry.reader(), head).await {
+                    Ok(_) => {}
+                    Err(IndexError::Store(StoreError::NotVerified { .. })) => {
+                        if !said_not_verified {
+                            said_not_verified = true;
+                            tracing::warn!(%head, "index follow: the registry is not verified; stopped");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
+                    }
                 }
             }
         })
