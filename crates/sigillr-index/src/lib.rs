@@ -204,7 +204,7 @@ struct Inner {
     options: PgConnectOptions,
     pool: RwLock<PgPool>,
     apply: tokio::sync::Mutex<()>,
-    applied: Mutex<Option<CommitId>>,
+    applied: tokio::sync::watch::Sender<Option<CommitId>>,
     metrics: Mutex<Metrics>,
 }
 
@@ -237,7 +237,7 @@ impl Index {
                 options,
                 pool: RwLock::new(pool),
                 apply: tokio::sync::Mutex::new(()),
-                applied: Mutex::new(None),
+                applied: tokio::sync::watch::Sender::new(None),
                 metrics: Mutex::new(Metrics::noop()),
             }),
         })
@@ -281,12 +281,57 @@ impl Index {
     }
 
     pub(crate) fn set_applied(&self, c: CommitId) {
-        *self.inner.applied.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
+        self.inner.applied.send_if_modified(|v| {
+            let changed = *v != Some(c);
+            *v = Some(c);
+            changed
+        });
     }
 
     /// The commit of the last apply, ensure or rebuild in this process (no query).
     pub fn applied(&self) -> Option<CommitId> {
-        *self.inner.applied.lock().unwrap_or_else(|p| p.into_inner())
+        *self.inner.applied.borrow()
+    }
+
+    /// Every change of [`Index::applied`] (DEF-008's record task follows it).
+    pub fn watch_applied(&self) -> tokio::sync::watch::Receiver<Option<CommitId>> {
+        self.inner.applied.subscribe()
+    }
+
+    /// The live index's commit, whatever its schema hash; `None` if there is no live schema
+    /// (DEF-008: the index never goes back past it).
+    pub async fn floor(&self) -> Result<Option<CommitId>, IndexError> {
+        let sql = format!("SELECT commit FROM {}.index_meta", schema::LIVE);
+        match sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+            .fetch_optional(&self.pool())
+            .await
+        {
+            Ok(Some(c)) => Ok(Some(schema::commit_id(c)?)),
+            Ok(None) => Ok(None),
+            Err(e) => match IndexError::from(e) {
+                IndexError::Empty => Ok(None),
+                other => Err(other),
+            },
+        }
+    }
+
+    /// Drops `sigillr_index` and `sigillr_index_next` (the index is disposable, ADR-0001), under
+    /// the apply mutex: a deliberate restore (DEF-008) discards an index that has seen the heads
+    /// it gives up. The next start rebuilds it.
+    pub async fn discard(&self) -> Result<(), IndexError> {
+        let _guard = self.inner.apply.lock().await;
+        let sql = format!(
+            "DROP SCHEMA IF EXISTS {} CASCADE; DROP SCHEMA IF EXISTS {} CASCADE",
+            schema::LIVE,
+            schema::NEXT
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&self.pool())
+            .await?;
+        self.inner.applied.send_if_modified(|v| v.take().is_some());
+        self.reopen().await?;
+        tracing::warn!("index discarded; it is rebuilt at the next start");
+        Ok(())
     }
 
     /// At service start: apply to `head` if the live schema is this binary's; else catch up

@@ -380,3 +380,96 @@ async fn index_refuses_substituted_registry_object() {
     let fresh2 = Reader::open(tr.path(), reader.trusted()).expect("fresh reader");
     mismatch(ix.prepare(&fresh2, c2).await.expect_err("prepare refused"));
 }
+
+/// Registers two identities on a fresh registry and indexes the second commit: (c1, c2).
+async fn indexed_at_second(reg: &Registry, ix: &Index) -> (CommitId, CommitId) {
+    let c1 = reg
+        .register(register_request(1, now()), now())
+        .expect("register 1")
+        .commit;
+    let c2 = reg
+        .register(register_request(2, now()), now())
+        .expect("register 2")
+        .commit;
+    ix.ensure(reg.reader(), c2).await.expect("ensure at c2");
+    (c1, c2)
+}
+
+/// A reader of `reg`'s repository with no floor and a fresh integrity.
+fn bare_reader(reg: &Registry) -> sigillr_store::Reader {
+    sigillr_store::Reader::open(reg.reader().path(), reg.reader().trusted()).expect("reader")
+}
+
+/// DEF-008 R-2: applying a head behind the index's commit is refused; nothing is rebuilt.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn apply_refuses_head_behind_index_commit() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (c1, c2) = indexed_at_second(reg, &ix).await;
+    let reader = bare_reader(reg);
+    match ix.apply(&reader, c1).await {
+        Err(IndexError::Store(sigillr_store::StoreError::RolledBack { recorded, head })) => {
+            assert_eq!((recorded, head), (c2, c1))
+        }
+        other => panic!("expected RolledBack, got {other:?}"),
+    }
+    assert_eq!(ix.state().await.expect("state").commit, c2);
+    assert_eq!(
+        reader.integrity().not_verified(),
+        Some(sigillr_store::Fault::RolledBack {
+            recorded: c2,
+            head: c1
+        })
+    );
+}
+
+/// DEF-008 R-2: a full rebuild at a head behind the live index's commit is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_refuses_head_behind_live_commit() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (c1, c2) = indexed_at_second(reg, &ix).await;
+    let reader = bare_reader(reg);
+    match ix.rebuild(&reader, c1).await {
+        Err(IndexError::Store(sigillr_store::StoreError::RolledBack { recorded, head })) => {
+            assert_eq!((recorded, head), (c2, c1))
+        }
+        other => panic!("expected RolledBack, got {other:?}"),
+    }
+    assert_eq!(ix.state().await.expect("state").commit, c2);
+    // a rebuild at the index's own commit, or a descendant, is fine
+    let fresh = bare_reader(reg);
+    ix.rebuild(&fresh, c2).await.expect("rebuild at c2");
+    assert_eq!(ix.floor().await.expect("floor"), Some(c2));
+}
+
+/// DEF-008 R-3: `discard` drops the live and the next schema; the floor is gone with them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn discard_drops_both_schemas() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    assert_eq!(ix.floor().await.expect("floor"), None);
+    let (_c1, c2) = indexed_at_second(reg, &ix).await;
+    ix.prepare(reg.reader(), c2).await.expect("prepare next");
+    let before = ix.status().await.expect("status");
+    assert!(before.live_hash.is_some() && before.next_hash.is_some());
+    assert_eq!(ix.floor().await.expect("floor"), Some(c2));
+    let mut rx = ix.watch_applied();
+    assert_eq!(*rx.borrow_and_update(), Some(c2));
+
+    ix.discard().await.expect("discard");
+    let after = ix.status().await.expect("status");
+    assert_eq!((after.live_hash, after.next_hash), (None, None));
+    assert_eq!(ix.floor().await.expect("floor"), None);
+    assert_eq!(ix.applied(), None);
+    assert!(rx.has_changed().expect("sender alive"));
+}

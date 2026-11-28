@@ -17,7 +17,7 @@ pub use client::CertClient;
 #[allow(unused_imports)]
 pub use public::PublicClient;
 #[allow(unused_imports)]
-pub use server::{Options, TestServer};
+pub use server::{Options, Setup, TestServer};
 
 /// `body` with the acknowledgement of the current permanence notice added (FEAT-037), as a
 /// client sends it to `POST /signup` after reading `GET /notice/permanence`.

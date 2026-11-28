@@ -43,6 +43,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 
+[features]
+# DEF-008: lets a test stop `registry restore` after a given step (SIGILLR_TEST_RESTORE_STOP_AFTER).
+# Off by default; never in a release build.
+test-hooks = []
+
 [dev-dependencies]
 # FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
 axum = { workspace = true }
