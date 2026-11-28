@@ -33,8 +33,9 @@ ifeq ($(origin HEAVY_DOCKER),undefined)
 HEAVY_DOCKER := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes)),heavy docker)
 endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
+QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css image kind-up kind-test kind-down
+.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css image kind-up kind-test kind-down quickstart quickstart-down quickstart-test
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -163,3 +164,12 @@ kind-test: ## Deploy the dev image to kind with OpenTofu and run scripts/kind-sm
 kind-down: ## Delete the local kind cluster and the kind env's local state.
 	kind delete cluster --name sigillr
 	rm -f deploy/tofu/envs/kind/terraform.tfstate deploy/tofu/envs/kind/terraform.tfstate.backup
+
+quickstart: ## Start a local Sigillr and register an identity (FTR-003; needs Docker).
+	scripts/quickstart.sh
+
+quickstart-down:
+	scripts/quickstart.sh --down
+
+quickstart-test: ## The quickstart's container checks, both scripts (the PowerShell one when pwsh is installed), against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
+	$(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
