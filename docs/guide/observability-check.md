@@ -30,6 +30,9 @@ download, 4 GB on disk) and about 2 GB of free memory, plus PostgreSQL as `make 
 (`SIGILLR_TEST_DATABASE_URL`, or a container it starts). The stack binds 127.0.0.1 only. Its
 containers carry the label `sigillr-test=observability` and are removed afterwards, whatever the
 result. `make ci` runs it after `make test-pg`, and CI runs it as its own job, `observability`.
+The stack is started with Grafana's anonymous access turned off (`GF_AUTH_ANONYMOUS_ENABLED=false`;
+the image grants anonymous Admin), so its API needs a credential, as a real Grafana does. Its
+metrics, logs and traces pipeline is left as the image ships it.
 
 ## Remote mode: `make obs-check-remote`
 
