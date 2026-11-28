@@ -313,3 +313,68 @@ async fn rebuild_records_state_and_schema_hash() {
     ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
     assert!(ix.state().await.is_ok());
 }
+
+/// DEF-007 R-1: an object whose content does not match its name is never indexed. C's key
+/// record blob K is overwritten with the file of B's key record (a valid `KeyRecord`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_refuses_substituted_registry_object() {
+    use sigillr_store::{Reader, StoreError, layout};
+    use sigillr_testkit::tamper;
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (a, b) = (register_request(1, now()), register_request(2, now()));
+    let b_id = b.user_id.clone();
+    reg.register(a, now()).expect("register A");
+    let c1 = reg.register(b, now()).expect("register B").commit;
+    ix.rebuild(reader, c1).await.expect("rebuild at C1");
+    let before = ix.dump().await.expect("dump at C1");
+    assert_eq!(before.commit, c1);
+
+    let c = register_request(3, now());
+    let c_id = c.user_id.clone();
+    let c2 = reg.register(c, now()).expect("register C").commit;
+    let fp_c = first_key(reg, &c_id);
+    let fp_b = first_key(reg, &b_id);
+    let k = tamper::blob_at(tr.path(), c2, &layout::key_file(&c_id, &fp_c));
+    let kb = tamper::blob_at(tr.path(), c2, &layout::key_file(&b_id, &fp_b));
+    tamper::substitute(tr.path(), &k, &kb);
+    let mismatch = |e: IndexError| match e {
+        IndexError::Store(StoreError::ObjectMismatch { id }) => assert_eq!(id, k.to_string()),
+        other => panic!("expected ObjectMismatch naming {k}, got {other:?}"),
+    };
+
+    // (1) the apply is refused, naming K, and nothing of C is indexed
+    mismatch(ix.apply(reader, c2).await.expect_err("apply refused"));
+    assert_eq!(ix.state().await.expect("state").commit, c1);
+    let after = ix.dump().await.expect("dump");
+    assert!(
+        after.identities.iter().all(|i| i.record.user_id != c_id),
+        "C indexed"
+    );
+    assert!(
+        after.keys.iter().all(|(owner, _)| *owner != c_id),
+        "a key indexed under C"
+    );
+    assert_eq!(after.keys, before.keys);
+
+    // (2) the reader is now not verified: the next apply reads nothing
+    match ix.apply(reader, c2).await.expect_err("apply refused again") {
+        IndexError::Store(StoreError::NotVerified { id }) => assert_eq!(id, k.to_string()),
+        other => panic!("expected NotVerified, got {other:?}"),
+    }
+
+    // (3) a fresh reader (a new integrity) still refuses K on a rebuild; the live schema stays
+    let fresh = Reader::open(tr.path(), reader.trusted()).expect("fresh reader");
+    mismatch(ix.rebuild(&fresh, c2).await.expect_err("rebuild refused"));
+    assert_eq!(ix.state().await.expect("state").commit, c1);
+    assert_eq!(ix.dump().await.expect("dump").keys, before.keys);
+
+    // (4) and so does a prepare
+    let fresh2 = Reader::open(tr.path(), reader.trusted()).expect("fresh reader");
+    mismatch(ix.prepare(&fresh2, c2).await.expect_err("prepare refused"));
+}

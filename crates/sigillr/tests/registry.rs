@@ -102,3 +102,79 @@ fn registry_init_if_absent_is_idempotent() {
         "{refused:?}"
     );
 }
+
+/// Runs `sigillr` and fails the test if it has not exited within `secs` (a substituted commit
+/// whose parent is itself would otherwise loop the chain walk forever).
+fn sigillr_within(args: &[&str], secs: u64) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .args(args)
+        .env_remove("SIGILLR_REGISTRY_PATH")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("sigillr binary runs");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while child.try_wait().expect("wait").is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("sigillr {args:?} did not exit within {secs} s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("output")
+}
+
+/// DEF-007 R-3: `registry verify` rehashes every object reachable from the head and names the
+/// first that does not match: a tree nobody reads at the head, and a substituted root commit
+/// (named as an object mismatch, not as a bad signature).
+#[test]
+fn registry_verify_detects_altered_object() {
+    use sigillr_store::layout;
+    use sigillr_testkit::tamper;
+
+    let make = || {
+        let tr = TempRegistry::new();
+        register_n(tr.registry(), 3, datetime!(2026-01-01 00:00 UTC));
+        tr
+    };
+    let tr = make();
+    let path = tr.path().to_str().unwrap().to_owned();
+    let ok = sigillr_within(&["registry", "verify", "--path", &path], 120);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let said = String::from_utf8_lossy(&ok.stdout);
+    assert!(said.contains("objects rehashed"), "{said}");
+
+    // (1) the `identities` tree of commit 2, replaced with commit 3's
+    let commit = |tr: &TempRegistry, rev: &str| {
+        let hex = git(tr.path(), &["rev-parse", rev]);
+        sigillr_model::CommitId::new(tamper::ObjectId::from_hex(hex.as_bytes()).unwrap())
+    };
+    let c2 = commit(&tr, "refs/heads/main~2");
+    let c3 = commit(&tr, "refs/heads/main~1");
+    let old = tamper::blob_at(tr.path(), c2, layout::IDENTITIES);
+    let other = tamper::blob_at(tr.path(), c3, layout::IDENTITIES);
+    tamper::substitute(tr.path(), &old, &other);
+    let bad = sigillr_within(&["registry", "verify", "--path", &path], 120);
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        err.contains(&format!("object {old} does not match its content")),
+        "the altered tree named: {err}"
+    );
+
+    // (2) a fresh registry: the root commit's file replaced with commit 2's (validly signed)
+    let tr = make();
+    let path = tr.path().to_str().unwrap().to_owned();
+    let root = tr.root();
+    let c2 = commit(&tr, "refs/heads/main~2");
+    tamper::substitute(tr.path(), &root.object_id(), &c2.object_id());
+    let bad = sigillr_within(&["registry", "verify", "--path", &path], 120);
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        err.contains(&format!("object {root} does not match its content")),
+        "the root commit named as a mismatch: {err}"
+    );
+    assert!(!err.contains("bad signature"), "{err}");
+}

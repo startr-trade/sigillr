@@ -19,6 +19,7 @@ use sigillr_model::{
 };
 use time::OffsetDateTime;
 
+use crate::checked::{self, CheckingOdb, Integrity};
 use crate::edit::Edit;
 use crate::error::{StoreError, git};
 use crate::housekeeping::Housekeeping;
@@ -252,22 +253,25 @@ impl Registry {
             ),
             (layout::ALLOWED_SIGNERS, signers.into_bytes()),
         ];
-        let mut editor = repo
-            .edit_tree(ObjectId::empty_tree(gix::hash::Kind::Sha1))
-            .map_err(git)?;
+        // every tree the editor reads, and the lookup below, go through the checked read
+        let integrity = Integrity::default();
+        let odb = CheckingOdb::new(&repo, &integrity);
+        let mut editor =
+            gix::objs::tree::Editor::new(gix::objs::Tree::empty(), &odb, gix::hash::Kind::Sha1);
         let objects = cfg.path.join("objects");
         for (path, bytes) in &files {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
             sync_object(&objects, &id);
             editor
-                .upsert(*path, gix::objs::tree::EntryKind::Blob, id)
-                .map_err(git)?;
+                .upsert(path.split('/'), gix::objs::tree::EntryKind::Blob, id)
+                .map_err(|e| odb.into_error(e))?;
         }
-        let tree = editor.write().map_err(git)?.detach();
+        let tree = editor
+            .write(|t| repo.write_object(t).map(|id| id.detach()))
+            .map_err(git)?;
         sync_object(&objects, &tree);
-        let tree_obj = repo.find_tree(tree).map_err(git)?;
-        if let Some(e) = tree_obj.lookup_entry_by_path(".sigillr").map_err(git)? {
-            sync_object(&objects, &e.object_id());
+        if let Some(e) = checked_entry(&repo, &integrity, tree, ".sigillr")? {
+            sync_object(&objects, &e);
         }
         let now = OffsetDateTime::now_utc();
         let who = signature(cfg, now);
@@ -501,36 +505,49 @@ impl Registry {
         let mut edit = Edit::new(&snap, &self.signer, user_id.clone(), now)?;
         f(&mut edit)?;
         // 3-4. blobs (records and ops serialised and signed as staged), then the tree
-        let repo = self.reader.repo();
+        // every object this reads (the base commit, the trees the editor loads, the directory
+        // lookups) is checked: the edit never builds on, or signs over, an altered tree
+        let repo = self.reader.write_repo();
+        let integrity = self.reader.integrity();
         let objects = self.cfg.path.join("objects");
-        let base_tree = repo
-            .find_commit(old.object_id())
+        let old_commit =
+            checked::find_kind(&repo, old.object_id(), gix::object::Kind::Commit, integrity)?;
+        let base_tree = gix::objs::CommitRef::from_bytes(&old_commit, gix::hash::Kind::Sha1)
             .map_err(git)?
-            .tree_id()
-            .map_err(git)?
-            .detach();
-        let mut editor = repo.edit_tree(base_tree).map_err(git)?;
+            .tree();
+        let root_bytes = checked::find_kind(&repo, base_tree, gix::object::Kind::Tree, integrity)?;
+        let root: gix::objs::Tree =
+            gix::objs::TreeRef::from_bytes(&root_bytes, gix::hash::Kind::Sha1)
+                .map_err(git)?
+                .into();
+        let odb = CheckingOdb::new(&repo, integrity);
+        let mut editor = gix::objs::tree::Editor::new(root, &odb, gix::hash::Kind::Sha1);
         let mut dirs: Vec<&str> = Vec::new();
         for (path, bytes) in edit.staged() {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
             sync_object(&objects, &id);
             editor
-                .upsert(path.as_str(), gix::objs::tree::EntryKind::Blob, id)
-                .map_err(git)?;
+                .upsert(
+                    path.as_str().split('/'),
+                    gix::objs::tree::EntryKind::Blob,
+                    id,
+                )
+                .map_err(|e| odb.into_error(e))?;
             let mut p = path.as_str();
             while let Some((d, _)) = p.rsplit_once('/') {
                 dirs.push(d);
                 p = d;
             }
         }
-        let tree = editor.write().map_err(git)?.detach();
+        let tree = editor
+            .write(|t| repo.write_object(t).map(|id| id.detach()))
+            .map_err(git)?;
         sync_object(&objects, &tree);
         dirs.sort_unstable();
         dirs.dedup();
-        let tree_obj = repo.find_tree(tree).map_err(git)?;
         for d in dirs {
-            if let Some(e) = tree_obj.lookup_entry_by_path(d).map_err(git)? {
-                sync_object(&objects, &e.object_id());
+            if let Some(e) = checked_entry(&repo, integrity, tree, d)? {
+                sync_object(&objects, &e);
             }
         }
         // 5-6. the commit, signed
@@ -585,6 +602,30 @@ impl Registry {
     }
 }
 
+/// The id of the entry at `path` under the tree `root`, walked one checked tree per component
+/// (as `Snapshot::entry` does); `None` if a component is missing or not a tree.
+fn checked_entry(
+    repo: &gix::Repository,
+    integrity: &Integrity,
+    root: ObjectId,
+    path: &str,
+) -> Result<Option<ObjectId>, StoreError> {
+    let mut id = root;
+    let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+    while let Some(name) = parts.next() {
+        let bytes = checked::find_kind(repo, id, gix::object::Kind::Tree, integrity)?;
+        let tree = gix::objs::TreeRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+        let Some(e) = tree.entries.iter().find(|e| e.filename == name.as_bytes()) else {
+            return Ok(None);
+        };
+        if parts.peek().is_some() && !e.mode.is_tree() {
+            return Ok(None);
+        }
+        id = e.oid.to_owned();
+    }
+    Ok(Some(id))
+}
+
 /// fsync the ref file and its reflog.
 fn sync_ref(path: &Path) {
     for p in [path.join(MAIN), path.join("logs").join(MAIN)] {
@@ -593,4 +634,124 @@ fn sync_ref(path: &Path) {
         }
     }
     sync_dir(&path.join("refs/heads"));
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use sigillr_model::{IdentityRecord, Kind, Pseudonym};
+    use sigillr_testkit::tamper;
+
+    use super::*;
+
+    /// A fresh registry: its directory, configuration and the open writer.
+    pub(crate) fn fresh() -> (tempfile::TempDir, RegistryConfig, Registry) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key = dir.path().join("key");
+        sigillr_testkit::write_ed25519_key(&key);
+        let cfg = RegistryConfig {
+            path: dir.path().join("registry.git"),
+            signing_key: key,
+            extra_signers: None,
+            origin: "https://sigillr.test".to_owned(),
+            committer_host: "sigillr.test".to_owned(),
+            gc_every: 1000,
+        };
+        Registry::init(&cfg).expect("init");
+        let reg = Registry::open(&cfg).expect("open");
+        (dir, cfg, reg)
+    }
+
+    /// Commits a bare identity record for `name`.
+    pub(crate) fn add(reg: &Registry, name: &str) -> Result<Committed, StoreError> {
+        let now = OffsetDateTime::from_unix_timestamp(1_795_000_000).expect("time");
+        let uid = UserId::from_registry(name).expect("user id");
+        let p = Pseudonym::from_registry(name).expect("pseudonym");
+        let u = uid.clone();
+        reg.commit(&uid, now, move |e| {
+            e.put_identity(IdentityRecord::new(u, Kind::Person, p, Vec::new(), now))
+        })
+    }
+
+    #[test]
+    fn commit_refuses_substituted_base_tree() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let root = reg.reader().root(c2).expect("root").object_id();
+        // the head's `identities` tree, replaced with the one of the commit before
+        let now = tamper::blob_at(&cfg.path, c2, layout::IDENTITIES);
+        let before = tamper::blob_at(&cfg.path, c1, layout::IDENTITIES);
+        tamper::substitute(&cfg.path, &now, &before);
+        let objects_before = count_loose(&cfg.path);
+        match add(&reg, "carol-3") {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, now.to_string()),
+            Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
+            Ok(c) => panic!("a commit was built on an altered tree: {}", c.commit),
+        }
+        assert_eq!(reg.reader().head().expect("head"), c2, "head unchanged");
+        assert_eq!(reg.head(), c2);
+        // no new commit object was written
+        let new_commits = loose_ids(&cfg.path)
+            .into_iter()
+            .filter(|id| {
+                let r = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
+                r.find_header(*id)
+                    .is_ok_and(|h| h.kind() == gix::object::Kind::Commit)
+                    && *id != c1.object_id()
+                    && *id != c2.object_id()
+                    && *id != root
+            })
+            .count();
+        assert_eq!(new_commits, 0);
+        assert!(count_loose(&cfg.path) >= objects_before);
+        // and the writer is not verified from now on
+        assert!(matches!(
+            add(&reg, "dave-4"),
+            Err(StoreError::NotVerified { .. })
+        ));
+    }
+
+    #[test]
+    fn open_refuses_substituted_commit_after_marker() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        drop(reg);
+        // a commit after the marker, by another writer of the same key: reopen it later
+        let reg = Registry::open(&cfg).expect("reopen");
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let c3 = add(&reg, "carol-3").expect("carol").commit;
+        drop(reg);
+        // the marker back at c1, so c2 and c3 are verified again on open; c2's file replaced
+        // with c3's (validly signed, and its parent is c2: unchecked, the walk would loop)
+        write_marker(&cfg.path, c1).expect("marker");
+        tamper::substitute(&cfg.path, &c2.object_id(), &c3.object_id());
+        match Registry::open(&cfg) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, c2.to_string()),
+            Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
+            Ok(_) => panic!("opened over a substituted commit"),
+        }
+        assert_eq!(read_marker(&cfg.path), Some(c1), "the marker is not moved");
+    }
+
+    fn loose_ids(path: &Path) -> Vec<ObjectId> {
+        let mut out = Vec::new();
+        for d in std::fs::read_dir(path.join("objects")).expect("objects") {
+            let d = d.expect("entry");
+            let name = d.file_name().to_string_lossy().into_owned();
+            if name.len() != 2 {
+                continue;
+            }
+            for f in std::fs::read_dir(d.path()).expect("fan-out") {
+                let f = f.expect("file").file_name().to_string_lossy().into_owned();
+                if let Ok(id) = ObjectId::from_hex(format!("{name}{f}").as_bytes()) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
+    fn count_loose(path: &Path) -> usize {
+        loose_ids(path).len()
+    }
 }

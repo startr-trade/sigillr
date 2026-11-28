@@ -2,15 +2,20 @@
 //!
 //! Readers are lock-free and may run alongside the writer. A [`Snapshot`] is pinned to one commit
 //! and never sees a half-written one.
+//!
+//! Every object is read through [`crate::checked`] (DEF-007): rehashed when it is read, refused
+//! if its content does not match its id, and a mismatch makes the reader not verified.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gix::ObjectId;
 use sigillr_model::{
     CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
 };
 
+use crate::checked::{self, Integrity};
 use crate::error::{StoreError, git};
 use crate::layout;
 use crate::sign::{self, AllowedSigners, VerifyError};
@@ -23,6 +28,7 @@ pub const MAIN: &str = "refs/heads/main";
 pub struct Reader {
     repo: gix::ThreadSafeRepository,
     trusted: Arc<AllowedSigners>,
+    integrity: Integrity,
 }
 
 impl std::fmt::Debug for Reader {
@@ -56,7 +62,35 @@ impl Reader {
         Ok(Reader {
             repo,
             trusted: Arc::new(trusted.clone()),
+            integrity: Integrity::default(),
         })
+    }
+
+    /// This reader's integrity, shared by all its clones and its snapshots.
+    pub fn integrity(&self) -> &Integrity {
+        &self.integrity
+    }
+
+    /// `checked::rehash_reachable` from `head` with this reader's integrity: every object,
+    /// verified or the first mismatch named (and recorded).
+    pub fn rehash_all(&self, head: CommitId) -> Result<u64, StoreError> {
+        checked::rehash_reachable(&self.local(), head.object_id(), &self.integrity)
+    }
+
+    /// A repository handle for writing objects and refs only (registry.rs). Never read
+    /// objects through it; the archtest enforces that.
+    pub(crate) fn write_repo(&self) -> gix::Repository {
+        self.local()
+    }
+
+    /// A thread-local handle, for refs and for the checked reads.
+    fn local(&self) -> gix::Repository {
+        self.repo.to_thread_local()
+    }
+
+    /// The checked bytes of the commit `id`.
+    fn commit_bytes(&self, repo: &gix::Repository, id: ObjectId) -> Result<Vec<u8>, StoreError> {
+        checked::find_kind(repo, id, gix::object::Kind::Commit, &self.integrity)
     }
 
     /// The trusted signers.
@@ -69,13 +103,9 @@ impl Reader {
         self.repo.git_dir()
     }
 
-    pub(crate) fn repo(&self) -> gix::Repository {
-        self.repo.to_thread_local()
-    }
-
     /// Where `refs/heads/main` points now.
     pub fn head(&self) -> Result<CommitId, StoreError> {
-        let repo = self.repo();
+        let repo = self.local();
         let mut r = repo
             .try_find_reference(MAIN)
             .map_err(git)?
@@ -85,12 +115,16 @@ impl Reader {
 
     /// The root commit of the first-parent chain that ends at `head`.
     pub fn root(&self, head: CommitId) -> Result<CommitId, StoreError> {
-        let repo = self.repo();
+        let repo = self.local();
         let mut id = head.object_id();
         loop {
-            let commit = repo.find_commit(id).map_err(git)?;
-            match commit.parent_ids().next() {
-                Some(p) => id = p.detach(),
+            let bytes = self.commit_bytes(&repo, id)?;
+            let parent = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
+                .map_err(git)?
+                .parents()
+                .next();
+            match parent {
+                Some(p) => id = p,
                 None => return Ok(CommitId::new(id)),
             }
         }
@@ -102,7 +136,7 @@ impl Reader {
     /// meeting `from`, `from` is not an ancestor and the history was rewritten:
     /// [`StoreError::NotFastForward`].
     pub fn verify_chain(&self, from: Option<CommitId>, to: CommitId) -> Result<u64, StoreError> {
-        let repo = self.repo();
+        let repo = self.local();
         let mut next = Some(to.object_id());
         let mut count = 0u64;
         while let Some(id) = next {
@@ -110,19 +144,16 @@ impl Reader {
                 return Ok(count);
             }
             let cid = CommitId::new(id);
-            let obj = repo.find_object(id).map_err(git)?;
-            if obj.kind != gix::object::Kind::Commit {
-                return Err(StoreError::Git(format!("{cid} is not a commit")));
-            }
+            let data = self.commit_bytes(&repo, id)?;
             let parents: Vec<ObjectId> =
-                gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
+                gix::objs::CommitRef::from_bytes(&data, gix::hash::Kind::Sha1)
                     .map_err(git)?
                     .parents()
                     .collect();
             if parents.len() > 1 {
                 return Err(StoreError::MergeCommit(cid));
             }
-            verify_commit_bytes(&self.trusted, cid, &obj.data)?;
+            verify_commit_bytes(&self.trusted, cid, &data)?;
             count += 1;
             next = parents.first().copied();
         }
@@ -137,17 +168,17 @@ impl Reader {
 
     /// A snapshot of the tree at `at`.
     pub fn snapshot(&self, at: CommitId) -> Result<Snapshot, StoreError> {
-        let repo = self.repo();
-        let tree = repo
-            .find_commit(at.object_id())
+        let repo = self.local();
+        let bytes = self.commit_bytes(&repo, at.object_id())?;
+        let tree = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
             .map_err(git)?
-            .tree_id()
-            .map_err(git)?
-            .detach();
+            .tree();
         Ok(Snapshot {
             commit: at,
             tree,
             repo,
+            integrity: self.integrity.clone(),
+            trees: Mutex::new(TreeCache::new(TREE_CACHE_BYTES)),
         })
     }
 
@@ -213,12 +244,53 @@ pub(crate) fn verify_commit_bytes(
     }
 }
 
+/// The most checked tree bytes one snapshot keeps (placeholder; T11 sets it).
+const TREE_CACHE_BYTES: usize = 64 << 20;
+
+/// Checked tree bytes by id, at most `budget` bytes in all. When an insert would go over the
+/// budget the map is cleared first; a tree larger than the budget is never kept.
+struct TreeCache {
+    map: HashMap<ObjectId, Arc<Vec<u8>>>,
+    bytes: usize,
+    budget: usize,
+}
+
+impl TreeCache {
+    fn new(budget: usize) -> TreeCache {
+        TreeCache {
+            map: HashMap::new(),
+            bytes: 0,
+            budget,
+        }
+    }
+
+    fn get(&self, id: &ObjectId) -> Option<Arc<Vec<u8>>> {
+        self.map.get(id).cloned()
+    }
+
+    fn insert(&mut self, id: ObjectId, data: Arc<Vec<u8>>) {
+        let len = data.len();
+        if len > self.budget {
+            return;
+        }
+        if self.bytes + len > self.budget {
+            self.map.clear();
+            self.bytes = 0;
+        }
+        if self.map.insert(id, data).is_none() {
+            self.bytes += len;
+        }
+    }
+}
+
 /// The registry's tree at one commit.
 pub struct Snapshot {
     /// The commit it is pinned to.
     pub commit: CommitId,
     tree: ObjectId,
     repo: gix::Repository,
+    integrity: Integrity,
+    trees: Mutex<TreeCache>, // checked tree bytes by id, at most TREE_CACHE_BYTES
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -230,13 +302,40 @@ impl std::fmt::Debug for Snapshot {
 }
 
 impl Snapshot {
-    /// The id of the entry at `path`, if any.
+    /// The checked bytes of the tree `id`, from this snapshot's cache or read and cached.
+    fn tree_bytes(&self, id: ObjectId) -> Result<Arc<Vec<u8>>, StoreError> {
+        let lock = || self.trees.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(b) = lock().get(&id) {
+            return Ok(b);
+        }
+        let data = Arc::new(checked::find_kind(
+            &self.repo,
+            id,
+            gix::object::Kind::Tree,
+            &self.integrity,
+        )?);
+        lock().insert(id, Arc::clone(&data));
+        Ok(data)
+    }
+
+    /// The id of the entry at `path`, if any: a walk from the root tree, one checked tree per
+    /// component. A missing component, or one that is not a tree before the last, is `None`.
     pub(crate) fn entry(&self, path: &str) -> Result<Option<ObjectId>, StoreError> {
-        let tree = self.repo.find_tree(self.tree).map_err(git)?;
-        Ok(tree
-            .lookup_entry_by_path(path)
-            .map_err(git)?
-            .map(|e| e.object_id()))
+        let mut id = self.tree;
+        let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+        while let Some(name) = parts.next() {
+            let bytes = self.tree_bytes(id)?;
+            let tree =
+                gix::objs::TreeRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+            let Some(e) = tree.entries.iter().find(|e| e.filename == name.as_bytes()) else {
+                return Ok(None);
+            };
+            if parts.peek().is_some() && !e.mode.is_tree() {
+                return Ok(None);
+            }
+            id = e.oid.to_owned();
+        }
+        Ok(Some(id))
     }
 
     /// The tree id at `path`, if it is there.
@@ -253,7 +352,7 @@ impl Snapshot {
     pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
         match self.entry(path)? {
             None => Ok(None),
-            Some(id) => Ok(Some(self.repo.find_object(id).map_err(git)?.detach().data)),
+            Some(id) => Ok(Some(self.blob(id)?)),
         }
     }
 
@@ -265,13 +364,13 @@ impl Snapshot {
         let Some(tree) = tree else {
             return Ok(Vec::new());
         };
-        let tree = self.repo.find_tree(tree).map_err(git)?;
-        let mut out = Vec::new();
-        for e in tree.iter() {
-            let e = e.map_err(git)?;
-            out.push((e.filename().to_string(), e.object_id()));
-        }
-        Ok(out)
+        let bytes = self.tree_bytes(tree)?;
+        let tree = gix::objs::TreeRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+        Ok(tree
+            .entries
+            .iter()
+            .map(|e| (e.filename.to_string(), e.oid.to_owned()))
+            .collect())
     }
 
     /// The instance origin recorded in `.sigillr/format`.
@@ -325,7 +424,7 @@ impl Snapshot {
     }
 
     pub(crate) fn blob(&self, id: ObjectId) -> Result<Vec<u8>, StoreError> {
-        Ok(self.repo.find_object(id).map_err(git)?.detach().data)
+        checked::find_kind(&self.repo, id, gix::object::Kind::Blob, &self.integrity)
     }
 
     /// The identity a key is bound to, if it was ever bound.
@@ -365,5 +464,75 @@ impl Snapshot {
                 Err(e) => Some(Err(e)),
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gix::objs::Write as _;
+    use sigillr_testkit::tamper;
+
+    use super::*;
+    use crate::registry::tests::fresh;
+
+    #[test]
+    fn snapshot_lookup_refuses_substituted_tree() {
+        let (_dir, cfg, reg) = fresh();
+        let head = reg.head();
+        let dot = tamper::blob_at(&cfg.path, head, ".sigillr");
+        // another valid tree, written into the registry, put in place of `.sigillr`
+        let repo = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
+        let blob = repo
+            .objects
+            .write_buf(gix::object::Kind::Blob, b"x\n")
+            .expect("blob");
+        let other = repo
+            .write_object(gix::objs::Tree {
+                entries: vec![gix::objs::tree::Entry {
+                    mode: gix::objs::tree::EntryKind::Blob.into(),
+                    filename: "format".into(),
+                    oid: blob,
+                }],
+            })
+            .expect("tree")
+            .detach();
+        tamper::substitute(&cfg.path, &dot, &other);
+        let reader = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        let snap = reader.snapshot(head).expect("snapshot");
+        match snap.format() {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, dot.to_string()),
+            other => panic!("expected ObjectMismatch, got {other:?}"),
+        }
+        assert_eq!(reader.integrity().not_verified(), Some(dot));
+        // the reader's clones and new snapshots read nothing more
+        let clone = reader.clone();
+        match clone.snapshot(head) {
+            Err(StoreError::NotVerified { id }) => assert_eq!(id, dot.to_string()),
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+        // and the writer's own reader, separate, is still verified
+        assert_eq!(reg.reader().integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn tree_cache_clears_over_budget() {
+        let id = |b: u8| ObjectId::from_bytes_or_panic(&[b; 20]);
+        let mut c = TreeCache::new(10);
+        c.insert(id(1), Arc::new(vec![0; 4]));
+        c.insert(id(2), Arc::new(vec![0; 4]));
+        assert!(c.get(&id(1)).is_some() && c.get(&id(2)).is_some());
+        assert_eq!(c.bytes, 8);
+        // over the budget: cleared first, then kept
+        c.insert(id(3), Arc::new(vec![0; 4]));
+        assert!(c.get(&id(1)).is_none() && c.get(&id(2)).is_none());
+        assert!(c.get(&id(3)).is_some());
+        assert_eq!(c.bytes, 4);
+        // larger than the whole budget: returned by the caller, never kept
+        c.insert(id(4), Arc::new(vec![0; 11]));
+        assert!(c.get(&id(4)).is_none());
+        assert!(c.get(&id(3)).is_some());
+        // the same id twice counts once
+        c.insert(id(3), Arc::new(vec![0; 4]));
+        assert_eq!(c.bytes, 4);
     }
 }

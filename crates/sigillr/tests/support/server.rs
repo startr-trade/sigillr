@@ -61,6 +61,7 @@ pub struct TestServer {
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<()>>,
     registry_path: PathBuf,
+    vars: BTreeMap<String, String>,
     _registry: TempRegistry,
     _db: TestDb,
 }
@@ -132,6 +133,7 @@ impl TestServer {
                 .map(|(k, v)| ((*k).to_owned(), v.as_ref().to_owned())),
         );
         let config = Config::from_map(&vars).expect("test configuration");
+        let kept = vars.clone();
         let clock = FixedClock::new(opts.start.unwrap_or(START));
         let fetch = FixtureFetch::new();
         let mut start = sigillr::service::StartOptions::default();
@@ -167,8 +169,46 @@ impl TestServer {
             stop: Some(stop),
             task: Some(task),
             registry_path: registry.path().to_path_buf(),
+            vars: kept,
             _registry: registry,
             _db: db,
+        }
+    }
+
+    /// Starts a second service over a copy of this server's registry volume (the copy holds no
+    /// writer's lock) and a fresh, empty index, with the same settings otherwise (DEF-007).
+    /// `Err` is the start error as the binary prints it; a service that does start is dropped.
+    pub async fn start_on_copy(&self) -> Result<(), String> {
+        fn copy_dir(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).expect("mkdir");
+            for e in std::fs::read_dir(from).expect("read dir") {
+                let e = e.expect("entry");
+                let dest = to.join(e.file_name());
+                if e.file_type().expect("type").is_dir() {
+                    copy_dir(&e.path(), &dest);
+                } else {
+                    std::fs::copy(e.path(), &dest).expect("copy");
+                }
+            }
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let copy = dir.path().join("registry.git");
+        copy_dir(&self.registry_path, &copy);
+        let db = TestDb::new();
+        let mut vars = self.vars.clone();
+        vars.insert(
+            "SIGILLR_REGISTRY_PATH".into(),
+            copy.to_str().expect("utf-8").into(),
+        );
+        vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().to_owned());
+        vars.insert("SIGILLR_PRIVATE_DATABASE_URL".into(), db.url().to_owned());
+        let config = Config::from_map(&vars).expect("test configuration");
+        let mut start = sigillr::service::StartOptions::default();
+        start.clock = Some(self.clock.clone());
+        start.fetch = Some(self.fetch.clone());
+        match Service::start_with(config, start).await {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.to_string()),
         }
     }
 

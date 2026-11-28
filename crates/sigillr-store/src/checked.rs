@@ -6,7 +6,6 @@
 //! A mismatch found through a reader is recorded in that reader's [`Integrity`]: from then on,
 //! every checked read through it refuses with [`StoreError::NotVerified`], for the life of the
 //! process.
-#![cfg_attr(not(test), allow(dead_code))] // until T2 and T3 call it (DEF-007)
 
 use std::cell::Cell;
 use std::collections::HashSet;
