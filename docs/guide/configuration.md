@@ -86,6 +86,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | recovery-code hash passes | `SIGILLR_ARGON2_T` | `2` | read |
 | recovery-code hash lanes | `SIGILLR_ARGON2_P` | `1` | read |
 | concurrent slow hashes | `SIGILLR_SLOW_HASH_CONCURRENCY` | `2` | read |
+| pending second-factor renewal lifetime (seconds) | `SIGILLR_2FA_RENEW_PENDING_TTL_SECS` | `600` | read |
+| second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
 | audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |

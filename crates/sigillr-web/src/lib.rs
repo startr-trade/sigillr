@@ -65,6 +65,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route("/me/2fa", get(pages::two_factor::show))
         .route("/me/2fa/enrol", post(pages::two_factor::enrol))
         .route("/me/2fa/confirm", post(pages::two_factor::confirm))
+        .route("/v1/me/2fa/renew", post(api::second_factor::renew))
+        .route(
+            "/v1/me/2fa/renew/confirm",
+            post(api::second_factor::confirm),
+        )
         .route("/me/keys/tickets", post(pages::keys::open))
         .route(
             "/me/keys/tickets/{id}/confirm",

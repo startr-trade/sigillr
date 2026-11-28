@@ -155,6 +155,8 @@ pub static SETTINGS: &[Setting] = &[
     s("recovery-code hash passes", "SIGILLR_ARGON2_T", Kind::Count, Value("2"), false, "FEAT-032"),
     s("recovery-code hash lanes", "SIGILLR_ARGON2_P", Kind::Count, Value("1"), false, "FEAT-032"),
     s("concurrent slow hashes", "SIGILLR_SLOW_HASH_CONCURRENCY", Kind::Count, Value("2"), false, "FEAT-032"),
+    s("pending second-factor renewal lifetime (seconds)", "SIGILLR_2FA_RENEW_PENDING_TTL_SECS", Kind::Count, Value("600"), false, "FEAT-034"),
+    s("second-factor renewals per hour", "SIGILLR_2FA_RENEW_PER_HOUR", Kind::Count, Value("3"), false, "FEAT-034"),
     s("recovery finaliser interval", "SIGILLR_RECOVERY_FINALISER_INTERVAL", Kind::Duration, Value("60s"), false, "FEAT-033"),
     s("recovery failures a day before lockout", "SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", Kind::Count, Value("20"), false, "FEAT-033"),
     s("audit object store endpoint", "SIGILLR_AUDIT_S3_ENDPOINT", Kind::Url, Unset, false, "FTR-001"),

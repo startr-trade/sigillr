@@ -179,6 +179,11 @@ pub struct SecondFactorSettings {
     pub argon2_p: u32,
     /// The limit on concurrent slow hashes (`SIGILLR_SLOW_HASH_CONCURRENCY`).
     pub slow_hash_concurrency: u32,
+    /// How long renewed factors can be confirmed, in seconds
+    /// (`SIGILLR_2FA_RENEW_PENDING_TTL_SECS`, 600; FEAT-034).
+    pub renew_pending_ttl_secs: u32,
+    /// Renewal starts per identity per hour (`SIGILLR_2FA_RENEW_PER_HOUR`, 3; FEAT-034).
+    pub renew_per_hour: u32,
 }
 
 /// Recovery (FEAT-033); the waiting window is [`Lifetimes::waiting_window`].
@@ -359,6 +364,8 @@ fn second_factor(raw: &mut Raw) -> Option<SecondFactorSettings> {
     let t = raw.parse("SIGILLR_ARGON2_T", parse::count);
     let p = raw.parse("SIGILLR_ARGON2_P", parse::count);
     let slow = raw.parse("SIGILLR_SLOW_HASH_CONCURRENCY", parse::count);
+    let renew_ttl = raw.parse("SIGILLR_2FA_RENEW_PENDING_TTL_SECS", parse::count);
+    let renew_per_hour = raw.parse("SIGILLR_2FA_RENEW_PER_HOUR", parse::count);
     // Argon2 needs at least 8 KiB of memory per lane.
     if let (Some(m), Some(p)) = (m_kib, p)
         && u64::from(m) < 8 * u64::from(p)
@@ -399,6 +406,8 @@ fn second_factor(raw: &mut Raw) -> Option<SecondFactorSettings> {
         argon2_t: t?,
         argon2_p: p?,
         slow_hash_concurrency: slow?,
+        renew_pending_ttl_secs: renew_ttl?,
+        renew_per_hour: renew_per_hour?,
     })
 }
 

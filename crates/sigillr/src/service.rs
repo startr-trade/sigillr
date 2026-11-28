@@ -365,7 +365,12 @@ impl Service {
                     finaliser_interval: config.recovery.finaliser_interval,
                     max_failures_per_day: config.recovery.max_failures_per_day,
                 },
-                renewal: sigillr_account::RenewalConfig::default(),
+                renewal: sigillr_account::RenewalConfig {
+                    pending_ttl: time::Duration::seconds(i64::from(
+                        config.second_factor.renew_pending_ttl_secs,
+                    )),
+                    per_hour: config.second_factor.renew_per_hour,
+                },
             }),
             sealer,
             slow_hash,
