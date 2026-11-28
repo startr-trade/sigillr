@@ -5,3 +5,5 @@
 # OpenTofu state of the local kind env (B-070) and provider caches
 deploy/tofu/envs/kind/*.tfstate*
 deploy/tofu/**/.terraform/
+# The quickstart's local state (FTR-003): certificates, keys and secrets
+deploy/quickstart/state/
