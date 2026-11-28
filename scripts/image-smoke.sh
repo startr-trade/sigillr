@@ -90,7 +90,7 @@ history="$tmp/history.txt"
 docker logs "$name" >"$logs" 2>&1
 docker history --no-trunc "$image" >"$history"
 secrets=()
-for key in SIGILLR_INDEX_DATABASE_URL SIGILLR_PRIVATE_DATABASE_URL SIGILLR_CSRF_KEY; do
+for key in SIGILLR_INDEX_DATABASE_URL SIGILLR_PRIVATE_DATABASE_URL SIGILLR_CSRF_KEY SIGILLR_SEAL_KEY; do
   value="$(grep -E "^${key}=" "$env_file" | head -n1 | cut -d= -f2-)"
   [ -n "$value" ] && secrets+=("$value")
   # The password inside a database URL, on its own.
