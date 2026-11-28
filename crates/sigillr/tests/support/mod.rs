@@ -9,6 +9,7 @@ pub mod client;
 pub mod oidc;
 pub mod public;
 pub mod server;
+pub mod sigstore;
 pub mod transit;
 
 pub use ca::TestCa;

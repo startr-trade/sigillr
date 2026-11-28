@@ -58,6 +58,9 @@ url = { workspace = true }
 sigillr-telemetry = { workspace = true }
 tower = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
+# FEAT-025: the local Sigstore test parses Fulcio's certificate (pure Rust, already in the lock).
+der = { workspace = true }
+x509-cert = { workspace = true }
 
 [lints]
 workspace = true
