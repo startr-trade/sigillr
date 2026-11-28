@@ -1,4 +1,4 @@
-//! `sigillr registry verify` (FEAT-011 R-3).
+//! `sigillr registry verify` (FEAT-011 R-3) and `registry init --if-absent` (FEAT-023).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -52,4 +52,53 @@ fn write_outside_service_refused() {
     assert_eq!(bad.status.code(), Some(1), "{bad:?}");
     let err = String::from_utf8_lossy(&bad.stderr);
     assert!(err.contains(&foreign), "failing commit named: {err}");
+}
+
+/// `registry init --if-absent` (FEAT-023 T15): a new registry, the same root again, and a
+/// non-empty folder that holds no registry still refused. Without the flag an existing registry
+/// is refused as before.
+#[test]
+fn registry_init_if_absent_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("signing-key");
+    sigillr_testkit::write_ed25519_key(&key);
+    let key = key.to_str().unwrap().to_owned();
+    let repo = dir.path().join("registry");
+    let repo = repo.to_str().unwrap().to_owned();
+    let init = |path: &str, extra: &[&str]| {
+        let mut args = vec![
+            "registry",
+            "init",
+            "--path",
+            path,
+            "--signing-key",
+            &key,
+            "--origin",
+            "https://sigillr.example.org",
+        ];
+        args.extend_from_slice(extra);
+        sigillr(&args)
+    };
+
+    let first = init(&repo, &["--if-absent"]);
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let root = String::from_utf8_lossy(&first.stdout).trim().to_owned();
+    assert_eq!(root.len(), 40, "root commit printed: {root}");
+
+    let again = init(&repo, &["--if-absent"]);
+    assert_eq!(again.status.code(), Some(0), "{again:?}");
+    assert_eq!(String::from_utf8_lossy(&again.stdout).trim(), root);
+
+    let plain = init(&repo, &[]);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+
+    let junk = dir.path().join("junk");
+    std::fs::create_dir(&junk).unwrap();
+    std::fs::write(junk.join("lost+found"), b"x").unwrap();
+    let refused = init(junk.to_str().unwrap(), &["--if-absent"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("holds no registry"),
+        "{refused:?}"
+    );
 }
