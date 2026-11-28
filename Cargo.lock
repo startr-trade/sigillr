@@ -4097,6 +4097,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sigillr-client",
  "sigillr-index",
  "sigillr-model",
  "sigillr-store",
@@ -4151,6 +4152,7 @@ dependencies = [
 name = "sigillr-client"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "http",
  "percent-encoding",
  "proptest",
@@ -4158,11 +4160,19 @@ dependencies = [
  "rustls-graviola",
  "rustls-native-certs",
  "rustls-pki-types",
+ "secrecy",
  "serde",
  "serde_json",
+ "sigillr-api",
  "sigillr-client",
+ "sigillr-index",
+ "sigillr-model",
+ "sigillr-store",
+ "sigillr-telemetry",
+ "sigillr-testkit",
  "thiserror",
  "time",
+ "tokio",
  "ureq",
 ]
 

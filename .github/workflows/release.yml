@@ -231,6 +231,14 @@ jobs:
           sha256sum -c -- *.sha256
           test "$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
+      # FTR-004: the client library, published before the crates that depend on it, after a dry run.
+      - name: cargo publish --dry-run (sigillr-client)
+        run: cargo publish -p sigillr-client --locked --dry-run
+      - name: cargo publish (sigillr-client)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p sigillr-client --locked
       # B-015, B-016: the crate is published from the tag's commit, after a dry run.
       - name: cargo publish --dry-run
         run: cargo publish -p sigillr --locked --dry-run
