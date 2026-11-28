@@ -496,36 +496,142 @@ fn k8s_manifests_meet_baseline() {
         "the module must name dev/registry-init only under `if var.dev_postgres`: {refs:?}"
     );
 
-    // FEAT-023 T15, T16: the migration Job holds no key: no ConfigMap, not the server's volume,
-    // and it mounts no Secret key other than the two database addresses.
-    let (_, migrate) = docs
-        .iter()
-        .find(|(p, _)| p == "deploy/k8s/migrate-job.yaml")
-        .expect("the migration Job");
+    // FEAT-023 T15, T16, amended by FTR-008: the migration Job holds no key. It mounts no Secret
+    // key other than the two database addresses, reads only ConfigMap sigillr-sync (never the
+    // server's, so no SIGILLR_REGISTRY_PATH), and its only claim is its own copy's, never the
+    // server's volume.
+    let find = |path: &str| {
+        docs.iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, d)| d.as_str())
+            .unwrap_or_else(|| panic!("{path} is missing"))
+    };
+    let migrate = find("deploy/k8s/migrate-job.yaml");
     let volumes = migrate.split("\n      volumes:").nth(1).unwrap_or("");
     assert!(
-        !volumes.contains("persistentVolumeClaim:"),
-        "the migration Job mounts the server's volume"
+        !migrate.contains("envFrom:"),
+        "the migration Job uses envFrom"
+    );
+    let claims: Vec<&str> = migrate
+        .lines()
+        .filter_map(|l| l.split_once("claimName:"))
+        .map(|(_, c)| c.trim())
+        .collect();
+    assert_eq!(
+        claims,
+        ["sigillr-migrate-copy"],
+        "the migration Job's only claim is its own copy's, never sigillr-registry"
+    );
+    assert_eq!(
+        volumes.matches("persistentVolumeClaim:").count(),
+        1,
+        "the migration Job mounts one claim"
     );
     assert!(
-        !migrate.contains("envFrom:") && !migrate.contains("configMapKeyRef"),
-        "the migration Job reads the ConfigMap (it must not get SIGILLR_REGISTRY_PATH)"
+        !migrate.contains("sigillr-registry"),
+        "the migration Job names the server's volume"
     );
     assert_eq!(
         volumes.matches("secret:").count(),
         volumes.matches("items:").count(),
         "the migration Job mounts a whole Secret"
     );
-    let keys: Vec<&str> = migrate
-        .lines()
+    let secret_keys: Vec<&str> = volumes
+        .split("\n        - name: ")
+        .filter(|v| v.contains("secret:"))
+        .flat_map(|v| v.lines())
         .filter_map(|l| l.split_once("key: "))
         .map(|(_, k)| k.split([',', ' ', '}']).next().unwrap_or(""))
         .collect();
     assert_eq!(
-        keys,
+        secret_keys,
         ["SIGILLR_INDEX_DATABASE_URL", "SIGILLR_PRIVATE_DATABASE_URL"],
         "the migration Job mounts a Secret key other than the two database addresses"
     );
+    assert!(
+        !migrate.contains("secretKeyRef"),
+        "the migration Job reads a Secret into env"
+    );
+    let map_refs: Vec<&str> = migrate
+        .lines()
+        .filter_map(|l| l.split_once("configMapKeyRef: { name: "))
+        .map(|(_, r)| r.split([',', ' ']).next().unwrap_or(""))
+        .collect();
+    assert_eq!(map_refs.len(), migrate.matches("configMapKeyRef").count());
+    assert!(
+        map_refs.iter().all(|n| *n == "sigillr-sync"),
+        "configMapKeyRef names a ConfigMap other than sigillr-sync: {map_refs:?}"
+    );
+    let map_vols: Vec<&str> = volumes
+        .split("configMap:")
+        .skip(1)
+        .filter_map(|v| v.lines().find_map(|l| l.trim().strip_prefix("name: ")))
+        .collect();
+    assert_eq!(map_vols, ["sigillr-sync"], "the Job's configMap volumes");
+    for needle in [
+        "runAsNonRoot: true",
+        "runAsUser: 65532",
+        "runAsGroup: 65532",
+        "fsGroup: 65532",
+        "readOnlyRootFilesystem: true",
+        "allowPrivilegeEscalation: false",
+        "drop: [\"ALL\"]",
+        "automountServiceAccountToken: false",
+    ] {
+        assert!(
+            migrate.contains(needle),
+            "the migration Job lost `{needle}`"
+        );
+    }
+    for path in [
+        "deploy/k8s/deployment.yaml",
+        "deploy/k8s/dev/registry-init.yaml",
+    ] {
+        assert!(
+            !find(path).contains("sigillr-migrate-copy"),
+            "{path} names the migration Job's claim"
+        );
+    }
+    let pvc = find("deploy/k8s/migrate-pvc.yaml");
+    assert!(
+        pvc.contains("kind: PersistentVolumeClaim") && pvc.contains("name: sigillr-migrate-copy")
+    );
+    assert!(
+        pvc.contains("accessModes: [ReadWriteOnce]"),
+        "the copy's claim is ReadWriteOnce"
+    );
+    for word in ["volumeName", "selector", "dataSource"] {
+        assert!(
+            !pvc.contains(word),
+            "the copy's claim has a {word}: it could bind another volume"
+        );
+    }
+    let sync = find("deploy/k8s/sync-configmap.yaml");
+    let data_keys: Vec<&str> = sync
+        .split("\ndata:\n")
+        .nth(1)
+        .unwrap_or("")
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.trim().split_once(':').map(|(k, _)| k))
+        .collect();
+    assert_eq!(
+        data_keys,
+        [
+            "SIGILLR_SYNC_UPSTREAM",
+            "SIGILLR_SYNC_INSTANCE",
+            "SIGILLR_SYNC_CONNECT_TO",
+            "allowed_signers",
+            "ca.pem"
+        ],
+        "sigillr-sync holds exactly the five public keys"
+    );
+    for k in &data_keys {
+        let up = k.to_ascii_uppercase();
+        for bad in ["KEY", "SIGNING", "SECRET", "REGISTRY_PATH"] {
+            assert!(!up.contains(bad), "sigillr-sync key `{k}` looks secret");
+        }
+    }
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {

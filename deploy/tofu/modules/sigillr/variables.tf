@@ -60,3 +60,34 @@ variable "login_tls_secret_name" {
   type        = string
   default     = "sigillr-login-tls"
 }
+
+variable "registry_allowed_signers" {
+  description = "The pinned registry signers the migration Job's sync verifies against (FTR-008): OpenSSH allowed_signers lines for the registry signing key, taken out of band. Public; never a Secret."
+  type        = string
+  validation {
+    condition     = length(trimspace(var.registry_allowed_signers)) > 0 && startswith(var.registry_allowed_signers, "sigillr namespaces=\"git,sigillr-op\" ")
+    error_message = "registry_allowed_signers must be allowed_signers lines starting `sigillr namespaces=\"git,sigillr-op\" `."
+  }
+}
+
+variable "sync_ca_pem" {
+  description = "PEM certificates replacing the system roots for the migration Job's sync (a private CA, as on kind). Empty means the system roots."
+  type        = string
+  default     = ""
+}
+
+variable "migrate_copy_size" {
+  description = "Size of the migration Job's own claim sigillr-migrate-copy (FTR-008): the copy plus one sync's quarantine. A placeholder until the sync_clone_throughput bench measures disk use per identity."
+  type        = string
+  default     = "2Gi"
+  validation {
+    condition     = can(regex("^[0-9]+(Mi|Gi)$", var.migrate_copy_size))
+    error_message = "migrate_copy_size must be a size such as 2Gi or 512Mi."
+  }
+}
+
+variable "migrate_copy_storage_class" {
+  description = "Storage class of sigillr-migrate-copy; empty means the cluster default."
+  type        = string
+  default     = ""
+}

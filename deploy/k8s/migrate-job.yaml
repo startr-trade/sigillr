@@ -35,14 +35,30 @@ spec:
           image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
           args: ["migrate"]
           # Only what `sigillr migrate` reads: the two database addresses, as files (`_FILE`), so no
-          # password is in the container's environment. No ConfigMap (so no SIGILLR_REGISTRY_PATH:
-          # the index pre-build is skipped and the server builds the index at start), no other key
-          # and no server volume (FEAT-023 T15, T16).
+          # password is in the container's environment (FEAT-023 T16); and the public registry,
+          # fetched from the running instance through Service sigillr and verified against the
+          # pinned signers in ConfigMap sigillr-sync (FTR-008). No SIGILLR_REGISTRY_PATH, no signing,
+          # TLS or CSRF key, and never the server's volume: the copy lives on the Job's own claim
+          # sigillr-migrate-copy, so each upgrade fetches only what is new.
           env:
             - name: SIGILLR_INDEX_DATABASE_URL_FILE
               value: /run/secrets/sigillr-db/SIGILLR_INDEX_DATABASE_URL
             - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
               value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
+            - name: SIGILLR_SYNC_UPSTREAM
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_UPSTREAM } }
+            - name: SIGILLR_SYNC_INSTANCE
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_INSTANCE } }
+            - name: SIGILLR_SYNC_CONNECT_TO
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_CONNECT_TO } }
+            - name: SIGILLR_SYNC_TRUSTED_SIGNERS
+              value: /etc/sigillr-sync/allowed_signers
+            - name: SIGILLR_SYNC_CA_FILE
+              value: /etc/sigillr-sync/ca.pem
+            - name: SIGILLR_SYNC_CLONE
+              value: /var/lib/sigillr-migrate/registry.git
+            - name: TMPDIR
+              value: /tmp
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -62,6 +78,8 @@ spec:
           volumeMounts:
             - { name: database, mountPath: /run/secrets/sigillr-db, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            - { name: sync, mountPath: /etc/sigillr-sync, readOnly: true }
+            - { name: copy, mountPath: /var/lib/sigillr-migrate }
       volumes:
         # Just the two database addresses of Secret sigillr: no signing key, no TLS key.
         - name: database
@@ -70,5 +88,14 @@ spec:
             items:
               - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
               - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+        # Only $TMPDIR: pack downloads go to the copy's quarantine on the claim.
         - name: tmp
-          emptyDir: {}
+          emptyDir: { sizeLimit: 64Mi }
+        # The pins and the CA (public).
+        - name: sync
+          configMap:
+            name: sigillr-sync
+        # The Job's own claim (FTR-008), never the server's volume; public registry data only.
+        - name: copy
+          persistentVolumeClaim:
+            claimName: sigillr-migrate-copy

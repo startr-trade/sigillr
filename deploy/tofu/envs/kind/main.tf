@@ -51,6 +51,9 @@ module "sigillr" {
   dev_postgres  = true
   public_origin = "https://${local.public_host}:8443"
   login_origin  = "https://${local.login_host}:8443"
+  # FTR-008: the migration Job's sync pins the registry key and trusts the local CA.
+  registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ${trimspace(tls_private_key.registry_signing.public_key_openssh)}"
+  sync_ca_pem              = tls_self_signed_cert.ca.cert_pem
 }
 
 # A local CA, the server certificate and a client certificate (for the walkthrough and kind-smoke.sh).

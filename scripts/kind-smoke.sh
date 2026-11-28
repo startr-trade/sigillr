@@ -4,6 +4,9 @@
 #     started, and /readyz answers through 127.0.0.1:8443.
 #   kind_serves_both_names: https://sigillr.localhost:8443 answers without asking for a client
 #     certificate, and https://login.sigillr.localhost:8443 asks for one.
+#   FTR-008: the first apply's migration Job skips the index pre-build (no instance answers yet);
+#     with --rollback, the previous release's Job makes a full clone of the registry from the
+#     running instance into its own claim, and the forward rerun finds 0 new commits.
 #
 #   scripts/kind-smoke.sh              the checks above
 #   scripts/kind-smoke.sh --rollback   also rehearse a rollback (B-073): apply the previous tag
@@ -71,8 +74,22 @@ check_names() {
   echo "kind-smoke: $public_host serves without a client certificate; $login_host asks for one"
 }
 
+# The migration Job's log (FTR-008: its index pre-build from a verified copy).
+job_log() { # <tag>
+  k logs "job/sigillr-migrate-$1" 2>/dev/null || true
+}
+expect_log() { # <tag> <text> <what>
+  job_log "$1" | grep -qF "$2" || fail "the migration Job of $1 does not say \"$2\" ($3)"
+}
+
 check_rollout "$tag"
 check_names
+if job_log "$tag" | grep -qF "index pre-build skipped: no instance answered"; then
+  echo "kind-smoke: first deploy: the migration Job skipped the pre-build (no instance answered yet)"
+else
+  expect_log "$tag" "index pre-build from copy at" "a later deploy pre-builds from its copy"
+  echo "kind-smoke: the migration Job pre-built the index from its verified copy"
+fi
 
 # The dev PostgreSQL's schema, as a hash, to show a migration rerun changes nothing.
 schema_hash() {
@@ -86,8 +103,14 @@ if [ "${1:-}" = "--rollback" ]; then
   kind load docker-image "ghcr.io/startr-trade/sigillr:$prev" --name sigillr
   tofu -chdir="$env_dir" apply -auto-approve -var "image_tag=$prev"
   check_rollout "$prev"
+  expect_log "$prev" "index pre-build from copy at" "the instance answers now"
+  if ! job_log "$prev" | grep -qF "full clone"; then
+    echo "kind-smoke: note: the copy on sigillr-migrate-copy was already there (not a first clone)"
+  fi
   tofu -chdir="$env_dir" apply -auto-approve -var "image_tag=$tag"
   check_rollout "$tag"
+  expect_log "$tag" "(0 new commits)" "nothing was registered between the two applies"
+  echo "kind-smoke: the migration Jobs verified the copy: a clone, then 0 new commits"
   done_after="$(k get job "sigillr-migrate-$tag" -o jsonpath='{.status.completionTime}')"
   [ "$done_after" != "$done_before" ] || fail "the migration Job of $tag did not rerun on the forward apply"
   after="$(schema_hash)"

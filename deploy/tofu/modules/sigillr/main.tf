@@ -1,5 +1,5 @@
 # Applies the plain manifests of deploy/k8s with the release's image tag (FEAT-023, ADR-0009,
-# ADR-0027). Order: namespace, ConfigMap, PVC, then (development only) the registry-init Job, then
+# ADR-0027). Order: namespace, ConfigMaps, PVCs (the server's and the migration Job's own), then (development only) the registry-init Job, then
 # the migration Job; both must complete before the Deployment and Service are applied (B-065).
 # Without `dev_postgres` nothing initialises a registry: the operator runs `sigillr registry init`
 # once by hand (FEAT-023 T15).
@@ -13,7 +13,7 @@ locals {
 
   # Each manifest with the IMAGE_TAG sentinel, the namespace and the TLS Secret name filled in.
   raw = {
-    for name in concat(["configmap", "pvc", "migrate-job", "deployment", "service"], local.dev_files) :
+    for name in concat(["configmap", "pvc", "sync-configmap", "migrate-pvc", "migrate-job", "deployment", "service"], local.dev_files) :
     name => replace(replace(replace(replace(replace(replace(
       file("${local.dir}/${name}.yaml"),
       "IMAGE_TAG", var.image_tag),
@@ -33,6 +33,25 @@ locals {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
     })
+  })
+
+  # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the
+  # pinned origin, the in-cluster host to connect to, the pinned signers and the CA.
+  sync_configmap = merge(local.doc["sync-configmap"], {
+    data = merge(local.doc["sync-configmap"].data, {
+      SIGILLR_SYNC_UPSTREAM   = "${var.public_origin}/registry.git"
+      SIGILLR_SYNC_INSTANCE   = var.public_origin
+      SIGILLR_SYNC_CONNECT_TO = "sigillr.${var.namespace}.svc.cluster.local:443"
+      allowed_signers         = var.registry_allowed_signers
+      "ca.pem"                = var.sync_ca_pem
+    })
+  })
+
+  # FTR-008: the Job's own claim for its verified copy; never the server's volume.
+  migrate_copy = merge(local.doc["migrate-pvc"], {
+    spec = merge(local.doc["migrate-pvc"].spec, {
+      resources = { requests = { storage = var.migrate_copy_size } }
+    }, var.migrate_copy_storage_class == "" ? {} : { storageClassName = var.migrate_copy_storage_class })
   })
 
   # The condition picks between two lists of strings: two tuples of different length do not unify.
@@ -55,6 +74,18 @@ resource "kubernetes_manifest" "configmap" {
 
 resource "kubernetes_manifest" "pvc" {
   manifest   = local.doc["pvc"]
+  depends_on = [kubernetes_manifest.namespace]
+}
+
+resource "kubernetes_manifest" "sync_configmap" {
+  manifest   = local.sync_configmap
+  depends_on = [kubernetes_manifest.namespace]
+}
+
+# Binds when the Job's pod is scheduled (WaitForFirstConsumer storage), so no wait here. It is
+# owned by no Job: the copy survives from one release's Job to the next.
+resource "kubernetes_manifest" "migrate_copy" {
+  manifest   = local.migrate_copy
   depends_on = [kubernetes_manifest.namespace]
 }
 
@@ -118,6 +149,8 @@ resource "kubernetes_manifest" "migrate" {
   depends_on = [
     kubernetes_manifest.configmap,
     kubernetes_manifest.pvc,
+    kubernetes_manifest.sync_configmap,
+    kubernetes_manifest.migrate_copy,
     kubernetes_manifest.dev_postgres,
     kubernetes_manifest.registry_init,
   ]

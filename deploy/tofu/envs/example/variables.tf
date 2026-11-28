@@ -44,3 +44,26 @@ variable "namespace" {
   type        = string
   default     = "sigillr"
 }
+
+variable "registry_allowed_signers" {
+  description = "The registry signing key's public line, as allowed_signers: sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAA... (taken out of band; the migration Job verifies its copy against it). Keep a rotated key's old line while its commits are in the copy."
+  type        = string
+}
+
+variable "sync_ca_pem" {
+  description = "PEM certificates the migration Job trusts for your instance's certificate when it is from a private CA; empty means the system roots."
+  type        = string
+  default     = ""
+}
+
+variable "migrate_copy_size" {
+  description = "Size of the migration Job's own claim for its verified copy (the copy plus one sync's quarantine)."
+  type        = string
+  default     = "2Gi"
+}
+
+variable "migrate_copy_storage_class" {
+  description = "Storage class of the migration Job's claim; empty means the cluster default."
+  type        = string
+  default     = ""
+}

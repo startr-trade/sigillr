@@ -6,3 +6,5 @@ database_url_secret   = "sigillr"
 tls_secret_name       = "sigillr-tls"
 login_tls_secret_name = "sigillr-login-tls"
 kubeconfig_path       = "~/.kube/config"
+# The registry signing key's public line (placeholder key, not a real one).
+registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLACEHOLDER"

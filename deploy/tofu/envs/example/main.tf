@@ -31,6 +31,12 @@ module "sigillr" {
   secret_name           = var.database_url_secret
   tls_secret_name       = var.tls_secret_name
   login_tls_secret_name = var.login_tls_secret_name
+
+  # FTR-008: what the migration Job's sync pins, and its own claim.
+  registry_allowed_signers   = var.registry_allowed_signers
+  sync_ca_pem                = var.sync_ca_pem
+  migrate_copy_size          = var.migrate_copy_size
+  migrate_copy_storage_class = var.migrate_copy_storage_class
 }
 
 output "namespace" {
