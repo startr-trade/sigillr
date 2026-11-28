@@ -5,6 +5,12 @@
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Two-factor</h1>
 {% if let Some(on) = enrolled_on %}
 <p class="mt-4">Set up on {{ on }}, {{ codes_left }} recovery codes left.</p>
+<p class="mt-2 text-sm text-muted">Generation {{ generation }}{% if let Some(r) = renewed_on %}, last replaced on {{ r }}{% endif %}.</p>
+<form method="post" action="/me/2fa/renew" class="mt-6">
+<input type="hidden" name="csrf" value="{{ renew_csrf }}">
+<button type="submit" class="rounded-md border border-seal px-4 py-1.5 font-semibold text-seal">Replace my second factor</button>
+</form>
+<p class="mt-2 text-sm text-muted">Lost your authenticator app or your recovery codes? Your certificate lets you replace both.</p>
 {% else %}
 <p class="mt-4">Not set up.</p>
 <form method="post" action="/me/2fa/enrol" class="mt-6">
