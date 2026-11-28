@@ -15,10 +15,6 @@ gaps:
     recorder: ca_status_unknown_keys
     kind: uncalled
     closed_by: FEAT-017
-  - metric: sigillr_logout_deliveries_total
-    recorder: logout_delivery
-    kind: uncalled
-    closed_by: FEAT-028
   - metric: sigillr_introspection_total
     recorder: introspection
     kind: uncalled

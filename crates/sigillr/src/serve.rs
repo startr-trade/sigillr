@@ -236,6 +236,24 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
     }))
 }
 
+/// The back-channel logout dispatcher (FEAT-028) over the service's private store, the
+/// provider's clients and signing keys, `SIGILLR_LOGOUT_*`, the audit sink and the recorders.
+pub fn logout_dispatcher(
+    service: &Service,
+    provider: &Provider,
+) -> Arc<sigillr_oidc::logout::LogoutDispatcher> {
+    Arc::new(sigillr_oidc::logout::LogoutDispatcher::new(
+        service.private.clone(),
+        Arc::clone(&provider.clients),
+        Arc::clone(&provider.keys),
+        service.config.logout.clone(),
+        Arc::clone(&service.account.audit),
+        Arc::clone(&service.clock),
+        service.config.public_origin.clone(),
+        service.metrics.clone(),
+    ))
+}
+
 /// Runs one key rotation under the rotation job's own lock, waiting for it: at first start this
 /// creates the bootstrap keys, and a second replica starting beside it waits, re-reads and finds
 /// them. A failure (the private store unreachable) is logged; the OIDC routes then answer `503`
@@ -341,6 +359,9 @@ pub async fn run(
         Arc::clone(&service.account),
         service.config.recovery.finaliser_interval,
     ));
+    jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
+        service, &provider,
+    )));
     let stop_jobs = CancellationToken::new();
     let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {
