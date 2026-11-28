@@ -356,7 +356,7 @@ fn lock_error(lock: &str, e: impl std::fmt::Display) -> StoreError {
 
 /// The second factor as recovery uses it: FEAT-032's checks, counted under
 /// `recovery:<user_id>` with at most `max_failures_per_day` failures a day.
-fn recovery_factor_cfg(d: &AccountDeps) -> SecondFactorConfig {
+pub(crate) fn recovery_factor_cfg(d: &AccountDeps) -> SecondFactorConfig {
     SecondFactorConfig {
         policy: AttemptPolicy {
             max_failures: d.cfg.recovery.max_failures_per_day,

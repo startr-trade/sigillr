@@ -16,6 +16,7 @@ use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
 pub mod ca_revocation;
+pub mod factor_policy;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
@@ -27,6 +28,10 @@ pub mod second_factor;
 pub mod totp;
 
 pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
+pub use factor_policy::{
+    FactorMethod, PolicyError, Proof, SecondFactorProof, authorise_renew_2fa,
+    authorise_replace_certificate, prove_second_factor,
+};
 pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
