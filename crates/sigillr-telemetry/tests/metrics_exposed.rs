@@ -17,7 +17,8 @@ use sigillr_telemetry::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_STATUS_UNKNOWN_KEYS, CheckResult,
     CheckSource, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS,
     KmsOperation, LOGOUT_DELIVERIES, LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics,
-    RECOVERIES, REGISTRATIONS, REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome,
+    RECOVERIES, REGISTRATIONS, REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS,
+    REGISTRY_VERIFIED, REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome,
     RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
@@ -211,6 +212,14 @@ async fn metrics_exposed() {
         (AUDIT_SPOOL_BYTES.to_owned(), "By".to_owned(), "gauge"),
         (
             AUDIT_OLDEST_UNUPLOADED_AGE.to_owned(),
+            "s".to_owned(),
+            "gauge",
+        ),
+        // DEF-007
+        (REGISTRY_VERIFIED.to_owned(), "".to_owned(), "gauge"),
+        (REGISTRY_REHASH_DURATION.to_owned(), "s".to_owned(), "gauge"),
+        (
+            REGISTRY_REHASH_LAST_SUCCESS.to_owned(),
             "s".to_owned(),
             "gauge",
         ),

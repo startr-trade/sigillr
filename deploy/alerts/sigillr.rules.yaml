@@ -43,3 +43,32 @@ groups:
             from the pod and the writer credential is valid, read `sigillr audit status` and the
             `audit` part of /readyz. Nothing is lost while the spool has room; when it runs
             short, audited actions answer 503 audit_unavailable until it drains.
+  - name: sigillr-registry # DEF-007
+    rules:
+      - alert: RegistryNotVerified
+        # A registry object read by the server does not hash to its id: the volume was altered.
+        expr: min(sigillr_registry_verified) == 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The registry failed its integrity check; lookups and writes are stopped"
+          runbook: >-
+            docs/guide/verifying-the-registry.md, "If the server finds an altered object":
+            1. the log line `registry object does not match its content` names the object;
+            2. stop the service; 3. restore the registry volume from the last backup (see the
+            backup guide), or replace it with a mirror's copy that passes
+            `sigillr registry verify --path <copy>`; 4. run `sigillr registry verify` on the
+            restored volume, then start the service; 5. never edit the repository with git;
+            6. treat the volume as compromised until you know how it was altered.
+      - alert: RegistryRehashStale
+        # The daily full rehash of the registry has not passed for two days.
+        expr: time() - sigillr_registry_rehash_last_success_timestamp_seconds > 2 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The daily registry rehash has not passed for two days"
+          runbook: >-
+            The daily registry rehash has not passed for two days. Look for its warn log lines
+            (missing object, read error), then run `sigillr registry verify` against the volume.

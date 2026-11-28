@@ -42,6 +42,13 @@ pub const RECOVERIES: &str = "sigillr.recoveries";
 pub const AUDIT_SPOOL_BYTES: &str = "sigillr.audit.spool_bytes";
 /// `sigillr.audit.oldest_unuploaded_age` (`sigillr_audit_oldest_unuploaded_age_seconds`), FTR-001.
 pub const AUDIT_OLDEST_UNUPLOADED_AGE: &str = "sigillr.audit.oldest_unuploaded_age";
+/// `sigillr.registry.verified` (`sigillr_registry_verified`): 1 verified, 0 not (DEF-007).
+pub const REGISTRY_VERIFIED: &str = "sigillr.registry.verified";
+/// `sigillr.registry.rehash.duration` (`sigillr_registry_rehash_duration_seconds`), DEF-007.
+pub const REGISTRY_REHASH_DURATION: &str = "sigillr.registry.rehash.duration";
+/// `sigillr.registry.rehash.last_success`
+/// (`sigillr_registry_rehash_last_success_timestamp_seconds`, unix seconds), DEF-007.
+pub const REGISTRY_REHASH_LAST_SUCCESS: &str = "sigillr.registry.rehash.last_success";
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -59,6 +66,9 @@ struct Instruments {
     recoveries: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
     audit_oldest_age: Gauge<f64>,
+    registry_verified: Gauge<u64>,
+    rehash_duration: Gauge<f64>,
+    rehash_last_success: Gauge<f64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -198,6 +208,22 @@ impl Metrics {
                 .with_unit("s")
                 .with_description("Age of the oldest audit event not yet uploaded; 0 when none")
                 .build(),
+            registry_verified: meter
+                .u64_gauge(REGISTRY_VERIFIED)
+                .with_description(
+                    "1 while every registry object read matched its id; 0 once one did not",
+                )
+                .build(),
+            rehash_duration: meter
+                .f64_gauge(REGISTRY_REHASH_DURATION)
+                .with_unit("s")
+                .with_description("Wall time of the last full registry rehash that passed")
+                .build(),
+            rehash_last_success: meter
+                .f64_gauge(REGISTRY_REHASH_LAST_SUCCESS)
+                .with_unit("s")
+                .with_description("Unix time the last full registry rehash passed")
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -236,6 +262,9 @@ impl Metrics {
         i.rebuild_last_success.record(0.0, &[]);
         i.audit_spool_bytes.record(0.0, &[]);
         i.audit_oldest_age.record(0.0, &[]);
+        i.registry_verified.record(1, &[]);
+        i.rehash_duration.record(0.0, &[]);
+        i.rehash_last_success.record(0.0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -276,6 +305,25 @@ impl Metrics {
                 .map_or(0.0, |d| d.as_secs_f64());
             i.rebuild_duration.record(took.as_secs_f64(), &[]);
             i.rebuild_last_success.record(at, &[]);
+        }
+    }
+
+    /// Replaces the registry-verified gauge (1 or 0), DEF-007.
+    pub fn registry_verified(&self, verified: bool) {
+        if let Some(i) = &self.inner {
+            i.registry_verified.record(u64::from(verified), &[]);
+        }
+    }
+
+    /// A full registry rehash passed: `took` is its wall time, `finished_at` when it finished.
+    /// Both gauges are replaced, as [`Metrics::index_rebuild_finished`] does.
+    pub fn registry_rehash_finished(&self, took: Duration, finished_at: SystemTime) {
+        if let Some(i) = &self.inner {
+            let at = finished_at
+                .duration_since(UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
+            i.rehash_duration.record(took.as_secs_f64(), &[]);
+            i.rehash_last_success.record(at, &[]);
         }
     }
 
@@ -535,6 +583,38 @@ mod tests {
         let rm = last(&provider, &exporter);
         assert_eq!(gauge(&rm, INDEX_REBUILD_DURATION), 0.25);
         assert_eq!(gauge(&rm, INDEX_REBUILD_LAST_SUCCESS), 1_800_000_060.0);
+    }
+
+    /// DEF-007: the three registry gauges exist from the first export (verified 1, the rehash
+    /// gauges 0), and the recorders replace them.
+    #[test]
+    fn registry_gauges_primed() {
+        fn verified(rm: &ResourceMetrics) -> u64 {
+            let m = rm
+                .scope_metrics()
+                .flat_map(|s| s.metrics())
+                .find(|m| m.name() == REGISTRY_VERIFIED)
+                .expect("gauge exported");
+            match m.data() {
+                AggregatedMetrics::U64(MetricData::Gauge(g)) => {
+                    g.data_points().last().expect("a point").value()
+                }
+                _ => panic!("{REGISTRY_VERIFIED} is not a u64 gauge"),
+            }
+        }
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let rm = last(&provider, &exporter);
+        assert_eq!(verified(&rm), 1);
+        assert_eq!(gauge(&rm, REGISTRY_REHASH_DURATION), 0.0);
+        assert_eq!(gauge(&rm, REGISTRY_REHASH_LAST_SUCCESS), 0.0);
+        let t = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        m.registry_rehash_finished(Duration::from_secs(7), t);
+        m.registry_verified(false);
+        let rm = last(&provider, &exporter);
+        assert_eq!(verified(&rm), 0);
+        assert_eq!(gauge(&rm, REGISTRY_REHASH_DURATION), 7.0);
+        assert_eq!(gauge(&rm, REGISTRY_REHASH_LAST_SUCCESS), 1_800_000_000.0);
     }
 
     #[test]
