@@ -26,6 +26,41 @@
 //! or `null` decodes as `None` where the type is an `Option`. An enum value the client does
 //! not know decodes as `Other`, and every `Other` status counts as not valid.
 //!
+//! # Example
+//!
+//! Pin the instance you trust and read from a mirror of it. Here the `testing` fakes stand in
+//! for the network; a real program leaves out `transport` and `clock`.
+//!
+//! ```
+//! # #[cfg(feature = "testing")] {
+//! use sigillr_client::testing::{FakeClock, FakeTransport};
+//! use sigillr_client::{Client, HttpResponse, Source};
+//!
+//! let mirror = FakeTransport::new();
+//! mirror.push(Ok(HttpResponse::new(
+//!     200,
+//!     vec![],
+//!     include_bytes!("../tests/fixtures/mirror_key.json").to_vec(),
+//! )));
+//! let client = Client::builder("https://sigillr.provr.dev")
+//!     .mirror("https://sigillr-mirror.example.org")
+//!     .accept_stale_mirror(false)
+//!     .transport(mirror.clone())
+//!     .clock(FakeClock::new())
+//!     .build()
+//!     .expect("a valid configuration");
+//!
+//! let answer = client
+//!     .key("gpg:0123456789abcdef0123456789abcdef01234567")
+//!     .expect("an answer");
+//! assert_eq!(answer.source, Source::Mirror);
+//! let key = answer.found().expect("registered");
+//! assert_eq!(key.user_id, "alice");
+//! assert!(key.is_valid());
+//! assert!(mirror.urls()[0].starts_with("https://sigillr-mirror.example.org/v1/keys/"));
+//! # }
+//! ```
+//!
 //! # Supported targets
 //!
 //! Linux, macOS and Windows on x86_64 and aarch64 (the TLS provider, graviola, builds on
