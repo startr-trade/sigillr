@@ -240,6 +240,16 @@ async fn proves(server: &TestServer, user: &UserId, code: &str) -> bool {
     .is_ok()
 }
 
+/// The one `ops/<seq>.yaml` among `changed`.
+fn op_file_of(changed: &[String]) -> String {
+    let ops: Vec<&String> = changed
+        .iter()
+        .filter(|p| p.contains("/ops/") && p.ends_with(".yaml"))
+        .collect();
+    assert_eq!(ops.len(), 1, "{changed:?}");
+    ops[0].clone()
+}
+
 /// The registry's head commit object, as text.
 fn head_commit(server: &TestServer) -> String {
     let out = std::process::Command::new("git")
@@ -347,10 +357,12 @@ async fn renewal_replaces_factors_and_commits_op() {
         commit.contains(&format!("parent {before}")),
         "one commit: {commit}"
     );
+    // The op file and its service signature, nothing else.
     let changed = server.changed_by_head();
-    assert_eq!(changed.len(), 1, "{changed:?}");
-    assert!(changed[0].contains("/ops/"), "{changed:?}");
-    let op = String::from_utf8(server.read(&changed[0]).expect("op file")).unwrap();
+    assert_eq!(changed.len(), 2, "{changed:?}");
+    let op_file = op_file_of(&changed);
+    assert!(changed.contains(&format!("{op_file}.sig")), "{changed:?}");
+    let op = String::from_utf8(server.read(&op_file).expect("op file")).unwrap();
     assert!(op.contains("op: renew-2fa"), "{op}");
     assert!(op.contains("generation: 2"), "{op}");
     assert!(op.contains("by: user"), "{op}");
@@ -401,8 +413,8 @@ async fn renewal_replaces_factors_and_commits_op() {
         .await
         .expect("outbox job");
     assert_ne!(server.head(), before);
-    let changed = server.changed_by_head();
-    let op = String::from_utf8(server.read(&changed[0]).expect("op file")).unwrap();
+    let op_file = op_file_of(&server.changed_by_head());
+    let op = String::from_utf8(server.read(&op_file).expect("op file")).unwrap();
     assert!(op.contains("op: renew-2fa"), "{op}");
     assert!(op.contains("generation: 3"), "{op}");
 }

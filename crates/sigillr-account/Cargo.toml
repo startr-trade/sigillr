@@ -57,5 +57,9 @@ harness = false
 name = "totp"
 harness = false
 
+[[bench]]
+name = "second_factor"
+harness = false
+
 [lints]
 workspace = true
