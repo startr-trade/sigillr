@@ -124,8 +124,10 @@ impl FactorKind {
 pub struct RecoveryRequest {
     /// The identity to recover, as typed.
     pub user_id: String,
-    /// The second factor.
-    pub factor: Factor,
+    /// The second factor; `None` when the request carries none (refused
+    /// [`RecoveryError::SecondFactorRequired`]: a certificate alone cannot replace the
+    /// certificate, FEAT-034).
+    pub factor: Option<Factor>,
     /// The permanence notice acknowledgement the form sent back, if the identity needs one
     /// (FEAT-037).
     pub notice: Option<NoticeAck>,
@@ -190,6 +192,10 @@ pub enum RecoveryError {
     /// The recovery to cancel is no longer pending.
     #[error("the recovery is no longer pending")]
     NotPending,
+    /// The request carries no second factor: a certificate alone cannot replace the
+    /// certificate (FEAT-034 R-3, `authorise_replace_certificate`). Nothing was read or counted.
+    #[error("replacing the certificate needs the second factor")]
+    SecondFactorRequired,
     /// The second factor was refused.
     #[error("the second factor was refused: {0}")]
     Factor(FactorError),
@@ -381,6 +387,13 @@ pub async fn request(
     cert: CheckedCert,
     req: RecoveryRequest,
 ) -> Result<PendingRecovery, RecoveryError> {
+    // A request that carries only a certificate has no second-factor proof, so
+    // `authorise_replace_certificate` can only refuse it: answered before anything is looked up
+    // and without counting an attempt.
+    let Some(factor) = &req.factor else {
+        tracing::info!(result = "second_factor_required", "recovery refused");
+        return Err(RecoveryError::SecondFactorRequired);
+    };
     let key = crate::register::new_key(&cert.cert);
     match d.index.key(&key.fingerprint).await {
         Ok((Some(_), _)) => return Err(RecoveryError::AlreadyBound),
@@ -424,7 +437,7 @@ pub async fn request(
     }
 
     // The certificate is being replaced, so only the second factor may authorise it (FEAT-034).
-    let code = match &req.factor {
+    let code = match factor {
         Factor::Totp(c) | Factor::RecoveryCode(c) => c.as_str(),
     };
     let proof = Proof::SecondFactor(

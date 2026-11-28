@@ -461,7 +461,7 @@ async fn cancelled_recovery_leaves_no_revocation_inputs() {
         TestCa::checked("ca_revoked", now),
         sigillr_account::RecoveryRequest {
             user_id: "yara-1".to_owned(),
-            factor: sigillr_account::Factor::Totp(code_at(&secret, now)),
+            factor: Some(sigillr_account::Factor::Totp(code_at(&secret, now))),
             notice: None,
         },
     )

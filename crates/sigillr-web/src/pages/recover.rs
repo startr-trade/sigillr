@@ -247,10 +247,13 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         f.notice_version,
         f.notice_sha256.as_deref(),
     );
-    let factor = if recovery_code {
-        Factor::RecoveryCode(f.code)
+    // An absent or empty code is no second factor at all (FEAT-034 R-3).
+    let factor = if f.code.trim().is_empty() {
+        None
+    } else if recovery_code {
+        Some(Factor::RecoveryCode(f.code))
     } else {
-        Factor::Totp(f.code)
+        Some(Factor::Totp(f.code))
     };
     let typed = f.user_id.clone();
     let req = RecoveryRequest {
@@ -307,6 +310,10 @@ fn refused(
         RecoveryError::NotAllowed | RecoveryError::NotPending => (
             StatusCode::FORBIDDEN,
             "This identity cannot be recovered.".to_owned(),
+        ),
+        RecoveryError::SecondFactorRequired => (
+            StatusCode::FORBIDDEN,
+            "Replacing your certificate needs your second factor: enter a code from your authenticator app or one of your recovery codes.".to_owned(),
         ),
         RecoveryError::NoSecondFactor => (
             StatusCode::FORBIDDEN,

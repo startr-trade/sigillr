@@ -467,3 +467,94 @@ async fn one_factor_cannot_replace_both() {
     assert!(proves(&server, &user, &right_code(&secret, now)).await);
     assert!(proves(&server, &user, &codes[1]).await);
 }
+
+/// How many failures the recovery counter of `user` holds now (read by recording one more and
+/// clearing it again).
+async fn recovery_failures(server: &TestServer, user: &UserId) -> u32 {
+    let sf = server.service.private.second_factor();
+    let subject = sigillr_account::second_factor::AttemptScope::Recovery.subject(user);
+    let limits = sigillr_private::AttemptLimits {
+        max_failures: 1000,
+        window: Duration::days(1),
+        lockout: Duration::days(1),
+    };
+    let st = sf
+        .record_failure(&subject, user, limits, server.service.clock.now())
+        .await
+        .expect("record");
+    sf.clear_attempts(&subject).await.expect("clear");
+    st.failures - 1
+}
+
+/// R-3: a request that holds only a certificate cannot replace the certificate. A valid, bound
+/// certificate session with no second factor is refused `SecondFactorRequired` by
+/// `recovery::request` before anything is looked at; the recovery form with a new certificate
+/// and no code answers `403`. No key is bound, no operation committed, no attempt counted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn one_factor_cannot_replace_both_certificate_only() {
+    let kms = FakeTransit::start().await;
+    let server = server(&kms).await;
+    let c = server.client(Some("s1"));
+    let user = sign_up(&c, "renew-3").await;
+    let (secret, _) = enrol(&server, &c).await;
+    next_step(&server);
+    let head = server.head();
+
+    // The bound, valid certificate itself, with no second factor.
+    let cert =
+        sigillr_pki::cert::parse_client_cert(&support::TestCa::presented("s1")).expect("s1 parses");
+    let refused = sigillr_account::recovery::request(
+        &server.service.account,
+        sigillr_account::CheckedCert { cert, issuer: None },
+        sigillr_account::RecoveryRequest {
+            user_id: "renew-3".to_owned(),
+            factor: None,
+            notice: None,
+        },
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(sigillr_account::RecoveryError::SecondFactorRequired)
+        ),
+        "{refused:?}"
+    );
+
+    // The recovery form, from a new certificate, with no code.
+    let s2 = server.client(Some("s2"));
+    let page = s2.get("/recover").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for code in ["", "%20%20"] {
+        let token = csrf_for(&s2.get("/recover").await.body, "/recover");
+        let res = s2
+            .post_form(
+                "/recover",
+                &format!("csrf={token}&user_id=renew-3&factor=totp&code={code}"),
+                false,
+            )
+            .await;
+        assert_eq!(res.status, 403, "{}", res.body);
+        assert!(
+            res.body.contains("needs your second factor"),
+            "{}",
+            res.body
+        );
+    }
+
+    assert_eq!(server.head(), head, "no operation committed");
+    assert_eq!(
+        server.owner_of(&support::TestCa::fingerprint("s2")),
+        None,
+        "no key bound"
+    );
+    assert_eq!(
+        recovery_failures(&server, &user).await,
+        0,
+        "no attempt counted"
+    );
+    // The second factor is untouched and still proves.
+    let now = server.service.clock.now();
+    assert!(proves(&server, &user, &right_code(&secret, now)).await);
+}
