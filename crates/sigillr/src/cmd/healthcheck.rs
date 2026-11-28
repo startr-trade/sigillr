@@ -1,5 +1,8 @@
 //! `sigillr healthcheck`: the probe for an image with no `curl`. It asks the local process for
-//! `/readyz` over TLS and exits 0 only on a 200.
+//! `/readyz` over TLS and exits 0 only on a 200. It names the host of `SIGILLR_PUBLIC_ORIGIN` as
+//! the TLS server name and the `Host`, so an instance with two hosts (which answers 421 to any
+//! other host) passes; with that setting unset it names `localhost`. It never checks the
+//! certificate: it only ever talks to the local process.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -75,6 +78,32 @@ fn target(args: &HealthcheckArgs) -> SocketAddr {
     })
 }
 
+/// The server name and `Host` the probe sends: the host of `SIGILLR_PUBLIC_ORIGIN` (read as
+/// `serve` reads it), or `localhost` when it is unset or has no host.
+fn probe_host() -> (ServerName<'static>, String) {
+    let host = crate::config::setting_from_env("SIGILLR_PUBLIC_ORIGIN")
+        .ok()
+        .and_then(|o| url::Url::parse(&o).ok())
+        .and_then(|u| match u.host()? {
+            url::Host::Domain(d) => ServerName::try_from(d.to_owned())
+                .ok()
+                .map(|n| (n, d.to_owned())),
+            url::Host::Ipv4(ip) => {
+                Some((ServerName::from(std::net::IpAddr::V4(ip)), ip.to_string()))
+            }
+            url::Host::Ipv6(ip) => Some((
+                ServerName::from(std::net::IpAddr::V6(ip)),
+                format!("[{ip}]"),
+            )),
+        });
+    host.unwrap_or_else(|| {
+        (
+            ServerName::try_from("localhost").expect("a valid name"),
+            "localhost".to_owned(),
+        )
+    })
+}
+
 fn probe(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
     let tcp = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("refused: {e}"))?;
     tcp.set_read_timeout(Some(timeout)).ok();
@@ -86,11 +115,12 @@ fn probe(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
         .with_no_client_auth();
-    let name = ServerName::try_from("localhost").map_err(|e| format!("handshake: {e}"))?;
+    let (name, host) = probe_host();
     let conn =
         ClientConnection::new(Arc::new(config), name).map_err(|e| format!("handshake: {e}"))?;
     let mut tls = StreamOwned::new(conn, tcp);
-    tls.write_all(b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    let request = format!("GET /readyz HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    tls.write_all(request.as_bytes())
         .map_err(|e| format!("handshake: {e}"))?;
     let mut buf = [0u8; 64];
     let mut got = 0;

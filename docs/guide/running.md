@@ -123,6 +123,36 @@ environment to copy. It takes your public and login origins, the names of the Se
 instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
 bucket. It does not create the registry: do that once by hand first (see above). To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
 
+### The secrets to create
+
+Every secret is a key of a Kubernetes Secret, mounted as a file and named by a `_FILE` entry of
+the ConfigMap; none is put in a container's environment. Create these before the first
+`tofu apply` (their shape is `deploy/k8s/secrets.example.yaml`):
+
+| Secret | Key | What it is | How to make it |
+|---|---|---|---|
+| `sigillr` | `SIGILLR_INDEX_DATABASE_URL` | the index database | `postgres://user:password@host:5432/db` from your PostgreSQL |
+| `sigillr` | `SIGILLR_PRIVATE_DATABASE_URL` | the private store database | the same form |
+| `sigillr` | `SIGILLR_CSRF_KEY` | the form token key | `openssl rand -base64 32` |
+| `sigillr` | `SIGILLR_SEAL_KEY` | the local sealer's key (`SIGILLR_SEALER=local`, the default) | `openssl rand -base64 32` |
+| `sigillr` | `registry-signing-key` | the registry signing key | `ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key` |
+| `sigillr-tls` | `tls.crt`, `tls.key`, `client-ca.crt` | the public host's certificate | cert-manager or your CA |
+| `sigillr-login-tls` | `tls.crt`, `tls.key` | the login host's certificate | cert-manager or your CA |
+| `sigillr-audit` | see [Auditing](auditing.md) | the audit bucket and its writer | your object store |
+
+```sh
+ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key
+kubectl -n sigillr create secret generic sigillr \
+  --from-literal=SIGILLR_INDEX_DATABASE_URL='postgres://…' \
+  --from-literal=SIGILLR_PRIVATE_DATABASE_URL='postgres://…' \
+  --from-literal=SIGILLR_CSRF_KEY="$(openssl rand -base64 32)" \
+  --from-literal=SIGILLR_SEAL_KEY="$(openssl rand -base64 32)" \
+  --from-file=registry-signing-key=registry-signing-key
+```
+
+Keep the seal key apart from the private store's backups ([Configuration](configuration.md)).
+The kind environment generates its own for each cluster.
+
 ### Try it on kind
 
 With docker, [kind](https://kind.sigs.k8s.io/), kubectl and OpenTofu installed, from a checkout:
@@ -138,8 +168,9 @@ The kind environment is the development switch (`dev_postgres = true`): it runs 
 PostgreSQL, and a registry-init Job (`deploy/k8s/dev/registry-init.yaml`) that runs
 `sigillr registry init --if-absent` on the registry volume before the migration Job. On the first
 apply it creates the registry; later it prints the existing root and changes nothing. It also
-generates a local CA, server certificates for
-`sigillr.localhost` and `login.sigillr.localhost`, and a client certificate. Browsers resolve
+generates a local CA, server certificates for `sigillr.localhost` and `login.sigillr.localhost`, a
+client certificate, the registry signing key, and a random form token key and seal key, all per
+cluster. Browsers resolve
 `*.localhost` to your machine, so `https://sigillr.localhost:8443` works once you trust the local
 CA (`kubectl -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d`).
 

@@ -125,6 +125,10 @@ async fn ready(st: &AppState, parts: &mut http::request::Parts) -> Ready {
         Err(r) => return Ready::Done(refusal_response(&r, json)),
     };
     match st.account.index.key(&checked.cert.fingerprint).await {
+        // A JSON sign-up gets the contract's 409; a browser and every GET go to `/me`.
+        Ok((Some(_), _)) if json && parts.method == http::Method::POST => {
+            Ready::Done(already_registered())
+        }
         Ok((Some(_), _)) => Ready::Done(see_other("/me")),
         Ok((None, _)) => Ready::Go(session, Box::new(checked)),
         Err(e) => {
@@ -132,6 +136,18 @@ async fn ready(st: &AppState, parts: &mut http::request::Parts) -> Ready {
             Ready::Done(refusal_response(&Refusal::Unavailable, json))
         }
     }
+}
+
+/// `409 already_registered`: the presented certificate's key is already bound.
+fn already_registered() -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({
+            "error": "already_registered",
+            "message": "This certificate's key is already registered.",
+        })),
+    )
+        .into_response()
 }
 
 fn form_page(
@@ -294,11 +310,7 @@ fn refused(
             );
         }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
-        SignUpError::AlreadyBound { .. } => (
-            StatusCode::CONFLICT,
-            "already_registered",
-            "This certificate's key is already registered.".to_owned(),
-        ),
+        SignUpError::AlreadyBound { .. } => return already_registered(),
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",
