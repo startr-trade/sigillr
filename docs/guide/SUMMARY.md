@@ -1,6 +1,7 @@
 # Summary
 
 - [Introduction](introduction.md)
+- [Quickstart](quickstart.md)
 - [How Sigillr compares](comparison.md)
 - [Threat model](threat-model.md)
 - [Roadmap](roadmap.md)
