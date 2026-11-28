@@ -72,7 +72,11 @@ stop_forward() {
   [ -f "$state/pids" ] || return 0
   while read -r n p; do
     if [ "$n" = "$name" ]; then
-      kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null || true
+      # The recorded process may be a wrapper (bgjob run) whose child kubectl has its own
+      # process group: stop the children first, then the group and the process.
+      pkill -TERM -P "$p" 2>/dev/null || true
+      kill -- "-$p" 2>/dev/null || true
+      kill "$p" 2>/dev/null || true
     else
       rest+="$n $p"$'\n'
     fi
@@ -85,6 +89,8 @@ stop_forward() {
 forward() {
   local name="$1" ns="$2" svc="$3" lport="$4" pport="$5" pod
   stop_forward "$name"
+  # A forward left over from an earlier run would keep answering for the old pod.
+  retry 20 0.5 port_free "$lport" || fail "port-forward: $host_ip:$lport is still in use (an old forward? make sigstore-down)"
   pod="$(revision_pod "$ns" "$svc")" || fail "no running pod for ksvc $ns/$svc"
   local cmd=(kubectl --kubeconfig "$kc" --context kind-sigillr -n "$ns" port-forward
     --address "$host_ip" "pod/$pod" "$lport:$pport")
@@ -102,6 +108,11 @@ forward() {
     exec setsid "${cmd[@]}"
   ) >"$state/pf-$name.log" 2>&1 </dev/null &
   echo "$name $!" >>"$state/pids"
+}
+
+# Whether nothing listens on $host_ip:<port>.
+port_free() {
+  ! ss -Hltn "sport = :$1" 2>/dev/null | awk '{print $4}' | grep -qE "^($host_ip|0\.0\.0\.0|\*|\[::\]):$1\$"
 }
 
 # Waits up to 30 s for http://$host_ip:<port><path> to answer (any HTTP status).

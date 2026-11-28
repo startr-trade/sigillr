@@ -13,8 +13,12 @@ kind="$state/bin/kind"
 [ -x "$kind" ] || kind=kind
 
 if [ -f "$state/pids" ]; then
-  while read -r pid; do
-    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+  while read -r _ pid; do
+    if [ -n "$pid" ]; then
+      pkill -TERM -P "$pid" 2>/dev/null || true
+      kill -- "-$pid" 2>/dev/null || true
+      kill "$pid" 2>/dev/null || true
+    fi
   done <"$state/pids"
   rm -f "$state/pids"
 fi
