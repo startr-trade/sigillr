@@ -13,13 +13,13 @@ mkdir -p "$home"
 cosign() { env -i PATH="$PATH" HOME="$home" "$COSIGN_BIN" "$@"; }
 
 rm -rf "$home/.sigstore"
-run cosign cosign initialize --mirror http://127.0.0.1:8081 --root "$state/root.json"
+run cosign cosign initialize --mirror "http://$host_ip:8081" --root "$state/root.json"
 t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 run cosign cosign signing-config create \
-  --fulcio="url=http://127.0.0.1:5555,api-version=1,start-time=$t,operator=local" \
-  --rekor="url=http://127.0.0.1:3000,api-version=2,start-time=$t,operator=local" \
+  --fulcio="url=http://$host_ip:5555,api-version=1,start-time=$t,operator=local" \
+  --rekor="url=http://$host_ip:3000,api-version=2,start-time=$t,operator=local" \
   --rekor-config=ANY \
-  --tsa="url=http://127.0.0.1:3001/api/v1/timestamp,api-version=1,start-time=$t,operator=local" \
+  --tsa="url=http://$host_ip:3001/api/v1/timestamp,api-version=1,start-time=$t,operator=local" \
   --tsa-config=ANY \
   --out "$state/signing_config.json"
 ok "cosign $COSIGN_VERSION: TUF root from the local mirror, signing config in .sigstore/signing_config.json"

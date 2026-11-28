@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the local Sigstore stack and Sigillr on kind (FEAT-025):
 #   Knative Serving + Kourier, Sigstore's scaffolding (Rekor v2, Fulcio, CT log, TSA, TUF) and the
-#   Sigillr kind env of FEAT-023, then port-forwards on 127.0.0.1 and a cosign home of its own.
+#   Sigillr kind env of FEAT-023, then port-forwards on loopback (SIGSTORE_HOST_IP, default 127.0.0.1) and a cosign home of its own.
 # Idempotent: a rerun reuses a running cluster and only redoes the image load, Sigillr, the
 # port-forwards, cosign and .sigstore/env. One OK:/FAIL: line per step; logs in .sigstore/<step>.log.
 # Needs docker, kubectl, tofu, openssl, jq and curl; `make image` first.
@@ -12,6 +12,7 @@ set -euo pipefail
 
 image=ghcr.io/startr-trade/sigillr:dev
 kind_env="$root/deploy/tofu/envs/kind"
+# $host_ip (lib.sh): the kind mapping keeps port 8443, which is part of the issuer URL.
 
 # 1. Preflight.
 for tool in docker kubectl tofu openssl jq curl sha256sum base64; do
@@ -20,8 +21,8 @@ done
 docker image inspect "$image" >/dev/null 2>&1 || fail "preflight: no image $image: run make image first"
 free_kb="$(df -Pk "$root" | awk 'NR==2 {print $4}')"
 [ "$free_kb" -ge $((8 * 1024 * 1024)) ] || fail "preflight: under 8 GB free on $(df -P "$root" | awk 'NR==2 {print $6}')"
-if docker ps --format '{{.Names}} {{.Ports}}' | grep '127.0.0.1:8443->' | grep -vq "^$cluster-control-plane "; then
-  fail "preflight: 127.0.0.1:8443 is taken by another container (make kind-down?)"
+if docker ps --format '{{.Names}} {{.Ports}}' | grep -E "($host_ip|0\.0\.0\.0):8443->" | grep -vq "^$cluster-control-plane "; then
+  fail "preflight: $host_ip:8443 is taken by another container (make kind-down, or SIGSTORE_HOST_IP=127.0.0.2)"
 fi
 "$here/fetch.sh" >>"$state/fetch.log" 2>&1 || { tail -n 5 "$state/fetch.log"; fail "fetch (see .sigstore/fetch.log)"; }
 ok "preflight and pinned downloads"
@@ -29,7 +30,8 @@ ok "preflight and pinned downloads"
 # 2. Cluster.
 if ! "$KIND_BIN" get clusters 2>/dev/null | grep -qx "$cluster"; then
   rm -f "$kc"
-  run cluster "$KIND_BIN" create cluster --name "$cluster" --config "$here/kind.yaml" \
+  sed "s/listenAddress: \"127.0.0.1\"/listenAddress: \"$host_ip\"/" "$here/kind.yaml" >"$state/kind.yaml"
+  run cluster "$KIND_BIN" create cluster --name "$cluster" --config "$state/kind.yaml" \
     --image "$KIND_NODE_IMAGE" --kubeconfig "$kc" --wait 5m
   run cluster kubectl --kubeconfig "$kc" config rename-context "kind-$cluster" kind-sigillr
 fi
@@ -177,17 +179,17 @@ run sigillr k -n sigillr set env deploy/sigillr "SIGILLR_DCR_INITIAL_TOKEN_HASHE
 run sigillr k -n sigillr rollout status deploy/sigillr --timeout=5m
 k -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d >"$state/ca.pem"
 [ -s "$state/ca.pem" ] || fail "sigillr: no client-ca.crt in secret sigillr/sigillr-tls"
-ok "Sigillr at https://sigillr.localhost:8443 (client registration enabled)"
+ok "Sigillr at https://sigillr.localhost:8443 via $host_ip (client registration enabled)"
 
-# 12. Port-forwards on 127.0.0.1, to the pods of the latest ready revisions.
+# 12. Port-forwards on $host_ip, to the pods of the latest ready revisions.
 forward fulcio fulcio-system fulcio 5555 5555
 forward rekor rekor-system rekor 3000 3000
 forward tsa tsa-system tsa 3001 3000
 forward tuf tuf-system tuf 8081 8080
-answers 5555 /api/v2/configuration || fail "port-forward: Fulcio does not answer on 127.0.0.1:5555"
-answers 3000 / || fail "port-forward: Rekor does not answer on 127.0.0.1:3000"
-answers 3001 / || fail "port-forward: the TSA does not answer on 127.0.0.1:3001"
-answers 8081 /root.json || fail "port-forward: TUF does not answer on 127.0.0.1:8081"
+answers 5555 /api/v2/configuration || fail "port-forward: Fulcio does not answer on $host_ip:5555"
+answers 3000 / || fail "port-forward: Rekor does not answer on $host_ip:3000"
+answers 3001 / || fail "port-forward: the TSA does not answer on $host_ip:3001"
+answers 8081 /root.json || fail "port-forward: TUF does not answer on $host_ip:8081"
 ok "port-forwards: Fulcio 5555, Rekor 3000, TSA 3001, TUF 8081"
 
 # 13. cosign's own home, signing config and trusted root.
@@ -197,11 +199,11 @@ ok "port-forwards: Fulcio 5555, Rekor 3000, TSA 3001, TUF 8081"
 umask 077
 cat >"$state/env" <<EOF
 SIGILLR_ISSUER=https://sigillr.localhost:8443
-SIGILLR_HOST_ADDR=127.0.0.1:8443
-LOCAL_FULCIO_URL=http://127.0.0.1:5555
-LOCAL_REKOR_URL=http://127.0.0.1:3000
-LOCAL_TSA_URL=http://127.0.0.1:3001/api/v1/timestamp
-LOCAL_TUF_MIRROR=http://127.0.0.1:8081
+SIGILLR_HOST_ADDR=$host_ip:8443
+LOCAL_FULCIO_URL=http://$host_ip:5555
+LOCAL_REKOR_URL=http://$host_ip:3000
+LOCAL_TSA_URL=http://$host_ip:3001/api/v1/timestamp
+LOCAL_TUF_MIRROR=http://$host_ip:8081
 LOCAL_TUF_ROOT_JSON=$state/root.json
 COSIGN_BIN=$COSIGN_BIN
 COSIGN_HOME=$state/home

@@ -53,5 +53,5 @@ retry 90 2 rolled || fail "configure-fulcio: Fulcio's new revision did not becom
 run fulcio-config k -n fulcio-system wait --for=condition=Ready ksvc/fulcio --timeout=3m
 retry 30 2 revision_pod fulcio-system fulcio >/dev/null || fail "configure-fulcio: no running Fulcio pod"
 forward fulcio fulcio-system fulcio 5555 5555
-answers 5555 /api/v2/configuration || fail "configure-fulcio: Fulcio does not answer on 127.0.0.1:5555"
+answers 5555 /api/v2/configuration || fail "configure-fulcio: Fulcio does not answer on $host_ip:5555"
 ok "Fulcio trusts https://sigillr.localhost:8443 for client $client_id (revision $(k -n fulcio-system get ksvc fulcio -o jsonpath='{.status.latestReadyRevisionName}'))"

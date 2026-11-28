@@ -11,6 +11,14 @@ mkdir -p "$state"
 # shellcheck source=versions.env
 . "$here/versions.env"
 
+# The loopback address the kind port mapping and the port-forwards listen on: 127.0.0.1 unless
+# another process holds one of their ports there (any 127.x keeps them on the machine, B-070).
+host_ip="${SIGSTORE_HOST_IP:-127.0.0.1}"
+[[ "$host_ip" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || {
+  echo "FAIL: SIGSTORE_HOST_IP must be a 127.x loopback address"
+  exit 1
+}
+
 KIND_BIN="$state/bin/kind"
 COSIGN_BIN="$state/bin/cosign"
 
@@ -68,14 +76,14 @@ stop_forward() {
   printf '%s' "$rest" >"$state/pids"
 }
 
-# forward <name> <ns> <svc> <local port> <pod port>: a port-forward on 127.0.0.1 to the pod of the
+# forward <name> <ns> <svc> <local port> <pod port>: a port-forward on $host_ip to the pod of the
 # latest ready revision, in its own process group (under `bgjob run $SIGSTORE_BGJOB` when set).
 forward() {
   local name="$1" ns="$2" svc="$3" lport="$4" pport="$5" pod
   stop_forward "$name"
   pod="$(revision_pod "$ns" "$svc")" || fail "no running pod for ksvc $ns/$svc"
   local cmd=(kubectl --kubeconfig "$kc" --context kind-sigillr -n "$ns" port-forward
-    --address 127.0.0.1 "pod/$pod" "$lport:$pport")
+    --address "$host_ip" "pod/$pod" "$lport:$pport")
   if [ -n "${SIGSTORE_BGJOB:-}" ] && command -v bgjob >/dev/null 2>&1; then
     setsid bgjob run "$SIGSTORE_BGJOB" "${cmd[@]}" >"$state/pf-$name.log" 2>&1 </dev/null &
   else
@@ -84,8 +92,8 @@ forward() {
   echo "$name $!" >>"$state/pids"
 }
 
-# Waits up to 30 s for http://127.0.0.1:<port><path> to answer (any HTTP status).
+# Waits up to 30 s for http://$host_ip:<port><path> to answer (any HTTP status).
 answers() {
   local port="$1" path="${2:-/}"
-  retry 30 1 curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port$path"
+  retry 30 1 curl -s -o /dev/null --max-time 2 "http://$host_ip:$port$path"
 }

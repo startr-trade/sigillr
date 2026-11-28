@@ -118,7 +118,9 @@ Nothing leaves the machine: the cluster and the port-forwards listen on 127.0.0.
 runs with its own home, so your own Sigstore settings are not touched.
 
 You need docker, kubectl, OpenTofu, openssl, jq and curl, about 5 GiB of free memory, and port 8443
-free, so run `make kind-down` first if the kind environment above is up. kind and cosign themselves
+free, so run `make kind-down` first if the kind environment above is up. If another program
+already listens on 127.0.0.1:8443 (or on the port-forwards' 5555, 3000, 3001 or 8081), run on
+another loopback address instead: `SIGSTORE_HOST_IP=127.0.0.2 make sigstore-test`. kind and cosign themselves
 are downloaded at pinned versions and checked against their sha256 (`scripts/sigstore/versions.env`).
 
 ```sh
