@@ -320,8 +320,25 @@ impl Registry {
     }
 
     /// Opens the registry for writing: takes the lock, checks `.sigillr/format` and the
-    /// instance origin, and verifies the chain from the last verified commit to head (R-3).
+    /// instance origin, and verifies the chain from the `sigillr-verified` marker to head
+    /// (R-3). It trusts the marker, which is on the volume: for tests, benches and tools. The
+    /// service and the operator commands use [`Registry::open_at`]. It also sets the floor.
     pub fn open(cfg: &RegistryConfig) -> Result<Registry, StoreError> {
+        Registry::open_with(cfg, None)
+    }
+
+    /// What the service and the operator commands open (DEF-008): as [`Registry::open`], but
+    /// the head must be each of `floors` or a first-parent descendant of it
+    /// ([`Reader::check_descends`]); the marker is not read. With no floors the whole chain is
+    /// verified. The marker is still written, for the previous release.
+    pub fn open_at(cfg: &RegistryConfig, floors: &[CommitId]) -> Result<Registry, StoreError> {
+        Registry::open_with(cfg, Some(floors))
+    }
+
+    fn open_with(
+        cfg: &RegistryConfig,
+        floors: Option<&[CommitId]>,
+    ) -> Result<Registry, StoreError> {
         if !cfg.path.join("HEAD").exists() {
             return Err(StoreError::NotInitialised);
         }
@@ -348,8 +365,15 @@ impl Registry {
                 configured: cfg.origin.clone(),
             });
         }
-        let marker = read_marker(&cfg.path);
-        let n = reader.verify_chain(marker, head)?;
+        let n = match floors {
+            Some(floors) => reader.check_descends(floors, head)?,
+            None => {
+                let marker = read_marker(&cfg.path);
+                let n = reader.verify_chain(marker, head)?;
+                reader.check_descends(&[head], head)?;
+                n
+            }
+        };
         tracing::info!(path = %cfg.path.display(), %head, verified = n, "registry opened");
         write_marker(&cfg.path, head)?;
         Ok(Registry {
@@ -698,10 +722,11 @@ impl Registry {
             }
             return Err(e);
         }
-        // 8. durability
+        // 8. durability, then the floor (DEF-008)
         sync_ref(&self.cfg.path);
-        // 9. the verified marker (still written for the previous release; nothing reads it)
         let new = CommitId::new(id);
+        self.reader.advance_floor_written(old, new)?;
+        // 9. the verified marker (still written for the previous release; only `open` reads it)
         state.head = new;
         *self.head.write().unwrap_or_else(|p| p.into_inner()) = new;
         write_marker(&self.cfg.path, new)?;
@@ -789,6 +814,86 @@ pub(crate) mod tests {
         })
     }
 
+    /// An unsigned commit over `parent`'s tree, written raw into the repository.
+    fn unsigned_on(path: &std::path::Path, parent: CommitId) -> CommitId {
+        use gix::objs::Write as _;
+        let repo = gix::open_opts(path, gix::open::Options::isolated()).expect("open");
+        let tree = repo
+            .find_commit(parent.object_id())
+            .expect("parent")
+            .tree_id()
+            .expect("tree");
+        let body = format!(
+            "tree {tree}\nparent {parent}\nauthor x <x> 0 +0000\ncommitter x <x> 0 +0000\n\nforeign\n"
+        );
+        CommitId::new(
+            repo.objects
+                .write_buf(gix::object::Kind::Commit, body.as_bytes())
+                .expect("write"),
+        )
+    }
+
+    #[test]
+    fn open_at_refuses_head_behind_floor() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        drop(reg);
+        tamper::rewind_main(&cfg.path, c1);
+        match Registry::open_at(&cfg, &[c2]) {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c2, c1))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        // the refusal released the lock; with the record at c1 it opens
+        let reg = Registry::open_at(&cfg, &[c1]).expect("open at c1");
+        assert_eq!(reg.reader().floor(), Some(c1));
+    }
+
+    #[test]
+    fn open_at_ignores_marker() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        drop(reg);
+        // an unsigned commit at head, and the marker moved to it
+        let foreign = unsigned_on(&cfg.path, c1);
+        tamper::rewind_main(&cfg.path, foreign);
+        // open trusts the marker and verifies nothing …
+        let reg = Registry::open(&cfg).expect("open trusts the marker");
+        drop(reg);
+        // … open_at verifies from its floors, never from the marker
+        match Registry::open_at(&cfg, &[c1]) {
+            Err(StoreError::Unsigned(c)) => assert_eq!(c, foreign),
+            other => panic!("expected Unsigned, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn commit_refuses_after_ref_moved_back() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        tamper::rewind_main(&cfg.path, c1);
+        match add(&reg, "carol-3") {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c2, c1))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        // nothing was written: the ref is where it was moved, and the next write is refused
+        assert_eq!(
+            std::fs::read_to_string(cfg.path.join("refs/heads/main"))
+                .expect("ref")
+                .trim(),
+            c1.to_string()
+        );
+        assert!(matches!(
+            add(&reg, "dave-4"),
+            Err(StoreError::NotVerified { .. })
+        ));
+    }
+
     #[test]
     fn write_restore_notice_writes_two_files_and_signs() {
         let (_dir, cfg, reg) = fresh();
@@ -871,7 +976,9 @@ pub(crate) mod tests {
             Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
             Ok(c) => panic!("a commit was built on an altered tree: {}", c.commit),
         }
-        assert_eq!(reg.reader().head().expect("head"), c2, "head unchanged");
+        // the checked head refuses now (not verified); the ref itself is unchanged
+        let bare = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        assert_eq!(bare.head().expect("head"), c2, "head unchanged");
         assert_eq!(reg.head(), c2);
         // no new commit object was written
         let new_commits = loose_ids(&cfg.path)

@@ -415,7 +415,8 @@ fn store_only_fast_forwards_head() {
     force_main(&repo, sibling);
     let e = reg.register(register_request(51, NOW), NOW).unwrap_err();
     assert!(
-        matches!(e, StoreError::NotFastForward { expected, found } if expected.object_id() == head && found.object_id() == sibling),
+        // the checked head (DEF-008) refuses a ref that does not descend from the floor
+        matches!(e, StoreError::RolledBack { recorded, head: found } if recorded.object_id() == head && found.object_id() == sibling),
         "{e:?}"
     );
     assert_eq!(repo.find_reference(MAIN).unwrap().id().detach(), sibling);

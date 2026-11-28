@@ -5,6 +5,10 @@
 //!
 //! Every object is read through [`crate::checked`] (DEF-007): rehashed when it is read, refused
 //! if its content does not match its id, and a mismatch makes the reader not verified.
+//!
+//! The head is read through a floor (DEF-008): the last head this process accepted, shared by
+//! every clone of the reader. A head that does not descend from it is refused and makes the
+//! reader not verified, so a ref moved back on the volume is never served or built on.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,7 +19,7 @@ use sigillr_model::{
     CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
 };
 
-use crate::checked::{self, Integrity};
+use crate::checked::{self, Fault, Integrity};
 use crate::error::{StoreError, git};
 use crate::layout;
 use crate::sign::{self, AllowedSigners, VerifyError};
@@ -29,6 +33,8 @@ pub struct Reader {
     repo: gix::ThreadSafeRepository,
     trusted: Arc<AllowedSigners>,
     integrity: Integrity,
+    /// The last head this process accepted (DEF-008); `None` on a bare reader.
+    floor: Arc<Mutex<Option<CommitId>>>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -63,7 +69,70 @@ impl Reader {
             repo,
             trusted: Arc::new(trusted.clone()),
             integrity: Integrity::default(),
+            floor: Arc::new(Mutex::new(None)),
         })
+    }
+
+    fn floor_lock(&self) -> std::sync::MutexGuard<'_, Option<CommitId>> {
+        self.floor.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The last head this process accepted; `None` on a bare reader (CLI tools, copies).
+    pub fn floor(&self) -> Option<CommitId> {
+        *self.floor_lock()
+    }
+
+    /// Whether `head` is `floor` or a first-parent descendant of it, verifying every commit in
+    /// between: on a `NotFastForward` the fault is recorded and `RolledBack` returned.
+    fn descend(&self, floor: CommitId, head: CommitId) -> Result<u64, StoreError> {
+        match self.verify_chain(Some(floor), head) {
+            Ok(n) => Ok(n),
+            Err(StoreError::NotFastForward { .. }) => Err(self.refuse_rollback(floor, head)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// For each floor in the order given, `verify_chain(Some(f), head)`. The first
+    /// `NotFastForward` records `RolledBack { recorded: f, head }` and returns `Err(RolledBack)`.
+    /// With no floors: `verify_chain(None, head)`. On success, the floor becomes `head`. Returns
+    /// the most commits one walk verified.
+    pub fn check_descends(&self, floors: &[CommitId], head: CommitId) -> Result<u64, StoreError> {
+        let mut floor = self.floor_lock();
+        let mut most = 0;
+        if floors.is_empty() {
+            most = self.verify_chain(None, head)?;
+        }
+        for f in floors {
+            most = most.max(self.descend(*f, head)?);
+        }
+        *floor = Some(head);
+        Ok(most)
+    }
+
+    /// Records `RolledBack { recorded, head }` in this reader's integrity and returns
+    /// [`StoreError::RolledBack`] (the index's refusal, DEF-008).
+    pub fn refuse_rollback(&self, recorded: CommitId, head: CommitId) -> StoreError {
+        self.integrity.record(Fault::RolledBack { recorded, head });
+        StoreError::RolledBack { recorded, head }
+    }
+
+    /// After the registry moved main from `parent` to `new`: if the floor is `parent` (or
+    /// unset), it becomes `new` with no walk; otherwise `new` must descend from the floor.
+    pub(crate) fn advance_floor_written(
+        &self,
+        parent: CommitId,
+        new: CommitId,
+    ) -> Result<(), StoreError> {
+        let mut floor = self.floor_lock();
+        match *floor {
+            None => {}
+            Some(f) if f == parent || f == new => {}
+            Some(f) => {
+                self.descend(f, new)?;
+            }
+        }
+        *floor = Some(new);
+        Ok(())
     }
 
     /// This reader's integrity, shared by all its clones and its snapshots.
@@ -103,8 +172,34 @@ impl Reader {
         self.repo.git_dir()
     }
 
-    /// Where `refs/heads/main` points now.
+    /// `refs/heads/main`, checked against the floor (DEF-008):
+    /// 1. not verified: `Err(NotVerified { fault })`, and the ref is not read;
+    /// 2. the ref is read;
+    /// 3. no floor, or the ref is the floor: `Ok(ref)`;
+    /// 4. otherwise, under the floor's mutex, `verify_chain(Some(floor), ref)`: on success the
+    ///    floor becomes the ref; a `NotFastForward` records `RolledBack { recorded: floor,
+    ///    head: ref }` and returns `Err(RolledBack)`; any other error is returned and the floor
+    ///    is unchanged.
     pub fn head(&self) -> Result<CommitId, StoreError> {
+        self.integrity.check()?;
+        let head = self.read_ref()?;
+        if self.floor().is_none_or(|f| f == head) {
+            return Ok(head);
+        }
+        let mut floor = self.floor_lock();
+        match *floor {
+            None => return Ok(head),
+            Some(f) if f == head => return Ok(head),
+            Some(f) => {
+                self.descend(f, head)?;
+            }
+        }
+        *floor = Some(head);
+        Ok(head)
+    }
+
+    /// Where `refs/heads/main` points on the volume, unchecked.
+    fn read_ref(&self) -> Result<CommitId, StoreError> {
         let repo = self.local();
         let mut r = repo
             .try_find_reference(MAIN)
@@ -485,7 +580,96 @@ mod tests {
     use sigillr_testkit::tamper;
 
     use super::*;
-    use crate::registry::tests::fresh;
+    use crate::registry::tests::{add, fresh};
+
+    #[test]
+    fn head_refuses_ref_moved_back() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        assert_eq!(reg.reader().floor(), Some(c2));
+        tamper::rewind_main(&cfg.path, c1);
+        match reg.reader().head() {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c2, c1))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        let fault = Fault::RolledBack {
+            recorded: c2,
+            head: c1,
+        };
+        assert_eq!(reg.reader().integrity().not_verified(), Some(fault.clone()));
+        // the floor is not moved, and from now on nothing is read
+        assert_eq!(reg.reader().floor(), Some(c2));
+        tamper::rewind_main(&cfg.path, c2);
+        match reg.reader().clone().head() {
+            Err(StoreError::NotVerified { fault: f }) => assert_eq!(f, fault),
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn head_advances_floor_on_descendant() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        r.check_descends(&[c1], c1).expect("at c1");
+        assert_eq!(r.floor(), Some(c1));
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let c3 = add(&reg, "carol-3").expect("carol").commit;
+        // another reader's floor moves by the walk; the writer's own by its write
+        assert_eq!(r.head().expect("head"), c3);
+        assert_eq!(r.floor(), Some(c3));
+        assert_eq!(reg.reader().floor(), Some(c3));
+        assert_ne!(c2, c3);
+        assert_eq!(r.integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn head_without_floor_checks_nothing() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let _c2 = add(&reg, "bob-2").expect("bob").commit;
+        let bare = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        assert_eq!(bare.floor(), None);
+        tamper::rewind_main(&cfg.path, c1);
+        assert_eq!(bare.head().expect("unchecked"), c1);
+        assert_eq!(bare.floor(), None);
+        assert_eq!(bare.integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn check_descends_names_first_failing_floor() {
+        let (_dir, cfg, reg) = fresh();
+        let root = reg.head();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let c3 = add(&reg, "carol-3").expect("carol").commit;
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        // every floor an ancestor: the floor becomes the head
+        assert_eq!(r.check_descends(&[root, c1], c2).expect("descends"), 2);
+        assert_eq!(r.floor(), Some(c2));
+        // the first floor the head does not descend from is the one named
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        match r.check_descends(&[c1, c3, root], c2) {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c3, c2))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        assert_eq!(r.floor(), None);
+        assert_eq!(
+            r.integrity().not_verified(),
+            Some(Fault::RolledBack {
+                recorded: c3,
+                head: c2
+            })
+        );
+        // no floor at all: the whole chain is verified
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        assert_eq!(r.check_descends(&[], c3).expect("whole chain"), 4);
+    }
 
     #[test]
     fn snapshot_lookup_refuses_substituted_tree() {
