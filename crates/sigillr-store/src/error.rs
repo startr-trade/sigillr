@@ -76,6 +76,26 @@ pub enum StoreError {
     /// A file-system error.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// A fetched object's content does not hash to its id.
+    #[error("object {id} does not match its content")]
+    ObjectMismatch {
+        /// The id it was fetched as.
+        id: String,
+    },
+    /// A fetched object is larger than the limit, by its header.
+    #[error("object {id} is {size} bytes, over the limit")]
+    ObjectTooLarge {
+        /// The object.
+        id: String,
+        /// Its size by its header.
+        size: u64,
+    },
+    /// The upstream does not have an object the history needs.
+    #[error("the upstream does not have object {id}")]
+    MissingObject {
+        /// The object.
+        id: String,
+    },
     /// A git object or ref error.
     #[error("git: {0}")]
     Git(String),
