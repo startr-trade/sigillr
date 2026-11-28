@@ -4,5 +4,5 @@ target/
 docs/
 .github/
 deploy/
-assets/
 .claude/
+# assets/ stays in the context: sigillr-web embeds the brand files from assets/brand/.
