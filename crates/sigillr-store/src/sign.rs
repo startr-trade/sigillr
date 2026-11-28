@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::Path;
 
 use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey, SshSig};
+use zeroize::Zeroizing;
 
 /// The namespace of commit signatures (git's).
 pub const COMMIT_NAMESPACE: &str = "git";
@@ -51,6 +52,35 @@ pub struct Signer {
     key: PrivateKey,
 }
 
+const OPENSSH_BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+const OPENSSH_END: &str = "-----END OPENSSH PRIVATE KEY-----";
+
+/// The key file's armour with its base64 body wrapped at 70 columns, the only width the
+/// parser takes. `ssh-keygen` writes 70; OpenTofu's `tls` provider and Go tools write 64.
+/// `None` when the file is not an OpenSSH private key armour.
+fn rewrap_openssh(bytes: &[u8]) -> Option<Zeroizing<String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let body = text
+        .trim()
+        .strip_prefix(OPENSSH_BEGIN)?
+        .strip_suffix(OPENSSH_END)?;
+    let mut out = Zeroizing::new(String::with_capacity(text.len() + 16));
+    out.push_str(OPENSSH_BEGIN);
+    let mut col = 70;
+    for c in body.chars().filter(|c| !c.is_ascii_whitespace()) {
+        if col == 70 {
+            out.push('\n');
+            col = 0;
+        }
+        out.push(c);
+        col += 1;
+    }
+    out.push('\n');
+    out.push_str(OPENSSH_END);
+    out.push('\n');
+    Some(out)
+}
+
 impl fmt::Debug for Signer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Signer(<redacted>)")
@@ -60,8 +90,9 @@ impl fmt::Debug for Signer {
 impl Signer {
     /// Reads the key file. Anything but an unencrypted OpenSSH Ed25519 key is refused.
     pub fn load(path: &Path) -> Result<Signer, SignError> {
-        let bytes = std::fs::read(path)?;
-        let key = PrivateKey::from_openssh(&bytes).map_err(|_| SignError::NotEd25519)?;
+        let bytes = Zeroizing::new(std::fs::read(path)?);
+        let pem = rewrap_openssh(&bytes).ok_or(SignError::NotEd25519)?;
+        let key = PrivateKey::from_openssh(pem.as_bytes()).map_err(|_| SignError::NotEd25519)?;
         Signer::from_key(key)
     }
 
@@ -383,6 +414,45 @@ pub fn split_commit(raw: &[u8]) -> SplitCommit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same key wrapped at `width` columns, as a file.
+    fn key_file(width: usize) -> tempfile::NamedTempFile {
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[7u8; 32]);
+        let pem = PrivateKey::from(kp).to_openssh(LineEnding::LF).unwrap();
+        let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let mut text = String::from(OPENSSH_BEGIN);
+        for chunk in body.as_bytes().chunks(width) {
+            text.push('\n');
+            text.push_str(std::str::from_utf8(chunk).unwrap());
+        }
+        text.push('\n');
+        text.push_str(OPENSSH_END);
+        text.push('\n');
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(f.path(), text).unwrap();
+        f
+    }
+
+    #[test]
+    fn load_accepts_any_line_wrapping() {
+        let want = signer().public_key();
+        for width in [64, 70, 76] {
+            let f = key_file(width);
+            let got = Signer::load(f.path()).unwrap_or_else(|e| panic!("width {width}: {e}"));
+            assert_eq!(got.public_key(), want, "width {width}");
+        }
+    }
+
+    #[test]
+    fn load_refuses_what_is_not_an_openssh_key() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            f.path(),
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        assert!(matches!(Signer::load(f.path()), Err(SignError::NotEd25519)));
+    }
 
     fn signer() -> Signer {
         let kp = ssh_key::private::Ed25519Keypair::from_seed(&[7u8; 32]);
