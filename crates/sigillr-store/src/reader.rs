@@ -244,8 +244,9 @@ pub(crate) fn verify_commit_bytes(
     }
 }
 
-/// The most checked tree bytes one snapshot keeps (placeholder; T11 sets it).
-const TREE_CACHE_BYTES: usize = 64 << 20;
+/// The most checked tree bytes one snapshot keeps: 16 MiB, set by `rebuild_at_size` at 10^4
+/// (16 MiB 3.26 s, 64 MiB 3.25 s: within 2 %, so the smaller; DEF-007 T11).
+const TREE_CACHE_BYTES: usize = 16 << 20;
 
 /// Checked tree bytes by id, at most `budget` bytes in all. When an insert would go over the
 /// budget the map is cleared first; a tree larger than the budget is never kept.
