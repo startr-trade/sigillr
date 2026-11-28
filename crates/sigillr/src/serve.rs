@@ -362,6 +362,10 @@ pub async fn run(
     jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
         service, &provider,
     )));
+    // Commits queued registry operations, such as renew-2fa (FEAT-034).
+    jobs.add(sigillr_account::renewal::outbox_job(Arc::clone(
+        &service.account,
+    )));
     let stop_jobs = CancellationToken::new();
     let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {

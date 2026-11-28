@@ -27,6 +27,7 @@ mod key_tickets;
 mod lock;
 mod logout_outbox;
 mod oidc_clients;
+mod op_outbox;
 mod purge;
 mod refresh;
 mod replay;
@@ -46,6 +47,7 @@ pub use key_tickets::{
 pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use oidc_clients::{OidcClientRow, OidcClients};
+pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
@@ -53,8 +55,8 @@ pub use refresh::{
 pub use replay::{Replay, ReplayKind};
 pub use revocation_inputs::RevocationInputsTable;
 pub use second_factor::{
-    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, SealedSecret,
-    SecondFactorStore,
+    AttemptLimits, AttemptState, FactorSummary, LiveFactor, PendingEnrolment, PendingRenewal,
+    SealedSecret, SecondFactorStore,
 };
 pub use signing_keys::{SigningKeyRow, SigningKeyStore};
 
@@ -352,6 +354,11 @@ impl PrivateStore {
     /// The refresh tokens, stored only as hashes.
     pub fn refresh_tokens(&self) -> RefreshTokens<'_> {
         RefreshTokens::new(&self.pool)
+    }
+
+    /// The op outbox: registry operations still to commit (FEAT-034).
+    pub fn op_outbox(&self) -> OpOutbox<'_> {
+        OpOutbox::new(&self.pool)
     }
 
     /// The second factor's tables (FEAT-032): pending enrolments, the live factor, recovery-code

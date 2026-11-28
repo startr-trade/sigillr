@@ -31,7 +31,3 @@ gaps:
     recorder: recovery
     kind: uncalled
     closed_by: FEAT-033
-  - metric: sigillr_2fa_renewals_total
-    recorder: second_factor_renewal
-    kind: uncalled
-    closed_by: FEAT-034

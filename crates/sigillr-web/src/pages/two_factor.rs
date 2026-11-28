@@ -7,6 +7,11 @@
 //!   field for the first code. Reloading resubmits and so makes a new secret.
 //! - `POST /me/2fa/confirm`: the 10 recovery codes, once. A wrong code shows the same pending
 //!   secret again, while its row lives.
+//! - `POST /me/2fa/renew` (FEAT-034): with the certificate only, new factors shown once (QR code,
+//!   the `otpauth://` text and 10 recovery codes) and a field for a code from the new entry; the
+//!   old factors keep working.
+//! - `POST /me/2fa/renew/confirm`: the swap, and the public `renew-2fa` operation; the page
+//!   shows nothing secret. A wrong code asks again without showing the factors again.
 
 use askama::Template;
 use axum::Form;
@@ -14,10 +19,11 @@ use axum::extract::State;
 use axum::response::Response;
 use http::{HeaderValue, StatusCode, header};
 use serde::Deserialize;
+use sigillr_account::renewal::{RENEW_2FA, begin_renewal, complete_renewal, ops_committed};
 use sigillr_account::second_factor::{
     Enrolment, FactorError, begin_enrolment, confirm_enrolment, pending_enrolment, status,
 };
-use sigillr_account::{LoggedIn, Refusal};
+use sigillr_account::{LoggedIn, Proof, Refusal, RenewalError, authorise_renew_2fa};
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -25,12 +31,17 @@ use crate::AppState;
 use crate::auth::{RefusalPage, refusal_response};
 use crate::csrf;
 use crate::pages::keys::session_of;
+use crate::pages::notice::{self, NoticeView};
 use crate::pages::page;
 
 /// The Set up form (on `/me/2fa`).
 const FORM_ENROL: &str = "2fa_enrol";
 /// The first-code form (on the enrolment page).
 const FORM_CONFIRM: &str = "2fa_confirm";
+/// The "Replace my second factor" form (on `/me/2fa`, FEAT-034).
+const FORM_RENEW: &str = "renew_2fa";
+/// The code-from-the-new-entry form (on the renewal page).
+const FORM_RENEW_CONFIRM: &str = "renew_2fa_confirm";
 
 #[derive(Template)]
 #[template(path = "two_factor.html")]
@@ -38,6 +49,12 @@ struct StatePage {
     enrolled_on: Option<String>,
     codes_left: u32,
     csrf: String,
+    /// How many times the factor has been set (1 = enrolment).
+    generation: i32,
+    /// When it was last renewed, from the ledger.
+    renewed_on: Option<String>,
+    /// The token of the "Replace my second factor" form.
+    renew_csrf: String,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
@@ -59,6 +76,51 @@ struct CodesPage<'a> {
     codes: &'a [String],
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// The renewal page: the new factors once (`shown`), or, after a refused code, only the field.
+#[derive(Template)]
+#[template(path = "renew_2fa.html")]
+struct RenewPage<'a> {
+    shown: Option<Shown<'a>>,
+    csrf: String,
+    error: Option<&'static str>,
+    notice: Option<NoticeView>,
+    permanence_line: &'static str,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// The new factors on the renewal page.
+struct Shown<'a> {
+    qr_svg: &'a str,
+    totp_uri: &'a str,
+    codes: &'a [String],
+}
+
+#[derive(Template)]
+#[template(path = "renew_2fa_done.html")]
+struct RenewDonePage {
+    generation: u32,
+    op_committed: bool,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// The renewal's confirm form.
+#[derive(Debug, Deserialize)]
+pub struct RenewConfirmForm {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    csrf: String,
+    /// The permanence notice checkbox and the notice shown (FEAT-037).
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
 }
 
 /// A form carrying only its CSRF token.
@@ -192,15 +254,215 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
         }
     };
     let now = st.clock.now();
+    let renewed_on = if s.generation > 1 {
+        last_renewal(&st, &who).await.map(day)
+    } else {
+        None
+    };
     page(
         StatusCode::OK,
         &StatePage {
             enrolled_on: s.enrolled_at.map(day),
             codes_left: s.codes_left,
             csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_ENROL, now),
+            generation: s.generation,
+            renewed_on,
+            renew_csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_RENEW, now),
             recovery: crate::pages::recover::notice(&st, &who),
         },
     )
+}
+
+/// When the identity's last `renew-2fa` operation was committed, read from the ledger at the
+/// registry's head; `None` if there is none or the registry cannot be read.
+async fn last_renewal(st: &AppState, who: &LoggedIn) -> Option<OffsetDateTime> {
+    let reader = st.account.reader.clone();
+    let user = who.user_id.clone();
+    tokio::task::spawn_blocking(move || {
+        let snap = reader.snapshot(reader.head().ok()?).ok()?;
+        let dir = snap.identity(&user).ok()??;
+        dir.ops
+            .iter()
+            .rev()
+            .find(|o| o.op == RENEW_2FA)
+            .map(|o| o.at)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The answer to a refused renewal step, as a page.
+fn renewal_error(e: &RenewalError, now: OffsetDateTime) -> Response {
+    match e {
+        RenewalError::NotEnrolled => message(
+            StatusCode::CONFLICT,
+            "Two-factor is not set up",
+            "There is no second factor to replace.",
+            "Set one up instead.",
+        ),
+        RenewalError::NoPending | RenewalError::Expired => message(
+            StatusCode::CONFLICT,
+            "No replacement is waiting",
+            "No replacement of your second factor is waiting for its code, or it has expired. Your old second factor still works.",
+            "Start the replacement again.",
+        ),
+        RenewalError::RateLimited => message(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many replacements",
+            "Your second factor was replaced too often in the last hour.",
+            "Try again later. Your current second factor still works.",
+        ),
+        RenewalError::Locked { until } => factor_error(&FactorError::Locked { until: *until }, now),
+        RenewalError::KmsRequired => factor_error(&FactorError::KmsRequired, now),
+        RenewalError::WrongCode => message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Code not accepted",
+            "That code is not valid. Your old second factor still works.",
+            "Start the replacement again.",
+        ),
+        RenewalError::NoticeRequired => message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Notice not acknowledged",
+            "The permanence notice must be acknowledged first. Nothing was changed.",
+            "Start the replacement again.",
+        ),
+        RenewalError::StoreUnavailable => message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Two-factor is not available",
+            "Two-factor cannot be reached right now. Nothing was changed.",
+            "Try again later.",
+        ),
+    }
+}
+
+/// The renewal page with `shown` (or only the code field), the confirm token, and the notice
+/// when the identity still has to acknowledge it (highlighted after a refusal).
+async fn renew_page(
+    st: &AppState,
+    who: &LoggedIn,
+    status: StatusCode,
+    shown: Option<Shown<'_>>,
+    error: Option<&'static str>,
+    highlight: bool,
+) -> Response {
+    let csrf = csrf::issue(
+        &st.csrf,
+        &session_of(who),
+        FORM_RENEW_CONFIRM,
+        st.clock.now(),
+    );
+    let notice = if highlight || notice::needed(st, &who.user_id).await {
+        Some(NoticeView::current(highlight))
+    } else {
+        None
+    };
+    page(
+        status,
+        &RenewPage {
+            shown,
+            csrf,
+            error,
+            notice,
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(st, who),
+        },
+    )
+}
+
+/// `POST /me/2fa/renew` (FEAT-034): only a certificate login renews the second factor; new
+/// factors, shown once.
+pub async fn renew(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Form(f): Form<TokenForm>,
+) -> Response {
+    let now = st.clock.now();
+    if csrf::verify(&st.csrf, &session_of(&who), FORM_RENEW, &f.csrf, now).is_err() {
+        return form_expired();
+    }
+    let proof = Proof::Certificate(who);
+    let Ok(who) = authorise_renew_2fa(&proof) else {
+        return refusal_response(&Refusal::NoCertificate, false);
+    };
+    match begin_renewal(&st.account, who).await {
+        Ok(f) => {
+            let shown = Shown {
+                qr_svg: &f.qr_svg,
+                totp_uri: &f.totp_uri,
+                codes: f.recovery_codes.as_slice(),
+            };
+            renew_page(&st, who, StatusCode::OK, Some(shown), None, false).await
+        }
+        Err(e) => renewal_error(&e, now),
+    }
+}
+
+/// `POST /me/2fa/renew/confirm` (FEAT-034): the swap, with a code from the new entry.
+pub async fn renew_confirm(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Form(f): Form<RenewConfirmForm>,
+) -> Response {
+    let now = st.clock.now();
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_RENEW_CONFIRM,
+        &f.csrf,
+        now,
+    )
+    .is_err()
+    {
+        return form_expired();
+    }
+    let proof = Proof::Certificate(who);
+    let Ok(who) = authorise_renew_2fa(&proof) else {
+        return refusal_response(&Refusal::NoCertificate, false);
+    };
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    match complete_renewal(&st.account, who, &f.code, ack.as_ref()).await {
+        Ok(generation) => {
+            let op_committed = ops_committed(&st.account, &who.user_id)
+                .await
+                .unwrap_or(false);
+            page(
+                StatusCode::OK,
+                &RenewDonePage {
+                    generation,
+                    op_committed,
+                    recovery: crate::pages::recover::notice(&st, who),
+                },
+            )
+        }
+        Err(RenewalError::WrongCode) => {
+            renew_page(
+                &st,
+                who,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                None,
+                Some("That code is not right. Enter the code the new entry in your app shows now."),
+                false,
+            )
+            .await
+        }
+        Err(RenewalError::NoticeRequired) => {
+            renew_page(
+                &st,
+                who,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                None,
+                Some("Please acknowledge the notice to continue."),
+                true,
+            )
+            .await
+        }
+        Err(e) => renewal_error(&e, now),
+    }
 }
 
 /// `POST /me/2fa/enrol`: a new secret, shown once.

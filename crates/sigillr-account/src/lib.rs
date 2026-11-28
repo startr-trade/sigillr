@@ -16,6 +16,7 @@ use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
 pub mod ca_revocation;
+pub mod factor_policy;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
@@ -23,10 +24,15 @@ pub mod notice;
 pub mod publish;
 pub mod recovery;
 pub mod register;
+pub mod renewal;
 pub mod second_factor;
 pub mod totp;
 
 pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
+pub use factor_policy::{
+    FactorMethod, PolicyError, Proof, SecondFactorProof, authorise_renew_2fa,
+    authorise_replace_certificate, prove_second_factor,
+};
 pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
@@ -40,6 +46,7 @@ pub use recovery::{
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use renewal::{NewFactors, RenewalConfig, RenewalError};
 pub use second_factor::SecondFactorConfig;
 
 /// The default of `SIGILLR_KEY_TICKET_TTL`: time to switch browser profile, set without a
@@ -55,6 +62,8 @@ pub struct AccountConfig {
     pub second_factor: SecondFactorConfig,
     /// The recovery settings (FEAT-033).
     pub recovery: RecoveryConfig,
+    /// The second-factor renewal settings (FEAT-034).
+    pub renewal: RenewalConfig,
 }
 
 impl Default for AccountConfig {
@@ -63,6 +72,7 @@ impl Default for AccountConfig {
             key_ticket_ttl: DEFAULT_KEY_TICKET_TTL,
             second_factor: SecondFactorConfig::default(),
             recovery: RecoveryConfig::default(),
+            renewal: RenewalConfig::default(),
         }
     }
 }

@@ -16,12 +16,16 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::pages::{keys, notice, signup};
 
+pub mod second_factor;
+
 /// The JSON routes of the certificate host, with their descriptions.
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(signup::submit))
         .routes(routes!(keys::claim_submit))
         .routes(routes!(notice::show))
+        .routes(routes!(second_factor::renew))
+        .routes(routes!(second_factor::confirm))
 }
 
 /// `sigillr_api::openapi()` merged with the paths and schemas of [`routes`]: the one contract.

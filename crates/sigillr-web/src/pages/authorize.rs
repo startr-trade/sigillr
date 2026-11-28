@@ -12,6 +12,7 @@ use sigillr_account::Refusal;
 
 use crate::auth::wording;
 use crate::pages::page;
+use crate::pages::recover::RecoveryNotice;
 
 /// The form name the screen's CSRF token is issued for.
 pub const FORM_AUTHORIZE: &str = "authorize";
@@ -27,8 +28,10 @@ pub struct ConsentView {
     pub scopes: Vec<&'static str>,
     /// The person's user_id.
     pub user_id: String,
-    /// Notices (a pending recovery or disable).
+    /// Notices (a pending disable).
     pub notices: Vec<String>,
+    /// The pending-recovery banner, as every logged-in page shows it (FEAT-033).
+    pub recovery: Option<RecoveryNotice>,
     /// Whether the 6-digit field is shown.
     pub needs_otp: bool,
     /// The authorisation transaction's id.
@@ -45,6 +48,7 @@ struct ConsentPage<'a> {
     scopes: &'a [&'static str],
     user_id: &'a str,
     notices: &'a [String],
+    recovery: Option<&'a RecoveryNotice>,
     needs_otp: bool,
     txn: &'a str,
     csrf: &'a str,
@@ -85,6 +89,7 @@ pub fn consent_page(v: &ConsentView) -> Response {
             scopes: &v.scopes,
             user_id: &v.user_id,
             notices: &v.notices,
+            recovery: v.recovery.as_ref(),
             needs_otp: v.needs_otp,
             txn: &v.txn,
             csrf: &v.csrf,

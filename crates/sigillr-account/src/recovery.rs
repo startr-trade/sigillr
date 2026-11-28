@@ -23,12 +23,14 @@ use time::{Duration, OffsetDateTime};
 
 pub use sigillr_index::RecoveryId;
 
+use crate::factor_policy::{
+    FactorMethod, Proof, authorise_replace_certificate, prove_second_factor,
+};
 use crate::login::{CheckedCert, LoggedIn, Refusal, RevocationCheck};
 use crate::notice::{NoticeAck, NoticeRequired};
 use crate::publish::{PublishError, PublishTarget, publish};
 use crate::second_factor::{
-    self, AttemptPolicy, AttemptScope, FactorError, RecoveryCodeUse, SecondFactor,
-    SecondFactorConfig,
+    self, AttemptPolicy, AttemptScope, FactorError, RecoveryCodeUse, SecondFactorConfig,
 };
 use crate::{AccountDeps, CaChecks, Job, JobError, blocking};
 
@@ -122,8 +124,10 @@ impl FactorKind {
 pub struct RecoveryRequest {
     /// The identity to recover, as typed.
     pub user_id: String,
-    /// The second factor.
-    pub factor: Factor,
+    /// The second factor; `None` when the request carries none (refused
+    /// [`RecoveryError::SecondFactorRequired`]: a certificate alone cannot replace the
+    /// certificate, FEAT-034).
+    pub factor: Option<Factor>,
     /// The permanence notice acknowledgement the form sent back, if the identity needs one
     /// (FEAT-037).
     pub notice: Option<NoticeAck>,
@@ -188,6 +192,10 @@ pub enum RecoveryError {
     /// The recovery to cancel is no longer pending.
     #[error("the recovery is no longer pending")]
     NotPending,
+    /// The request carries no second factor: a certificate alone cannot replace the
+    /// certificate (FEAT-034 R-3, `authorise_replace_certificate`). Nothing was read or counted.
+    #[error("replacing the certificate needs the second factor")]
+    SecondFactorRequired,
     /// The second factor was refused.
     #[error("the second factor was refused: {0}")]
     Factor(FactorError),
@@ -337,13 +345,26 @@ async fn ops_at_head(d: &AccountDeps, user: &UserId) -> Result<Option<Vec<OpReco
     .await
 }
 
+/// Deletes the revocation inputs stored for a cancelled or lapsed recovery's new key, which
+/// stays unbound. A failure is logged: the row names no bound key, so the sweep never reads it.
+async fn forget_revocation_inputs(
+    d: &AccountDeps,
+    user: &UserId,
+    fp: &Fingerprint,
+    id: &RecoveryId,
+) {
+    if let Err(e) = d.private.revocation_inputs().delete(fp, user).await {
+        tracing::warn!(error = %e, recovery = %id, "revocation inputs of the new key not deleted");
+    }
+}
+
 fn lock_error(lock: &str, e: impl std::fmt::Display) -> StoreError {
     StoreError::Io(std::io::Error::other(format!("lock {lock}: {e}")))
 }
 
 /// The second factor as recovery uses it: FEAT-032's checks, counted under
 /// `recovery:<user_id>` with at most `max_failures_per_day` failures a day.
-fn recovery_factor_cfg(d: &AccountDeps) -> SecondFactorConfig {
+pub(crate) fn recovery_factor_cfg(d: &AccountDeps) -> SecondFactorConfig {
     SecondFactorConfig {
         policy: AttemptPolicy {
             max_failures: d.cfg.recovery.max_failures_per_day,
@@ -366,6 +387,13 @@ pub async fn request(
     cert: CheckedCert,
     req: RecoveryRequest,
 ) -> Result<PendingRecovery, RecoveryError> {
+    // A request that carries only a certificate has no second-factor proof, so
+    // `authorise_replace_certificate` can only refuse it: answered before anything is looked up
+    // and without counting an attempt.
+    let Some(factor) = &req.factor else {
+        tracing::info!(result = "second_factor_required", "recovery refused");
+        return Err(RecoveryError::SecondFactorRequired);
+    };
     let key = crate::register::new_key(&cert.cert);
     match d.index.key(&key.fingerprint).await {
         Ok((Some(_), _)) => return Err(RecoveryError::AlreadyBound),
@@ -408,26 +436,21 @@ pub async fn request(
         });
     }
 
-    let cfg = recovery_factor_cfg(d);
-    let sf = SecondFactor {
-        cfg: &cfg,
-        ..SecondFactor::of(d)
+    // The certificate is being replaced, so only the second factor may authorise it (FEAT-034).
+    let code = match factor {
+        Factor::Totp(c) | Factor::RecoveryCode(c) => c.as_str(),
     };
-    let (kind, spent): (FactorKind, Option<RecoveryCodeUse>) = match &req.factor {
-        Factor::Totp(code) => {
-            sf.verify_totp(&user, AttemptScope::Recovery, code)
-                .await
-                .map_err(RecoveryError::Factor)?;
-            (FactorKind::Totp, None)
-        }
-        Factor::RecoveryCode(code) => {
-            let used = sf
-                .verify_recovery_code(&user, AttemptScope::Recovery, code)
-                .await
-                .map_err(RecoveryError::Factor)?;
-            (FactorKind::RecoveryCode, Some(used))
-        }
+    let proof = Proof::SecondFactor(
+        prove_second_factor(d, &user, AttemptScope::Recovery, code)
+            .await
+            .map_err(RecoveryError::Factor)?,
+    );
+    let proved = authorise_replace_certificate(&proof).map_err(|_| RecoveryError::NotAllowed)?;
+    let kind = match proved.method() {
+        FactorMethod::Totp => FactorKind::Totp,
+        FactorMethod::RecoveryCode => FactorKind::RecoveryCode,
     };
+    let spent: Option<RecoveryCodeUse> = proved.spent().cloned();
 
     let id = RecoveryId::from_bytes(sigillr_pki::crypto::random_bytes::<16>());
     let lock = lock_name(&user);
@@ -539,21 +562,27 @@ pub async fn cancel(
             if !ours {
                 return Err(RecoveryError::NotAllowed);
             }
-            match pending_op(&ops) {
-                Some(p) if text(&p.detail, "recovery_id") == Some(id.as_str()) => {}
+            let new_key = match pending_op(&ops) {
+                Some(p) if text(&p.detail, "recovery_id") == Some(id.as_str()) => {
+                    pending_of_op(p).map(|p| p.new_key)
+                }
                 _ => return Err(RecoveryError::NotPending),
-            }
+            };
             let mut detail = state_detail("cancelled", id.as_str());
             detail.insert("cancelled_by", by.to_string());
             d.commit_and_index(&user, move |edit| {
                 edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
             })
             .await
-            .map(|c| c.commit)
+            .map(|c| (c.commit, new_key))
             .map_err(RecoveryError::Store)
         })
         .await
         .map_err(|e| RecoveryError::Store(lock_error(&lock, e)))??;
+    let (commit, new_key) = commit;
+    if let Some(fp) = new_key {
+        forget_revocation_inputs(d, &user, &fp, id).await;
+    }
     tracing::info!(recovery = %id, "recovery cancelled");
     audit(
         d,
@@ -705,6 +734,7 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
             );
         }
         _ => {
+            forget_revocation_inputs(d, user, &p.new_key, &p.recovery_id).await;
             tracing::info!(recovery = %p.recovery_id, "recovery lapsed");
             audit(
                 d,

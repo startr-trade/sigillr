@@ -601,6 +601,148 @@
           }
         }
       }
+    },
+    "/v1/me/2fa/renew": {
+      "post": {
+        "tags": [
+          "second-factor"
+        ],
+        "summary": "`POST /v1/me/2fa/renew`: new factors, shown once. The old factors keep working until the\nconfirm step.",
+        "operationId": "renew_second_factor",
+        "responses": {
+          "200": {
+            "description": "New factors, shown once: confirm them with `POST /v1/me/2fa/renew/confirm` within the pending lifetime; the old ones keep working until then",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewBegun"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate (`no_client_certificate`, ...): only the certificate renews the second factor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_enrolled`: no second factor is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many renewals begun in the last hour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`two_factor_unavailable` or `unavailable`; nothing was changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/2fa/renew/confirm": {
+      "post": {
+        "tags": [
+          "second-factor"
+        ],
+        "summary": "`POST /v1/me/2fa/renew/confirm`: with a code from the new entry, the new factors replace the\nold ones and the public `renew-2fa` operation is committed (or queued, `op_committed: false`).",
+        "operationId": "confirm_second_factor_renewal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed: the old TOTP entry and every old recovery code stop working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_pending_renewal` or `renewal_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`wrong_code` (counted against the shared second-factor lockout), or `notice_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`locked`: too many wrong second-factor codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1603,6 +1745,76 @@
           "totp",
           "recovery_code"
         ]
+      },
+      "RenewBegun": {
+        "type": "object",
+        "description": "The `200` body of `POST /v1/me/2fa/renew`, shown once.",
+        "required": [
+          "totp_uri",
+          "recovery_codes"
+        ],
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The 10 new recovery codes."
+          },
+          "totp_uri": {
+            "type": "string",
+            "description": "The `otpauth://` URI of the new secret, for the authenticator app."
+          }
+        }
+      },
+      "RenewConfirm": {
+        "type": "object",
+        "description": "The body of `POST /v1/me/2fa/renew/confirm`.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The 6-digit code the new authenticator entry shows."
+          },
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
+          }
+        }
+      },
+      "RenewDone": {
+        "type": "object",
+        "description": "The `200` body of `POST /v1/me/2fa/renew/confirm`.",
+        "required": [
+          "generation",
+          "op_committed"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The second factor's generation now (1 at enrolment, +1 per renewal).",
+            "minimum": 0
+          },
+          "op_committed": {
+            "type": "boolean",
+            "description": "Whether the public `renew-2fa` operation is committed already; `false`: it is queued\nand committed shortly."
+          }
+        }
       },
       "Revocation": {
         "type": "object",

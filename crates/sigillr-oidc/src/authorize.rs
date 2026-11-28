@@ -756,6 +756,7 @@ async fn show_screen(
             .collect(),
         user_id: who.user_id.as_str().to_owned(),
         notices: Vec::new(),
+        recovery: sigillr_web::pages::recover::notice(&s.app, who),
         needs_otp,
         txn: id,
         csrf: csrf::issue(&s.app.csrf, &session_of(who), FORM_AUTHORIZE, now),
