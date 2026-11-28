@@ -53,6 +53,11 @@ enum Command {
     },
     /// The migration job: apply the private-store migrations, then prepare the index.
     Migrate,
+    /// Fetch a registry from an instance's clone address, verify its signed history against
+    /// pinned signers and the pinned origin, and advance a local copy fast-forward only. Exit
+    /// codes: 0 ok, 1 local I/O, 2 no answer, 3 refused, 4 busy, 5 transfer, 6 copy invalid,
+    /// 78 configuration.
+    Sync(crate::cmd::sync::SyncArgs),
 }
 
 #[derive(clap::Subcommand)]
@@ -87,6 +92,7 @@ pub fn run() -> ExitCode {
         Some(Command::Oidc { command }) => crate::oidc_cmd::run(command),
         Some(Command::Audit { command }) => crate::cmd::audit::run(command),
         Some(Command::Migrate) => crate::cmd::migrate::run(),
+        Some(Command::Sync(args)) => crate::cmd::sync::run(args),
     }
 }
 

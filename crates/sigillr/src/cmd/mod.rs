@@ -5,3 +5,4 @@ pub mod healthcheck;
 pub mod index;
 pub mod migrate;
 pub mod registry;
+pub mod sync;

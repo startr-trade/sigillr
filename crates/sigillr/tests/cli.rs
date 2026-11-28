@@ -40,3 +40,23 @@ fn cli_unknown_argument_exits_2() {
     let out = run(&["--no-such-flag"]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// FTR-008: `sigillr sync` with an upstream but no pinned signers is a configuration error.
+#[test]
+fn sync_without_signers_exits_78() {
+    let dir = std::env::temp_dir().join(format!("sigillr-sync-cli-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .args(["sync", "--upstream", "https://sigillr.example/registry.git"])
+        .args(["--instance", "https://sigillr.example", "--clone"])
+        .arg(&dir)
+        .env_remove("SIGILLR_SYNC_TRUSTED_SIGNERS")
+        .output()
+        .expect("sigillr binary runs");
+    assert_eq!(out.status.code(), Some(78));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("SIGILLR_SYNC_TRUSTED_SIGNERS"), "{stderr}");
+    assert!(
+        !dir.exists(),
+        "nothing is created before the configuration is accepted"
+    );
+}

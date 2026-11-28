@@ -23,6 +23,16 @@ or file). Secrets are printed as `(set)`, never their value.
 | index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
 | index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
 | index catch-up timeout | `SIGILLR_INDEX_CATCHUP_TIMEOUT` | `2s` | read |
+| registry clone address | `SIGILLR_SYNC_UPSTREAM` | unset | read |
+| pinned registry instance | `SIGILLR_SYNC_INSTANCE` | unset | read |
+| pinned registry signers | `SIGILLR_SYNC_TRUSTED_SIGNERS` | unset | read |
+| registry copy directory | `SIGILLR_SYNC_CLONE` | unset | read |
+| registry clone connection host | `SIGILLR_SYNC_CONNECT_TO` | unset | read |
+| registry clone CA certificates | `SIGILLR_SYNC_CA_FILE` | unset | read |
+| registry clone time limit | `SIGILLR_SYNC_TIMEOUT` | `120s` | read |
+| registry clone connect timeout | `SIGILLR_SYNC_CONNECT_TIMEOUT` | `5s` | read |
+| registry clone size limit | `SIGILLR_SYNC_MAX_BYTES` | `512MiB` | read |
+| registry clone object limit | `SIGILLR_SYNC_MAX_OBJECTS` | `5000000` | read |
 | private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
 | private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
 | ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
@@ -161,6 +171,18 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - On SIGTERM the service stops accepting connections and gives requests in flight
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
+- The `SIGILLR_SYNC_*` settings are read by `sigillr sync` and by `sigillr migrate`, not by the
+  server. `SIGILLR_SYNC_UPSTREAM` is an instance's clone address
+  (`https://<origin>/registry.git`; `http://` only to a loopback address, and never with user
+  info). With it set, `SIGILLR_SYNC_INSTANCE` (the origin the registry must name) and
+  `SIGILLR_SYNC_TRUSTED_SIGNERS` (an OpenSSH `allowed_signers` file, the trust anchor, taken out
+  of band) are required. `SIGILLR_SYNC_CLONE` is the copy's directory: `sigillr sync` requires
+  it, and `migrate` uses a scratch directory without it. `SIGILLR_SYNC_CONNECT_TO` is a
+  `host:port` to connect to while the certificate is still checked against the clone address's
+  name. `SIGILLR_SYNC_CA_FILE` holds PEM certificates that replace the system roots; an empty
+  file means the system roots. `SIGILLR_SYNC_MAX_BYTES` is a size such as `512MiB`. The time,
+  size and object limits are placeholders until the `sync_clone_throughput` bench measures them
+  (see [Running](running.md)).
 - The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.
 - Metrics (FEAT-024) use the standard OpenTelemetry variables, not `SIGILLR_*` ones, and are not in
   the table above. `OTEL_EXPORTER_OTLP_ENDPOINT` is the collector's `http` or `https` URL (OTLP over
