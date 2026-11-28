@@ -276,9 +276,25 @@ async fn sync_reads_packed_upstream() {
         .filter(|f| !f.starts_with("pack") && !f.starts_with("info"))
         .collect();
     assert!(loose.is_empty(), "everything is packed: {loose:?}");
+    // the object limit holds for objects that come out of a pack, too
+    let mut few = fx.opts();
+    few.max_objects = 8;
+    let err = sigillr::sync::sync(&few)
+        .await
+        .expect_err("over the object limit");
+    assert_eq!(err.exit_code(), 5, "{err}");
+    assert!(
+        err.to_string().contains("SIGILLR_SYNC_MAX_OBJECTS"),
+        "{err}"
+    );
     let report = sigillr::sync::sync(&fx.opts()).await.expect("sync");
     assert_eq!(report.head, fx.head());
     assert_eq!(report.new_commits, 5);
+    assert!(
+        report.objects > 8,
+        "every object counts: {}",
+        report.objects
+    );
     // the copy holds loose objects only
     let files = forge::files_under(&fx.clone_dir().join("objects"));
     assert!(files.iter().all(|f| !f.starts_with("pack")), "{files:?}");

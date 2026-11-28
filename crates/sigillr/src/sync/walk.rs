@@ -90,10 +90,12 @@ impl Fetcher {
     /// The object `id`, from the quarantine, else as a loose object, else from the first pack
     /// whose index lists it. Always hash-checked and parsed by [`Incoming::object`].
     async fn obtain(&self, id: ObjectId) -> Result<VerifiedObject, SyncError> {
+        // every new object counts, whether it comes loose or out of a pack fetched for another
+        // (the walk asks for each id once)
+        self.count()?;
         if let Some(o) = self.read(&id)? {
             return Ok(o);
         }
-        self.count()?;
         if let Some(body) = self.up.get(&RemotePath::Loose(id), MAX_LOOSE_BYTES).await? {
             block_in_place(|| self.incoming.put_loose(&id, &body)).map_err(refused)?;
             return self
