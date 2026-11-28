@@ -959,6 +959,7 @@ mod tests {
             grant_types: vec![GrantType::AuthorizationCode],
             allowed_resources: vec![],
             source: ClientSource::Operator,
+            backchannel_logout_uri: None,
         }
     }
 

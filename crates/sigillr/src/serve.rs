@@ -212,9 +212,9 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
     let o = &config.oidc;
     let keys = signing_keys(config, service.private.clone(), Arc::clone(&service.clock))?;
     let operator = match &o.clients_file {
-        Some(path) => ClientRegistry::from_file(path)
+        Some(path) => ClientRegistry::from_file_with(path, config.logout.allow_private_targets)
             .map_err(|e| ServeError::Oidc(format!("invalid setting SIGILLR_CLIENTS_FILE: {e}")))?,
-        None => ClientRegistry::empty(),
+        None => ClientRegistry::empty_with(config.logout.allow_private_targets),
     };
     let clients = operator.with_store(service.private.clone(), Arc::clone(&service.clock));
     let cfg = OidcConfig {

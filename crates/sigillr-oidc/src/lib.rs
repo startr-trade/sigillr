@@ -37,7 +37,7 @@ pub mod userinfo;
 pub use client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, authenticate};
 pub use clients::{
     AuthMethod, Client, ClientFileError, ClientId, ClientMetadata, ClientRegistry, ClientSource,
-    ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate,
+    ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate, validate_with,
 };
 pub use dcr::{InitialToken, new_initial_token};
 pub use discovery::Discovery;
