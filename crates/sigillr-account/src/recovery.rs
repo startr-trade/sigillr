@@ -23,12 +23,14 @@ use time::{Duration, OffsetDateTime};
 
 pub use sigillr_index::RecoveryId;
 
+use crate::factor_policy::{
+    FactorMethod, Proof, authorise_replace_certificate, prove_second_factor,
+};
 use crate::login::{CheckedCert, LoggedIn, Refusal, RevocationCheck};
 use crate::notice::{NoticeAck, NoticeRequired};
 use crate::publish::{PublishError, PublishTarget, publish};
 use crate::second_factor::{
-    self, AttemptPolicy, AttemptScope, FactorError, RecoveryCodeUse, SecondFactor,
-    SecondFactorConfig,
+    self, AttemptPolicy, AttemptScope, FactorError, RecoveryCodeUse, SecondFactorConfig,
 };
 use crate::{AccountDeps, CaChecks, Job, JobError, blocking};
 
@@ -421,26 +423,21 @@ pub async fn request(
         });
     }
 
-    let cfg = recovery_factor_cfg(d);
-    let sf = SecondFactor {
-        cfg: &cfg,
-        ..SecondFactor::of(d)
+    // The certificate is being replaced, so only the second factor may authorise it (FEAT-034).
+    let code = match &req.factor {
+        Factor::Totp(c) | Factor::RecoveryCode(c) => c.as_str(),
     };
-    let (kind, spent): (FactorKind, Option<RecoveryCodeUse>) = match &req.factor {
-        Factor::Totp(code) => {
-            sf.verify_totp(&user, AttemptScope::Recovery, code)
-                .await
-                .map_err(RecoveryError::Factor)?;
-            (FactorKind::Totp, None)
-        }
-        Factor::RecoveryCode(code) => {
-            let used = sf
-                .verify_recovery_code(&user, AttemptScope::Recovery, code)
-                .await
-                .map_err(RecoveryError::Factor)?;
-            (FactorKind::RecoveryCode, Some(used))
-        }
+    let proof = Proof::SecondFactor(
+        prove_second_factor(d, &user, AttemptScope::Recovery, code)
+            .await
+            .map_err(RecoveryError::Factor)?,
+    );
+    let proved = authorise_replace_certificate(&proof).map_err(|_| RecoveryError::NotAllowed)?;
+    let kind = match proved.method() {
+        FactorMethod::Totp => FactorKind::Totp,
+        FactorMethod::RecoveryCode => FactorKind::RecoveryCode,
     };
+    let spent: Option<RecoveryCodeUse> = proved.spent().cloned();
 
     let id = RecoveryId::from_bytes(sigillr_pki::crypto::random_bytes::<16>());
     let lock = lock_name(&user);
