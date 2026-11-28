@@ -16,6 +16,10 @@ terraform {
       source  = "hashicorp/tls"
       version = "4.4.2"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.7.2"
+    }
   }
 }
 
@@ -158,6 +162,17 @@ resource "kubernetes_manifest" "secret_login_tls" {
   }
 }
 
+# kind only: the form token key and the local sealer's key, 32 random bytes each, generated per
+# cluster and kept only in the local state. `.base64` is standard base64 with padding, which both
+# settings' parsers take.
+resource "random_bytes" "csrf_key" {
+  length = 32
+}
+
+resource "random_bytes" "seal_key" {
+  length = 32
+}
+
 resource "kubernetes_manifest" "secret" {
   manifest = {
     apiVersion = "v1"
@@ -167,11 +182,11 @@ resource "kubernetes_manifest" "secret" {
     data = {
       SIGILLR_INDEX_DATABASE_URL   = base64encode(local.database_url)
       SIGILLR_PRIVATE_DATABASE_URL = base64encode(local.database_url)
-      # kind only: a fixed sample, 32 bytes base64.
-      SIGILLR_CSRF_KEY       = base64encode("c2FtcGxlLWNzcmYta2V5LW5vdC1yZWFsLTMyYnl0ZXM=")
-      "registry-signing-key" = base64encode(tls_private_key.registry_signing.private_key_openssh)
-      "client.crt"           = base64encode(tls_locally_signed_cert.client.cert_pem)
-      "client.key"           = base64encode(tls_private_key.client.private_key_pem)
+      SIGILLR_CSRF_KEY             = base64encode(random_bytes.csrf_key.base64)
+      SIGILLR_SEAL_KEY             = base64encode(random_bytes.seal_key.base64)
+      "registry-signing-key"       = base64encode(tls_private_key.registry_signing.private_key_openssh)
+      "client.crt"                 = base64encode(tls_locally_signed_cert.client.cert_pem)
+      "client.key"                 = base64encode(tls_private_key.client.private_key_pem)
     }
   }
 }

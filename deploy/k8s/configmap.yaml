@@ -13,6 +13,12 @@ data:
   SIGILLR_LOG_FORMAT: "json"
   SIGILLR_REGISTRY_PATH: "/var/lib/sigillr/registry"
   SIGILLR_REGISTRY_SIGNING_KEY_FILE: "/run/secrets/sigillr/registry-signing-key"
+  # FEAT-023 T17: the secrets of Secret sigillr, mounted as files by the Deployment (`_FILE`), so no
+  # secret is in the container's environment.
+  SIGILLR_INDEX_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_INDEX_DATABASE_URL"
+  SIGILLR_PRIVATE_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_PRIVATE_DATABASE_URL"
+  SIGILLR_CSRF_KEY_FILE: "/run/secrets/sigillr/SIGILLR_CSRF_KEY"
+  SIGILLR_SEAL_KEY_FILE: "/run/secrets/sigillr/SIGILLR_SEAL_KEY"
   SIGILLR_TLS_CERT_FILE: "/run/secrets/sigillr-tls/tls.crt"
   SIGILLR_TLS_KEY_FILE: "/run/secrets/sigillr-tls/tls.key"
   SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: "/run/secrets/sigillr-login-tls/tls.crt"

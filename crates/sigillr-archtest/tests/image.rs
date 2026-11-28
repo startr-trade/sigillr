@@ -714,3 +714,148 @@ fn tofu_module_takes_both_origins() {
         );
     }
 }
+
+/// The settings that are required only when another one is in force: (needed, when). The second
+/// is in force when the deploy files give it a value or its default is a value (as
+/// `SIGILLR_SEALER=local` is). Kept beside `Config::build`'s own checks
+/// (`crates/sigillr/src/config/mod.rs`); a new conditional requirement adds its row here.
+const REQUIRED_WHEN: &[(&str, &str)] = &[
+    ("SIGILLR_SEAL_KEY", "SIGILLR_SEALER"),
+    ("SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", "SIGILLR_CERT_ORIGIN"),
+    ("SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", "SIGILLR_CERT_ORIGIN"),
+    ("SIGILLR_TRANSIT_TOKEN_FILE", "SIGILLR_TRANSIT_ADDR"),
+    ("SIGILLR_AUDIT_S3_BUCKET", "SIGILLR_AUDIT_S3_ENDPOINT"),
+    (
+        "SIGILLR_AUDIT_S3_ACCESS_KEY_ID",
+        "SIGILLR_AUDIT_S3_ENDPOINT",
+    ),
+    (
+        "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY",
+        "SIGILLR_AUDIT_S3_ENDPOINT",
+    ),
+];
+
+/// FEAT-023 T17. Every row of the settings table that the server requires (its default is
+/// `Required`, or it is required under another row that is in force, [`REQUIRED_WHEN`]) has a
+/// source in the deploy files: a ConfigMap entry (or one the module writes), or a Deployment env
+/// entry, as the variable itself or its `_FILE` form. A `_FILE` path into Secret sigillr is an item
+/// the Deployment mounts, a key of `secrets.example.yaml` and a key the kind environment generates.
+#[test]
+fn required_settings_have_a_deploy_source() {
+    let root = sigillr_archtest::repo_root();
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|_| panic!("{p}"));
+    let table = read("crates/sigillr/src/config/settings.rs");
+    let configmap = read("deploy/k8s/configmap.yaml");
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let module = read("deploy/tofu/modules/sigillr/main.tf");
+    let example = read("deploy/k8s/secrets.example.yaml");
+    let kind = read("deploy/tofu/envs/kind/main.tf");
+
+    // (env, name, default): "required", "value" or "unset".
+    let rows: Vec<(&str, &str, &str)> = table
+        .lines()
+        .filter(|l| l.trim_start().starts_with("s(\""))
+        .map(|l| {
+            let parts: Vec<&str> = l.split('"').collect();
+            let rest = parts.get(4).copied().unwrap_or("");
+            let default = if rest.contains(" Required,") {
+                "required"
+            } else if rest.contains(" Value(") {
+                "value"
+            } else {
+                "unset"
+            };
+            (parts[3], parts[1], default)
+        })
+        .collect();
+    assert!(
+        rows.len() > 50 && rows.iter().any(|r| r.0 == "SIGILLR_SEAL_KEY"),
+        "the settings table was not read: {} rows",
+        rows.len()
+    );
+
+    // What the server's container is given: the ConfigMap (with what the module writes into it)
+    // and the Deployment's own env entries.
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    for l in configmap.lines().filter(|l| l.starts_with("  SIGILLR_")) {
+        if let Some((k, v)) = l.trim().split_once(':') {
+            given.insert(k.to_owned(), v.trim().trim_matches('"').to_owned());
+        }
+    }
+    for l in module
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("SIGILLR_"))
+    {
+        if let Some((k, _)) = l.split_once('=') {
+            given.insert(k.trim().to_owned(), String::new());
+        }
+    }
+    for l in deployment.lines().map(str::trim) {
+        if let Some(k) = l.strip_prefix("- name: SIGILLR_") {
+            given.insert(format!("SIGILLR_{}", k.trim()), String::new());
+        }
+    }
+    let source = |env: &str| {
+        given
+            .get(env)
+            .or_else(|| given.get(&format!("{env}_FILE")))
+            .cloned()
+    };
+    let in_force =
+        |env: &str| source(env).is_some() || rows.iter().any(|r| r.0 == env && r.2 == "value");
+
+    let mut needed: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r.2 == "required")
+        .map(|r| (r.0, r.1))
+        .collect();
+    for (env, when) in REQUIRED_WHEN {
+        let row = rows
+            .iter()
+            .find(|r| r.0 == *env)
+            .unwrap_or_else(|| panic!("REQUIRED_WHEN names {env}, which is not a setting"));
+        if in_force(when) {
+            needed.push((row.0, row.1));
+        }
+    }
+
+    let mut gaps = vec![];
+    for (env, name) in needed {
+        let Some(value) = source(env) else {
+            gaps.push(format!("{env} ({name}) has no source in deploy/"));
+            continue;
+        };
+        // A file in Secret sigillr: mounted, documented and generated for kind.
+        if let Some(file) = value.strip_prefix("/run/secrets/sigillr/") {
+            if !deployment.contains(&format!("path: {file} }}")) {
+                gaps.push(format!(
+                    "{env} ({name}): the Deployment does not mount key {file}"
+                ));
+            }
+            if !example.contains(&format!("\n  {file}: \"\"")) {
+                gaps.push(format!(
+                    "{env} ({name}): secrets.example.yaml has no key {file}"
+                ));
+            }
+            if !kind.contains(&format!(" {file} ")) && !kind.contains(&format!("\"{file}\"")) {
+                gaps.push(format!(
+                    "{env} ({name}): the kind environment does not set key {file}"
+                ));
+            }
+        } else if let Some(dir) = value
+            .strip_prefix("/run/secrets/")
+            .and_then(|r| r.split('/').next())
+            && !deployment.contains(&format!("mountPath: /run/secrets/{dir},"))
+        {
+            gaps.push(format!(
+                "{env} ({name}): the Deployment mounts nothing at /run/secrets/{dir}"
+            ));
+        }
+    }
+    assert!(
+        gaps.is_empty(),
+        "required settings without a source:\n{}",
+        gaps.join("\n")
+    );
+}

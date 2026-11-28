@@ -44,16 +44,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: sigillr
+          # The secrets of Secret sigillr are files under /run/secrets/sigillr, named by the
+          # ConfigMap's `_FILE` entries (FEAT-023 T17).
           env:
-            - name: SIGILLR_INDEX_DATABASE_URL
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_URL }
-            - name: SIGILLR_PRIVATE_DATABASE_URL
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_URL }
-            - name: SIGILLR_CSRF_KEY
-              valueFrom:
-                secretKeyRef: { name: sigillr, key: SIGILLR_CSRF_KEY }
             # FTR-001: the audit sink. Optional only so that an instance without object storage
             # (kind, development) starts with the tracing sink; production must create the Secret.
             - name: SIGILLR_AUDIT_S3_ENDPOINT
@@ -105,7 +98,7 @@ spec:
             failureThreshold: 30
           volumeMounts:
             - { name: registry, mountPath: /var/lib/sigillr }
-            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets/sigillr, readOnly: true }
             - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
             - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
             - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }
@@ -114,11 +107,15 @@ spec:
         - name: registry
           persistentVolumeClaim:
             claimName: sigillr-registry
-        - name: signing-key
+        - name: secrets
           secret:
             secretName: sigillr
             items:
               - { key: registry-signing-key, path: registry-signing-key }
+              - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+              - { key: SIGILLR_CSRF_KEY, path: SIGILLR_CSRF_KEY }
+              - { key: SIGILLR_SEAL_KEY, path: SIGILLR_SEAL_KEY }
         - name: tls
           secret:
             secretName: sigillr-tls
