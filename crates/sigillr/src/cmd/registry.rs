@@ -136,8 +136,8 @@ fn verify(path: Option<PathBuf>, signers: Option<PathBuf>) -> ExitCode {
         }
     };
     match verify_all(&path, signers.as_deref()) {
-        Ok((n, head)) => {
-            println!("verified {n} commits up to {head}");
+        Ok((n, m, head)) => {
+            println!("verified {n} commits up to {head}; {m} objects rehashed");
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -150,7 +150,7 @@ fn verify(path: Option<PathBuf>, signers: Option<PathBuf>) -> ExitCode {
 fn verify_all(
     path: &std::path::Path,
     signers: Option<&std::path::Path>,
-) -> Result<(u64, sigillr_model::CommitId), StoreError> {
+) -> Result<(u64, u64, sigillr_model::CommitId), StoreError> {
     let trusted = match signers {
         Some(f) => {
             let text = std::fs::read_to_string(f)?;
@@ -170,6 +170,9 @@ fn verify_all(
     };
     let reader = Reader::open(path, &trusted)?;
     let head = reader.head()?;
+    // every object first, so a substituted commit is named as an object mismatch, not as a bad
+    // signature (DEF-007)
+    let m = reader.rehash_all(head)?;
     let n = reader.verify_chain(None, head)?;
-    Ok((n, head))
+    Ok((n, m, head))
 }

@@ -34,7 +34,27 @@ sigillr registry verify --path ./registry/.git
 sigillr registry verify --path ./registry/.git --signers trusted_signers
 ```
 
-Without `--signers` it trusts the list in the root commit. On success it prints `verified <n> commits up to <head>` and exits 0. On any failure it prints the failing commit and exits 1: a commit that is unsigned, signed by another key, altered after signing, or a merge commit. Mirrors run it after each fetch.
+Without `--signers` it trusts the list in the root commit. On success it prints `verified <n> commits up to <head>; <m> objects rehashed` and exits 0. On any failure it prints the failing commit and exits 1: a commit that is unsigned, signed by another key, altered after signing, or a merge commit. Mirrors run it after each fetch.
+
+Before it checks a signature it reads every object reachable from the head, commits, trees and blobs, loose or packed, and checks that its content hashes to its id. An object whose file was altered on disk, even an old tree nobody reads any more, fails the check with `object <id> does not match its content` and exit 1. A commit file swapped for another validly signed commit is named this way too, not as a bad signature.
+
+### If the server finds an altered object
+
+The server checks every object it reads in the same way, and runs a full pass over everything reachable from the head once a day. The first object that does not match is logged once, at error, as `registry object does not match its content` with the field `object=<id>`, and the alert `RegistryNotVerified` fires (`sigillr_registry_verified` is 0). From then on the instance stops:
+
+- lookups (REST and gRPC) answer 503 `registry_not_verified`, and `/registry.git` answers 503;
+- `/readyz` answers 503 and names the object;
+- registrations, revocations and account changes are refused, and the index is not updated;
+- a restart on the same volume fails, naming the object, until the volume is repaired.
+
+To repair it:
+
+1. Find the object in the log line `registry object does not match its content`.
+2. Stop the service.
+3. Restore the registry volume from the last backup, or replace it with a mirror's copy that passes `sigillr registry verify --path <copy>`.
+4. Run `sigillr registry verify` on the restored volume, then start the service.
+5. Never edit the repository with git.
+6. Treat the volume as compromised until you know how it was altered.
 
 ## Keep a verified copy with `sigillr sync`
 
