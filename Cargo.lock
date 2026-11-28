@@ -3969,6 +3969,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "data-encoding",
+ "gix",
  "http",
  "hyper-util",
  "opentelemetry",
@@ -4279,6 +4280,7 @@ version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
+ "gix",
  "p256 0.14.0",
  "sigillr-model",
  "sigillr-store",
