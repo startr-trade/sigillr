@@ -80,9 +80,10 @@ fn round_trips<T: DeserializeOwned + Serialize>(what: &str, body: &Value) -> T {
     decoded
 }
 
-/// Answers for a self-signed key, a revoked key, an OpenPGP key looked up by its subkey, an
-/// identity with all of them, and both not-found problems. A mirror answer is not covered
-/// yet: the mirror source is FTR-002 T2, not built.
+/// Answers for a self-signed key, a revoked key, an OpenPGP key with a subkey, the identities
+/// holding them, and both not-found problems. Not covered yet: a lookup by the subkey
+/// (`matched_via`; the server resolves subkeys from FEAT-041 T7, not built) and a mirror answer
+/// (FTR-002 T2, not built).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn client_wire_round_trips_api_answers() {
@@ -92,6 +93,7 @@ async fn client_wire_round_trips_api_answers() {
         .await
         .expect("connect");
     let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
     let app = router(ApiState {
         index: ix.clone(),
         reader: reg.reader().clone(),
@@ -193,7 +195,7 @@ async fn client_wire_round_trips_api_answers() {
     for (what, path) in [
         ("self-signed key", format!("/v1/keys/{login_fp}")),
         ("revoked key", format!("/v1/keys/{bob_fp}")),
-        ("gpg subkey", format!("/v1/keys/{sub}")),
+        ("openpgp key", format!("/v1/keys/{primary}")),
     ] {
         let (st, body) = get(&app, &path).await;
         assert_eq!(st, StatusCode::OK, "{what}: {body}");
@@ -202,8 +204,8 @@ async fn client_wire_round_trips_api_answers() {
             assert_eq!(k.status, sigillr_client::KeyStatus::Revoked);
             assert!(k.revoked.is_some());
         }
-        if what == "gpg subkey" {
-            assert_eq!(k.matched_via, Some(sigillr_client::MatchedVia::Subkey));
+        if what == "openpgp key" {
+            assert_eq!(k.key_type, sigillr_client::KeyType::Openpgp);
         }
     }
 
