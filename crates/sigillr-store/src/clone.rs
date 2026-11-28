@@ -117,8 +117,14 @@ impl LocalCopy {
         &self.path
     }
 
+    /// A handle on the copy that never rescans the object directories on a miss. Only a sync
+    /// writes the copy, under its lock, and it writes loose objects only, which are found by
+    /// path without a rescan; so a rescan never finds anything new. Without this every miss
+    /// (each `has` of a new object, in the walk and in `promote`) rereads `objects/pack`.
     fn repo(&self) -> Result<gix::Repository, StoreError> {
-        Ok(self.repo.to_thread_local())
+        let mut repo = self.repo.to_thread_local();
+        repo.objects.refresh_never();
+        Ok(repo)
     }
 
     /// `refs/heads/main`, or `None` in a fresh copy.

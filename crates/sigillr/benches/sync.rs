@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use sigillr::sync::{SYNC_PARALLEL, SyncOptions};
 use sigillr_store::clone::LocalCopy;
-use sigillr_store::{AllowedSigners, Signer};
+use sigillr_store::{AllowedSigners, Registry, Signer};
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::register_request;
 use time::OffsetDateTime;
@@ -67,19 +67,31 @@ fn main() {
         .build()
         .expect("runtime");
     runtime.block_on(async move {
-        let tr = TempRegistry::new();
+        // housekeeping off: a `git gc` racing the clone would pack some objects and not others,
+        // so every run serves the same loose objects (the Performance budget's setting)
+        let mut tr = TempRegistry::new();
+        tr.close();
+        let mut cfg = tr.config().clone();
+        cfg.gc_every = 0;
+        let reg = Registry::open(&cfg).expect("open");
         let now = OffsetDateTime::now_utc();
         let t = Instant::now();
         for i in 1..=n {
-            tr.registry()
+            reg
                 .register(register_request(i, now), now)
                 .expect("register");
         }
         eprintln!("setup: {n} registrations in {}", secs(t.elapsed()));
-        let app = sigillr_api::registry_git::router(tr.registry().reader().clone());
+        let app = sigillr_api::registry_git::router(reg.reader().clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move {
+            // as the service's listener does: without TCP_NODELAY each response's body waits
+            // for the delayed ACK of its headers (about 40 ms a request)
+            use axum::serve::ListenerExt as _;
+            let listener = listener.tap_io(|tcp| {
+                let _ = tcp.set_nodelay(true);
+            });
             let _ = axum::serve(listener, app).await;
         });
         let signer = Signer::load(tr.signing_key_path()).expect("signer");
@@ -111,7 +123,7 @@ fn main() {
         );
 
         for i in n + 1..=n + 100 {
-            tr.registry()
+            reg
                 .register(register_request(i, now), now)
                 .expect("register");
         }

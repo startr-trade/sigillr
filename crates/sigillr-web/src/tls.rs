@@ -467,6 +467,10 @@ pub async fn serve_with_grace(
                         continue;
                     }
                 };
+                // each response goes out at once: with Nagle on, a body written after its
+                // headers waits for the client's delayed ACK, about 40 ms a request, which a
+                // sync's thousands of small GETs pay in full
+                let _ = tcp.set_nodelay(true);
                 let tls = tls.clone();
                 let (public, cert_host) = (public.clone(), cert_host.clone());
                 let watcher = graceful.watcher();
