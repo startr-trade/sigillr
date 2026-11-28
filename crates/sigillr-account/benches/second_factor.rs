@@ -10,6 +10,19 @@
 //! not in the numbers. Needs PostgreSQL (`SIGILLR_TEST_DATABASE_URL` or a container runtime).
 //! Compile under `heavy`, run outside it, pinned to one CPU:
 //! `nice -n 19 timeout 30m taskset -c 0 cargo bench -p sigillr-account --bench second_factor`.
+//!
+//! Measured 2026-11-28 on one core of an Intel i7-10750H (a developer laptop, not the production
+//! node class), default Argon2id cost (19456 KiB, t=2, p=1), PostgreSQL 17 in a local container,
+//! 10 samples (criterion's 95 % interval of the mean):
+//!
+//! | step | mean | interval | budget |
+//! |---|---|---|---|
+//! | `begin_renewal` | 251 ms | 244–258 ms | p95 < 1.5 s: met |
+//! | `complete_renewal` | 134 ms | 132–137 ms | p95 < 100 ms: **not met** |
+//!
+//! `complete_renewal`'s time includes the inline registry commit of the `renew-2fa` op (git
+//! write, signature, index apply), which the Design keeps in the confirm request; the split
+//! between that and the swap transaction was not measured.
 
 use std::hint::black_box;
 use std::sync::Arc;
