@@ -213,7 +213,10 @@ impl Service {
             follow_interval: config.index.follow_interval,
             catchup_timeout: config.index.catchup_timeout,
         };
-        let index = Index::connect(index_cfg).await.map_err(StartError::Index)?;
+        let index = Index::connect(index_cfg)
+            .await
+            .map_err(StartError::Index)?
+            .with_metrics(metrics.clone());
         let state = index
             .ensure(registry.reader(), registry.head())
             .await
