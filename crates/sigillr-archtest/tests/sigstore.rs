@@ -1,6 +1,6 @@
 //! The local Sigstore test's scripts and workflow (FEAT-025): every download under
 //! `scripts/sigstore/` is checked against a sha256 pinned in `versions.env`, and `versions.env`
-//! has no empty value.
+//! pins every tool and manifest, none empty, the kind node image by digest.
 
 use std::fs;
 
@@ -11,24 +11,57 @@ const CHECK_WITHIN: usize = 10;
 
 /// The keys `versions.env` pins.
 const PINNED: &[&str] = &[
+    "KIND_VERSION",
+    "KIND_SHA256",
+    "KIND_NODE_IMAGE",
+    "KNATIVE_VERSION",
+    "KNATIVE_SERVING_CRDS_SHA256",
+    "KNATIVE_SERVING_CORE_SHA256",
+    "KOURIER_SHA256",
     "SCAFFOLDING_VERSION",
-    "SCAFFOLDING_SHA256",
+    "SCAFFOLDING_FULCIO_SHA256",
+    "SCAFFOLDING_CTLOG_SHA256",
+    "SCAFFOLDING_REKOR_TILES_SHA256",
+    "SCAFFOLDING_TSA_SHA256",
+    "SCAFFOLDING_TUF_SHA256",
     "COSIGN_VERSION",
     "COSIGN_SHA256",
-    "KIND_NODE_IMAGE",
 ];
 
-/// The `(line number, line)` of each download in `src` that no sha256 check against a
-/// `versions.env` value (`sha256sum` and a `*_SHA256` variable) follows within
+/// Whether `line` downloads a file: a `wget`, or a `curl` that writes its body to a file
+/// (`-o`/`--output` other than `/dev/null`, or `-O`). A probe that discards the body
+/// (`-o /dev/null`) or a mention of the tool's name is not a download.
+fn downloads(line: &str) -> bool {
+    if line.trim_start().starts_with('#') {
+        return false;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    fn tool<'a>(w: &&'a str) -> &'a str {
+        w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+    }
+    if words.iter().any(|w| tool(w) == "wget") {
+        return true;
+    }
+    let Some(at) = words.iter().position(|w| tool(w) == "curl") else {
+        return false;
+    };
+    let rest = &words[at + 1..];
+    rest.iter().enumerate().any(|(i, w)| match *w {
+        "-O" | "--remote-name" => true,
+        "-o" | "--output" => rest.get(i + 1).is_some_and(|f| *f != "/dev/null"),
+        w if w.starts_with('-') && !w.starts_with("--") && w.ends_with('o') => {
+            rest.get(i + 1).is_some_and(|f| *f != "/dev/null")
+        }
+        _ => false,
+    })
+}
+
+/// The `(line number, line)` of each download in `src` ([`downloads`]) that no sha256 check
+/// against a `versions.env` value (`sha256sum` and a `*_SHA256` variable) follows within
 /// [`CHECK_WITHIN`] lines.
 fn unchecked_downloads(src: &str) -> Vec<(usize, String)> {
     let lines: Vec<&str> = src.lines().collect();
     let code = |l: &str| !l.trim_start().starts_with('#');
-    let downloads = |l: &str| {
-        code(l)
-            && l.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-                .any(|w| w == "curl" || w == "wget")
-    };
     lines
         .iter()
         .enumerate()
@@ -80,8 +113,8 @@ fn sigstore_scripts_pin_their_downloads() {
         bad.join("\n")
     );
 
-    let env = dir.join("versions.env");
-    if let Ok(text) = fs::read_to_string(&env) {
+    let text = fs::read_to_string(dir.join("versions.env")).expect("scripts/sigstore/versions.env");
+    {
         let pins = pins(&text);
         for key in PINNED {
             match pins.iter().find(|(k, _)| k == key) {
@@ -105,4 +138,68 @@ fn unchecked_downloads_are_found() {
     assert_eq!(unchecked_downloads(bad).len(), 1);
     let comment = "# curl is used below\necho hi\n";
     assert!(unchecked_downloads(comment).is_empty());
+    let probe = "retry 30 1 curl -s -o /dev/null --max-time 2 \"$u\"\n";
+    assert!(unchecked_downloads(probe).is_empty());
+    let tools = "for tool in docker curl jq; do\n";
+    assert!(unchecked_downloads(tools).is_empty());
+    assert_eq!(unchecked_downloads("curl -fsSLo f \"$u\"\n").len(), 1);
+    assert_eq!(unchecked_downloads("wget \"$u\"\n").len(), 1);
+}
+
+/// The lines of the workflow's top-level `on:` block.
+fn triggers(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|l| !l.starts_with("on:"))
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .collect()
+}
+
+#[test]
+fn sigstore_workflow_is_not_a_pr_gate() {
+    let path = repo_root().join(".github/workflows/sigstore.yml");
+    let text = fs::read_to_string(&path).expect(".github/workflows/sigstore.yml");
+    let on = triggers(&text);
+    assert!(!on.is_empty(), "sigstore.yml has no `on:` block");
+    let names: Vec<&str> = on
+        .iter()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+        .map(|l| l.trim().trim_end_matches(':'))
+        .collect();
+    for gate in ["pull_request", "pull_request_target", "push", "merge_group"] {
+        assert!(
+            !names.contains(&gate),
+            "sigstore.yml must not run on {gate}: {names:?}"
+        );
+    }
+    assert!(
+        names.contains(&"schedule") && names.contains(&"workflow_dispatch"),
+        "sigstore.yml runs nightly and on dispatch: {names:?}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.trim_start().starts_with("timeout-minutes:")),
+        "sigstore.yml's job needs a timeout"
+    );
+    for line in text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:"))
+    {
+        let target = line.split("uses:").nth(1).expect("uses").trim();
+        let reference = target.split_whitespace().next().unwrap_or("");
+        let sha = reference.rsplit_once('@').map(|(_, r)| r).unwrap_or("");
+        assert!(
+            sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+            "sigstore.yml: action not pinned by a full SHA: {}",
+            line.trim()
+        );
+    }
+}
+
+#[test]
+fn triggers_are_read() {
+    let wf = "name: x\non:\n  schedule:\n    - cron: \"1 2 * * *\"\n  push:\n\njobs:\n  a:\n";
+    let on = triggers(wf);
+    assert!(on.iter().any(|l| l.trim() == "push:"), "{on:?}");
+    assert!(!on.iter().any(|l| l.contains("jobs")), "{on:?}");
 }

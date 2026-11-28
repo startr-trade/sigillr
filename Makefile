@@ -94,9 +94,9 @@ endif
 
 test-pg: ## The PostgreSQL tests (the #[ignore]d ones; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast
+	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(sigstore_local)'
 else
-	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored
+	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer
 endif
 
 actionlint: ## Lint the workflow files.
@@ -145,7 +145,7 @@ sigstore-up: ## Start the local Sigstore stack and Sigillr on kind (scripts/sigs
 	$(HEAVY_DOCKER) scripts/sigstore/up.sh
 
 sigstore-test: sigstore-up ## Run the local Sigstore test against the stack sigstore-up starts.
-	$(HEAVY) cargo test -p sigillr --test sigstore_local -- --ignored --nocapture
+	$(HEAVY) cargo test -p sigillr --locked --test sigstore_local -- --ignored --nocapture
 
 sigstore-down: ## Stop the port-forwards and delete the local Sigstore kind cluster.
 	scripts/sigstore/down.sh
