@@ -25,7 +25,7 @@ use sigillr_pki::revocation::{
     CaStatus, CrlReason, Issuer, NoSharedStatus, RevocationChecker, RevocationConfig,
     RevocationSubject,
 };
-use sigillr_pki::{PresentedChain, VerifiedIssuer, parse_client_cert};
+use sigillr_pki::{AnchorOrigin, PresentedChain, VerifiedIssuer, parse_client_cert};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -81,6 +81,7 @@ fn subject(leaf: &str) -> RevocationSubject {
     let issuer = VerifiedIssuer {
         issuer_der: cert_der("int"),
         path_der: vec![cert_der("int"), cert_der("root")],
+        origin: AnchorOrigin::Operator,
     };
     RevocationSubject::from_presented(&cert, &issuer)
 }

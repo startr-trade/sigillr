@@ -9,6 +9,7 @@ pub mod cert;
 pub mod crypto;
 pub mod fingerprint;
 pub mod provider;
+pub mod public_roots;
 pub mod revocation;
 pub mod seal;
 pub mod seal_transit;
@@ -19,6 +20,7 @@ pub use cert::{
     subject_dn,
 };
 pub use crypto::{CryptoError, PrivateKey, PublicKey, SignatureAlg};
+pub use public_roots::{PUBLIC_ROOTS_PEM, PUBLIC_ROOTS_SOURCE};
 pub use seal::{LocalSealer, SealError, SealPurpose, Sealed, Sealer, SealerKind};
 pub use seal_transit::{TRANSIT_SCHEME, TransitConfig, TransitConfigError, TransitSealer};
-pub use trust::{TrustAnchors, TrustError, VerifiedIssuer};
+pub use trust::{AnchorOrigin, TrustAnchors, TrustError, VerifiedIssuer};
