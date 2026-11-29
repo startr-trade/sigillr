@@ -26,6 +26,7 @@ use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
 use crate::pages::keys::session_of;
 use crate::pages::notice::{self as permanence, NoticeView};
+use crate::pages::passkeys::session_word;
 use crate::pages::{page, presented, see_other};
 
 /// The recovery form.
@@ -45,6 +46,7 @@ fn factor_words(k: FactorKind) -> &'static str {
     match k {
         FactorKind::Totp => "a code from an authenticator app",
         FactorKind::RecoveryCode => "a recovery code",
+        FactorKind::Passkey => "a passkey",
     }
 }
 
@@ -82,6 +84,10 @@ struct RecoverPage {
     csrf: String,
     user_id: String,
     recovery_code: bool,
+    /// The passkey radio was the one chosen (FTR-010).
+    passkey: bool,
+    /// The request options for the passkey ceremony; `None` renders no passkey option.
+    passkey_options: Option<String>,
     error: Option<String>,
     /// The full permanence notice, once a request came back needing it (FEAT-037).
     notice: Option<NoticeView>,
@@ -101,9 +107,12 @@ struct RequestedPage {
 struct RecoverForm {
     #[serde(default)]
     user_id: String,
-    /// `totp` or `recovery_code`.
+    /// `totp`, `recovery_code` or `passkey`.
     #[serde(default)]
     factor: String,
+    /// The passkey answer the script fills in (FTR-010).
+    #[serde(default)]
+    passkey: String,
     /// The permanence notice checkbox and the notice shown (FEAT-037).
     #[serde(default)]
     notice_ack: Option<String>,
@@ -176,22 +185,51 @@ pub(crate) async fn finalise_due(st: &AppState) {
     }
 }
 
-fn form_page(
+/// Which factor the form had chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chosen {
+    Totp,
+    RecoveryCode,
+    Passkey,
+}
+
+impl Chosen {
+    fn of(word: &str) -> Chosen {
+        match word {
+            "recovery_code" => Chosen::RecoveryCode,
+            "passkey" => Chosen::Passkey,
+            _ => Chosen::Totp,
+        }
+    }
+}
+
+async fn form_page(
     st: &AppState,
     session: &CertSession,
     status: StatusCode,
     user_id: String,
-    recovery_code: bool,
+    chosen: Chosen,
     error: Option<String>,
     notice: Option<NoticeView>,
 ) -> Response {
+    // A fresh challenge for this certificate's session; without one the page offers no passkey.
+    let passkey_options =
+        match sigillr_account::passkey::begin_recovery(&st.account, &session_word(session)).await {
+            Ok(o) => Some(o.json),
+            Err(e) => {
+                tracing::warn!(error = %e, "recovery: passkey option unavailable");
+                None
+            }
+        };
     page(
         status,
         &RecoverPage {
             fingerprint: short(&session.key_fingerprint),
             csrf: csrf::issue(&st.csrf, session, FORM, st.clock.now()),
             user_id,
-            recovery_code,
+            recovery_code: chosen == Chosen::RecoveryCode,
+            passkey: chosen == Chosen::Passkey && passkey_options.is_some(),
+            passkey_options,
             error,
             notice,
             permanence_line: permanence::line(),
@@ -204,15 +242,18 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, _) = req.into_parts();
     match ready(&st, &mut parts).await {
         Ready::Done(r) => r,
-        Ready::Go(session, _) => form_page(
-            &st,
-            &session,
-            StatusCode::OK,
-            String::new(),
-            false,
-            None,
-            None,
-        ),
+        Ready::Go(session, _) => {
+            form_page(
+                &st,
+                &session,
+                StatusCode::OK,
+                String::new(),
+                Chosen::Totp,
+                None,
+                None,
+            )
+            .await
+        }
     }
 }
 
@@ -228,7 +269,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         Ok(Form(f)) => f,
         Err(e) => return e.into_response(),
     };
-    let recovery_code = f.factor == "recovery_code";
+    let chosen = Chosen::of(&f.factor);
     // The notice stays on the form once it was shown (FEAT-037).
     let notice_shown = f.notice_version.is_some();
     if csrf::verify(&st.csrf, &session, FORM, &f.csrf, st.clock.now()).is_err() {
@@ -237,29 +278,31 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             &session,
             StatusCode::FORBIDDEN,
             f.user_id,
-            recovery_code,
+            chosen,
             Some("This form has expired. Please submit it again.".to_owned()),
             notice_shown.then(|| NoticeView::current(false)),
-        );
+        )
+        .await;
     }
     let ack = permanence::form_ack(
         f.notice_ack.as_deref(),
         f.notice_version,
         f.notice_sha256.as_deref(),
     );
-    // An absent or empty code is no second factor at all (FEAT-034 R-3).
-    let factor = if f.code.trim().is_empty() {
-        None
-    } else if recovery_code {
-        Some(Factor::RecoveryCode(f.code))
-    } else {
-        Some(Factor::Totp(f.code))
+    // An absent or empty code or passkey answer is no second factor at all (FEAT-034 R-3).
+    let factor = match chosen {
+        Chosen::Passkey if f.passkey.trim().is_empty() => None,
+        Chosen::Passkey => Some(Factor::Passkey(f.passkey)),
+        _ if f.code.trim().is_empty() => None,
+        Chosen::RecoveryCode => Some(Factor::RecoveryCode(f.code)),
+        Chosen::Totp => Some(Factor::Totp(f.code)),
     };
     let typed = f.user_id.clone();
     let req = RecoveryRequest {
         user_id: f.user_id,
         factor,
         notice: ack,
+        session: session_word(&session),
     };
     match recovery::request(&st.account, checked, req).await {
         Ok(p) => page(
@@ -270,16 +313,16 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 deadline: when(p.effective_after),
             },
         ),
-        Err(e) => refused(&st, &session, e, typed, recovery_code, notice_shown),
+        Err(e) => refused(&st, &session, e, typed, chosen, notice_shown).await,
     }
 }
 
-fn refused(
+async fn refused(
     st: &AppState,
     session: &CertSession,
     e: RecoveryError,
     typed: String,
-    recovery_code: bool,
+    chosen: Chosen,
     notice_shown: bool,
 ) -> Response {
     let (status, text) = match e {
@@ -289,13 +332,14 @@ fn refused(
                 session,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 typed,
-                recovery_code,
+                chosen,
                 Some(
                     "Nothing was published. Read the notice, tick the box to acknowledge it, and submit the form again."
                         .to_owned(),
                 ),
                 Some(NoticeView::current(true)),
-            );
+            )
+            .await;
         }
         RecoveryError::Refused(r) => return refusal_response(&r, false),
         RecoveryError::AlreadyBound => return see_other("/me"),
@@ -333,6 +377,13 @@ fn refused(
                 when(until)
             ),
         ),
+        // Shape and checked refusals of a passkey read the same, so the page does not tell
+        // which kind counted (FTR-010).
+        RecoveryError::Factor(FactorError::WrongCode | FactorError::NotEnrolled)
+            if chosen == Chosen::Passkey =>
+        {
+            (StatusCode::FORBIDDEN, "The passkey was not accepted.".to_owned())
+        }
         RecoveryError::Factor(FactorError::WrongCode | FactorError::NotEnrolled) => {
             (StatusCode::FORBIDDEN, "That code is not valid.".to_owned())
         }
@@ -350,10 +401,11 @@ fn refused(
         session,
         status,
         typed,
-        recovery_code,
+        chosen,
         Some(text),
         notice_shown.then(|| NoticeView::current(false)),
     )
+    .await
 }
 
 /// `POST /me/recoveries/{id}/cancel`: cancels the pending recovery with a bound key of its
@@ -404,5 +456,45 @@ pub async fn cancel(
             tracing::warn!(error = %e, "recovery cancel failed");
             refusal_response(&Refusal::Unavailable, false)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use askama::Template as _;
+
+    use super::RecoverPage;
+
+    fn render(options: Option<&str>) -> String {
+        RecoverPage {
+            fingerprint: "ab12".into(),
+            csrf: "t".into(),
+            user_id: String::new(),
+            recovery_code: false,
+            passkey: false,
+            passkey_options: options.map(str::to_owned),
+            error: None,
+            notice: None,
+            permanence_line: crate::pages::notice::line(),
+        }
+        .render()
+        .unwrap()
+    }
+
+    #[test]
+    fn recover_form_offers_passkey_only_with_script() {
+        let html = render(Some(r#"{"challenge":"AA","rpId":"x"}"#));
+        // The radio sits inside an element the script reveals; without the script it is hidden.
+        let radio = html.find("value=\"passkey\"").expect("a passkey radio");
+        let wrapper = html[..radio].rfind("<label").expect("its label");
+        assert!(html[wrapper..radio].contains("data-passkey-only hidden"));
+        assert!(html.contains("data-passkey=\"get\""));
+        assert!(html.contains("name=\"passkey\""));
+        assert!(html.contains("<script src=\"/assets/passkey.js\" defer></script>"));
+        assert!(crate::tests::no_inline_script(&html));
+        // No options (the challenge could not be made): no passkey option and no script.
+        let none = render(None);
+        assert!(!none.contains("value=\"passkey\""));
+        assert!(!none.contains("<script"));
     }
 }

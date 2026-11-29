@@ -4,7 +4,8 @@
 //! - [`keys::random_spki`]: a random P-256 or Ed25519 SubjectPublicKeyInfo;
 //! - [`fixtures::register_n`]: register `n` identities in one go;
 //! - [`pg::TestDb`]: a fresh PostgreSQL database per test;
-//! - [`tamper`]: substitute a registry object's file, as a volume writer would (DEF-007).
+//! - [`tamper`]: substitute a registry object's file, as a volume writer would (DEF-007);
+//! - [`webauthn::SoftAuthenticator`]: a software passkey authenticator (FTR-010).
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,7 @@ pub const TEST_HOST: &str = "sigillr.test";
 
 pub mod pg;
 pub mod tamper;
+pub mod webauthn;
 
 /// 32 random bytes from the operating system.
 pub(crate) fn random_32() -> [u8; 32] {

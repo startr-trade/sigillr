@@ -57,6 +57,8 @@ struct StatePage {
     renew_csrf: String,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+    /// Passkeys kept beside the factor (FTR-010).
+    passkeys: u32,
 }
 
 #[derive(Template)]
@@ -269,6 +271,7 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             renewed_on,
             renew_csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_RENEW, now),
             recovery: crate::pages::recover::notice(&st, &who),
+            passkeys: s.passkeys,
         },
     )
 }

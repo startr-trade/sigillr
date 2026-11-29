@@ -234,7 +234,7 @@ async fn proves(server: &TestServer, user: &UserId, code: &str) -> bool {
         &server.service.account,
         user,
         sigillr_account::second_factor::AttemptScope::Recovery,
-        code,
+        sigillr_account::FactorInput::Code(code),
     )
     .await
     .is_ok()
@@ -511,6 +511,7 @@ async fn one_factor_cannot_replace_both_certificate_only() {
             user_id: "renew-3".to_owned(),
             factor: None,
             notice: None,
+            session: String::new(),
         },
     )
     .await;

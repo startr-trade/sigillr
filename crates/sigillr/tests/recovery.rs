@@ -463,6 +463,7 @@ async fn cancelled_recovery_leaves_no_revocation_inputs() {
             user_id: "yara-1".to_owned(),
             factor: Some(sigillr_account::Factor::Totp(code_at(&secret, now))),
             notice: None,
+            session: String::new(),
         },
     )
     .await

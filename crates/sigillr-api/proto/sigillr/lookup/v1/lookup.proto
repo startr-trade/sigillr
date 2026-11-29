@@ -75,7 +75,7 @@ message PendingRecovery {
   string recovery_id = 1;
   // The fingerprint of the key it will bind.
   string new_key = 2;
-  // `totp` or `recovery_code`.
+  // `totp`, `recovery_code` or `passkey`.
   string authorised_by = 3;
   google.protobuf.Timestamp requested_at = 4;
   // When it takes effect unless cancelled.

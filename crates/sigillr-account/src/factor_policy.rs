@@ -21,6 +21,33 @@ pub enum FactorMethod {
     Totp,
     /// One of the ten recovery codes (spent by the proof).
     RecoveryCode,
+    /// A passkey (FTR-010; recovery only).
+    Passkey,
+}
+
+/// What a person offered as their second factor.
+#[derive(Clone, Copy)]
+pub enum FactorInput<'a> {
+    /// A typed code: six digits for TOTP, anything else as a recovery code.
+    Code(&'a str),
+    /// A passkey assertion (the page's JSON) and the certificate session its challenge was
+    /// issued to.
+    Passkey {
+        /// The assertion JSON.
+        response: &'a str,
+        /// The session.
+        session: &'a str,
+    },
+}
+
+impl std::fmt::Debug for FactorInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Neither a code nor an assertion is ever logged.
+        f.write_str(match self {
+            FactorInput::Code(_) => "Code(…)",
+            FactorInput::Passkey { .. } => "Passkey(…)",
+        })
+    }
 }
 
 /// A second factor checked for one identity. Its fields are private: only
@@ -50,16 +77,17 @@ impl SecondFactorProof {
     }
 }
 
-/// Checks `code` as `user`'s second factor under `scope`: a code of six digits with FEAT-032's
-/// `verify_totp`, anything else with `verify_recovery_code` (which spends it). Both count under
-/// the one attempt counter of `scope` (`Signed`: FEAT-032's policy; `Recovery`: FEAT-033's daily
-/// limit), so a malformed code is refused without counting, a wrong or replayed one counts, and
-/// the attempt that locks answers `Locked`.
+/// Checks `input` as `user`'s second factor under `scope`. A code of six digits goes to
+/// FEAT-032's `verify_totp`, any other code to `verify_recovery_code` (which spends it), and a
+/// passkey to `verify_passkey` (FTR-010). All count under the one attempt counter of `scope`
+/// (`Signed`: FEAT-032's policy; `Recovery`: FEAT-033's daily limit), so an answer of the wrong
+/// shape is refused without counting, a wrong or replayed one counts, and the attempt that locks
+/// answers `Locked`.
 pub async fn prove_second_factor(
     d: &AccountDeps,
     user: &UserId,
     scope: AttemptScope,
-    code: &str,
+    input: FactorInput<'_>,
 ) -> Result<SecondFactorProof, FactorError> {
     let recovery_cfg;
     let sf = match scope {
@@ -72,7 +100,27 @@ pub async fn prove_second_factor(
             }
         }
     };
-    let code = code.trim();
+    prove_with(&sf, user, scope, input).await
+}
+
+/// [`prove_second_factor`] over an already-built [`SecondFactor`] (unit tests use memory stores).
+pub(crate) async fn prove_with(
+    sf: &SecondFactor<'_>,
+    user: &UserId,
+    scope: AttemptScope,
+    input: FactorInput<'_>,
+) -> Result<SecondFactorProof, FactorError> {
+    let code = match input {
+        FactorInput::Code(code) => code.trim(),
+        FactorInput::Passkey { response, session } => {
+            sf.verify_passkey(user, scope, response, session).await?;
+            return Ok(SecondFactorProof {
+                user_id: user.clone(),
+                method: FactorMethod::Passkey,
+                spent: None,
+            });
+        }
+    };
     if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) {
         sf.verify_totp(user, scope, code).await?;
         Ok(SecondFactorProof {
@@ -190,5 +238,97 @@ mod tests {
             assert_eq!(f.user_id(), &user());
             assert_eq!(f.spent().is_some(), m == FactorMethod::RecoveryCode);
         }
+    }
+}
+
+#[cfg(test)]
+mod passkey_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use sigillr_model::{Clock as _, UserId};
+    use sigillr_testkit::webauthn::SoftAuthenticator;
+
+    use super::{FactorInput, FactorMethod, prove_with};
+    use crate::passkey::rig::{Rig, SESSION};
+    use crate::second_factor::{AttemptScope, AttemptStore as _, FactorError};
+
+    #[tokio::test]
+    async fn passkey_input_counts_under_scope() {
+        let r = Rig::new(true, 1);
+        let u = UserId::from_registry("pk-user-1").unwrap();
+        let mut a = SoftAuthenticator::new_es256();
+        r.totp(&u).await;
+        r.enrol(&u, &a).await;
+        let good = r.good(&u, &mut a, SESSION).await;
+        r.reset_spies();
+        // A passkey under the Signed scope is refused without counting (no caller exists).
+        let signed = prove_with(
+            &r.sf(),
+            &u,
+            AttemptScope::Signed,
+            FactorInput::Passkey {
+                response: &good,
+                session: SESSION,
+            },
+        )
+        .await;
+        assert!(matches!(signed, Err(FactorError::WrongCode)));
+        assert_eq!((r.failures(), r.store.calls()), (0, 0));
+        let proof = r.answer(&u, &good, SESSION).await.unwrap();
+        assert_eq!(proof.method(), FactorMethod::Passkey);
+        assert!(proof.spent().is_none());
+        // One counted failure on the recovery counter locks it (limit 1); the signed one is free.
+        let replay = r.answer(&u, &good, SESSION).await;
+        assert!(matches!(replay, Err(FactorError::Locked { .. })));
+        let now = r.clock.now();
+        let recovery = AttemptScope::Recovery.subject(&u);
+        let signed = AttemptScope::Signed.subject(&u);
+        assert!(
+            r.attempts
+                .locked_until(&recovery, now)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            r.attempts
+                .locked_until(&signed, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn locked_before_parsing() {
+        let r = Rig::new(true, 1);
+        let u = UserId::from_registry("pk-user-1").unwrap();
+        let mut a = SoftAuthenticator::new_es256();
+        r.totp(&u).await;
+        r.enrol(&u, &a).await;
+        let unknown = r
+            .good(&u, &mut SoftAuthenticator::new_es256(), SESSION)
+            .await;
+        assert!(matches!(
+            r.answer(&u, &unknown, SESSION).await,
+            Err(FactorError::Locked { .. })
+        ));
+        let (calls, checks, failures) = (r.store.calls(), r.checks(), r.failures());
+        let good = r.good(&u, &mut a, SESSION).await;
+        for answer in ["not json", good.as_str()] {
+            assert!(matches!(
+                r.answer(&u, answer, SESSION).await,
+                Err(FactorError::Locked { .. })
+            ));
+        }
+        assert_eq!(
+            (r.store.calls(), r.checks(), r.failures()),
+            (calls, checks, failures)
+        );
+        assert_eq!(
+            r.store.inner.challenges(),
+            1,
+            "the page's challenge is untouched"
+        );
     }
 }

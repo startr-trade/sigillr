@@ -11,6 +11,8 @@
 <button type="submit" class="rounded-md border border-seal px-4 py-1.5 font-semibold text-seal">Replace my second factor</button>
 </form>
 <p class="mt-2 text-sm text-muted">Lost your authenticator app or your recovery codes? Your certificate lets you replace both.</p>
+<p class="mt-2 text-sm text-muted">Renewing replaces your authenticator app and recovery codes; your passkeys stay.</p>
+<p class="mt-4">{{ passkeys }} passkey{% if passkeys != 1 %}s{% endif %} for recovery. <a class="text-seal underline" href="/me/passkeys">Manage passkeys</a></p>
 {% else %}
 <p class="mt-4">Not set up.</p>
 <form method="post" action="/me/2fa/enrol" class="mt-6">

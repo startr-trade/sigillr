@@ -44,6 +44,7 @@
 {% endfor %}
 </ul>
 {% endif %}
+<p class="mt-8"><a class="text-seal underline" href="/me/2fa">Two-factor</a> · <a class="text-seal underline" href="/me/passkeys">Passkeys</a></p>
 <form method="post" action="/me/keys/tickets" class="mt-6">
 <input type="hidden" name="csrf" value="{{ open_csrf }}">
 <button type="submit" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Add a key</button>

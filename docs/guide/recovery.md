@@ -54,11 +54,14 @@ If your identity has not acknowledged the current permanence notice, the answer 
 
 1. Open `/recover` with the new certificate. It must be valid and not registered yet.
 2. Enter your user_id, choose "Code from your authenticator app" or "Recovery code", and enter
-   the code. A recovery code is used up by this, as at any other check.
+   the code. A recovery code is used up by this, as at any other check. If you added a passkey
+   (see [Two-factor](two-factor.md)), you can choose "Passkey" instead: the browser asks your
+   authenticator, and no code is typed.
 3. The page says when the recovery takes effect.
 
 The recovery is published at once in the public registry as a pending recovery operation. It
-names the new key and the kind of factor used (`totp` or `recovery_code`), never the code.
+names the new key and the kind of factor used (`totp`, `recovery_code` or `passkey`), never the
+code and never the passkey itself: recovery with a passkey publishes only the word `passkey`.
 
 ## The 48 hours
 
@@ -83,7 +86,9 @@ is never bound.
 
 Recovery checks have their own counter, apart from the one for logged-in two-factor checks:
 20 wrong codes in a day (`SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY`) lock recovery for the identity
-for a day. Someone who types your user_id into the recovery form cannot lock your own two-factor
+for a day. A passkey answer that is refused counts the same as a wrong code (another site's
+origin, an unknown passkey, an expired or reused request, a bad signature); an answer the page
+could not even read does not count, as a code that is not six digits does not. Someone who types your user_id into the recovery form cannot lock your own two-factor
 checks. Only one recovery can be pending at a time.
 
 ## What verifiers see

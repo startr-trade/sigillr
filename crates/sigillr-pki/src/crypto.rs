@@ -4,7 +4,7 @@
 use der::{Decode, Encode, asn1::AnyRef, asn1::UintRef};
 use graviola::aead::AesGcm;
 use graviola::hashing::{Hash, Sha256};
-use graviola::signing::{ecdsa, rsa};
+use graviola::signing::{ecdsa, eddsa, rsa};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::SignatureVerificationAlgorithm;
 use x509_cert::spki::SubjectPublicKeyInfoRef;
@@ -236,6 +236,21 @@ impl PrivateKey {
             }
         }
     }
+
+    /// Signs `message` with ES256 and returns the signature in DER (ASN.1 `Ecdsa-Sig-Value`), as
+    /// a WebAuthn authenticator does (FTR-010's test authenticator). P-256 only; an RSA key is
+    /// `UnsupportedAlgorithm`.
+    pub fn sign_der(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        match &self.0 {
+            KeyInner::P256(k) => {
+                let mut sig = [0u8; 80];
+                k.sign_asn1::<Sha256>(&[message], &mut sig)
+                    .map(<[u8]>::to_vec)
+                    .map_err(|_| CryptoError::Backend)
+            }
+            KeyInner::Rsa(_) => Err(CryptoError::UnsupportedAlgorithm),
+        }
+    }
 }
 
 /// A public signing key, in the form JOSE serialises it (RFC 7518 §6.2, §6.3): unsigned
@@ -355,6 +370,68 @@ impl PublicKey {
                     .map_err(|_| CryptoError::BadSignature)
             }
         }
+    }
+}
+
+/// Verifies an ES256 signature in DER (ASN.1 `Ecdsa-Sig-Value`, as WebAuthn §6.5.5 sends it) over
+/// `message` (hashed with SHA-256 here) under a P-256 key given as an uncompressed SEC1 point
+/// (65 bytes, `0x04 || x || y`). A point not on the curve is `Malformed` (FTR-010).
+pub fn verify_es256_der(
+    sec1_uncompressed: &[u8],
+    message: &[u8],
+    der_sig: &[u8],
+) -> Result<(), CryptoError> {
+    let key = ecdsa::VerifyingKey::<ecdsa::P256>::from_x962_uncompressed(sec1_uncompressed)
+        .map_err(|_| CryptoError::Malformed)?;
+    key.verify_asn1::<Sha256>(&[message], der_sig)
+        .map_err(|_| CryptoError::BadSignature)
+}
+
+/// Whether `sec1_uncompressed` is a 65-byte uncompressed P-256 point on the curve (FTR-010).
+pub fn es256_point_valid(sec1_uncompressed: &[u8]) -> bool {
+    sec1_uncompressed.len() == 65
+        && sec1_uncompressed[0] == 0x04
+        && ecdsa::VerifyingKey::<ecdsa::P256>::from_x962_uncompressed(sec1_uncompressed).is_ok()
+}
+
+/// Verifies an Ed25519 signature (exactly 64 bytes) over `message` under the 32-byte public key
+/// `public` (RFC 8032). A key that does not decode is `Malformed`; any other failure,
+/// including a signature of the wrong length, is `BadSignature` (FTR-010).
+pub fn verify_ed25519(public: &[u8], message: &[u8], sig: &[u8]) -> Result<(), CryptoError> {
+    if public.len() != 32 {
+        return Err(CryptoError::Malformed);
+    }
+    let key = eddsa::Ed25519VerifyingKey::from_bytes(public).map_err(|_| CryptoError::Malformed)?;
+    key.verify(sig, message)
+        .map_err(|_| CryptoError::BadSignature)
+}
+
+/// An Ed25519 signing key held only in memory: the test authenticator's (FTR-010). Sigillr
+/// itself never signs with Ed25519.
+pub struct Ed25519Key(eddsa::Ed25519SigningKey);
+
+impl std::fmt::Debug for Ed25519Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ed25519Key(…)")
+    }
+}
+
+impl Ed25519Key {
+    /// A new random key.
+    pub fn generate() -> Result<Self, CryptoError> {
+        eddsa::Ed25519SigningKey::generate()
+            .map(Self)
+            .map_err(|_| CryptoError::Backend)
+    }
+
+    /// The 32-byte public key.
+    pub fn public_bytes(&self) -> [u8; 32] {
+        self.0.public_key().as_bytes()
+    }
+
+    /// The 64-byte signature of `m`.
+    pub fn sign(&self, m: &[u8]) -> [u8; 64] {
+        self.0.sign(m)
     }
 }
 
@@ -541,5 +618,87 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn es256_der_roundtrip() {
+        let key = PrivateKey::generate_p256().unwrap();
+        let PublicKey::P256 { x, y } = key.public_key().unwrap() else {
+            panic!("a P-256 key")
+        };
+        let mut point = [0u8; 65];
+        point[0] = 0x04;
+        point[1..33].copy_from_slice(&x);
+        point[33..].copy_from_slice(&y);
+        assert!(es256_point_valid(&point));
+        let sig = key.sign_der(b"message").unwrap();
+        assert_eq!(sig[0], 0x30, "a DER SEQUENCE");
+        verify_es256_der(&point, b"message", &sig).unwrap();
+        assert_eq!(
+            verify_es256_der(&point, b"other", &sig),
+            Err(CryptoError::BadSignature)
+        );
+        let raw = key.sign(b"message").unwrap();
+        assert_eq!(
+            verify_es256_der(&point, b"message", &raw),
+            Err(CryptoError::BadSignature),
+            "a raw r || s signature is not DER"
+        );
+        let rsa = PrivateKey::generate_rsa(2048).unwrap();
+        assert_eq!(rsa.sign_der(b"m"), Err(CryptoError::UnsupportedAlgorithm));
+    }
+
+    #[test]
+    fn es256_off_curve_point_invalid() {
+        let key = PrivateKey::generate_p256().unwrap();
+        let PublicKey::P256 { x, y } = key.public_key().unwrap() else {
+            panic!("a P-256 key")
+        };
+        let mut point = [0u8; 65];
+        point[0] = 0x04;
+        point[1..33].copy_from_slice(&x);
+        point[33..].copy_from_slice(&y);
+        point[64] ^= 1;
+        assert!(!es256_point_valid(&point));
+        let sig = key.sign_der(b"m").unwrap();
+        assert_eq!(
+            verify_es256_der(&point, b"m", &sig),
+            Err(CryptoError::Malformed)
+        );
+        let mut compressed = [0u8; 33];
+        compressed[0] = 0x02;
+        compressed[1..].copy_from_slice(&x);
+        assert!(!es256_point_valid(&compressed));
+        assert!(!es256_point_valid(&[0u8; 65]));
+    }
+
+    #[test]
+    fn ed25519_roundtrip() {
+        let key = Ed25519Key::generate().unwrap();
+        let sig = key.sign(b"message");
+        verify_ed25519(&key.public_bytes(), b"message", &sig).unwrap();
+        assert_eq!(
+            verify_ed25519(&key.public_bytes(), b"message", &sig[..63]),
+            Err(CryptoError::BadSignature)
+        );
+        assert_eq!(
+            verify_ed25519(&key.public_bytes()[..31], b"message", &sig),
+            Err(CryptoError::Malformed)
+        );
+    }
+
+    #[test]
+    fn ed25519_wrong_message_refused() {
+        let key = Ed25519Key::generate().unwrap();
+        let sig = key.sign(b"message");
+        assert_eq!(
+            verify_ed25519(&key.public_bytes(), b"messagf", &sig),
+            Err(CryptoError::BadSignature)
+        );
+        let other = Ed25519Key::generate().unwrap();
+        assert_eq!(
+            verify_ed25519(&other.public_bytes(), b"message", &sig),
+            Err(CryptoError::BadSignature)
+        );
     }
 }

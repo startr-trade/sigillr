@@ -58,6 +58,8 @@ fn verify_totp(c: &mut Criterion) {
     let clock = FixedClock::new(datetime!(2026-06-01 00:00 UTC));
     let audit = MemoryAuditSink::new();
     let slow_hash = Arc::new(Semaphore::new(2));
+    let passkeys = sigillr_account::passkey::MemoryPasskeyStore::default();
+    let passkey_cfg = sigillr_account::passkey::PasskeyConfig::default();
     let sf = SecondFactor {
         sealer: &sealer,
         codes: &codes,
@@ -66,6 +68,8 @@ fn verify_totp(c: &mut Criterion) {
         clock: clock.as_ref(),
         audit: &audit,
         slow_hash: &slow_hash,
+        passkeys: &passkeys,
+        checker: &passkey_cfg,
     };
     let user = UserId::from_registry("bench-1").expect("user id");
     let enrolment = rt.block_on(sf.begin_enrolment(&user)).expect("enrolment");

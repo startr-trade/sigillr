@@ -459,6 +459,7 @@ impl Service {
                     )),
                     per_hour: config.second_factor.renew_per_hour,
                 },
+                passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
             }),
             sealer,
             slow_hash,
@@ -806,5 +807,20 @@ fn rethrow(e: tokio::task::JoinError) -> ! {
     match e.try_into_panic() {
         Ok(p) => std::panic::resume_unwind(p),
         Err(e) => panic!("blocking task did not finish: {e}"),
+    }
+}
+
+/// The passkeys' relying party (FTR-010 §1): the certificate host, which serves `/recover` and
+/// `/me/passkeys` (`SIGILLR_CERT_ORIGIN`; in single-host mode `SIGILLR_PUBLIC_ORIGIN`). The RP
+/// ID is its host name and the origin its ASCII serialisation, compared exactly. No setting of
+/// its own: renaming the certificate host orphans every passkey.
+fn passkey_config(
+    cert_origin: Option<&url::Url>,
+    public_origin: &url::Url,
+) -> sigillr_account::PasskeyConfig {
+    let url = cert_origin.unwrap_or(public_origin);
+    sigillr_account::PasskeyConfig {
+        rp_id: url.host_str().unwrap_or_default().to_owned(),
+        origin: url.origin().ascii_serialization(),
     }
 }

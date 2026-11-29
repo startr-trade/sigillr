@@ -214,6 +214,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   login (single-host development mode). When it is set, its host is the certificate host's TLS
   name, and `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` become
   required: that host's own server certificate and key.
+- Passkeys (FTR-010) are bound to the certificate host: its host name is their relying-party ID
+  and its origin the only one they answer (in single-host mode, `SIGILLR_PUBLIC_ORIGIN`'s).
+  There is no setting of their own. **Renaming the certificate host orphans every passkey**:
+  people then recover with a code and add their passkeys again.
 - `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
   certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
   without a restart.

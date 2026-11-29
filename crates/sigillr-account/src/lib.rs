@@ -21,6 +21,7 @@ pub mod jobs;
 pub mod key_ticket;
 pub mod login;
 pub mod notice;
+pub mod passkey;
 pub mod publish;
 pub mod recovery;
 pub mod register;
@@ -28,12 +29,13 @@ pub mod renew;
 pub mod renewal;
 pub mod second_factor;
 pub mod totp;
+pub mod webauthn;
 
 pub use ca_revocation::{
     CaChecks, CaOutcome, apply_ca_status, hold_of, record_revocation_inputs, sweep_job,
 };
 pub use factor_policy::{
-    FactorMethod, PolicyError, Proof, SecondFactorProof, authorise_renew_2fa,
+    FactorInput, FactorMethod, PolicyError, Proof, SecondFactorProof, authorise_renew_2fa,
     authorise_replace_certificate, prove_second_factor,
 };
 pub use jobs::{Job, JobError, Scheduler};
@@ -43,6 +45,7 @@ pub use login::{
     RenewalCandidate, RenewalOffer, RevocationCheck, login_notices,
 };
 pub use notice::{NoticeAck, NoticeRequired};
+pub use passkey::{PasskeyConfig, PasskeyError};
 pub use publish::{PublishError, PublishTarget, publish, publish_new};
 pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
@@ -68,6 +71,8 @@ pub struct AccountConfig {
     pub recovery: RecoveryConfig,
     /// The second-factor renewal settings (FEAT-034).
     pub renewal: RenewalConfig,
+    /// The passkeys' relying party (FTR-010), derived from the certificate origin.
+    pub passkey: PasskeyConfig,
 }
 
 impl Default for AccountConfig {
@@ -77,6 +82,7 @@ impl Default for AccountConfig {
             second_factor: SecondFactorConfig::default(),
             recovery: RecoveryConfig::default(),
             renewal: RenewalConfig::default(),
+            passkey: PasskeyConfig::default(),
         }
     }
 }
