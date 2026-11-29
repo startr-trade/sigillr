@@ -399,14 +399,45 @@ fn readme_and_introduction_describe_working_release() {
     );
 }
 
+/// The newest section of the changelog that holds at least one entry (a line starting with
+/// `- `). The release preparation leaves an empty `## [Unreleased]` above the dated section, and
+/// that empty section is skipped (DEF-010).
+fn newest_changelog_section_with_entries(log: &str) -> &str {
+    let mut rest = log;
+    while let Some(at) = rest.find("\n## [") {
+        let body = &rest[at + 1..];
+        let end = body[4..].find("\n## [").map_or(body.len(), |i| i + 4);
+        let section = &body[..end];
+        if section.lines().any(|l| l.starts_with("- ")) {
+            return section;
+        }
+        rest = &body[end..];
+    }
+    panic!("the changelog has a section with entries");
+}
+
+/// DEF-010 R-1: an empty Unreleased section is skipped, one with entries is the newest.
+#[test]
+fn changelog_check_reads_newest_section_with_entries() {
+    let prepared = "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-11-29\n\n### Added\n\n- A thing (FEAT-001).\n\n## [0.1.0] - 2026-11-22\n\n- Older (FEAT-000).\n";
+    let s = newest_changelog_section_with_entries(prepared);
+    assert!(s.starts_with("## [0.2.0]"), "the dated section: {s}");
+    assert!(s.contains("(FEAT-001)") && !s.contains("(FEAT-000)"));
+
+    let open = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- New (FEAT-002).\n\n## [0.2.0] - 2026-11-29\n\n- A thing (FEAT-001).\n";
+    let s = newest_changelog_section_with_entries(open);
+    assert!(
+        s.starts_with("## [Unreleased]"),
+        "the unreleased section: {s}"
+    );
+    assert!(s.contains("(FEAT-002)") && !s.contains("(FEAT-001)"));
+}
+
 /// DOC-003 R-2: the changelog's newest section names each released item a user or operator can see.
 #[test]
 fn changelog_names_each_released_item() {
     let log = read("CHANGELOG.md");
-    let start = log.find("\n## [").expect("a changelog section") + 1;
-    let body = &log[start..];
-    let end = body[4..].find("\n## [").map_or(body.len(), |i| i + 4);
-    let newest = &body[..end];
+    let newest = newest_changelog_section_with_entries(&log);
     let items: Vec<String> = serde_json::from_str(&read(
         "crates/sigillr-archtest/tests/fixtures/release-items.json",
     ))
