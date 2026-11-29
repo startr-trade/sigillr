@@ -44,6 +44,11 @@ browser and native apps, which use PKCE). The rules for every client:
   of at least 2048 bits. `tls_client_auth` needs `tls_client_auth_subject_dn`.
 - `grant_types` is a subset of `authorization_code` and `refresh_token`, and `response_types`
   is `["code"]`. `id_token_signed_response_alg` is `ES256` (the default) or `RS256`.
+- `post_logout_redirect_uris`, where the end-session endpoint may send the person back, match
+  exactly (no port relaxation). They are `https`, or `http` on `127.0.0.1` only for a
+  confidential client. No wildcard, no fragment.
+- `require_pushed_authorization_requests: true` makes the authorisation endpoint refuse this
+  client's requests that were not pushed (default `false`).
 - Members sigillr does not know are dropped.
 
 ### By file
@@ -261,3 +266,79 @@ token and a **new** refresh token, and no ID token:
 - **One authorisation per person and application.** A new login of the same person to your
   client replaces the earlier one, so signing in on a second device ends the first device's
   refresh token. Log in again on the first device when it is refused.
+
+### 7. Pushing the request first (PAR)
+
+Instead of putting the request in the browser's address, your application may push it first
+(Pushed Authorization Requests, RFC 9126), and send the browser only a reference:
+
+```text
+POST https://sigillr.provr.dev/oauth2/par
+DPoP: <proof, optional>
+Content-Type: application/x-www-form-urlencoded
+
+client_id=…&response_type=code&redirect_uri=…&scope=openid&state=…&nonce=…
+&code_challenge=…&code_challenge_method=S256
+```
+
+```json
+{"request_uri":"urn:ietf:params:oauth:request_uri:…","expires_in":60}
+```
+
+Then send the browser to the authorisation endpoint with only `client_id` and `request_uri`:
+
+```text
+GET https://login.sigillr.provr.dev/oauth2/authorize?client_id=…&request_uri=urn:ietf:params:oauth:request_uri:…
+```
+
+- **Hosts.** Public clients push to `pushed_authorization_request_endpoint` on the public host.
+  Confidential clients push to `mtls_endpoint_aliases.pushed_authorization_request_endpoint` on
+  the certificate host, authenticated exactly as at the token endpoint; on the public host they
+  get `invalid_request`. A `private_key_jwt` assertion may name the issuer, a token endpoint URL
+  or a PAR endpoint URL as its `aud`.
+- **DPoP, both ways.** A public client may bind the code to its DPoP key with a `DPoP` header on
+  the push, with `dpop_jkt` in the body, or both (they must then agree). Exchange the code with
+  a proof from that key. A confidential client's tokens are bound to its certificate: it sends
+  neither.
+- **The request is checked when pushed,** as the authorisation endpoint would, and again when
+  the browser brings the reference. An error is a `400` with the usual code.
+- **Lifetime and single use.** The reference expires after `expires_in` seconds
+  (`SIGILLR_PAR_LIFETIME`, 60 s) and works once, only for the client that pushed it. It is used
+  up when the browser arrives, before the login and the screen: after `login_required` or
+  `consent_required`, push again. An unknown, expired or used reference shows the person an
+  error page ("This sign-in link has expired or was already used"), never a redirect.
+- **Only the pushed parameters count.** Anything else in the browser's address besides
+  `client_id` and `request_uri` is ignored.
+- **Requiring it.** A client registered with `require_pushed_authorization_requests: true`, or
+  every client when the operator sets `SIGILLR_REQUIRE_PAR=true` (discovery then says
+  `require_pushed_authorization_requests: true`), gets `invalid_request` for a request that was
+  not pushed.
+- A client may hold at most 1000 unused references; beyond that the push answers
+  `429 slow_down` with `Retry-After`.
+
+### 8. Ending the authorisation (logout)
+
+Sigillr keeps no sign-in session of its own: the person logs in with their certificate on every
+visit. What lasts between your application and the person is the **authorisation** (its refresh
+tokens). To end it from your application, send the browser to `end_session_endpoint` on the
+certificate host (RP-Initiated Logout 1.0):
+
+```text
+GET https://login.sigillr.provr.dev/oauth2/logout
+    ?id_token_hint=<an ID token sigillr issued to you for this person>
+    &post_logout_redirect_uri=<exactly one of your registered post_logout_redirect_uris>
+    &state=<random>
+```
+
+- **What is ended.** Only your application's authorisation for that person: its refresh tokens
+  stop working at once. Access tokens already issued live out their 10 minutes. The person's
+  authorisations of other applications are untouched.
+- **The confirmation.** The person logs in with their certificate, which must belong to the
+  identity the hint names, and is asked whether to end the authorisation. They may keep it. You
+  are not told which they chose.
+- **The hint** is required, and is accepted after its `exp`. If you send `client_id`, it must be
+  the hint's `aud`.
+- **Coming back.** With a registered `post_logout_redirect_uri`, the browser comes back to it
+  with your `state` and nothing else, whatever the person chose. On any error the person sees a
+  page and is not sent back.
+- **No back-channel notice** goes to your application: it asked, so it already knows.
