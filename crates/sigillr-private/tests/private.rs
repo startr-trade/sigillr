@@ -1017,3 +1017,26 @@ async fn rp_logout_queues_no_backchannel_notice() {
         .expect("count");
     assert_eq!(n, 0, "rp_logout tells no one");
 }
+
+/// sqlx's own bookkeeping, recorded before the move to tokio-postgres: one line per migration
+/// (`version`, `description`, SHA-384 hex), which the in-house runner must keep writing.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn sqlx_bookkeeping_matches_fixture() {
+    let db = TestDb::new();
+    let _store = store(&db).await;
+    let mut conn = raw(&db).await;
+    let rows: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT version, description, encode(checksum, 'hex') \
+         FROM sigillr_private._sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .expect("bookkeeping");
+    let got: String = rows
+        .iter()
+        .map(|(v, d, c)| format!("{v}\t{d}\t{c}\n"))
+        .collect();
+    let want = include_str!("fixtures/sqlx_migrations.tsv");
+    assert_eq!(got, want, "sqlx's _sqlx_migrations rows match the fixture");
+}
