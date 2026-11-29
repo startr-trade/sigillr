@@ -161,12 +161,9 @@ async fn delete_user_removes_passkeys() {
     let s = store(&db).await;
     let t = now();
     let (u, other) = (user_id(1), user_id(2));
-    for who in [&u, &other] {
+    for (n, who) in [(1u8, &u), (2u8, &other)] {
         with_totp(&s, who, t).await;
-        s.passkeys()
-            .ensure_handle(who, &[who.as_str().len() as u8; 32], t)
-            .await
-            .unwrap();
+        s.passkeys().ensure_handle(who, &[n; 32], t).await.unwrap();
     }
     let pk = s.passkeys();
     assert!(pk.insert(&passkey(&u, b"cred-1", t)).await.unwrap());

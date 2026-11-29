@@ -23,6 +23,8 @@ mod cose;
 pub mod limits;
 mod registration;
 #[cfg(test)]
+mod soft_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod vectors;
