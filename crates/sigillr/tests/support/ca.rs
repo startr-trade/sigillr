@@ -69,7 +69,23 @@ impl TestCa {
 
     /// `name`'s private key (test-only).
     pub fn key(name: &str) -> PrivateKeyDer<'static> {
-        PrivateKeyDer::from_pem_file(Self::path(&format!("{name}.test-key.pem"))).expect("key")
+        let owner = Self::key_owner(name);
+        PrivateKeyDer::from_pem_file(Self::path(&format!("{owner}.test-key.pem"))).expect("key")
+    }
+
+    /// The fixture whose key file `name` uses: FTR-011's renewed certificates reuse the key of
+    /// the certificate they renew, and have no key file of their own.
+    fn key_owner(name: &str) -> &str {
+        match name {
+            "ca_good_renewed"
+            | "ca_good_renewed_int2"
+            | "ca_good_renewed_untrusted"
+            | "ca_good_ceased" => "ca_good",
+            "ca_revoked_renewed" => "ca_revoked",
+            "ca_good2_renewed" => "ca_good2",
+            "s1_remade" => "s1",
+            other => other,
+        }
     }
 
     /// `name`'s key fingerprint, as the registry names it.

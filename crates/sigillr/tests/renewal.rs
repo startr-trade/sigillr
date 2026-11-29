@@ -215,7 +215,7 @@ fn fields(b: &[u8]) -> Vec<(u64, Field<'_>)> {
     out
 }
 
-fn bytes_of<'a>(msg: &'a [u8], n: u64) -> Option<&'a [u8]> {
+fn bytes_of(msg: &[u8], n: u64) -> Option<&[u8]> {
     fields(msg).into_iter().find_map(|(k, f)| match f {
         Field::Bytes(b) if k == n => Some(b),
         _ => None,
