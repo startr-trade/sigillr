@@ -17,11 +17,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${SMOKE_ENV_FILE:-$root/deploy/sigillr.env.example}"
 ready_secs="${SMOKE_READY_SECS:-60}"
 name="sigillr-smoke-$$"
+volume="$name-registry"
 tmp="$(mktemp -d)"
 
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  docker rm -f "$name" "$name-missing" >/dev/null 2>&1 || true
+  docker rm -f "$name" "$name-missing" "$name-prime" "$name-init" "$name-migrate" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -54,13 +56,29 @@ run_args=(
   --cap-drop ALL
   --security-opt no-new-privileges
   --tmpfs /tmp:rw,noexec,nosuid,size=64m
-  --tmpfs /var/lib/sigillr:rw,noexec,nosuid,size=256m,uid=65532,gid=65532
+  -v "$volume:/var/lib/sigillr"
   -v "$tmp/tls:/run/secrets/sigillr-tls:ro"
   -v "$tmp/login-tls:/run/secrets/sigillr-login-tls:ro"
   -v "$tmp/secrets:/run/secrets/sigillr:ro"
 )
 
+# The registry outlives one container, as the quickstart's does: init, migrate and serve share it,
+# and it is owned by the uid the container runs as. A new named volume is root-owned when its mount
+# point is not in the image, so it is first mounted once at the image's /home/nonroot (65532-owned
+# in the distroless base): docker copies that ownership into the empty volume. Cleanup removes it.
+docker volume create "$volume" >/dev/null
+docker run --rm --name "$name-prime" --read-only --user 65532:65532 --cap-drop ALL \
+  --security-opt no-new-privileges -v "$volume:/home/nonroot" "$image" --version >/dev/null \
+  || fail "could not prepare the registry volume"
+
 echo "image-smoke: image size $(docker image inspect --format '{{.Size}}' "$image") bytes (budget 60 MiB compressed, not enforced yet)"
+
+# Since DEF-008 serve needs a migrated private store and a recorded registry head: initialise the
+# registry, then migrate, with the same run arguments, as scripts/quickstart.sh does.
+docker run --rm --name "$name-init" "${run_args[@]}" --env-file "$env_file" "$image" registry init --if-absent \
+  || fail "registry init --if-absent failed"
+docker run --rm --name "$name-migrate" "${run_args[@]}" --env-file "$env_file" "$image" migrate \
+  || fail "migrate failed"
 
 start=$(date +%s)
 docker run -d --name "$name" "${run_args[@]}" --env-file "$env_file" "$image" >/dev/null
