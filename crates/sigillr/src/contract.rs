@@ -18,6 +18,14 @@ pub fn openapi() -> OpenApi {
     doc
 }
 
+/// The documents [`openapi`] merges, each on its own (`sigillr_web::api::openapi_parts()` and
+/// `sigillr_oidc::openapi()`), for the contract test's check that no two schemas share a name.
+pub fn parts() -> Vec<OpenApi> {
+    let mut parts = sigillr_web::api::openapi_parts();
+    parts.push(sigillr_oidc::openapi());
+    parts
+}
+
 /// [`openapi`] as the committed `openapi.json` holds it: pretty-printed, with a final newline.
 pub fn openapi_json() -> String {
     let mut s = openapi().to_pretty_json().unwrap_or_default();

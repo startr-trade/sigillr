@@ -500,7 +500,7 @@ pub struct RenewJson {
 
 /// The `200` body of a JSON renewal.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct RenewDone {
+pub struct KeyRenewDone {
     /// The key renewed.
     fingerprint: String,
     /// The key record's end of validity now (RFC 3339).
@@ -598,7 +598,7 @@ pub async fn renew_form(State(st): State<AppState>, req: Request) -> Response {
     operation_id = "renew_key",
     request_body(content = RenewJson, content_type = "application/json"),
     responses(
-        (status = 200, description = "Renewed (or already current): the key record's new end of validity", body = RenewDone),
+        (status = 200, description = "Renewed (or already current): the key record's new end of validity", body = KeyRenewDone),
         (status = 403, description = "The certificate is not acceptable, its key is not bound or is revoked, or it does not extend the record (`not_renewable`)", body = ErrorBody),
         (status = 409, description = "`renewal_mismatch`: the body names another key than the presented certificate's", body = ErrorBody),
         (status = 422, description = "`notice_required`: the current permanence notice must be acknowledged first", body = ErrorBody),
@@ -653,7 +653,7 @@ pub async fn renew_submit(State(st): State<AppState>, req: Request) -> Response 
     )
     .await
     {
-        Ok(done) if json => Json(RenewDone {
+        Ok(done) if json => Json(KeyRenewDone {
             fingerprint: fingerprint.to_string(),
             not_after: sigillr_model::format::rfc3339(done.not_after).unwrap_or_default(),
             commit: done.commit.map(|c| c.to_string()),

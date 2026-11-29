@@ -1,6 +1,11 @@
 //! Command-line behaviour of the `sigillr` binary in release 0.1.0.
 
+mod support;
+
+use std::collections::BTreeMap;
 use std::process::{Command, Output};
+
+use support::{Options, Setup};
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_sigillr"))
@@ -138,4 +143,91 @@ fn one_off_commands_read_database_url_file() {
             "{args:?} names the _FILE form: {said}"
         );
     }
+}
+
+/// `sigillr <args>` with exactly `vars` as its `SIGILLR_*` settings.
+fn sigillr_with(vars: &BTreeMap<String, String>, args: &[&str]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("SIGILLR_") {
+            c.env_remove(k);
+        }
+    }
+    c.envs(vars)
+        .args(args)
+        .output()
+        .expect("sigillr binary runs")
+}
+
+/// The `second_factor_enrolment` rows naming `user`.
+fn enrolments(db: &sigillr_testkit::pg::TestDb, user: &str) -> usize {
+    db.rows_containing(user)
+        .iter()
+        .filter(|r| r.contains("second_factor_enrolment:"))
+        .count()
+}
+
+/// MNT-006 R-4: `sigillr jobs run purge` runs the scheduler's purge once and exits 0 (an expired
+/// second-factor enrolment is gone, an unexpired one stays); an unknown name exits 1 listing the
+/// scheduler's jobs; while a server holds the registry's writer lock the command is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn jobs_run_runs_one_job_once() {
+    let setup = Setup::new();
+    setup.record(setup.root()).await;
+    for (user, expires) in [
+        ("jobs-old", "now() - interval '1 hour'"),
+        ("jobs-new", "now() + interval '1 hour'"),
+    ] {
+        setup.db().run_sql(&format!(
+            "INSERT INTO sigillr_private.second_factor_enrolment \
+             (user_id, totp_secret_ct, totp_key_id, created_at, expires_at) \
+             VALUES ('{user}', '\\x00', 'local-aesgcm-v1:test', now() - interval '2 hours', {expires})"
+        ));
+    }
+    assert_eq!(enrolments(setup.db(), "jobs-old"), 1);
+
+    let out = sigillr_with(&setup.vars, &["jobs", "run", "purge"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.contains("job purge: ok"), "{said}");
+    assert_eq!(
+        enrolments(setup.db(), "jobs-old"),
+        0,
+        "the expired one is deleted"
+    );
+    assert_eq!(
+        enrolments(setup.db(), "jobs-new"),
+        1,
+        "the unexpired one stays"
+    );
+
+    let out = sigillr_with(&setup.vars, &["jobs", "run", "no-such-job"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    for name in [
+        "ca-revocation-sweep",
+        "oidc-key-rotation",
+        "oidc-gc",
+        "recovery-finaliser",
+        "logout-dispatch",
+        "op-outbox-flush",
+        "purge",
+    ] {
+        assert!(err.contains(name), "{name} not listed: {err}");
+    }
+
+    // A server on the same registry holds its writer lock: refused, saying so.
+    let _server = setup
+        .start(Options::default())
+        .await
+        .expect("server starts");
+    let out = sigillr_with(&setup.vars, &["jobs", "run", "purge"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("writer lock"), "{err}");
 }

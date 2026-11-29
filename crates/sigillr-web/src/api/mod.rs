@@ -3,7 +3,7 @@
 //! [`routes`] is the OpenAPI-described part of [`crate::cert_host_routes`]; [`openapi`] merges
 //! it into `sigillr_api::openapi()`, so `/openapi.json` (on both hosts) and `sigillr openapi`
 //! describe the lookup API and these routes together. A later item that adds JSON routes adds
-//! one `.merge(<area>::routes())` line to [`routes`].
+//! one line to the list in [`route_list`].
 
 use axum::Router;
 use axum::http::{HeaderValue, header};
@@ -18,15 +18,32 @@ use crate::pages::{keys, notice, signup};
 
 pub mod second_factor;
 
+/// Each JSON route of the certificate host, with its description, on its own.
+fn route_list() -> Vec<OpenApiRouter<AppState>> {
+    vec![
+        OpenApiRouter::new().routes(routes!(signup::submit)),
+        OpenApiRouter::new().routes(routes!(keys::claim_submit)),
+        OpenApiRouter::new().routes(routes!(keys::renew_submit)),
+        OpenApiRouter::new().routes(routes!(notice::show)),
+        OpenApiRouter::new().routes(routes!(second_factor::renew)),
+        OpenApiRouter::new().routes(routes!(second_factor::confirm)),
+    ]
+}
+
 /// The JSON routes of the certificate host, with their descriptions.
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
-        .routes(routes!(signup::submit))
-        .routes(routes!(keys::claim_submit))
-        .routes(routes!(keys::renew_submit))
-        .routes(routes!(notice::show))
-        .routes(routes!(second_factor::renew))
-        .routes(routes!(second_factor::confirm))
+    route_list()
+        .into_iter()
+        .fold(OpenApiRouter::new(), OpenApiRouter::merge)
+}
+
+/// The documents [`openapi`] merges, each on its own: `sigillr_api::openapi()` and one per
+/// route. A merge keeps one schema of a name, so the contract test compares the schemas of
+/// these parts to find two types that share a name with different shapes (MNT-006).
+pub fn openapi_parts() -> Vec<OpenApi> {
+    let mut parts = vec![sigillr_api::openapi()];
+    parts.extend(route_list().into_iter().map(|r| r.split_for_parts().1));
+    parts
 }
 
 /// `sigillr_api::openapi()` merged with the paths and schemas of [`routes`]: the one contract.

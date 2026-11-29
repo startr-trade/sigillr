@@ -51,6 +51,11 @@ enum Command {
         #[command(subcommand)]
         command: crate::cmd::audit::AuditCommand,
     },
+    /// Run one job of the server's scheduler once, now (`sigillr jobs run <name>`).
+    Jobs {
+        #[command(subcommand)]
+        command: crate::cmd::jobs::JobsCommand,
+    },
     /// The migration job: apply the private-store migrations, then prepare the index.
     Migrate,
     /// Fetch a registry from an instance's clone address, verify its signed history against
@@ -91,6 +96,7 @@ pub fn run() -> ExitCode {
         Some(Command::Healthcheck(args)) => crate::cmd::healthcheck::run(&args),
         Some(Command::Oidc { command }) => crate::oidc_cmd::run(command),
         Some(Command::Audit { command }) => crate::cmd::audit::run(command),
+        Some(Command::Jobs { command }) => crate::cmd::jobs::run(command),
         Some(Command::Migrate) => crate::cmd::migrate::run(),
         Some(Command::Sync(args)) => crate::cmd::sync::run(args),
     }
@@ -179,7 +185,7 @@ fn serve() -> ExitCode {
     })
 }
 
-fn init_logging(log: &crate::config::LogConfig) {
+pub(crate) fn init_logging(log: &crate::config::LogConfig) {
     use std::io::IsTerminal;
     use tracing_subscriber::EnvFilter;
 
