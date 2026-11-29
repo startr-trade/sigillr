@@ -28,6 +28,7 @@ mod lock;
 mod logout_outbox;
 mod oidc_clients;
 mod op_outbox;
+mod passkeys;
 mod purge;
 mod refresh;
 mod replay;
@@ -48,6 +49,10 @@ pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
+pub use passkeys::{
+    ChallengePurpose, ChallengeRow, PasskeyRow, PasskeySummary, Passkeys,
+    short_id as passkey_short_id,
+};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
@@ -365,6 +370,11 @@ impl PrivateStore {
     /// hashes and the attempt counter.
     pub fn second_factor(&self) -> SecondFactorStore<'_> {
         SecondFactorStore::new(&self.pool)
+    }
+
+    /// The passkey tables (FTR-010): credentials, user handles and ceremony challenges.
+    pub fn passkeys(&self) -> Passkeys<'_> {
+        Passkeys::new(&self.pool)
     }
 
     /// What a CA revocation check needs when no certificate is presented (FEAT-017).

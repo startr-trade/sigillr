@@ -18,6 +18,9 @@ pub enum SealPurpose {
     SigningKey,
     /// A TOTP secret (context: the user id).
     TotpSecret,
+    /// A passkey's public key (FTR-010; context: `user_id || 0x00 || credential_id`). Sealed for
+    /// integrity, so a database writer cannot substitute a key.
+    PasskeyKey,
 }
 
 impl SealPurpose {
@@ -27,6 +30,7 @@ impl SealPurpose {
         match self {
             Self::SigningKey => "SigningKey",
             Self::TotpSecret => "TotpSecret",
+            Self::PasskeyKey => "PasskeyKey",
         }
     }
 }
@@ -278,5 +282,14 @@ mod tests {
             LocalSealer::from_base64("not base64!"),
             Err(SealError::BadKey)
         ));
+    }
+
+    #[test]
+    fn passkey_purpose_name_stable() {
+        assert_eq!(SealPurpose::PasskeyKey.name(), "PasskeyKey");
+        assert_eq!(
+            LocalSealer::aad(SealPurpose::PasskeyKey, b"u1\0cred"),
+            b"PasskeyKey\0u1\0cred".to_vec()
+        );
     }
 }

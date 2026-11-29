@@ -1,7 +1,7 @@
 //! Ended-grant retention: an ended (revoked or expired) grant is kept for `keep_ended_grants`,
 //! so the person can see it on the site (FEAT-027), then deleted. Its refresh tokens went when
 //! it ended (revocation) or go with it (`ON DELETE CASCADE`, expiry). The service runs `purge`
-//! daily from a background task.
+//! daily from a background task. It also deletes expired passkey challenges (FTR-010).
 
 use time::OffsetDateTime;
 
@@ -21,6 +21,9 @@ impl PrivateStore {
         .await?
         .rows_affected();
         tracing::info!(rows = n, "purged ended grants");
-        Ok(n)
+        // FTR-010: passkey ceremony challenges past their expiry.
+        let c = self.passkeys().delete_expired_challenges(now).await?;
+        tracing::info!(rows = c, "purged expired passkey challenges");
+        Ok(n + c)
     }
 }
