@@ -97,8 +97,10 @@ fi
 
 # The dev PostgreSQL's schema, as a hash, to show a migration rerun changes nothing. pg_dump 17.6
 # and later wrap the dump in \restrict and \unrestrict lines with a random key each run: dropped.
+# sigillr_index_next is left out: a migration Job's index pre-build fills it, and a start whose live
+# index is current applies to that and leaves the prepared copy in place (Index::ensure).
 schema_hash() {
-  k exec deploy/postgres -- pg_dump --schema-only --no-owner -U sigillr sigillr |
+  k exec deploy/postgres -- pg_dump --schema-only --no-owner --exclude-schema=sigillr_index_next -U sigillr sigillr |
     grep -vE '^\\(un)?restrict ' | sha256sum | cut -d' ' -f1
 }
 
