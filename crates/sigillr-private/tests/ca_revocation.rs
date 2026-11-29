@@ -288,3 +288,149 @@ async fn ca_status_row_keeps_serial() {
     assert_eq!(back.serial, None);
     assert!(back.reusable_status(t, "CN=int", &alice.serial).is_none());
 }
+
+/// FTR-013: a hold's row is written only for the recorded serial of a key with inputs; a repeat
+/// keeps `held_since` and moves `last_seen_at` and `source`; `lift` removes it; `state` joins it
+/// with the fresh `ca_status` row, and a stale row leaves the key suspended.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ca_holds_put_keeps_held_since() {
+    use sigillr_private::HoldReason;
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let alice = inputs("ca_good", "alice");
+    s.revocation_inputs().put(&alice).await.expect("put");
+    let holds = s.ca_holds();
+    let t = epoch();
+    let fp = &alice.fingerprint;
+
+    // Another serial, or a key with no inputs: nothing stored.
+    let mut other = alice.serial.clone();
+    other.push(0x01);
+    assert!(
+        !holds
+            .put_held(fp, &other, HoldReason::CertificateHold, &Source::Ocsp, t)
+            .await
+            .expect("put_held")
+    );
+    let unbound = inputs("ca_unknown", "carol");
+    assert!(
+        !holds
+            .put_held(
+                &unbound.fingerprint,
+                &unbound.serial,
+                HoldReason::CertificateHold,
+                &Source::Ocsp,
+                t
+            )
+            .await
+            .expect("put_held")
+    );
+    assert_eq!(holds.count().await.expect("count"), 0);
+
+    assert!(
+        holds
+            .put_held(
+                fp,
+                &alice.serial,
+                HoldReason::CertificateHold,
+                &Source::Ocsp,
+                t
+            )
+            .await
+            .expect("put_held"),
+        "first sighting inserts"
+    );
+    let later = t + time::Duration::hours(2);
+    assert!(
+        !holds
+            .put_held(
+                fp,
+                &alice.serial,
+                HoldReason::CertificateHold,
+                &Source::Crl,
+                later
+            )
+            .await
+            .expect("put_held"),
+        "a repeat is an update"
+    );
+    let row = holds.get(fp).await.expect("get").expect("row");
+    assert_eq!(row.held_since, t);
+    assert_eq!(row.last_seen_at, later);
+    assert_eq!(row.source, Source::Crl);
+    assert_eq!(row.hold_reason, HoldReason::CertificateHold);
+    assert_eq!(row.serial, alice.serial);
+    assert_eq!(row.user_id, alice.user_id);
+    assert_eq!(holds.count().await.expect("count"), 1);
+
+    // The joined read: suspended with no ca_status row; with a fresh held row; with a stale one.
+    let table = s.ca_status();
+    let st = table.state(fp, t).await.expect("state");
+    assert!(st.suspended);
+    assert_eq!(st.fresh, None);
+    let held = CaStatusRow {
+        status: RowStatus::Revoked,
+        source: Some(Source::Ocsp),
+        checked_at: t,
+        fresh_until: Some(t + time::Duration::hours(1)),
+        revoked_at: Some(t),
+        reason: Some(CrlReason::CertificateHold),
+        serial: Some(alice.serial.clone()),
+    };
+    table.save(fp, &held).await.expect("save");
+    let st = table.state(fp, t).await.expect("state");
+    assert!(st.suspended);
+    assert_eq!(st.fresh, Some(held));
+    let st = table.state(fp, later).await.expect("state");
+    assert!(st.suspended, "a stale answer leaves the key suspended");
+    assert_eq!(st.fresh, None);
+
+    assert!(holds.lift(fp).await.expect("lift"));
+    assert!(!holds.lift(fp).await.expect("lift again"));
+    assert_eq!(holds.get(fp).await.expect("get"), None);
+    assert!(!table.state(fp, t).await.expect("state").suspended);
+    let nothing = table.state(&unbound.fingerprint, t).await.expect("state");
+    assert!(!nothing.suspended);
+    assert_eq!(nothing.fresh, None);
+}
+
+/// FTR-013: `delete_user` removes the user's holds with their other private data.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn delete_user_removes_holds() {
+    use sigillr_private::HoldReason;
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let alice = inputs("ca_good", "alice");
+    let bob = inputs("ca_revoked", "bob");
+    for i in [&alice, &bob] {
+        s.revocation_inputs().put(i).await.expect("put");
+        assert!(
+            s.ca_holds()
+                .put_held(
+                    &i.fingerprint,
+                    &i.serial,
+                    HoldReason::CertificateHold,
+                    &Source::Ocsp,
+                    epoch()
+                )
+                .await
+                .expect("put_held")
+        );
+    }
+    // alice: her inputs row and her hold.
+    assert_eq!(s.delete_user(&alice.user_id).await.expect("delete_user"), 2);
+    assert_eq!(
+        s.ca_holds().get(&alice.fingerprint).await.expect("get"),
+        None
+    );
+    assert!(
+        s.ca_holds()
+            .get(&bob.fingerprint)
+            .await
+            .expect("get")
+            .is_some()
+    );
+    assert_eq!(s.ca_holds().count().await.expect("count"), 1);
+}

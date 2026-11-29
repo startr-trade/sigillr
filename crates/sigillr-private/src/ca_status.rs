@@ -6,10 +6,21 @@ use sigillr_model::Fingerprint;
 use sigillr_pki::revocation::{
     CaStatusRow, CrlReason, RowStatus, SharedStatus, SharedStatusError, Source,
 };
+use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
 
 use crate::PrivateError;
+
+/// What a lookup reports about a key's CA (FTR-013): the last answer if still fresh, and whether
+/// the key is suspended by a hold (a `ca_holds` row), whatever that answer's freshness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaKeyState {
+    /// The `ca_status` row, if it is fresh.
+    pub fresh: Option<CaStatusRow>,
+    /// Whether the key has a `ca_holds` row.
+    pub suspended: bool,
+}
 
 /// The `ca_status` table. Owns a handle on the pool (cheap to clone), so it can be shared as
 /// `Arc<dyn SharedStatus>`.
@@ -36,6 +47,33 @@ impl CaStatusTable {
             .filter(|row| sigillr_pki::revocation::cache::reusable(row.fresh_until, now)))
     }
 
+    /// The lookup's view of `fp` at `now` in one read (FTR-013): the `ca_status` row if fresh,
+    /// joined with whether `ca_holds` has a row for the key.
+    pub async fn state(
+        &self,
+        fp: &Fingerprint,
+        now: OffsetDateTime,
+    ) -> Result<CaKeyState, PrivateError> {
+        let row = sqlx::query(
+            "SELECT s.status, s.source, s.checked_at, s.fresh_until, s.revoked_at, s.reason, \
+             s.serial, (h.fingerprint IS NOT NULL) AS suspended \
+             FROM (SELECT $1::text AS fingerprint) k \
+             LEFT JOIN ca_status s ON s.fingerprint = k.fingerprint \
+             LEFT JOIN ca_holds h ON h.fingerprint = k.fingerprint",
+        )
+        .bind(fp.to_string())
+        .fetch_one(&self.pool)
+        .await?;
+        let suspended: bool = row.try_get("suspended")?;
+        let status: Option<String> = row.try_get("status")?;
+        let fresh = match status {
+            None => None,
+            Some(status) => Some(row_from(&row, &status)?)
+                .filter(|r| sigillr_pki::revocation::cache::reusable(r.fresh_until, now)),
+        };
+        Ok(CaKeyState { fresh, suspended })
+    }
+
     /// The last answer recorded for `fp`.
     pub async fn get(&self, fp: &Fingerprint) -> Result<Option<CaStatusRow>, PrivateError> {
         let row = sqlx::query(
@@ -49,28 +87,7 @@ impl CaStatusTable {
             return Ok(None);
         };
         let status: String = row.try_get("status")?;
-        let source: Option<String> = row.try_get("source")?;
-        let reason: Option<String> = row.try_get("reason")?;
-        Ok(Some(CaStatusRow {
-            status: RowStatus::from_name(&status)
-                .ok_or_else(|| PrivateError::Corrupt(format!("ca_status status {status:?}")))?,
-            source: source
-                .map(|s| {
-                    Source::from_name(&s)
-                        .ok_or_else(|| PrivateError::Corrupt(format!("ca_status source {s:?}")))
-                })
-                .transpose()?,
-            checked_at: row.try_get("checked_at")?,
-            fresh_until: row.try_get("fresh_until")?,
-            revoked_at: row.try_get("revoked_at")?,
-            reason: reason
-                .map(|r| {
-                    CrlReason::from_name(&r)
-                        .ok_or_else(|| PrivateError::Corrupt(format!("ca_status reason {r:?}")))
-                })
-                .transpose()?,
-            serial: row.try_get("serial")?,
-        }))
+        row_from(&row, &status).map(Some)
     }
 
     /// Records the last answer for `fp`, replacing the earlier one. The row's `user_id` is the
@@ -121,4 +138,29 @@ impl SharedStatus for CaStatusTable {
             Err(e) => Err(SharedStatusError(e.to_string())),
         }
     }
+}
+
+fn row_from(row: &PgRow, status: &str) -> Result<CaStatusRow, PrivateError> {
+    let source: Option<String> = row.try_get("source")?;
+    let reason: Option<String> = row.try_get("reason")?;
+    Ok(CaStatusRow {
+        status: RowStatus::from_name(status)
+            .ok_or_else(|| PrivateError::Corrupt(format!("ca_status status {status:?}")))?,
+        source: source
+            .map(|s| {
+                Source::from_name(&s)
+                    .ok_or_else(|| PrivateError::Corrupt(format!("ca_status source {s:?}")))
+            })
+            .transpose()?,
+        checked_at: row.try_get("checked_at")?,
+        fresh_until: row.try_get("fresh_until")?,
+        revoked_at: row.try_get("revoked_at")?,
+        reason: reason
+            .map(|r| {
+                CrlReason::from_name(&r)
+                    .ok_or_else(|| PrivateError::Corrupt(format!("ca_status reason {r:?}")))
+            })
+            .transpose()?,
+        serial: row.try_get("serial")?,
+    })
 }

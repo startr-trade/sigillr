@@ -292,7 +292,7 @@ async fn sweep_one(
     let status = checker.check(&subject, None).await;
     match &status {
         CaStatus::Good { .. } => Outcome::Good,
-        CaStatus::Unknown { .. } => Outcome::Unknown,
+        CaStatus::Unknown { .. } | CaStatus::Held { .. } => Outcome::Unknown,
         CaStatus::Revoked { .. } => {
             match apply_ca_revocation(deps, user, &row.fingerprint, &status).await {
                 Ok(_) => Outcome::Revoked,

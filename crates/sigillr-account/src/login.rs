@@ -363,6 +363,7 @@ fn ca_status(status: CaStatus) -> Result<(), Refusal> {
         CaStatus::Good { .. } => Ok(()),
         CaStatus::Revoked { .. } => Err(Refusal::RevokedByCa),
         CaStatus::Unknown { .. } => Err(Refusal::RevocationUnknown),
+        CaStatus::Held { .. } => Err(Refusal::RevokedByCa),
     }
 }
 

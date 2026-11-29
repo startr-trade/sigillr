@@ -17,6 +17,8 @@ pub const KIND: &str = "kind";
 pub const SOURCE: &str = "source";
 /// The attribute key of [`KmsOperation`].
 pub const OPERATION: &str = "operation";
+/// The attribute key of [`HoldEvent`].
+pub const EVENT: &str = "event";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -177,11 +179,13 @@ pub enum CheckResult {
     Good,
     Revoked,
     Unknown,
+    /// The issuing CA put the certificate on hold (FTR-013).
+    Held,
 }
 
 impl CheckResult {
     /// Every variant, in declaration order.
-    pub const ALL: [Self; 3] = [Self::Good, Self::Revoked, Self::Unknown];
+    pub const ALL: [Self; 4] = [Self::Good, Self::Revoked, Self::Unknown, Self::Held];
 
     /// The label value.
     pub const fn as_str(self) -> &'static str {
@@ -189,6 +193,7 @@ impl CheckResult {
             Self::Good => "good",
             Self::Revoked => "revoked",
             Self::Unknown => "unknown",
+            Self::Held => "held",
         }
     }
 }
@@ -238,6 +243,31 @@ impl RecoveryResult {
             Self::Effective => "effective",
             Self::Cancelled => "cancelled",
             Self::Lapsed => "lapsed",
+        }
+    }
+}
+
+/// A change in a CA's hold on a bound key (FTR-013).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldEvent {
+    /// The CA put the key's certificate on hold.
+    Held,
+    /// The CA lifted the hold.
+    Lifted,
+    /// The hold became a final revocation, which was published.
+    Final,
+}
+
+impl HoldEvent {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Held, Self::Lifted, Self::Final];
+
+    /// The label value: `"held"`, `"lifted"` or `"final"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Lifted => "lifted",
+            Self::Final => "final",
         }
     }
 }

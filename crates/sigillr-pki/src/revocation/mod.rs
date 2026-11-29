@@ -126,6 +126,51 @@ pub enum CaStatus {
         /// Why each source gave no fresh answer, for logs and metrics.
         tried: Vec<Attempt>,
     },
+    /// The issuing CA suspended the certificate (certificateHold): not usable, not final
+    /// (FTR-013).
+    Held {
+        /// Where the answer came from.
+        source: Source,
+        /// When the CA put the certificate on hold (its revocationTime).
+        held_at: OffsetDateTime,
+        /// Until when the answer may be reused; `None`: not reusable.
+        fresh_until: Option<OffsetDateTime>,
+        /// The issuing CA's distinguished name.
+        issuer_dn: String,
+    },
+}
+
+impl CaStatus {
+    /// The status a "revoked" or "listed" answer means (FTR-013): `certificateHold` is
+    /// [`CaStatus::Held`]; `removeFromCRL` lifts a hold, so it is [`CaStatus::Good`] (outside a
+    /// delta CRL it is non-conformant, but a responder that says it means the hold was lifted);
+    /// any other reason, or none, is [`CaStatus::Revoked`], final.
+    pub fn from_revoked(
+        source: Source,
+        revoked_at: OffsetDateTime,
+        reason: Option<CrlReason>,
+        issuer_dn: &str,
+        fresh_until: Option<OffsetDateTime>,
+    ) -> CaStatus {
+        match reason {
+            Some(CrlReason::CertificateHold) => CaStatus::Held {
+                source,
+                held_at: revoked_at,
+                fresh_until,
+                issuer_dn: issuer_dn.to_owned(),
+            },
+            Some(CrlReason::RemoveFromCrl) => CaStatus::Good {
+                source,
+                fresh_until,
+            },
+            reason => CaStatus::Revoked {
+                source,
+                revoked_at,
+                reason,
+                issuer_dn: issuer_dn.to_owned(),
+            },
+        }
+    }
 }
 
 /// The CRLReason codes of RFC 5280 §5.3.1.
@@ -439,6 +484,17 @@ impl CaStatusRow {
                 reason: reason.clone(),
                 serial,
             },
+            CaStatus::Held {
+                source, held_at, ..
+            } => CaStatusRow {
+                status: RowStatus::Revoked,
+                source: Some(source.clone()),
+                checked_at,
+                fresh_until,
+                revoked_at: Some(*held_at),
+                reason: Some(CrlReason::CertificateHold),
+                serial,
+            },
             CaStatus::Unknown { .. } => CaStatusRow {
                 status: RowStatus::Unknown,
                 source: None,
@@ -471,12 +527,13 @@ impl CaStatusRow {
                 source: source.clone(),
                 fresh_until: self.fresh_until,
             }),
-            (RowStatus::Revoked, Some(source), Some(revoked_at)) => Some(CaStatus::Revoked {
-                source: source.clone(),
+            (RowStatus::Revoked, Some(source), Some(revoked_at)) => Some(CaStatus::from_revoked(
+                source.clone(),
                 revoked_at,
-                reason: self.reason.clone(),
-                issuer_dn: issuer_dn.to_owned(),
-            }),
+                self.reason.clone(),
+                issuer_dn,
+                self.fresh_until,
+            )),
             _ => None,
         }
     }
@@ -719,12 +776,7 @@ impl RevocationChecker {
             },
             OcspAnswer::Revoked {
                 revoked_at, reason, ..
-            } => CaStatus::Revoked {
-                source,
-                revoked_at,
-                reason,
-                issuer_dn: issuer.dn.clone(),
-            },
+            } => CaStatus::from_revoked(source, revoked_at, reason, &issuer.dn, until),
         };
         (status, until)
     }
@@ -828,12 +880,13 @@ impl RevocationChecker {
                             source: Source::Crl,
                             fresh_until: entry.fresh_until,
                         },
-                        Some(e) => CaStatus::Revoked {
-                            source: Source::Crl,
-                            revoked_at: e.revoked_at,
-                            reason: e.reason.clone(),
-                            issuer_dn: issuer.dn.clone(),
-                        },
+                        Some(e) => CaStatus::from_revoked(
+                            Source::Crl,
+                            e.revoked_at,
+                            e.reason.clone(),
+                            &issuer.dn,
+                            entry.fresh_until,
+                        ),
                     };
                     return Some((status, entry.fresh_until));
                 }
@@ -890,6 +943,7 @@ impl RevocationChecker {
             CaStatus::Good { source, .. } => (source.name(), "good"),
             CaStatus::Revoked { source, .. } => (source.name(), "revoked"),
             CaStatus::Unknown { .. } => ("none", "unknown"),
+            CaStatus::Held { source, .. } => (source.name(), "held"),
         };
         tracing::info!(
             target: "sigillr_revocation_checks_total",
@@ -1339,5 +1393,170 @@ pub(crate) mod tests {
             assert!(matches!(t.await.unwrap(), CaStatus::Good { .. }));
         }
         assert_eq!(slow.calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A checker whose only source is a CRL at [`CRL_URL`] listing `subject`'s serial with
+    /// `reason`, already in the CRL cache (FTR-013).
+    async fn crl_listing(
+        subject: &RevocationSubject,
+        reason: Option<CrlReason>,
+    ) -> (RevocationChecker, RevocationSubject) {
+        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let now = clock.now();
+        let parsed = crl::ParsedCrl::from_entries(
+            [(
+                subject.serial.clone(),
+                crl::RevokedEntry {
+                    revoked_at: epoch(),
+                    reason,
+                },
+            )],
+            epoch(),
+            now + time::Duration::hours(1),
+        );
+        c.crls
+            .put(
+                CRL_URL.to_owned(),
+                Fresh::new(Ok(parsed), Some(now + time::Duration::minutes(30))),
+                now,
+            )
+            .await;
+        let mut only_crl = subject.clone();
+        only_crl.ocsp_urls.clear();
+        only_crl.crl_urls = vec![Url::parse(CRL_URL).expect("url")];
+        (c, only_crl)
+    }
+
+    fn ocsp_revoked(reason: Option<CrlReason>) -> OcspAnswer {
+        OcspAnswer::Revoked {
+            this_update: epoch(),
+            next_update: Some(epoch() + time::Duration::hours(1)),
+            revoked_at: epoch(),
+            reason,
+        }
+    }
+
+    /// FTR-013 R-1: a certificateHold, by OCSP or in a CRL, is `Held`, not `Revoked`; any other
+    /// reason stays final.
+    #[tokio::test]
+    async fn certificate_hold_is_held_not_revoked() {
+        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let issuer = int_issuer();
+        let (st, _) = c.status_of(
+            ocsp_revoked(Some(CrlReason::CertificateHold)),
+            Source::Ocsp,
+            &issuer,
+            clock.now(),
+        );
+        assert!(
+            matches!(&st, CaStatus::Held { source: Source::Ocsp, held_at, fresh_until: Some(_), issuer_dn }
+                if *held_at == epoch() && *issuer_dn == issuer.dn),
+            "{st:?}"
+        );
+        let (st, _) = c.status_of(
+            ocsp_revoked(Some(CrlReason::KeyCompromise)),
+            Source::Staple,
+            &issuer,
+            clock.now(),
+        );
+        assert!(
+            matches!(
+                &st,
+                CaStatus::Revoked {
+                    reason: Some(CrlReason::KeyCompromise),
+                    ..
+                }
+            ),
+            "{st:?}"
+        );
+        let (st, _) = c.status_of(ocsp_revoked(None), Source::Ocsp, &issuer, clock.now());
+        assert!(
+            matches!(&st, CaStatus::Revoked { reason: None, .. }),
+            "{st:?}"
+        );
+
+        let s = subject("ca_good");
+        let (c, only_crl) = crl_listing(&s, Some(CrlReason::CertificateHold)).await;
+        let st = c.check(&only_crl, None).await;
+        assert!(
+            matches!(
+                &st,
+                CaStatus::Held {
+                    source: Source::Crl,
+                    fresh_until: Some(_),
+                    ..
+                }
+            ),
+            "{st:?}"
+        );
+        let (c, only_crl) = crl_listing(&s, Some(CrlReason::Superseded)).await;
+        let st = c.check(&only_crl, None).await;
+        assert!(
+            matches!(
+                &st,
+                CaStatus::Revoked {
+                    source: Source::Crl,
+                    reason: Some(CrlReason::Superseded),
+                    ..
+                }
+            ),
+            "{st:?}"
+        );
+    }
+
+    /// FTR-013 R-2: removeFromCRL means the hold was lifted: `Good`, by OCSP or in a CRL.
+    #[tokio::test]
+    async fn remove_from_crl_is_good() {
+        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let (st, until) = c.status_of(
+            ocsp_revoked(Some(CrlReason::RemoveFromCrl)),
+            Source::Ocsp,
+            &int_issuer(),
+            clock.now(),
+        );
+        assert_eq!(
+            st,
+            CaStatus::Good {
+                source: Source::Ocsp,
+                fresh_until: until
+            }
+        );
+        let s = subject("ca_good");
+        let (c, only_crl) = crl_listing(&s, Some(CrlReason::RemoveFromCrl)).await;
+        let st = c.check(&only_crl, None).await;
+        assert!(
+            matches!(
+                &st,
+                CaStatus::Good {
+                    source: Source::Crl,
+                    fresh_until: Some(_)
+                }
+            ),
+            "{st:?}"
+        );
+    }
+
+    /// FTR-013: a hold is stored as `revoked` with reason certificateHold, and read back as
+    /// `Held`, not `Revoked`.
+    #[test]
+    fn held_row_round_trips_as_held() {
+        let now = epoch();
+        let until = Some(now + time::Duration::minutes(30));
+        let held = CaStatus::Held {
+            source: Source::Crl,
+            held_at: now - time::Duration::days(1),
+            fresh_until: until,
+            issuer_dn: "CN=Int".into(),
+        };
+        let row = CaStatusRow::from_status(&held, b"\x01\x02", now, until);
+        assert_eq!(row.status, RowStatus::Revoked);
+        assert_eq!(row.reason, Some(CrlReason::CertificateHold));
+        assert_eq!(row.revoked_at, Some(now - time::Duration::days(1)));
+        assert_eq!(row.reusable_status(now, "CN=Int", b"\x01\x02"), Some(held));
+        assert_eq!(
+            row.reusable_status(now, "CN=Int", b"\x09"),
+            None,
+            "another serial's hold is not reused"
+        );
     }
 }
