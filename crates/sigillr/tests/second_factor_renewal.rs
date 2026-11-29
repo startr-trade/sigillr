@@ -6,7 +6,7 @@ mod support;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::json;
-use sigillr_account::totp::{hotp, matching_step, step};
+use sigillr_account::totp::{hotp, step};
 use sigillr_model::UserId;
 use support::client::{Answer, CertClient, csrf_for};
 use support::transit::FakeTransit;
@@ -100,11 +100,12 @@ fn right_code(secret: &[u8], now: OffsetDateTime) -> String {
     format!("{:06}", hotp(secret, step(now)))
 }
 
+#[cfg(unix)] // used only by the Unix-only renewal test
 /// A well-formed code that matches no step around `now`.
 fn wrong_code(secret: &[u8], now: OffsetDateTime) -> String {
     (0u32..)
         .map(|n| format!("{n:06}"))
-        .find(|c| matching_step(secret, c, now).is_none())
+        .find(|c| sigillr_account::totp::matching_step(secret, c, now).is_none())
         .expect("a wrong code")
 }
 
@@ -240,6 +241,7 @@ async fn proves(server: &TestServer, user: &UserId, code: &str) -> bool {
     .is_ok()
 }
 
+#[cfg(unix)] // used only by the Unix-only renewal test
 /// The one `ops/<seq>.yaml` among `changed`.
 fn op_file_of(changed: &[String]) -> String {
     let ops: Vec<&String> = changed
@@ -250,6 +252,7 @@ fn op_file_of(changed: &[String]) -> String {
     ops[0].clone()
 }
 
+#[cfg(unix)] // used only by the Unix-only renewal test
 /// The registry's head commit object, as text.
 fn head_commit(server: &TestServer) -> String {
     let out = std::process::Command::new("git")
@@ -273,6 +276,7 @@ fn registry_writable(server: &TestServer, writable: bool) {
     .expect("chmod");
 }
 
+#[cfg(unix)] // used only by the Unix-only renewal test
 /// Begins and confirms a renewal through the pages: the new secret, the new codes, and the
 /// confirmation page.
 async fn renew_by_pages(server: &TestServer, c: &CertClient) -> (Vec<u8>, Vec<String>, Answer) {
