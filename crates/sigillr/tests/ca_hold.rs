@@ -210,7 +210,13 @@ fn metric(h: &Held, name: &str, attr: Option<(&str, &str)>) -> u64 {
     };
     let matches = |attrs: &mut dyn Iterator<Item = &opentelemetry::KeyValue>| match attr {
         None => true,
-        Some((k, v)) => attrs.any(|kv| kv.key.as_str() == k && kv.value.as_str() == v),
+        Some((k, v)) => {
+            let mut found = false;
+            for kv in attrs {
+                found |= kv.key.as_str() == k && kv.value.as_str() == v;
+            }
+            found
+        }
     };
     let mut total = 0;
     for m in last
