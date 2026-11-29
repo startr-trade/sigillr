@@ -187,6 +187,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # DEF-020: only the archives and the crates' SBOM, never the image's artifacts.
+          pattern: sigillr-*
           path: artifacts
           merge-multiple: true
       - name: trivy fs over the archives
@@ -230,6 +232,8 @@ jobs:
         run: rustup show
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # DEF-020: only the archives and the crates' SBOM, never the image's artifacts.
+          pattern: sigillr-*
           path: artifacts
           merge-multiple: true
       - name: the assets match the target matrix
@@ -376,7 +380,7 @@ jobs:
             CREATED=${{ env.CREATED }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sigillr-image
+          name: image-oci
           path: sigillr-image.tar
           if-no-files-found: error
 
@@ -390,7 +394,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sigillr-image
+          name: image-oci
       # DEF-019: the image job writes an OCI archive, which Trivy reads only as an unpacked folder.
       - name: unpack the OCI archive (Trivy reads an OCI layout as a folder)
         run: mkdir sigillr-image-oci && tar -xf sigillr-image.tar -C sigillr-image-oci
@@ -413,7 +417,7 @@ jobs:
           output: sigillr-image.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sigillr-image-sbom
+          name: image-sbom
           path: sigillr-image.cdx.json
           if-no-files-found: error
 
@@ -451,7 +455,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sigillr-image
+          name: image-oci
       - name: load the image
         run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
       - name: smoke test
@@ -466,7 +470,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sigillr-image
+          name: image-oci
       - name: load the image
         run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
       - name: quickstart test
@@ -491,10 +495,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sigillr-image
+          name: image-oci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sigillr-image-sbom
+          name: image-sbom
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
