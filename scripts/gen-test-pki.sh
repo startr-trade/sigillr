@@ -1,8 +1,10 @@
 #!/bin/sh
 # Test PKI fixtures for FEAT-016, FEAT-017 and FEAT-020.
-# Usage: scripts/gen-test-pki.sh [--revocation-only | --s-short-only]
+# Usage: scripts/gen-test-pki.sh [--revocation-only | --s-short-only | --public-only]
 # --revocation-only remakes only FEAT-017's OCSP responses and CRLs over the committed CA files.
 # --s-short-only makes only FEAT-020's s_short, leaving every other file as committed.
+# --public-only makes only FTR-012's fixture "public" PKI (pub_* and ca_dual), leaving every other
+#   file as committed (ca_dual is signed by int without touching int's CA database).
 # Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/fixtures/pki/ is committed.
 # Every key here is a test-only key, named *.test-key.pem, and excluded from secret scanning by path.
 #
@@ -47,6 +49,7 @@ S_SHORT_END=20260620000000Z
 MODE=all
 [ "${1:-}" = "--revocation-only" ] && MODE=revocation
 [ "${1:-}" = "--s-short-only" ] && MODE=s_short
+[ "${1:-}" = "--public-only" ] && MODE=public
 
 if [ "$MODE" = all ]; then
 rm -rf "$OUT"
@@ -187,6 +190,177 @@ selfsigned s_short p256 "$S_SHORT_END" "/CN=Sigillr Fixture Person Short" "$S_SH
 fi
 [ "$MODE" = s_short ] && exit 0
 
+# FTR-012: a fixture "public" PKI, which tests make public with SIGILLR_PUBLIC_ROOTS_FILE. Its own
+# CA database lives in the work directory (only its outputs are committed), and its OCSP responses
+# carry their own epoch (pub_revocation.epoch), since openssl stamps them with the time they are made.
+public_pki() {
+  mkdir -p "$WORK/pubca"
+  : > "$WORK/pubca/index.txt"
+  echo 2000 > "$WORK/pubca/serial"
+  echo 2000 > "$WORK/pubca/crlnumber"
+  sed -e "s|^dir *= .*|dir              = $WORK/pubca|" \
+      -e "s|^certificate *= .*|certificate      = $OUT/pub_int.cert.pem|" \
+      -e "s|^private_key *= .*|private_key      = $OUT/pub_int.test-key.pem|" \
+      -e "s|^email_in_dn *= .*|email_in_dn      = yes|" \
+      -e "s|^commonName *= supplied|commonName             = supplied\nemailAddress           = optional|" \
+      "$CNF" > "$WORK/pub.cnf"
+  cat >> "$WORK/pub.cnf" <<EOF
+
+[ pub_int_ext ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, keyCertSign, cRLSign
+extendedKeyUsage       = clientAuth, emailProtection
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+
+[ pub_server_int_ext ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, keyCertSign, cRLSign
+extendedKeyUsage       = serverAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+
+[ pub_person_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = emailProtection
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+subjectAltName         = email:petra.publicperson@example.invalid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ pub_email_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = emailProtection
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ pub_client_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = clientAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ pub_noeku_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ pub_server_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = serverAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ pub_dual_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = serverAuth, clientAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.public-test.invalid/
+crlDistributionPoints  = URI:http://crl.public-test.invalid/pub_int.crl
+
+[ ca_dual_ext ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = serverAuth, clientAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess    = OCSP;URI:http://ocsp.sigillr-test.invalid/
+crlDistributionPoints  = URI:http://crl.sigillr-test.invalid/int.crl
+EOF
+  PCNF="$WORK/pub.cnf"
+
+  # The root's key stays in the work directory: nothing needs it once its two CAs are signed.
+  p256 "$WORK/pub_root.test-key.pem"
+  openssl req -config "$PCNF" -new -x509 -key "$WORK/pub_root.test-key.pem" \
+    -subj "/C=XX/O=Example Public Trust/CN=Example Public Root CA" \
+    -not_before "$CA_START" -not_after "$CA_END" -extensions root_ext -sha256 -out "$OUT/pub_root.cert.pem"
+
+  # pub_ca NAME EXT SERIAL SUBJECT: an intermediate under pub_root.
+  pub_ca() {
+    p256 "$OUT/$1.test-key.pem"
+    openssl req -config "$PCNF" -new -key "$OUT/$1.test-key.pem" -subj "$4" -out "$WORK/$1.csr"
+    openssl x509 -req -in "$WORK/$1.csr" -CA "$OUT/pub_root.cert.pem" -CAkey "$WORK/pub_root.test-key.pem" \
+      -set_serial "$3" -not_before "$CA_START" -not_after "$CA_END" -extfile "$PCNF" -extensions "$2" -sha256 \
+      -out "$OUT/$1.cert.pem" 2>/dev/null
+  }
+  pub_ca pub_int pub_int_ext 0x2001 "/C=XX/O=Example Public Trust/CN=Example Public Personal CA"
+  pub_ca pub_server_int pub_server_int_ext 0x2002 "/C=XX/O=Example Public Trust/CN=Example Public Server CA"
+
+  # pub_issue NAME EXT SUBJECT: a leaf under pub_int, through its CA database.
+  pub_issue() {
+    p256 "$OUT/$1.test-key.pem"
+    openssl req -config "$PCNF" -new -key "$OUT/$1.test-key.pem" -subj "$3" -out "$WORK/$1.csr"
+    openssl ca -config "$PCNF" -batch -notext -extensions "$2" -startdate "$START" -enddate "$END" \
+      -in "$WORK/$1.csr" -out "$OUT/$1.cert.pem" 2>/dev/null
+    cat "$OUT/$1.cert.pem" "$OUT/pub_int.cert.pem" > "$OUT/$1.chain.pem"
+  }
+  # signed_by NAME EXT SERIAL ISSUER SUBJECT: a leaf signed directly, outside any CA database.
+  signed_by() {
+    p256 "$OUT/$1.test-key.pem"
+    openssl req -config "$PCNF" -new -key "$OUT/$1.test-key.pem" -subj "$5" -out "$WORK/$1.csr"
+    openssl x509 -req -in "$WORK/$1.csr" -CA "$OUT/$4.cert.pem" -CAkey "$OUT/$4.test-key.pem" \
+      -set_serial "$3" -not_before "$START" -not_after "$END" -extfile "$PCNF" -extensions "$2" -sha256 \
+      -out "$OUT/$1.cert.pem" 2>/dev/null
+    cat "$OUT/$1.cert.pem" "$OUT/$4.cert.pem" > "$OUT/$1.chain.pem"
+  }
+
+  pub_issue pub_person pub_person_ext \
+    "/C=XX/O=Example Public Holding/CN=Petra Publicperson/emailAddress=petra.publicperson@example.invalid"
+  pub_issue pub_client pub_client_ext "/C=XX/O=Example Public Holding/CN=Paul Publicclient"
+  pub_issue pub_noeku pub_noeku_ext "/C=XX/O=Example Public Holding/CN=Nora Publicnoeku"
+  pub_issue pub_server pub_server_ext "/C=XX/O=Example Public Holding/CN=server.public-test.invalid"
+  pub_issue pub_dual pub_dual_ext "/C=XX/O=Example Public Holding/CN=dual.public-test.invalid"
+  pub_issue pub_revoked pub_email_ext "/C=XX/O=Example Public Holding/CN=Rita Publicrevoked"
+  signed_by pub_under_server_int pub_client_ext 0x2101 pub_server_int \
+    "/C=XX/O=Example Public Holding/CN=Ursula Publicunderserver"
+  # The operator-CA control: int signs it with a fixed serial, so int's committed CA database,
+  # serial and CRL stay as they are (int.crl does not list it, so the CRL fallback answers good).
+  signed_by ca_dual ca_dual_ext 0x5012 int "/C=XX/O=Example Test Holding/CN=Erika Testperson Dual"
+
+  openssl ca -config "$PCNF" -revoke "$OUT/pub_revoked.cert.pem" -crl_reason keyCompromise 2>/dev/null
+  awk 'BEGIN { FS = OFS = "\t" } $1 == "R" { $3 = "260601000000Z,keyCompromise" } { print }' \
+    "$WORK/pubca/index.txt" > "$WORK/pubca/index.fixed"
+  cp "$WORK/pubca/index.fixed" "$WORK/pubca/index.txt"
+  openssl ca -config "$PCNF" -gencrl -crl_lastupdate "$START" -crl_nextupdate "$END" \
+    -out "$WORK/pub_int.crl.pem" 2>/dev/null
+  openssl crl -in "$WORK/pub_int.crl.pem" -outform DER -out "$OUT/pub_int.crl"
+
+  # pub_respond NAME LEAF: an OCSP response for LEAF from pub_int's database, signed by pub_int.
+  pub_respond() {
+    openssl ocsp -issuer "$OUT/pub_int.cert.pem" -cert "$OUT/$2.cert.pem" -no_nonce -reqout "$WORK/$1.req" >/dev/null
+    openssl ocsp -index "$WORK/pubca/index.txt" -CA "$OUT/pub_int.cert.pem" -rsigner "$OUT/pub_int.cert.pem" \
+      -rkey "$OUT/pub_int.test-key.pem" -reqin "$WORK/$1.req" -ndays 7 -respout "$OUT/$1.der" >/dev/null
+  }
+  pub_respond ocsp_good_pub_person pub_person
+  pub_respond ocsp_good_pub_client pub_client
+  pub_respond ocsp_revoked_pub_revoked pub_revoked
+  PUB_THIS_UPDATE=$(openssl ocsp -respin "$OUT/ocsp_good_pub_person.der" -resp_text -noverify 2>/dev/null \
+    | sed -n 's/^ *This Update: //p' | head -n 1)
+  date -u -d "$PUB_THIS_UPDATE" +%Y-%m-%dT%H:%M:%SZ > "$OUT/pub_revocation.epoch"
+}
+
+if [ "$MODE" = public ]; then
+  public_pki
+  echo "public test PKI written to $OUT"
+  exit 0
+fi
+
 if [ "$MODE" = all ]; then
 
 selfsigned s1 p256 "$END" "/CN=Sigillr Fixture Person One"
@@ -255,4 +429,5 @@ crl int_stale "$START" 20260201000000Z
 crl int_delta "$START" "$END" crl_delta
 crl int_indirect "$START" "$END" crl_indirect
 
+[ "$MODE" = all ] && public_pki
 echo "test PKI written to $OUT"
