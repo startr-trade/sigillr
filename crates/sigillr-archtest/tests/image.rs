@@ -569,7 +569,9 @@ fn k8s_manifests_meet_baseline() {
     // under the development switch.
     let inits: Vec<&String> = docs
         .iter()
-        .filter(|(_, d)| d.contains("app.kubernetes.io/component: registry-init"))
+        .filter(|(_, d)| {
+            kind_of(d) == Some("Job") && d.contains("app.kubernetes.io/component: registry-init")
+        })
         .map(|(p, _)| p)
         .collect();
     assert_eq!(
