@@ -84,6 +84,10 @@ impl RevocationCheck for AlwaysGood {
             fresh_until: None,
         }
     }
+
+    async fn suspended(&self, _: &Fingerprint) -> Result<bool, ()> {
+        Ok(false)
+    }
 }
 
 fn bench_login(c: &mut Criterion) {
