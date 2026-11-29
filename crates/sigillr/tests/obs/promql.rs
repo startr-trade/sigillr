@@ -754,11 +754,7 @@ mod tests {
             &["sigillr_audit_oldest_unuploaded_age_seconds"],
             &[],
         ),
-        (
-            "max(sigillr_ca_held_keys)",
-            &["sigillr_ca_held_keys"],
-            &[],
-        ),
+        ("max(sigillr_ca_held_keys)", &["sigillr_ca_held_keys"], &[]),
         (
             "increase(sigillr_ca_hold_events_total{event=\"held\"}[1h]) > 20",
             &["sigillr_ca_hold_events_total"],
