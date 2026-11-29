@@ -489,3 +489,44 @@ async fn code_reuse_refused() {
         Some(sigillr_private::RevokeReason::TokenReuse)
     );
 }
+
+/// MNT-006 T14: discovery's `claims_supported` is exactly the claim names of a freshly issued ID
+/// token (requested with a nonce), so it advertises nothing a token does not carry.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn discovery_claims_match_the_id_token() {
+    let (s, _dir) = server_with(Options::default()).await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "claims-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let v = verifier(9);
+    let code = rp.authorize(&person, &v, "n-claims").await;
+    let res = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let id_token = res.json()["id_token"]
+        .as_str()
+        .expect("id_token")
+        .to_owned();
+    let carried: std::collections::BTreeSet<String> = support::oidc::jwt_claims(&id_token)
+        .as_object()
+        .expect("claims object")
+        .keys()
+        .cloned()
+        .collect();
+
+    let d = s
+        .public()
+        .get_json("/.well-known/openid-configuration")
+        .await
+        .json();
+    let advertised: std::collections::BTreeSet<String> = d["claims_supported"]
+        .as_array()
+        .expect("claims_supported")
+        .iter()
+        .map(|c| c.as_str().expect("a name").to_owned())
+        .collect();
+    assert_eq!(
+        advertised, carried,
+        "claims_supported and the ID token differ"
+    );
+}

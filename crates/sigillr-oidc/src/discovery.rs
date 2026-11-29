@@ -101,7 +101,6 @@ impl Discovery {
                 "nonce",
                 "acr",
                 "amr",
-                "azp",
             ],
             acr_values_supported: vec!["urn:sigillr:acr:self-asserted", "urn:sigillr:acr:verified"],
             prompt_values_supported: vec!["none", "login", "consent"],
