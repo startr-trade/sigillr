@@ -384,6 +384,21 @@ async fn concurrent_renewals_commit_once() {
     assert_eq!(sink.count("key.renewed"), 1);
 }
 
+/// Nothing changed: the registry head, and the revocation inputs of `fp`.
+async fn unchanged(
+    s: &TestServer,
+    fp: &Fingerprint,
+    head: sigillr_model::CommitId,
+    inputs_before: Option<(Vec<u8>, Vec<u8>)>,
+) {
+    assert_eq!(s.head(), head, "nothing is committed");
+    assert_eq!(
+        inputs(s, fp).await,
+        inputs_before,
+        "the inputs row is unchanged"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn renewal_refused_for_foreign_or_revoked_key() {
@@ -391,19 +406,6 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
     sign_up(&s.client(Some("ca_good")), "alice-own").await;
     sign_up(&s.client(Some("ca_good2")), "bob-other").await;
     let fp = TestCa::fingerprint("ca_good");
-
-    // Unchanged: the registry head and alice's revocation inputs.
-    let unchanged = |s: &TestServer, head, inputs_before: Option<(Vec<u8>, Vec<u8>)>| {
-        let (s, fp) = (s, fp);
-        async move {
-            assert_eq!(s.head(), head, "nothing is committed");
-            assert_eq!(
-                inputs(s, &fp).await,
-                inputs_before,
-                "the inputs row is unchanged"
-            );
-        }
-    };
 
     // (1) The form names alice's key while bob's renewed certificate is presented.
     let (head, before) = (s.head(), inputs(&s, &fp).await);
@@ -413,7 +415,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
         .await;
     assert_eq!(res.status, 409, "{}", res.body);
     assert_eq!(res.error(), "renewal_mismatch");
-    unchanged(&s, head, before).await;
+    unchanged(&s, &fp, head, before).await;
 
     // (2b) The CA revoked another certificate over alice's key for a reason that is not a
     // compromise (cessationOfOperation): that certificate is refused, nothing else changes
@@ -425,7 +427,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
         .await;
     assert_eq!(res.status, 403, "{}", res.body);
     assert_eq!(res.error(), "key_revoked");
-    unchanged(&s, head, before).await;
+    unchanged(&s, &fp, head, before).await;
     assert_eq!(
         key_record(&s, "alice-own", &fp).status,
         KeyStatus::Active,
@@ -467,7 +469,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
         .await;
     assert_eq!(res.status, 403, "{}", res.body);
     assert_eq!(res.error(), "issuer_not_accepted");
-    unchanged(&s, head, before).await;
+    unchanged(&s, &fp, head, before).await;
 
     // (4) The person revoked the key; the renewed certificate cannot bring it back.
     let alice = UserId::from_registry("alice-own").expect("user id");
@@ -495,7 +497,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
         .await;
     assert_eq!(res.status, 403, "{}", res.body);
     assert_eq!(res.error(), "key_revoked");
-    unchanged(&s, head, before).await;
+    unchanged(&s, &fp, head, before).await;
 
     // (5) A key bound to no identity.
     let (head, before) = (s.head(), inputs(&s, &fp).await);
@@ -505,7 +507,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
         .await;
     assert_eq!(res.status, 403, "{}", res.body);
     assert_eq!(res.error(), "not_registered");
-    unchanged(&s, head, before).await;
+    unchanged(&s, &fp, head, before).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
