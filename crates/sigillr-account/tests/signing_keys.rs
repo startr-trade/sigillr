@@ -3,7 +3,10 @@
 //! The ECDSA and RSA fixtures were made once with OpenSSH 10.2 (`ssh-keygen -t <type>` with a
 //! comment `someone@example.org`, then `ssh-keygen -Y sign -n sigillr` over [`FIXTURE_MESSAGE`]);
 //! the certificate with `ssh-keygen -s <ca> -I test -n alice`. No private key is kept.
+//! `parsers_do_not_panic_on_arbitrary_input` is FEAT-041's fuzz check over `parse_ssh` and
+//! `verify_ssh` (R-3, supporting).
 
+use proptest::prelude::*;
 use sigillr_account::signing_keys::ssh::{NAMESPACE, parse_ssh, verify_ssh};
 use sigillr_account::signing_keys::{KeyError, KeyPolicy};
 use sigillr_model::Fingerprint;
@@ -190,8 +193,8 @@ fn ssh_sk_and_certificate_types_refused() {
         .public_key()
         .key_data()
         .ed25519()
-        .expect("ed25519")
-        .clone();
+        .expect("ed25519");
+    let ed = *ed;
     let sk = PublicKey::from(KeyData::SkEd25519(SkEd25519::new(ed, "ssh:")));
     let sk_line = sk.to_openssh().expect("openssh");
     assert_eq!(
@@ -205,4 +208,44 @@ fn ssh_sk_and_certificate_types_refused() {
         parse_ssh("ssh-dss AAAAB3NzaC1kc3MAAAA=", &POLICY),
         Err(KeyError::UnsupportedAlgorithm("ssh-dss".into()))
     );
+}
+
+fn base64_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(
+        prop_oneof![
+            Just('A'),
+            Just('Q'),
+            Just('z'),
+            Just('/'),
+            Just('+'),
+            Just('='),
+            Just('\n'),
+            any::<char>()
+        ],
+        0..600,
+    )
+    .prop_map(|c| c.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn parsers_do_not_panic_on_arbitrary_input(
+        raw in proptest::collection::vec(any::<u8>(), 0..2048),
+        body in base64_text(),
+        name in prop_oneof![
+            Just("ssh-ed25519"), Just("ssh-rsa"), Just("ecdsa-sha2-nistp256"),
+            Just("sk-ssh-ed25519@openssh.com"), Just("ssh-dss"), Just("x"),
+        ],
+    ) {
+        let text = String::from_utf8_lossy(&raw);
+        let _ = parse_ssh(&text, &POLICY);
+        let _ = parse_ssh(&format!("{name} {body} c"), &POLICY);
+        let _ = parse_ssh(&format!("{name} AAAA{body}"), &POLICY);
+
+        let key = parse_ssh(P256_PUB, &POLICY).expect("fixture");
+        let _ = verify_ssh(&key, &text, &text);
+        let armored = format!("-----BEGIN SSH SIGNATURE-----\n{body}\n-----END SSH SIGNATURE-----\n");
+        let _ = verify_ssh(&key, FIXTURE_MESSAGE, &armored);
+        let _ = verify_ssh(&key, &text, P256_SIG);
+    }
 }
