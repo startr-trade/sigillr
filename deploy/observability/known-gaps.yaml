@@ -7,14 +7,6 @@
 #     kind: uncalled               # uncalled | missing
 #     closed_by: FEAT-032
 gaps:
-  - metric: sigillr_revocation_checks_total
-    recorder: revocation_check
-    kind: uncalled
-    closed_by: FEAT-017
-  - metric: sigillr_ca_status_unknown_keys
-    recorder: ca_status_unknown_keys
-    kind: uncalled
-    closed_by: FEAT-017
   - metric: sigillr_introspection_total
     recorder: introspection
     kind: uncalled
@@ -23,11 +15,3 @@ gaps:
     recorder: token_revocation
     kind: uncalled
     closed_by: FEAT-029
-  - metric: sigillr_kms_errors_total
-    recorder: kms_error
-    kind: uncalled
-    closed_by: FEAT-032
-  - metric: sigillr_recoveries_total
-    recorder: recovery
-    kind: uncalled
-    closed_by: FEAT-033

@@ -225,6 +225,7 @@ async fn ca_revocation_revokes_grants() {
         scopes: vec!["openid".to_owned()],
         login_key,
         expires_at: now + Duration::days(30),
+        resource: None,
     };
     let a = grants
         .create(grant(fp, "client-a"), now)
@@ -547,4 +548,49 @@ async fn public_ca_revocation_checked() {
     let op = revoke_op_of(&s, &user).expect("a revoke op for rita-crl");
     assert!(op.contains("Example Public Personal CA"), "{op}");
     assert!(op.contains("source: crl"), "{op}");
+}
+
+/// MNT-006 R-2: a CA-issued key added through a key ticket has its revocation inputs stored as at
+/// sign-up, so when its CA revokes it the periodic sweep publishes the revocation.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ticket_confirmed_ca_key_is_swept() {
+    let s = server().await;
+    sign_up(&s.client(Some("s1")), "ticket-owner").await;
+    let deps = &s.service.account;
+    let now = s.service.clock.now();
+    let user = UserId::from_registry("ticket-owner").expect("user id");
+    let who = sigillr_account::LoggedIn {
+        user_id: user.clone(),
+        key_fingerprint: TestCa::fingerprint("s1"),
+        cert_der_sha256: [0; 32],
+        cert_not_after: now + Duration::days(1),
+        proofing: sigillr_model::Proofing::SelfAsserted,
+        auth_time: now,
+        notices: Vec::new(),
+    };
+    // The CA has not revoked it yet, as far as sigillr knows: claimed and confirmed unchecked.
+    let (ticket, code) = sigillr_account::open_ticket(deps, &who)
+        .await
+        .expect("ticket opened");
+    let checked = TestCa::checked("ca_revoked", now);
+    sigillr_account::claim(deps, checked, ticket, code.as_str())
+        .await
+        .expect("claimed");
+    sigillr_account::confirm(deps, &who, ticket, None)
+        .await
+        .expect("confirmed");
+    let fp = TestCa::fingerprint("ca_revoked");
+    assert_eq!(s.owner_of(&fp), Some(user));
+
+    // The CA now answers revoked for it; the sweep covers the ticket's key.
+    TestCa::serve_all(&s.fetch);
+    let before = s.head();
+    s.run_sweep().await.expect("sweep runs");
+    assert_ne!(s.head(), before, "the sweep committed");
+    let op = head_op(&s);
+    assert!(op.contains("op: revoke"), "{op}");
+    assert!(op.contains("by: ca"), "{op}");
+    let (answer, _) = s.service.index.key(&fp).await.expect("index");
+    assert_eq!(answer.expect("indexed").key.status, KeyStatus::Revoked);
 }

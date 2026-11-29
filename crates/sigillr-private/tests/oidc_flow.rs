@@ -58,6 +58,7 @@ fn grant_for(c: &NewCode, t: OffsetDateTime) -> NewGrant {
         scopes: c.scopes.clone(),
         login_key: c.login_key,
         expires_at: t + Duration::days(30),
+        resource: None,
     }
 }
 
@@ -362,6 +363,7 @@ async fn revoke_for_client_ends_only_that_client() {
         scopes: vec!["openid".into()],
         login_key: fp,
         expires_at: t + Duration::days(30),
+        resource: None,
     };
     let a = s.grants().create(new("client-a"), t).await.expect("a");
     let b = s.grants().create(new("client-b"), t).await.expect("b");

@@ -207,6 +207,70 @@ pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
     })
 }
 
+/// The name of the daily purge job (`sigillr jobs run purge`).
+pub const PURGE_JOB: &str = "purge";
+
+/// How often the daily purge runs.
+pub const PURGE_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The daily purge: [`sigillr_private::PrivateStore::purge`] at the service clock's now (ended
+/// grants past their retention, expired passkey challenges and expired second-factor
+/// enrolments). A failure is logged and returned; the next tick tries again.
+pub fn purge_job(service: &Service) -> sigillr_account::Job {
+    let private = service.private.clone();
+    let clock = Arc::clone(&service.clock);
+    sigillr_account::Job {
+        name: PURGE_JOB,
+        every: PURGE_EVERY,
+        run: Arc::new(move || {
+            let private = private.clone();
+            let clock = Arc::clone(&clock);
+            Box::pin(async move {
+                match private.purge(clock.now()).await {
+                    Ok(n) => {
+                        tracing::info!(deleted = n, "purged ended grants");
+                        Ok(())
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "purge of ended grants failed");
+                        Err(sigillr_account::JobError::Failed(format!("purge: {e}")))
+                    }
+                }
+            })
+        }),
+    }
+}
+
+/// The one scheduler of every periodic job, as `serve` runs it and `sigillr jobs run` runs one
+/// of its jobs: the CA revocation sweep, key rotation, `oidc-gc`, the recovery finaliser, logout
+/// dispatch, the operation outbox and the daily purge.
+pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
+    let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
+    jobs.add(sweep_job(
+        Arc::clone(&service.account),
+        service.config.revocation.sweep_interval,
+    ));
+    // Under its lock `job:oidc-key-rotation` (ROTATION_LOCK).
+    jobs.add(rotation_job(Arc::clone(&provider.keys)));
+    jobs.add(sigillr_oidc::gc_job(
+        service.private.clone(),
+        Arc::clone(&service.clock),
+    ));
+    jobs.add(sigillr_account::finaliser_job(
+        Arc::clone(&service.account),
+        service.config.recovery.finaliser_interval,
+    ));
+    jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
+        service, provider,
+    )));
+    // Commits queued registry operations, such as renew-2fa (FEAT-034).
+    jobs.add(sigillr_account::renewal::outbox_job(Arc::clone(
+        &service.account,
+    )));
+    jobs.add(purge_job(service));
+    jobs
+}
+
 /// The provider's signing keys in `private`: sealed by the configured sealer
 /// (`SIGILLR_SEALER`, `SIGILLR_SEAL_KEY`) under the configured lifetimes. `sigillr oidc keys`
 /// uses it too.
@@ -392,29 +456,12 @@ pub async fn run(
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());
-    // Periodic jobs are added to this one scheduler.
-    let mut jobs = Scheduler::new(service.private.clone(), Arc::clone(&service.clock));
-    jobs.add(sweep_job(
-        Arc::clone(&service.account),
-        service.config.revocation.sweep_interval,
-    ));
-    // Under its lock `job:oidc-key-rotation` (ROTATION_LOCK).
-    jobs.add(rotation_job(Arc::clone(&provider.keys)));
-    jobs.add(sigillr_oidc::gc_job(
-        service.private.clone(),
-        Arc::clone(&service.clock),
-    ));
-    jobs.add(sigillr_account::finaliser_job(
-        Arc::clone(&service.account),
-        service.config.recovery.finaliser_interval,
-    ));
-    jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
-        service, &provider,
-    )));
-    // Commits queued registry operations, such as renew-2fa (FEAT-034).
-    jobs.add(sigillr_account::renewal::outbox_job(Arc::clone(
-        &service.account,
-    )));
+    let jobs = scheduler(service, &provider);
+    // The daily purge also runs once at start, as it did before it was a scheduler job.
+    let first_purge = purge_job(service).run;
+    tokio::spawn(async move {
+        let _ = first_purge().await;
+    });
     let stop_jobs = CancellationToken::new();
     let jobs = jobs.spawn(stop_jobs.clone());
     if let Ok(addr) = listener.local_addr() {

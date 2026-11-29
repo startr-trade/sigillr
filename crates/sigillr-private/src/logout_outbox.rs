@@ -254,6 +254,7 @@ mod tests {
             expires_at: t + Duration::days(30),
             revoked: None,
             dpop_jkt: None,
+            resource: None,
         }
     }
 

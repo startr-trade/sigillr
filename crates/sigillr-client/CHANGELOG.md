@@ -8,6 +8,18 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+### Added
+
+- `KeyLookup` and `KeyEntry` read the server's `ca_status` and `ca_checked_at` (the new
+  `CaStatus` enum), `KeyStatus` has `Suspended` (a key whose CA has put its certificate on hold),
+  and `KeyEntry::is_valid(identity)` applies the same rule as `KeyLookup::is_valid`.
+
+### Changed
+
+- `is_valid` is false when the lookup reports the key's CA status as `held`, `unknown`,
+  `revoked` or a value the client does not know. An answer without `ca_status` is judged as
+  before. `status_at` returns `Suspended` unchanged.
+
 ## [0.1.0] - 2026-11-28
 
 The first release, ahead of the `sigillr` server's 0.2.0, so verifiers can depend on it now.

@@ -494,6 +494,8 @@ pub async fn request(
         tracing::warn!(error = %e, recovery = %id, "revocation inputs not recorded");
     }
     tracing::info!(recovery = %id, factor = kind.as_str(), "recovery requested");
+    d.metrics
+        .recovery(sigillr_telemetry::RecoveryResult::Requested);
     audit(
         d,
         "recovery.requested",
@@ -598,6 +600,8 @@ pub async fn cancel(
         forget_revocation_inputs(d, &user, &fp, id).await;
     }
     tracing::info!(recovery = %id, "recovery cancelled");
+    d.metrics
+        .recovery(sigillr_telemetry::RecoveryResult::Cancelled);
     audit(
         d,
         "recovery.cancelled",
@@ -740,6 +744,8 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
     match decision {
         Decision::Effective => {
             tracing::info!(recovery = %p.recovery_id, "recovery effective");
+            d.metrics
+                .recovery(sigillr_telemetry::RecoveryResult::Effective);
             audit(
                 d,
                 "recovery.effective",
@@ -751,6 +757,8 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
         _ => {
             forget_revocation_inputs(d, user, &p.new_key, &p.recovery_id).await;
             tracing::info!(recovery = %p.recovery_id, "recovery lapsed");
+            d.metrics
+                .recovery(sigillr_telemetry::RecoveryResult::Lapsed);
             audit(
                 d,
                 "recovery.cancelled",

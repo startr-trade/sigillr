@@ -241,7 +241,8 @@ async fn refresh_grant(
         );
     };
     let scope = form.get("scope").map(String::as_str);
-    match crate::refresh::refresh(p, auth, presented, scope).await {
+    let resource = form.get("resource").map(String::as_str);
+    match crate::refresh::refresh(p, auth, presented, scope, resource).await {
         RefreshOutcome::Issued(t) => {
             issued("access_token", &auth.binding);
             issued("refresh_token", &auth.binding);
@@ -400,6 +401,7 @@ async fn code_grant(p: &Provider, auth: &ClientAuth, form: &HashMap<String, Stri
         scopes: c.scopes.clone(),
         login_key: c.login_key,
         expires_at: (now + p.cfg.flow.refresh_absolute).min(c.login_cert_not_after),
+        resource: c.resource.clone(),
     };
     let row = NewAccessToken {
         jti: jti.clone(),

@@ -208,7 +208,8 @@ fn held_refusal() -> RefreshOutcome {
 /// 3. the login key is checked again ([`LoginCheck::recheck_key`]): a key no longer usable ends
 ///    the grant; a CA status without a fresh answer, or the index unreachable, is `503` and
 ///    changes nothing;
-/// 4. a `scope` sent is a subset of the grant's;
+/// 4. a `scope` sent is a subset of the grant's, and a `resource` sent is the grant's own (the
+///    audience chosen at login; any other is `invalid_target`);
 /// 5. the access token is signed first (so a rotation never happens without a token to hand
 ///    out), then the token is rotated: a reused one ends the grant, an ended or idle grant is
 ///    refused.
@@ -217,6 +218,7 @@ pub async fn refresh(
     auth: &ClientAuth,
     presented: &str,
     scope: Option<&str>,
+    resource: Option<&str>,
 ) -> RefreshOutcome {
     let store = &p.account.private;
     let client_id = auth.client.client_id.as_str();
@@ -311,12 +313,26 @@ pub async fn refresh(
     // failure (the client's next refresh with the old token would be a reuse).
     let now = p.account.clock.now();
     let life = &p.cfg.flow.lifetimes;
-    let aud: Url = auth
-        .client
-        .allowed_resources
-        .first()
-        .cloned()
-        .unwrap_or_else(|| p.cfg.issuer.clone());
+    // The audience chosen at login, kept on the grant (MNT-006); a grant without one (made
+    // before it was kept) has the client's first allowed resource, as it always had.
+    let aud: Url = match grant.resource.as_deref().and_then(|r| r.parse().ok()) {
+        Some(r) => r,
+        None => auth
+            .client
+            .allowed_resources
+            .first()
+            .cloned()
+            .unwrap_or_else(|| p.cfg.issuer.clone()),
+    };
+    if let Some(asked) = resource
+        && Url::parse(asked).ok().as_ref() != Some(&aud)
+    {
+        tracing::info!(grant_id = %grant.id, "refresh refused: another resource");
+        return refused(
+            "invalid_target",
+            "the resource must be the one the authorization was granted for",
+        );
+    }
     let jti = URL_SAFE_NO_PAD.encode(random_bytes::<16>());
     let claims = access_token_claims(
         &p.cfg.issuer,

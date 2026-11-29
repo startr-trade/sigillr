@@ -326,3 +326,48 @@ fn telemetry_recorders_have_callers() {
          listed as uncalled but now called (remove the entry): {stale:?}"
     );
 }
+
+/// The items of the release line this tree is (v0.2.0, the first working release), as the board
+/// lists them. A known gap closed by one of them is owed before the release, not a known gap.
+const THIS_RELEASE: &[&str] = &[
+    "DEF-007", "DEF-008", "DOC-001", "FEAT-010", "FEAT-011", "FEAT-012", "FEAT-013", "FEAT-014",
+    "FEAT-016", "FEAT-017", "FEAT-018", "FEAT-019", "FEAT-020", "FEAT-021", "FEAT-022", "FEAT-023",
+    "FEAT-024", "FEAT-025", "FEAT-026", "FEAT-032", "FEAT-033", "FEAT-037", "FTR-001", "FTR-003",
+    "FTR-004", "FTR-007", "FTR-008", "FTR-009", "FTR-010", "FTR-011", "FTR-012", "FTR-013",
+    "MNT-003", "MNT-006",
+];
+
+/// MNT-006 R-3: every entry of `deploy/observability/known-gaps.yaml` has a `closed_by` that names
+/// an item of a later release, so every metric an alert or panel of this release reads is
+/// recorded (`telemetry_recorders_have_callers` checks the recorders themselves).
+#[test]
+fn known_gaps_list_only_later_items() {
+    let text = read("deploy/observability/known-gaps.yaml");
+    let entries: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter(|l| l.trim_start().starts_with("- "))
+        .collect();
+    let closers: Vec<String> = text
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let v = l.strip_prefix("closed_by:")?;
+            Some(v.split('#').next().unwrap_or("").trim().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        closers.len(),
+        entries.len(),
+        "every known gap names the item that closes it (closed_by): {closers:?}"
+    );
+    let owed: Vec<&String> = closers
+        .iter()
+        .filter(|c| c.is_empty() || THIS_RELEASE.contains(&c.as_str()))
+        .collect();
+    assert!(
+        owed.is_empty(),
+        "known-gaps.yaml lists gaps closed by items of this release (build them instead): {owed:?}"
+    );
+}

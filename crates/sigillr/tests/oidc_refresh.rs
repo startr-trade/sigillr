@@ -345,3 +345,75 @@ async fn refresh_public_client_needs_its_dpop_key() {
     assert!(grant_of(&s, "dpop-person").await.is_live(s.clock.now()));
     rotated(&refresh(&s, &rp, &rt).await);
 }
+
+/// MNT-006 T11 (corrects FEAT-020): a client allowed two resources logs in for the second; the
+/// exchange and two refreshes each give an access token whose `aud` is the second, and a refresh
+/// that names the first is refused as `invalid_target`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn refresh_keeps_the_audience_chosen_at_login() {
+    const FIRST: &str = "https://api.example/one";
+    const SECOND: &str = "https://api.example/two";
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("clients.yaml");
+    let yaml = format!(
+        "clients:\n\
+         \x20 - client_id: {PUBLIC_CLIENT}\n\
+         \x20   client_name: Single page app\n\
+         \x20   client_type: public\n\
+         \x20   token_endpoint_auth_method: none\n\
+         \x20   grant_types: [authorization_code, refresh_token]\n\
+         \x20   redirect_uris: [{REDIRECT}]\n\
+         \x20   allowed_resources: [{FIRST}, {SECOND}]\n"
+    );
+    std::fs::write(&file, yaml).expect("clients file");
+    let s = TestServer::start_with_env(
+        Options::default(),
+        &[("SIGILLR_CLIENTS_FILE", file.to_str().expect("utf-8"))],
+    )
+    .await;
+    let person = s.client(Some("s1"));
+    sign_up(&person, "audience-person").await;
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+
+    let v = verifier(7);
+    let code = rp
+        .authorize_with(
+            &person,
+            &v,
+            "nn",
+            &[("scope", OFFLINE), ("resource", SECOND)],
+        )
+        .await;
+    let res = rp.exchange(&code, &v, now_of(&s)).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let aud = |res: &OidcAnswer| {
+        let at = res.json()["access_token"]
+            .as_str()
+            .expect("access_token")
+            .to_owned();
+        support::oidc::jwt_claims(&at)["aud"].clone()
+    };
+    assert_eq!(aud(&res), SECOND, "the exchange");
+    assert_eq!(
+        grant_of(&s, "audience-person").await.resource.as_deref(),
+        Some(SECOND)
+    );
+    let mut rt = res.json()["refresh_token"]
+        .as_str()
+        .expect("refresh_token")
+        .to_owned();
+    for n in 1..=2 {
+        s.clock.advance(Duration::minutes(1));
+        let res = refresh(&s, &rp, &rt).await;
+        assert_eq!(aud(&res), SECOND, "refresh {n}");
+        rt = rotated(&res);
+    }
+
+    s.clock.advance(Duration::minutes(1));
+    let other = rp.refresh_for_resource(&rt, FIRST, now_of(&s)).await;
+    assert_eq!(other.status, 400, "{}", other.body);
+    assert_eq!(other.json()["error"], "invalid_target");
+    let same = rp.refresh_for_resource(&rt, SECOND, now_of(&s)).await;
+    assert_eq!(aud(&same), SECOND, "naming the grant's own resource");
+}

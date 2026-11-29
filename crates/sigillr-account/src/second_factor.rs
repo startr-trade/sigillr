@@ -488,6 +488,68 @@ pub struct SecondFactor<'a> {
     pub checker: &'a dyn AssertionChecker,
 }
 
+/// A [`Sealer`] that counts each failed call of a KMS sealer in
+/// `sigillr_kms_errors_total{operation}` (FEAT-032's `KmsErrors` alert). The service wraps the
+/// account's sealer in it once, so every seal and open (second factor, renewal, passkeys) is
+/// counted; a local sealer's failures are not KMS errors and are not counted.
+pub struct MeteredSealer {
+    inner: Arc<dyn Sealer>,
+    metrics: sigillr_telemetry::Metrics,
+}
+
+impl MeteredSealer {
+    /// `inner`, counted in `metrics`.
+    pub fn new(inner: Arc<dyn Sealer>, metrics: sigillr_telemetry::Metrics) -> Self {
+        MeteredSealer { inner, metrics }
+    }
+
+    fn count<T>(
+        &self,
+        op: sigillr_telemetry::KmsOperation,
+        r: Result<T, SealError>,
+    ) -> Result<T, SealError> {
+        if r.is_err() && self.inner.kind() == SealerKind::Kms {
+            self.metrics.kms_error(op);
+        }
+        r
+    }
+}
+
+impl std::fmt::Debug for MeteredSealer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeteredSealer")
+            .field("kind", &self.inner.kind())
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl Sealer for MeteredSealer {
+    fn kind(&self) -> SealerKind {
+        self.inner.kind()
+    }
+
+    async fn seal(
+        &self,
+        purpose: SealPurpose,
+        context: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Sealed, SealError> {
+        let r = self.inner.seal(purpose, context, plaintext).await;
+        self.count(sigillr_telemetry::KmsOperation::Seal, r)
+    }
+
+    async fn open(
+        &self,
+        purpose: SealPurpose,
+        context: &[u8],
+        sealed: &Sealed,
+    ) -> Result<Zeroizing<Vec<u8>>, SealError> {
+        let r = self.inner.open(purpose, context, sealed).await;
+        self.count(sigillr_telemetry::KmsOperation::Open, r)
+    }
+}
+
 /// Normalises typed recovery-code input: uppercase, spaces and hyphens dropped, `O`→`0`, `I` and
 /// `L`→`1`. `(slot, the 15 random characters)` when the result has the shape of a code.
 fn normalise_recovery_code(input: &str) -> Option<(i16, Zeroizing<String>)> {

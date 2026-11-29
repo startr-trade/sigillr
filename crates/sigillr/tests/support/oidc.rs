@@ -455,6 +455,37 @@ impl OidcTestClient {
         Self::answer(req).await
     }
 
+    /// A refresh request that also names `resource` (RFC 8707), with a fresh DPoP proof for a
+    /// public client (MNT-006).
+    pub async fn refresh_for_resource(
+        &self,
+        refresh_token: &str,
+        resource: &str,
+        iat: i64,
+    ) -> OidcAnswer {
+        let ep = self.token_endpoint();
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", self.client_id),
+            ("resource", resource),
+        ];
+        let body = Url::parse_with_params("https://x.invalid/", &form)
+            .unwrap()
+            .query()
+            .unwrap()
+            .to_owned();
+        let mut req = self
+            .http
+            .post(self.reach(&ep))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body);
+        if matches!(self.kind, RpKind::Public) {
+            req = req.header("DPoP", self.proof("POST", &ep, None, None, iat));
+        }
+        Self::answer(req).await
+    }
+
     /// Calls `url` (a configured URL) with `authorization` and, if given, a `DPoP` header.
     pub async fn call(&self, url: &str, authorization: &str, dpop: Option<&str>) -> OidcAnswer {
         let mut req = self

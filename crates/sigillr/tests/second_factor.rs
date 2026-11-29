@@ -320,3 +320,51 @@ async fn second_factor_attempts_rate_limited_and_locked() {
         res.body
     );
 }
+
+/// The `second_factor_enrolment` rows that name `user`.
+fn enrolment_rows(server: &TestServer, user: &str) -> Vec<String> {
+    server
+        .db()
+        .rows_containing(user)
+        .into_iter()
+        .filter(|r| r.contains("second_factor_enrolment:"))
+        .collect()
+}
+
+/// MNT-006 R-7: the daily purge deletes second-factor enrolments that expired before they were
+/// confirmed, and keeps one still within its set-up lifetime.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn purge_deletes_expired_enrolments() {
+    let kms = FakeTransit::start().await;
+    let server = server_with(&kms, &[]).await;
+    let s1 = server.client(Some("s1"));
+    sign_up(&s1, "purge-old").await;
+    let shown = enrol(&s1).await;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+    assert_eq!(enrolment_rows(&server, "purge-old").len(), 1, "pending");
+
+    // Past the 10-minute set-up lifetime of the first, a second person starts one.
+    server.clock.advance(Duration::minutes(11));
+    let s2 = server.client(Some("s2"));
+    sign_up(&s2, "purge-new").await;
+    let shown = enrol(&s2).await;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+
+    server
+        .service
+        .private
+        .purge(server.service.clock.now())
+        .await
+        .expect("purge runs");
+    assert_eq!(
+        enrolment_rows(&server, "purge-old"),
+        Vec::<String>::new(),
+        "the expired enrolment is deleted"
+    );
+    assert_eq!(
+        enrolment_rows(&server, "purge-new").len(),
+        1,
+        "the unexpired one stays"
+    );
+}

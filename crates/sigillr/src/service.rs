@@ -22,9 +22,6 @@ use time::OffsetDateTime;
 
 use crate::config::{Config, ConfigError};
 
-/// How often the private store's ended grants are purged.
-const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// How often the audit backlog gauges are refreshed.
 const AUDIT_METRICS_EVERY: Duration = Duration::from_secs(15);
 
@@ -165,7 +162,7 @@ impl Service {
     /// is required at start: unreachable, unmigrated or holding no record, the start is refused),
     /// opens the registry (on a blocking thread) only if its head descends from that record and
     /// from the index's commit (DEF-008), brings the index to the head, then spawns the record
-    /// task, the index follower and the daily purge.
+    /// task and the index follower. The daily purge is the scheduler's job `purge` (`serve`).
     pub async fn start(config: Config) -> Result<Service, StartError> {
         Service::start_with(config, StartOptions::default()).await
     }
@@ -304,7 +301,7 @@ impl Service {
                 .map_err(StartError::Private)?;
         }
 
-        // 7. the record task, then the follower and the purge
+        // 7. the record task, then the follower
         spawn_record(
             registry.reader().clone(),
             &index,
@@ -312,18 +309,7 @@ impl Service {
             state.commit,
         );
         index.follow(Arc::clone(&registry));
-        let purger = private.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(PURGE_EVERY);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tick.tick().await;
-                match purger.purge(OffsetDateTime::now_utc()).await {
-                    Ok(n) => tracing::info!(deleted = n, "purged ended grants"),
-                    Err(e) => tracing::warn!(error = %e, "purge of ended grants failed"),
-                }
-            }
-        });
+        // The daily purge is the scheduler's job `purge` (`crate::serve::purge_job`).
 
         let (audit, audit_kind): (Arc<dyn AuditSink>, AuditSinkKind) = match (
             opts.audit,
@@ -461,7 +447,10 @@ impl Service {
                 },
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
             }),
-            sealer,
+            sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
+                sealer,
+                metrics.clone(),
+            )),
             slow_hash,
             ca_checks: Some(ca_checks),
         });

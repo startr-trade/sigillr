@@ -64,6 +64,7 @@ fn rotate_p95(c: &mut Criterion) {
                 scopes: vec!["openid".to_owned()],
                 login_key: Fingerprint::of_spki(&random_spki(Alg::P256)),
                 expires_at: now + Duration::days(30),
+                resource: None,
             },
             now,
         ))
