@@ -7,9 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The registry: a git repository of YAML records and public keys, written only by the service with signed commits (FEAT-011), and a disposable relational index rebuilt from it (FEAT-012).
+- The rules for a `user_id` and a pseudonym: names that look like an email address, including obfuscated forms, are refused (FEAT-013).
+- A private store, outside git, for grants and tokens (FEAT-014).
+- Registration and login with the certificate whose key is registered, over mutual TLS (FEAT-016).
+- Revocation checks by the certificate's issuing CA, OCSP then CRL, failing closed (FEAT-017).
+- OpenID Connect discovery, JWKS and client registration (FEAT-018).
+- The OpenID Connect authorisation code flow with PKCE; ID tokens carry only `iss` and `sub` (FEAT-019).
+- Refresh token rotation, with the identity and key re-checked at every refresh (FEAT-020).
+- The public lookup API, by key fingerprint and by `user_id` (FEAT-021).
+- Settings read from `SIGILLR_*` variables with documented defaults (FEAT-022).
+- The container image (FEAT-023).
+- Metrics for registrations, revocations, lookups and index rebuilds (FEAT-024).
+- OpenID Connect Back-Channel Logout (FEAT-028).
+- Two-factor login with a TOTP code and recovery codes (FEAT-032).
+- Recovery of an identity after a 48-hour waiting window (FEAT-033).
+- Renewing the second factor with the certificate (FEAT-034).
+- A notice, and an acknowledgement, that published values stay in the public history before anything is published (FEAT-037).
+- Binding SSH and GPG signing keys by signing a challenge (FEAT-041).
+- An audit sink to S3-compatible object storage with object lock (FTR-001).
+- `sigillr mirror`: a local, read-only instance served from a verified clone of the registry (FTR-002).
+- A quickstart: a local registry with a registered identity from one command, `scripts/quickstart.sh` (FTR-003).
+- The `sigillr-client` crate, for verifiers: lookups online or from a mirror, with a bounded cache (FTR-004).
+- An observability check that proves the dashboards and alert rules against a running instance, locally or on a given Grafana (FTR-007).
+- `sigillr sync`: fetch and verify a registry from an instance; the migrate job pre-builds the index from a clone (FTR-008).
+- Pushed Authorisation Requests, and logout started by the relying party (FTR-009).
+- Passkeys as a recovery factor (FTR-010).
+- Renewing a bound key's validity when a CA reissues the certificate over the same key (FTR-011).
+- Certificates that public CAs issue to persons are accepted (FTR-012).
+- A CA's hold suspends a key; nothing is published until the revocation is final (FTR-013).
+- User guide pages for the first working release: comparison, threat model, roadmap and how to take part (DOC-001), and a page on registering and logging in (DOC-003).
+
 ### Changed
 
+- The README, the guide's introduction and the running page describe what the first working release does, and the documentation is at <https://sigillr.startr.trade> (DOC-003).
+- Gaps between the Designs and the code are closed: audit events at sign-up, revocation inputs for a key added through a ticket, recorded metrics, a command that runs one scheduler job, the lookup's id check, the client's reading of the CA status, and the purge of expired enrolments (MNT-006).
 - The release now publishes to crates.io every internal crate the server needs, so `cargo install sigillr` keeps working. These crates are internal parts of Sigillr with no stability promise. Only `sigillr-client` has one (MNT-003).
+
+### Fixed
+
+- The release notes pages are listed in the published guide, and its index no longer says there is no release (DEF-006).
+
+### Security
+
+- The server checks the hash of each registry file before it indexes it; a file altered on its volume is no longer served as verified (DEF-007).
+- The server refuses to move the registry's head back to an older signed commit (DEF-008).
 
 ## [0.1.1] - 2026-11-22
 

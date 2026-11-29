@@ -398,3 +398,24 @@ fn readme_and_introduction_describe_working_release() {
         "README has the public-instance sentence"
     );
 }
+
+/// DOC-003 R-2: the changelog's newest section names each released item a user or operator can see.
+#[test]
+fn changelog_names_each_released_item() {
+    let log = read("CHANGELOG.md");
+    let start = log.find("\n## [").expect("a changelog section") + 1;
+    let body = &log[start..];
+    let end = body[4..].find("\n## [").map_or(body.len(), |i| i + 4);
+    let newest = &body[..end];
+    let items: Vec<String> = serde_json::from_str(&read(
+        "crates/sigillr-archtest/tests/fixtures/release-items.json",
+    ))
+    .expect("release-items.json is a JSON list of item codes");
+    assert!(!items.is_empty(), "the fixture lists items");
+    for code in items {
+        assert!(
+            newest.contains(&format!("({code})")) || newest.contains(&format!("{code})")),
+            "the newest changelog section names {code}"
+        );
+    }
+}
