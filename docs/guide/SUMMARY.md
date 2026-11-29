@@ -9,6 +9,7 @@
 - [Running an instance](running.md)
 - [Configuration](configuration.md)
 - [Choosing a user_id and pseudonym](choosing-a-user-id.md)
+- [Registering and logging in](registering.md)
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)

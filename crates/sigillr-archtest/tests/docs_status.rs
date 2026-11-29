@@ -419,3 +419,30 @@ fn changelog_names_each_released_item() {
         );
     }
 }
+
+/// DOC-003 R-3: the guide has a page on registering, logging in, adding a key and renewing a key.
+#[test]
+fn guide_has_registering_page() {
+    let page = read("docs/guide/registering.md");
+    let summary = read("docs/guide/SUMMARY.md");
+    assert!(
+        summary.contains("(registering.md)"),
+        "SUMMARY.md links registering.md"
+    );
+    let headings: Vec<String> = page
+        .lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .map(str::to_lowercase)
+        .collect();
+    for want in [
+        "registering",
+        "logging in",
+        "adding a key",
+        "renewing a key",
+    ] {
+        assert!(
+            headings.iter().any(|h| h.contains(want)),
+            "registering.md has a heading for `{want}`"
+        );
+    }
+}
