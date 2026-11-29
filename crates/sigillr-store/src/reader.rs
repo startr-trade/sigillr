@@ -303,25 +303,17 @@ impl Reader {
         if ta == tb {
             return Ok(out);
         }
-        let ba = a.list(ta)?;
-        let bb = b.list(tb)?;
-        let find =
-            |v: &[(String, ObjectId)], n: &str| v.iter().find(|(x, _)| x == n).map(|(_, o)| *o);
-        let mut buckets: Vec<&str> = ba.iter().chain(&bb).map(|(n, _)| n.as_str()).collect();
-        buckets.sort_unstable();
-        buckets.dedup();
-        for bucket in buckets {
-            let (oa, ob) = (find(&ba, bucket), find(&bb, bucket));
-            if oa == ob {
-                continue;
-            }
-            let (ua, ub) = (a.list(oa)?, b.list(ob)?);
-            let mut names: Vec<&str> = ua.iter().chain(&ub).map(|(n, _)| n.as_str()).collect();
-            names.sort_unstable();
-            names.dedup();
-            for name in names {
-                if find(&ua, name) != find(&ub, name) {
-                    out.push(UserId::from_registry(name).map_err(|e| bad_path(name, e))?);
+        // two bucket levels, then the user_id directories; an unchanged subtree is skipped by
+        // its object id at each level, so only the changed buckets are read
+        let (la, lb) = (a.list(ta)?, b.list(tb)?);
+        for (b0, oa, ob) in changed_entries(&la, &lb) {
+            check_bucket(b0, &[])?;
+            let (la, lb) = (a.list(oa)?, b.list(ob)?);
+            for (b1, oa, ob) in changed_entries(&la, &lb) {
+                check_bucket(b1, &[b0])?;
+                let (ua, ub) = (a.list(oa)?, b.list(ob)?);
+                for (name, _, _) in changed_entries(&ua, &ub) {
+                    out.push(bucketed_user_id(b0, b1, name)?);
                 }
             }
         }
@@ -333,6 +325,51 @@ impl Reader {
 
 fn bad_path(name: &str, e: impl std::fmt::Display) -> StoreError {
     StoreError::Git(format!("bad path component `{name}`: {e}"))
+}
+
+/// The names whose ids differ between two tree listings, in name order, with the id on each
+/// side (`None` where the name is absent).
+fn changed_entries<'a>(
+    a: &'a [(String, ObjectId)],
+    b: &'a [(String, ObjectId)],
+) -> Vec<(&'a str, Option<ObjectId>, Option<ObjectId>)> {
+    let find = |v: &[(String, ObjectId)], n: &str| v.iter().find(|(x, _)| x == n).map(|(_, o)| *o);
+    let mut names: Vec<&str> = a.iter().chain(b).map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+        .into_iter()
+        .filter_map(|n| {
+            let (oa, ob) = (find(a, n), find(b, n));
+            (oa != ob).then_some((n, oa, ob))
+        })
+        .collect()
+}
+
+/// Refuses a bucket directory whose name is not two lower-case hex characters; `above` are the
+/// bucket names over it, for the path in the message.
+fn check_bucket(name: &str, above: &[&str]) -> Result<(), StoreError> {
+    if layout::is_bucket_name(name) {
+        return Ok(());
+    }
+    let mut path = layout::IDENTITIES.to_owned();
+    for b in above.iter().chain([&name]) {
+        path.push('/');
+        path.push_str(b);
+    }
+    Err(bad_path(&path, "not a bucket name"))
+}
+
+/// The user_id of the directory `identities/<b0>/<b1>/<name>`: refused as a bad path when the
+/// name is not a user_id or its buckets do not match its hash.
+fn bucketed_user_id(b0: &str, b1: &str, name: &str) -> Result<UserId, StoreError> {
+    let path = format!("{}/{b0}/{b1}/{name}", layout::IDENTITIES);
+    let id = UserId::from_registry(name).map_err(|e| bad_path(&path, e))?;
+    let (h0, h1) = layout::identity_buckets(&id);
+    if h0 != b0 || h1 != b1 {
+        return Err(bad_path(&path, "its buckets do not match its hash"));
+    }
+    Ok(id)
 }
 
 /// Checks one raw commit object's signature against `trusted`.
@@ -485,7 +522,8 @@ impl Snapshot {
         Ok(self.format()?.origin)
     }
 
-    /// `.sigillr/format`, checked: a version this reader knows.
+    /// `.sigillr/format`, checked: a version this reader knows and its layout scheme
+    /// ([`StoreError::LayoutMismatch`] otherwise).
     pub fn format(&self) -> Result<layout::FormatInfo, StoreError> {
         let bytes = self
             .read(layout::FORMAT)?
@@ -495,6 +533,12 @@ impl Snapshot {
             .ok_or_else(|| sigillr_model::FormatError::Yaml("bad .sigillr/format".into()))?;
         if info.version != layout::FORMAT_VERSION {
             return Err(sigillr_model::FormatError::UnknownVersion(info.version).into());
+        }
+        if info.layout != layout::LAYOUT_SCHEME {
+            return Err(StoreError::LayoutMismatch {
+                found: info.layout,
+                expected: layout::LAYOUT_SCHEME,
+            });
         }
         Ok(info)
     }
@@ -549,9 +593,13 @@ impl Snapshot {
     /// The user_ids of every identity, in path order.
     pub fn user_ids(&self) -> Result<Vec<UserId>, StoreError> {
         let mut out = Vec::new();
-        for (_, bucket) in self.list(self.subtree(layout::IDENTITIES)?)? {
-            for (name, _) in self.list(Some(bucket))? {
-                out.push(UserId::from_registry(&name).map_err(|e| bad_path(&name, e))?);
+        for (b0, first) in self.list(self.subtree(layout::IDENTITIES)?)? {
+            check_bucket(&b0, &[])?;
+            for (b1, second) in self.list(Some(first))? {
+                check_bucket(&b1, &[&b0])?;
+                for (name, _) in self.list(Some(second))? {
+                    out.push(bucketed_user_id(&b0, &b1, &name)?);
+                }
             }
         }
         Ok(out)
