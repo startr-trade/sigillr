@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-model"
-description = "sigillr: the shared record types and on-disk formats of the registry"
+description = "Internal crate of Sigillr: the shared record types and on-disk formats of the registry. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 gix-hash.workspace = true

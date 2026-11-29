@@ -2,8 +2,9 @@
 
 use secrecy::SecretString;
 use sigillr_index::{Index, IndexConfig, IndexError};
-use sigillr_model::{By, Fingerprint, KeyStatus, UserId};
+use sigillr_model::{By, CommitId, Fingerprint, Issuer, KeyStatus, UserId};
 use sigillr_store::Registry;
+use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_request, user_id};
 use sigillr_testkit::pg::TestDb;
@@ -164,6 +165,88 @@ async fn index_follows_registry_head() {
     assert_eq!(state.commit, reg.head());
     let (found, _) = ix.identity(&user_id(4)).await.expect("identity");
     assert_eq!(found.expect("registered").keys.len(), 1);
+
+    // 5: only an active key with a CA issuer is a CA key; revoking it removes it.
+    assert!(ix.active_ca_keys().await.expect("ca keys").is_empty());
+    let mut req = register_request(5, now());
+    req.key.issuer = Issuer::Ca {
+        dn: "CN=Example CA,O=Example".to_owned(),
+    };
+    let (bob, ca_fp) = (req.user_id.clone(), req.key.fingerprint);
+    let c5 = reg.register(req, now()).expect("register CA-issued");
+    ix.apply(reader, c5.commit).await.expect("apply");
+    assert_eq!(
+        ix.active_ca_keys().await.expect("ca keys"),
+        vec![(bob.clone(), ca_fp)]
+    );
+    let c6 = reg
+        .revoke_key(&bob, &ca_fp, By::User, "user", None, now())
+        .expect("revoke");
+    ix.apply(reader, c6.commit).await.expect("apply revoke");
+    assert!(ix.active_ca_keys().await.expect("ca keys").is_empty());
+}
+
+/// FEAT-024: a finished build sets both rebuild gauges; a failed one leaves them alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_sets_rebuild_gauges() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    // (duration, last success) as exported now; a gauge never set reads 0.
+    let gauges = || -> (f64, f64) {
+        provider.force_flush().expect("flush");
+        let rm = exporter
+            .get_finished_metrics()
+            .expect("metrics")
+            .pop()
+            .expect("one export");
+        let value = |name: &str| {
+            rm.scope_metrics()
+                .flat_map(|s| s.metrics())
+                .find(|m| m.name() == name)
+                .map_or(0.0, |m| match m.data() {
+                    AggregatedMetrics::F64(MetricData::Gauge(g)) => {
+                        g.data_points().next().map_or(0.0, |p| p.value())
+                    }
+                    _ => 0.0,
+                })
+        };
+        (
+            value("sigillr.index.rebuild.duration"),
+            value("sigillr.index.rebuild.last_success"),
+        )
+    };
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db)
+        .await
+        .with_metrics(Metrics::new(&provider.meter("sigillr")));
+    assert_eq!(gauges().1, 0.0, "nothing before a build");
+    let c = reg
+        .register(register_request(1, now()), now())
+        .expect("register");
+    ix.rebuild(reader, c.commit).await.expect("rebuild");
+    let after = gauges();
+    assert!(
+        after.0 > 0.0 && after.1 > 1.0e9,
+        "both gauges set: {after:?}"
+    );
+
+    // A failed build (a commit the registry does not have) records nothing new.
+    let bogus: CommitId = "0123456789abcdef0123456789abcdef01234567"
+        .parse()
+        .expect("a commit id");
+    assert!(ix.rebuild(reader, bogus).await.is_err());
+    assert_eq!(gauges(), after, "gauges untouched after a failed rebuild");
 }
 
 /// `ensure` catches up a schema prepared by the migration job and swaps it in.
@@ -229,4 +312,164 @@ async fn rebuild_records_state_and_schema_hash() {
     // ensure rebuilds a schema it was not built for.
     ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
     assert!(ix.state().await.is_ok());
+}
+
+/// DEF-007 R-1: an object whose content does not match its name is never indexed. C's key
+/// record blob K is overwritten with the file of B's key record (a valid `KeyRecord`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_refuses_substituted_registry_object() {
+    use sigillr_store::{Reader, StoreError, layout};
+    use sigillr_testkit::tamper;
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (a, b) = (register_request(1, now()), register_request(2, now()));
+    let b_id = b.user_id.clone();
+    reg.register(a, now()).expect("register A");
+    let c1 = reg.register(b, now()).expect("register B").commit;
+    ix.rebuild(reader, c1).await.expect("rebuild at C1");
+    let before = ix.dump().await.expect("dump at C1");
+    assert_eq!(before.commit, c1);
+
+    let c = register_request(3, now());
+    let c_id = c.user_id.clone();
+    let c2 = reg.register(c, now()).expect("register C").commit;
+    let fp_c = first_key(reg, &c_id);
+    let fp_b = first_key(reg, &b_id);
+    let k = tamper::blob_at(tr.path(), c2, &layout::key_file(&c_id, &fp_c));
+    let kb = tamper::blob_at(tr.path(), c2, &layout::key_file(&b_id, &fp_b));
+    tamper::substitute(tr.path(), &k, &kb);
+    let mismatch = |e: IndexError| match e {
+        IndexError::Store(StoreError::ObjectMismatch { id }) => assert_eq!(id, k.to_string()),
+        other => panic!("expected ObjectMismatch naming {k}, got {other:?}"),
+    };
+
+    // (1) the apply is refused, naming K, and nothing of C is indexed
+    mismatch(ix.apply(reader, c2).await.expect_err("apply refused"));
+    assert_eq!(ix.state().await.expect("state").commit, c1);
+    let after = ix.dump().await.expect("dump");
+    assert!(
+        after.identities.iter().all(|i| i.record.user_id != c_id),
+        "C indexed"
+    );
+    assert!(
+        after.keys.iter().all(|(owner, _)| *owner != c_id),
+        "a key indexed under C"
+    );
+    assert_eq!(after.keys, before.keys);
+
+    // (2) the reader is now not verified: the next apply reads nothing
+    match ix.apply(reader, c2).await.expect_err("apply refused again") {
+        IndexError::Store(StoreError::NotVerified { fault }) => {
+            assert_eq!(fault, sigillr_store::Fault::ObjectMismatch(k))
+        }
+        other => panic!("expected NotVerified, got {other:?}"),
+    }
+
+    // (3) a fresh reader (a new integrity) still refuses K on a rebuild; the live schema stays
+    let fresh = Reader::open(tr.path(), reader.trusted()).expect("fresh reader");
+    mismatch(ix.rebuild(&fresh, c2).await.expect_err("rebuild refused"));
+    assert_eq!(ix.state().await.expect("state").commit, c1);
+    assert_eq!(ix.dump().await.expect("dump").keys, before.keys);
+
+    // (4) and so does a prepare
+    let fresh2 = Reader::open(tr.path(), reader.trusted()).expect("fresh reader");
+    mismatch(ix.prepare(&fresh2, c2).await.expect_err("prepare refused"));
+}
+
+/// Registers two identities on a fresh registry and indexes the second commit: (c1, c2).
+async fn indexed_at_second(reg: &Registry, ix: &Index) -> (CommitId, CommitId) {
+    let c1 = reg
+        .register(register_request(1, now()), now())
+        .expect("register 1")
+        .commit;
+    let c2 = reg
+        .register(register_request(2, now()), now())
+        .expect("register 2")
+        .commit;
+    ix.ensure(reg.reader(), c2).await.expect("ensure at c2");
+    (c1, c2)
+}
+
+/// A reader of `reg`'s repository with no floor and a fresh integrity.
+fn bare_reader(reg: &Registry) -> sigillr_store::Reader {
+    sigillr_store::Reader::open(reg.reader().path(), reg.reader().trusted()).expect("reader")
+}
+
+/// DEF-008 R-2: applying a head behind the index's commit is refused; nothing is rebuilt.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn apply_refuses_head_behind_index_commit() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (c1, c2) = indexed_at_second(reg, &ix).await;
+    let reader = bare_reader(reg);
+    match ix.apply(&reader, c1).await {
+        Err(IndexError::Store(sigillr_store::StoreError::RolledBack { recorded, head })) => {
+            assert_eq!((recorded, head), (c2, c1))
+        }
+        other => panic!("expected RolledBack, got {other:?}"),
+    }
+    assert_eq!(ix.state().await.expect("state").commit, c2);
+    assert_eq!(
+        reader.integrity().not_verified(),
+        Some(sigillr_store::Fault::RolledBack {
+            recorded: c2,
+            head: c1
+        })
+    );
+}
+
+/// DEF-008 R-2: a full rebuild at a head behind the live index's commit is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rebuild_refuses_head_behind_live_commit() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let (c1, c2) = indexed_at_second(reg, &ix).await;
+    let reader = bare_reader(reg);
+    match ix.rebuild(&reader, c1).await {
+        Err(IndexError::Store(sigillr_store::StoreError::RolledBack { recorded, head })) => {
+            assert_eq!((recorded, head), (c2, c1))
+        }
+        other => panic!("expected RolledBack, got {other:?}"),
+    }
+    assert_eq!(ix.state().await.expect("state").commit, c2);
+    // a rebuild at the index's own commit, or a descendant, is fine
+    let fresh = bare_reader(reg);
+    ix.rebuild(&fresh, c2).await.expect("rebuild at c2");
+    assert_eq!(ix.floor().await.expect("floor"), Some(c2));
+}
+
+/// DEF-008 R-3: `discard` drops the live and the next schema; the floor is gone with them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn discard_drops_both_schemas() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    assert_eq!(ix.floor().await.expect("floor"), None);
+    let (_c1, c2) = indexed_at_second(reg, &ix).await;
+    ix.prepare(reg.reader(), c2).await.expect("prepare next");
+    let before = ix.status().await.expect("status");
+    assert!(before.live_hash.is_some() && before.next_hash.is_some());
+    assert_eq!(ix.floor().await.expect("floor"), Some(c2));
+    let mut rx = ix.watch_applied();
+    assert_eq!(*rx.borrow_and_update(), Some(c2));
+
+    ix.discard().await.expect("discard");
+    let after = ix.status().await.expect("status");
+    assert_eq!((after.live_hash, after.next_hash), (None, None));
+    assert_eq!(ix.floor().await.expect("floor"), None);
+    assert_eq!(ix.applied(), None);
+    assert!(rx.has_changed().expect("sender alive"));
 }

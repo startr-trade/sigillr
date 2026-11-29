@@ -87,27 +87,6 @@ fn ts(t: OffsetDateTime) -> prost_types::Timestamp {
     }
 }
 
-fn pb_value(v: serde_json::Value) -> prost_types::Value {
-    use prost_types::value::Kind;
-    let kind = match v {
-        serde_json::Value::Null => Kind::NullValue(0),
-        serde_json::Value::Bool(b) => Kind::BoolValue(b),
-        serde_json::Value::Number(n) => Kind::NumberValue(n.as_f64().unwrap_or(0.0)),
-        serde_json::Value::String(s) => Kind::StringValue(s),
-        serde_json::Value::Array(a) => Kind::ListValue(prost_types::ListValue {
-            values: a.into_iter().map(pb_value).collect(),
-        }),
-        serde_json::Value::Object(o) => Kind::StructValue(pb_struct(o)),
-    };
-    prost_types::Value { kind: Some(kind) }
-}
-
-fn pb_struct(o: serde_json::Map<String, serde_json::Value>) -> prost_types::Struct {
-    prost_types::Struct {
-        fields: o.into_iter().map(|(k, v)| (k, pb_value(v))).collect(),
-    }
-}
-
 fn identity(i: Identity) -> pb::Identity {
     pb::Identity {
         user_id: i.user_id,
@@ -115,10 +94,13 @@ fn identity(i: Identity) -> pb::Identity {
         pseudonym: i.pseudonym,
         proofing: word(&i.proofing),
         status: word(&i.status),
-        pending_recovery: match i.pending_recovery {
-            Some(serde_json::Value::Object(o)) => Some(pb_struct(o)),
-            _ => None,
-        },
+        pending_recovery: i.pending_recovery.map(|p| pb::PendingRecovery {
+            recovery_id: p.recovery_id,
+            new_key: p.new_key,
+            authorised_by: word(&p.authorised_by),
+            requested_at: Some(ts(p.requested_at)),
+            effective_after: Some(ts(p.effective_after)),
+        }),
     }
 }
 
@@ -149,6 +131,8 @@ fn key(k: Key) -> pb::Key {
         not_after: k.not_after.map(ts),
         revoked: k.revoked.map(revocation),
         issuer: Some(issuer(k.issuer)),
+        ca_status: k.ca_status.map(|c| word(&c)),
+        ca_checked_at: k.ca_checked_at.map(ts),
     }
 }
 
@@ -162,6 +146,8 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         not_after: k.not_after.map(ts),
         revoked: k.revoked.map(revocation),
         issuer: Some(issuer(k.issuer)),
+        ca_status: k.ca_status.map(|c| word(&c)),
+        ca_checked_at: k.ca_checked_at.map(ts),
         user_id: k.user_id,
         identity: Some(identity(k.identity)),
         registry_commit: k.registry_commit,

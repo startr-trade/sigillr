@@ -133,6 +133,14 @@ impl AuditEvent {
 pub trait AuditSink: Send + Sync + 'static {
     /// Records one event.
     fn emit(&self, e: AuditEvent);
+
+    /// Whether new audited actions may start (Q-6): `false` while the sink's spool is short of
+    /// room, and those actions are then refused with 503 `audit_unavailable` until it drains.
+    /// `emit` still records every event of an action already past this check. Sinks that cannot
+    /// run short keep the default, `true`.
+    fn accepting(&self) -> bool {
+        true
+    }
 }
 
 /// Writes one JSON line per event on the `tracing` target `audit`. The default until the S3

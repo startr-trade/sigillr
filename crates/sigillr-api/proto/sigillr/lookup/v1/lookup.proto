@@ -5,13 +5,12 @@
 //
 // Errors: INVALID_ARGUMENT, NOT_FOUND and UNAVAILABLE, with the JSON problem's `code`
 // (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found, index_behind,
-// index_unavailable) in the `sigillr-code` metadata key.
+// index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
 
 syntax = "proto3";
 
 package sigillr.lookup.v1;
 
-import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 service Lookup {
@@ -65,8 +64,22 @@ message Identity {
   string proofing = 4;
   // `active`, `disabling`, `disabled` or `retired`.
   string status = 5;
-  // A pending or recent recovery; absent until recovery exists.
-  google.protobuf.Struct pending_recovery = 6;
+  // The recovery waiting for its deadline; absent when none is pending.
+  PendingRecovery pending_recovery = 6;
+}
+
+// A recovery waiting for its deadline: the key it will bind, the second factor that
+// authorised it, and when it takes effect unless one of the identity's bound keys cancels it.
+message PendingRecovery {
+  // The recovery's id: 26 Crockford base32 characters.
+  string recovery_id = 1;
+  // The fingerprint of the key it will bind.
+  string new_key = 2;
+  // `totp`, `recovery_code` or `passkey`.
+  string authorised_by = 3;
+  google.protobuf.Timestamp requested_at = 4;
+  // When it takes effect unless cancelled.
+  google.protobuf.Timestamp effective_after = 5;
 }
 
 // A key, as listed in an identity lookup.
@@ -77,8 +90,9 @@ message Key {
   string key_type = 2;
   // `login` or `signing`.
   string usage = 3;
-  // `active`, `not_yet_valid`, `expired` or `revoked`, at `checked_at`. Clients must treat
-  // any value they do not know as not valid.
+  // `active`, `not_yet_valid`, `expired`, `revoked` or `suspended` (the issuing CA has put the
+  // certificate on hold), at `checked_at`. Clients must treat any value they do not know as not
+  // valid.
   string status = 4;
   google.protobuf.Timestamp not_before = 5;
   // Absent when the key does not expire.
@@ -86,6 +100,12 @@ message Key {
   // Absent unless revoked.
   Revocation revoked = 7;
   Issuer issuer = 8;
+  // CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
+  // the last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must
+  // treat any value but `good` as not valid.
+  optional string ca_status = 9;
+  // When the CA's `good` answer was checked; absent otherwise.
+  google.protobuf.Timestamp ca_checked_at = 10;
 }
 
 // The answer to GetKey.
@@ -108,6 +128,10 @@ message KeyLookup {
   uint32 cache_max_age_seconds = 13;
   // The instance that answered: its origin, the same value as its OpenID Connect `iss`.
   string instance = 14;
+  // As in Key.
+  optional string ca_status = 15;
+  // As in Key.
+  google.protobuf.Timestamp ca_checked_at = 16;
 }
 
 // The answer to GetIdentity.

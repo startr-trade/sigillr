@@ -1,0 +1,9 @@
+# The namespace sigillr runs in; Pod Security "restricted" is enforced (B-063).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

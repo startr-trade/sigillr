@@ -1,0 +1,15 @@
+# The migrate job's verified copy of the public registry (FTR-008): never the server's volume
+# (sigillr-registry), never mounted by the server. Public data only; losing it costs one full clone.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sigillr-migrate-copy
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: migrate
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

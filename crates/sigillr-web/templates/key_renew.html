@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block title %}Record the new validity{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Record the new validity</h1>
+<p class="mt-4">Your certificate authority renewed the certificate your browser presented. Its key, <code class="font-mono">{{ fingerprint }}</code>, is already registered to your identity.</p>
+<dl class="mt-4 space-y-1">
+<div><dt class="inline font-semibold">Recorded validity ends</dt> <dd class="inline font-mono">{{ recorded_not_after }}</dd></div>
+<div><dt class="inline font-semibold">New validity ends</dt> <dd class="inline font-mono">{{ presented_not_after }}</dd></div>
+{% if let Some((from, to)) = issuer_change %}
+<div><dt class="inline font-semibold">Issuer</dt> <dd class="inline">{{ from }} → {{ to }}</dd></div>
+{% endif %}
+</dl>
+<p class="mt-4 text-sm text-muted">Recording it publishes the new end of validity{% if issuer_change.is_some() %} and the new issuer{% endif %} in the public registry, permanently. Nothing else of the certificate is published.</p>
+<form method="post" action="/keys/renew" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="fingerprint" value="{{ fingerprint_full }}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Record the new validity</button>
+</form>
+{% endblock %}

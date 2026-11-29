@@ -11,11 +11,23 @@
 
 Sigillr is a public identity registry. People and organisations register the public keys of their certificates under a pseudonymous user_id, log in with the certificate they belong to, and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the user_id. It holds no personally identifiable data.
 
-Documentation: <https://startr-trade.github.io/sigillr/> (the user guide sources are in [docs/guide/](docs/guide/)). To contribute, see [CONTRIBUTING](CONTRIBUTING.md); to report a vulnerability, see [SECURITY](SECURITY.md).
+Documentation: <https://sigillr.startr.trade> (the user guide sources are in [docs/guide/](docs/guide/)). To contribute, see [CONTRIBUTING](CONTRIBUTING.md); to report a vulnerability, see [SECURITY](SECURITY.md).
 
 ## Status
 
-Early. Version 0.1.0 claims the name and answers `--version` and `--help`; the registry itself is still being built.
+Released version: 0.2.0
+
+- Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
+- Look up a key, a certificate or a user_id and get the bound identity and its status.
+- Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id.
+- Recover an identity with a second factor (an authenticator code, recovery codes or a passkey), and verify the registry's git history.
+- Run it from the container image or with the quickstart, and install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
+- Read the [user guide](docs/guide/).
+- Each release carries checksums, an SBOM and a build-provenance attestation.
+
+The public instance is run by provr at sigillr.provr.dev.
+
+Everything else is planned: see [the roadmap](docs/guide/roadmap.md).
 
 ## Install
 
@@ -25,13 +37,43 @@ cargo install sigillr
 
 Or a prebuilt binary from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
 
-## Quick start
+Build from source, then ask the command what it does:
 
 ```sh
-sigillr --help
-sigillr --version
+cargo build --release --locked
+./target/release/sigillr --help
 ```
+
+See [Running an instance](docs/guide/running.md) for how to run it.
+
+## Quick start
+
+Start a local Sigillr and register an identity you can look up, with one command (needs Docker, `openssl`, `ssh-keygen` and `curl`):
+
+```sh
+git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
+```
+
+It makes a self-signed certificate, signs up with it over mutual TLS and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
+
+## How Sigillr differs
+
+- You log in with the certificate whose key you register.
+- Every binding is in a public git history that anyone can read and mirror.
+- It holds no personal data.
+
+See [how Sigillr compares](docs/guide/comparison.md).
+
+## What an answer proves
+
+An answer says a key is bound to a pseudonymous `user_id`, and in what state. It does not say who the person is. See [the threat model](docs/guide/threat-model.md).
+
+## Taking part
+
+Read [Taking part](docs/guide/contributing.md) and [CONTRIBUTING](CONTRIBUTING.md). Planned work is on the [public board](https://github.com/startr-trade/sigillr-board). Report a vulnerability privately: see [SECURITY](SECURITY.md).
 
 ## License
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+The public root bundle in `crates/sigillr-pki/public-roots/` is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.

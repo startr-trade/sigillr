@@ -1,21 +1,277 @@
 # Configuration
 
-Every setting below is **planned**: no code reads any of them yet. The table fixes the intended
-behaviour and defaults so that operators and later releases agree. It mirrors the architecture
-view of configuration; a value marked "open question" is not yet decided.
+sigillr reads its configuration from the environment, once, at start. A change means a restart.
+Every variable is `SIGILLR_<NAME>`. A secret (marked *secret* below) may instead be given as
+`SIGILLR_<NAME>_FILE`, the path of a file holding it, such as a mounted Kubernetes Secret; the
+file's trailing newline is stripped. Setting both forms is an error. An empty value counts as not
+set.
 
-| Setting | Default | Status |
-|---|---|---|
-| accepted certificate issuers | open question | planned |
-| registry repository location | none; required | planned |
-| index database | none; required, disposable | planned |
-| waiting window for recovery and disable requests | 48 hours | planned |
-| authorisation code lifetime | 60 seconds, single use, PKCE (S256) required | planned |
-| ID token lifetime | 5 minutes | planned |
-| access token lifetime | 10 minutes, sender-constrained (RFC 8705 mTLS or RFC 9449 DPoP) | planned |
-| refresh token | rotated on every use; idle limit 7 days; absolute limit 30 days, never past the login certificate's expiry | planned |
-| CA revocation re-check | at every login and every token refresh | planned |
-| cached OCSP/CRL answer reuse | until its nextUpdate, at most 1 hour; no fresh answer means refusal | planned |
+The one-off commands read their database addresses the same way: `sigillr migrate` takes
+`SIGILLR_PRIVATE_DATABASE_URL` or `SIGILLR_PRIVATE_DATABASE_URL_FILE`, and `sigillr index prepare`
+and `sigillr index status` take `SIGILLR_INDEX_DATABASE_URL` or `SIGILLR_INDEX_DATABASE_URL_FILE`,
+with the same rules. The Kubernetes migration Job mounts the two addresses as files, so no
+database password is in its environment.
 
-The token values follow the OAuth 2.0 Security Best Current Practice (RFC 9700). The index database
-can be deleted at any time: it is rebuilt from the registry repository.
+The service refuses to start, exit code 78, when a required setting is missing or any value is
+invalid. It names every problem, one per line, so they can all be fixed in one pass. A `SIGILLR_*`
+variable that names no setting is logged as a warning (it is likely a typo) and otherwise ignored.
+
+`sigillr config show` prints each setting's effective value and where it came from (default, env
+or file). Secrets are printed as `(set)`, never their value.
+
+| Setting | Variable | Default | Status |
+|---|---|---|---|
+| registry repository location | `SIGILLR_REGISTRY_PATH` | required | read |
+| registry signing key | `SIGILLR_REGISTRY_SIGNING_KEY_FILE` | required | read |
+| extra trusted registry signers | `SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE` | unset | read |
+| registry housekeeping interval | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| index database (*secret*) | `SIGILLR_INDEX_DATABASE_URL` | required | read |
+| index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
+| index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
+| index catch-up timeout | `SIGILLR_INDEX_CATCHUP_TIMEOUT` | `2s` | read |
+| registry clone address | `SIGILLR_SYNC_UPSTREAM` | unset | read |
+| pinned registry instance | `SIGILLR_SYNC_INSTANCE` | unset | read |
+| pinned registry signers | `SIGILLR_SYNC_TRUSTED_SIGNERS` | unset | read |
+| registry copy directory | `SIGILLR_SYNC_CLONE` | unset | read |
+| registry clone connection host | `SIGILLR_SYNC_CONNECT_TO` | unset | read |
+| registry clone CA certificates | `SIGILLR_SYNC_CA_FILE` | unset | read |
+| registry clone time limit | `SIGILLR_SYNC_TIMEOUT` | `120s` | read |
+| registry clone connect timeout | `SIGILLR_SYNC_CONNECT_TIMEOUT` | `5s` | read |
+| registry clone size limit | `SIGILLR_SYNC_MAX_BYTES` | `512MiB` | read |
+| registry clone object limit | `SIGILLR_SYNC_MAX_OBJECTS` | `5000000` | read |
+| private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
+| private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
+| ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
+| public origin (OIDC issuer) | `SIGILLR_PUBLIC_ORIGIN` | required | read |
+| listen address | `SIGILLR_LISTEN` | `0.0.0.0:8443` | read |
+| certificate host origin | `SIGILLR_CERT_ORIGIN` | unset | read |
+| public host TLS certificate | `SIGILLR_TLS_CERT_FILE` | required | read |
+| public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
+| certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
+| certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
+| key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
+| shutdown grace | `SIGILLR_SHUTDOWN_GRACE` | `25s` | read |
+| log filter | `SIGILLR_LOG` | `info` | read |
+| log format | `SIGILLR_LOG_FORMAT` | json when stdout is not a terminal, else text | read |
+| lookup cache lifetime | `SIGILLR_LOOKUP_CACHE_MAX_AGE` | `60s` | read |
+| waiting window for recovery and disable | `SIGILLR_WAITING_WINDOW` | `48h` | read |
+| authorisation code lifetime | `SIGILLR_AUTH_CODE_LIFETIME` | `60s` | read |
+| ID token lifetime | `SIGILLR_ID_TOKEN_LIFETIME` | `5m` | read |
+| access token lifetime | `SIGILLR_ACCESS_TOKEN_LIFETIME` | `10m` | read |
+| authorisation screen lifetime | `SIGILLR_AUTHORIZE_TXN_TTL` | `10m` | read |
+| oldest DPoP proof accepted | `SIGILLR_DPOP_MAX_AGE` | `60s` | read |
+| DPoP clock skew | `SIGILLR_DPOP_SKEW` | `5s` | read |
+| client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
+| pushed request lifetime | `SIGILLR_PAR_LIFETIME` | `60s` | read |
+| every client must push its requests | `SIGILLR_REQUIRE_PAR` | `false` | read |
+| refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
+| refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
+| cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
+| OCSP/CRL clock skew allowed | `SIGILLR_REVOCATION_SKEW` | `5m` | read |
+| OCSP/CRL request timeout | `SIGILLR_REVOCATION_FETCH_TIMEOUT` | `3s` | read |
+| revocation check timeout | `SIGILLR_REVOCATION_TOTAL_TIMEOUT` | `6s` | read |
+| CA revocation sweep interval | `SIGILLR_REVOCATION_SWEEP_INTERVAL` | `1h` | read |
+| CRL cache size | `SIGILLR_REVOCATION_CRL_CACHE_BYTES` | `64MiB` | read |
+| revocation fetches to private addresses | `SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES` | `false` | read |
+| accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
+| accept public certificate authorities | `SIGILLR_PUBLIC_ROOTS` | `true` | read |
+| public root bundle, replacing the built-in one | `SIGILLR_PUBLIC_ROOTS_FILE` | unset | read |
+| OIDC operator clients file | `SIGILLR_CLIENTS_FILE` | unset | read |
+| client registration initial token hashes (*secret*) | `SIGILLR_DCR_INITIAL_TOKEN_HASHES` | unset | read |
+| sealer | `SIGILLR_SEALER` | `local` | read |
+| sealing key (*secret*) | `SIGILLR_SEAL_KEY` | required | read |
+| OIDC signing key lifetime | `SIGILLR_OIDC_KEY_LIFETIME` | `90d` | read |
+| OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
+| OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
+| OIDC RSA key size | `SIGILLR_OIDC_RSA_BITS` | `2048` | read |
+| TOTP key service address | `SIGILLR_TRANSIT_ADDR` | unset | read |
+| TOTP key service mount | `SIGILLR_TRANSIT_MOUNT` | `transit` | read |
+| TOTP key name | `SIGILLR_TRANSIT_TOTP_KEY` | `sigillr-totp` | read |
+| TOTP key service token file | `SIGILLR_TRANSIT_TOKEN_FILE` | unset | read |
+| TOTP key service CA certificates | `SIGILLR_TRANSIT_CA_FILE` | unset | read |
+| TOTP key service timeout | `SIGILLR_TRANSIT_TIMEOUT` | `2s` | read |
+| second-factor failures before lockout | `SIGILLR_2FA_MAX_FAILURES` | `5` | read |
+| second-factor failure window | `SIGILLR_2FA_WINDOW` | `15m` | read |
+| second-factor lockout | `SIGILLR_2FA_LOCKOUT` | `15m` | read |
+| two-factor set-up lifetime | `SIGILLR_2FA_ENROL_TTL` | `10m` | read |
+| name shown by authenticator apps | `SIGILLR_TOTP_ISSUER` | `Sigillr` | read |
+| recovery-code hash memory (KiB) | `SIGILLR_ARGON2_M_KIB` | `19456` | read |
+| recovery-code hash passes | `SIGILLR_ARGON2_T` | `2` | read |
+| recovery-code hash lanes | `SIGILLR_ARGON2_P` | `1` | read |
+| concurrent slow hashes | `SIGILLR_SLOW_HASH_CONCURRENCY` | `2` | read |
+| pending second-factor renewal lifetime (seconds) | `SIGILLR_2FA_RENEW_PENDING_TTL_SECS` | `600` | read |
+| second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
+| recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
+| recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
+| audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
+| audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |
+| audit writer key id | `SIGILLR_AUDIT_S3_ACCESS_KEY_ID` | unset | read |
+| audit writer secret key (*secret*) | `SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY` | unset | read |
+| audit retention | `SIGILLR_AUDIT_RETENTION` | `2557d` | read |
+| audit spool directory | `SIGILLR_AUDIT_SPOOL_DIR` | unset | read |
+| audit spool limit | `SIGILLR_AUDIT_SPOOL_MAX` | `1GiB` | read |
+| audit batch size | `SIGILLR_AUDIT_BATCH_MAX_BYTES` | `1MiB` | read |
+| audit batch age | `SIGILLR_AUDIT_BATCH_MAX_AGE` | `5s` | read |
+| logout delivery timeout (seconds) | `SIGILLR_LOGOUT_TIMEOUT_SECS` | `5` | read |
+| logout token lifetime (seconds) | `SIGILLR_LOGOUT_TOKEN_TTL_SECS` | `120` | read |
+| logout retry waits (seconds) | `SIGILLR_LOGOUT_BACKOFF_SECS` | `10,60,300,1800,7200` | read |
+| logout deliveries in flight | `SIGILLR_LOGOUT_MAX_IN_FLIGHT` | `8` | read |
+| logout deliveries to private addresses | `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS` | `false` | read |
+
+Status `read` means this release's binary reads and checks the setting; `reserved` means the name
+is documented and accepted, but not read yet. Some settings are read and checked now but used
+only by a later release: the code, token and refresh lifetimes, and the
+OCSP/CRL cache limit.
+
+Audit events go to an object-locked S3-compatible bucket when `SIGILLR_AUDIT_S3_ENDPOINT` is set
+(`https://…`; `http://` only for a local test store). `SIGILLR_AUDIT_S3_BUCKET`,
+`SIGILLR_AUDIT_S3_ACCESS_KEY_ID`, `SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY` and
+`SIGILLR_AUDIT_SPOOL_DIR` are then required. `SIGILLR_AUDIT_RETENTION` may only be lengthened.
+Without an endpoint, audit events are only logged, which is for development only; `/readyz` then
+reports `"audit": {"sink": "tracing"}`. See [Auditing](auditing.md).
+
+When an authorisation, a key or a certificate is revoked, each client that registered a
+`backchannel_logout_uri` is sent an OpenID Connect Back-Channel Logout token. A delivery that
+fails is retried five times over about two and a half hours (after 10 s, 1 min, 5 min, 30 min
+and 2 h, `SIGILLR_LOGOUT_BACKOFF_SECS`, a comma-separated list of seconds), then given up.
+Receivers must be `https` with a certificate from a public CA, on a public address;
+`SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS=true` also allows internal addresses and loopback `http`,
+for tests and local clusters only.
+
+Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
+OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The
+token file is re-read when it changes. Without a Transit engine, setting up two-factor answers
+`503`.
+
+## Formats
+
+- **Durations** are written as `60s`, `5m`, `48h` or `7d`, and must be longer than zero.
+- **Counts** are whole numbers of at least 1.
+- **The public origin** is `https://host[:port]` with no path, query or fragment. It is also the
+  OpenID Connect issuer. `http://127.0.0.1…` and `http://localhost…` are accepted for local
+  development only.
+- **Database URLs** use the `postgres://` or `postgresql://` scheme. They carry a password, so
+  they are never printed or logged.
+- **The registry signing key** is the path of an OpenSSH Ed25519 private key file. Its content is
+  never printed.
+- **The log format** is `json` or `text`.
+
+## Notes
+
+- The code, token and refresh lifetimes, the pushed request lifetime and the OCSP/CRL cache
+  limit follow the OAuth 2.0 Security Best Current Practice (RFC 9700). They may only be
+  shortened: a value above the default is refused. The pushed request lifetime is at least
+  `10s`.
+- The refresh token is rotated on every use, and never outlives the login certificate. The CA
+  revocation status is re-checked at every login and every token refresh; with no fresh OCSP or
+  CRL answer, a login is refused.
+- The housekeeping interval, connection counts and index intervals are starting values, to be
+  tuned by benchmark.
+- Three kinds of certificate sign up and log in:
+  - self-signed certificates, always;
+  - certificates from the operator's own certificate authorities: `SIGILLR_ACCEPTED_ISSUERS` is
+    the path of a PEM bundle of them (unset: none). They are tried first, and a leaf with no
+    extended key usage, or one that allows client authentication, is accepted;
+  - certificates that public certificate authorities issue to persons, under the public roots
+    built into the binary: Mozilla's web and email roots, generated from CCADB's published report
+    (`make public-roots`, refreshed and committed at each release; its source, date and hashes
+    are in `crates/sigillr-pki/public-roots/SOURCE`). Roots with a Mozilla distrust date for every
+    purpose they are trusted for, or with name constraints Mozilla applies, are left out.
+    `SIGILLR_PUBLIC_ROOTS_FILE` replaces the built-in set with another PEM bundle; a file that
+    cannot be read or holds no certificate stops the start (exit code 78).
+- Which public-CA certificates are a person's identity: every intermediate must allow client
+  authentication or email protection (or carry no extended key usage), and the leaf must be
+  marked for client authentication or email protection. A leaf marked for server authentication
+  is refused as `server_certificate`, even when it also allows client authentication; a leaf with
+  no extended key usage is refused as `issuer_not_accepted`. In short, under a public root:
+  - no extended key usage: refused;
+  - client authentication: accepted;
+  - email protection only: accepted (an operator CA refuses it);
+  - server authentication, alone or with client authentication: refused (an operator CA accepts
+    the dual-use one).
+- `SIGILLR_PUBLIC_ROOTS=false` turns the public roots off: only self-signed certificates and the
+  operator's CAs are accepted, and `SIGILLR_PUBLIC_ROOTS_FILE` is ignored with a warning. Keys
+  already bound under a public root then fail login with `issuer_not_accepted`; their CA
+  revocation sweep and their lookup status go on, and their existing OIDC refresh grants keep
+  refreshing until their absolute lifetime, since the refresh re-check does not verify the
+  chain. The start log says how many anchors each set holds: `accepted issuers: operator=<n>
+  public=<m>`. OIDC `tls_client_auth` trusts only the operator's CAs, never the public roots.
+- Install the certificate with its intermediate certificates: browsers send what was installed,
+  and Sigillr fetches no missing intermediates. The server names no CA in its certificate
+  request, so browsers offer every client certificate they hold.
+- What is kept and published: nothing of a certificate's subject or alternative names (a name or
+  an email address in it) is stored, logged or published. The registry publishes permanently the
+  public key, its validity and the issuing CA's name; the private store keeps the serial, the
+  issuing CA's certificate, the OCSP and CRL addresses and the end of validity, for revocation
+  checks. Anyone who holds the certificate can compute its key's fingerprint and find the
+  user_id, and version 2 of the permanence notice says so before anything is published.
+- OCSP privacy: each OCSP request tells the CA that the certificate with this serial is in use
+  with this Sigillr instance, at login when no answer is cached and at each sweep (at most hourly
+  per key). A CRL fetch reveals nothing about one certificate.
+- With `SIGILLR_CERT_ORIGIN` unset, one host serves both the public pages and the certificate
+  login (single-host development mode). When it is set, its host is the certificate host's TLS
+  name, and `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` become
+  required: that host's own server certificate and key.
+- Passkeys (FTR-010) are bound to the certificate host: its host name is their relying-party ID
+  and its origin the only one they answer (in single-host mode, `SIGILLR_PUBLIC_ORIGIN`'s).
+  There is no setting of their own. **Renaming the certificate host orphans every passkey**:
+  people then recover with a code and add their passkeys again.
+- `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
+  certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
+  without a restart.
+- `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
+  signs the form tokens.
+- `SIGILLR_SEALER` is `local`, the only sealer so far: the OIDC signing keys are sealed at rest
+  with AES-256-GCM under `SIGILLR_SEAL_KEY`, which is then required: 32 random bytes in base64
+  (for example `openssl rand -base64 32`). Keep it apart from the private store's backups, so a
+  stolen backup alone opens nothing.
+- `SIGILLR_CLIENTS_FILE` is the path of the YAML file of operator-registered OIDC clients (see
+  the OpenID Connect page); unset, there are none. Changes take effect at the next start.
+- `SIGILLR_DCR_INITIAL_TOKEN_HASHES` is a comma-separated list of the SHA-256 hashes, in hex, of
+  the initial access tokens that may register clients at `/oauth2/register`
+  (`sigillr oidc new-initial-token` prints a token and its hash). Unset, every registration is
+  refused with `401`.
+- The signing keys rotate as ADR-0003 decides: each signs for `SIGILLR_OIDC_KEY_LIFETIME`, is
+  published `SIGILLR_OIDC_KEY_PREPUBLISH` before it signs, and stays published
+  `SIGILLR_OIDC_KEY_OVERLAP` after. `SIGILLR_OIDC_RSA_BITS` is at least 2048 (RFC 7518).
+- On SIGTERM the service stops accepting connections and gives requests in flight
+  `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
+- The index database can be deleted at any time: it is rebuilt from the registry repository.
+- The `SIGILLR_SYNC_*` settings are read by `sigillr sync` and by `sigillr migrate`, not by the
+  server. `SIGILLR_SYNC_UPSTREAM` is an instance's clone address
+  (`https://<origin>/registry.git`; `http://` only to a loopback address, and never with user
+  info). With it set, `SIGILLR_SYNC_INSTANCE` (the origin the registry must name) and
+  `SIGILLR_SYNC_TRUSTED_SIGNERS` (an OpenSSH `allowed_signers` file, the trust anchor, taken out
+  of band) are required. `SIGILLR_SYNC_CLONE` is the copy's directory: `sigillr sync` requires
+  it, and `migrate` uses a scratch directory without it. `SIGILLR_SYNC_CONNECT_TO` is a
+  `host:port` to connect to while the certificate is still checked against the clone address's
+  name. `SIGILLR_SYNC_CA_FILE` holds PEM certificates that replace the system roots; an empty
+  file means the system roots. `SIGILLR_SYNC_MAX_BYTES` is a size such as `512MiB`. The time,
+  size and object limits are placeholders until the `sync_clone_throughput` bench measures them
+  (see [Running](running.md)).
+- The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.
+- Metrics (FEAT-024) use the standard OpenTelemetry variables, not `SIGILLR_*` ones, and are not in
+  the table above. `OTEL_EXPORTER_OTLP_ENDPOINT` is the collector's `http` or `https` URL (OTLP over
+  gRPC); unset, metrics are off and the server starts as usual. `OTEL_METRIC_EXPORT_INTERVAL` is the
+  export interval in milliseconds (default `60000`). `OTEL_SERVICE_NAME` overrides `service.name`
+  (default `sigillr`). `OTEL_EXPORTER_OTLP_HEADERS` carries credentials for the collector and is
+  never logged. An unparsable endpoint or interval stops the server, naming the variable. On
+  shutdown the last metrics are flushed (at most five seconds).
+
+## Metrics
+
+Every label value is from a closed list; no metric carries a user id, key or certificate detail.
+
+- `sigillr.revocation.checks` (`sigillr_revocation_checks_total`, `{check}`): labels `source`
+  (`staple`, `ocsp`, `crl`, `none`) and `result` (`good`, `revoked`, `unknown`, `held`).
+- `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`, gauge, `{key}`): CA-issued
+  keys with no fresh revocation answer, set at the end of each CA sweep.
+- `sigillr.ca.held_keys` (`sigillr_ca_held_keys`, gauge, `{key}`): bound keys whose certificate
+  their CA has put on hold, set at the end of each CA sweep (FTR-013).
+- `sigillr.ca.hold_events` (`sigillr_ca_hold_events_total`, `{event}`): label `event` (`held`,
+  `lifted`, `final`), each change in a CA's hold on a bound key (FTR-013).
+- `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
+- `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
+  `effective`, `cancelled`, `lapsed`).

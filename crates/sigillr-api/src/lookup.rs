@@ -12,11 +12,13 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
-use sigillr_model::{CommitId, Fingerprint, names};
+use sigillr_model::{CommitId, Fingerprint, UserId};
+use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
-use crate::answer::{IdentityLookup, KeyLookup, Problem};
+use crate::answer::{CaStatus, IdentityLookup, KeyLookup, Problem};
+use crate::ca::CaState;
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
 
@@ -85,44 +87,81 @@ fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
         })
 }
 
-/// Looks up the key `fp` (any accepted form): the answer and its cache lifetime.
+/// The CA status of a CA-issued key (`None` for any other): from the configured source, else
+/// unknown.
+async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
+    if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
+        return None;
+    }
+    Some(match &s.ca_status {
+        Some(source) => source.state(&k.fingerprint).await,
+        None => CaState::UNKNOWN,
+    })
+}
+
+/// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
+/// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
 pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
     let fp = Fingerprint::from_str(fp).map_err(|_| Problem::invalid_fingerprint())?;
     fresh(s).await?;
     let (answer, commit) = s.index.key(&fp).await.map_err(|e| index_problem(&e))?;
     let now = OffsetDateTime::now_utc();
     match answer {
-        None => Err(Problem::key_not_found(
-            commit.to_string(),
-            max_age(s.cache_max_age, now, &[]),
-        )),
+        None => {
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::NotFound);
+            Err(Problem::key_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
         Some(a) => {
             let n = max_age(s.cache_max_age, now, &[&a.key]);
             let inst = instance(s, commit)?;
-            Ok((KeyLookup::from_answer(&a, now, n, &inst), n))
+            s.metrics
+                .lookup(LookupKey::Fingerprint, LookupResult::Found);
+            let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
+            if let Some(st) = ca_state(s, &a.key).await {
+                (answer.status, answer.ca_status, answer.ca_checked_at) =
+                    CaStatus::apply(answer.status, st);
+            }
+            Ok((answer, n))
         }
     }
 }
 
-/// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime.
+/// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime. The id
+/// is checked only against the grammar every stored user_id has ([`UserId::from_registry`]), not
+/// the sign-up rules, so an id admitted on appeal answers too (FEAT-021, MNT-006).
 pub(crate) async fn lookup_identity(
     s: &ApiState,
     id: &str,
 ) -> Result<(IdentityLookup, u32), Problem> {
-    let id = names::check_user_id(id).map_err(|_| Problem::invalid_user_id())?;
+    let id = UserId::from_registry(&id.to_lowercase()).map_err(|_| Problem::invalid_user_id())?;
     fresh(s).await?;
     let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;
     let now = OffsetDateTime::now_utc();
     match answer {
-        None => Err(Problem::identity_not_found(
-            commit.to_string(),
-            max_age(s.cache_max_age, now, &[]),
-        )),
+        None => {
+            s.metrics.lookup(LookupKey::UserId, LookupResult::NotFound);
+            Err(Problem::identity_not_found(
+                commit.to_string(),
+                max_age(s.cache_max_age, now, &[]),
+            ))
+        }
         Some(a) => {
             let keys: Vec<_> = a.keys.iter().collect();
             let n = max_age(s.cache_max_age, now, &keys);
             let inst = instance(s, commit)?;
-            Ok((IdentityLookup::from_answer(&a, now, n, &inst), n))
+            s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
+            let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
+            for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
+                if let Some(st) = ca_state(s, record).await {
+                    (wire.status, wire.ca_status, wire.ca_checked_at) =
+                        CaStatus::apply(wire.status, st);
+                }
+            }
+            Ok((answer, n))
         }
     }
 }
@@ -154,11 +193,11 @@ pub(crate) async fn lookup_identity(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
              ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
          )),
-        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
          content_type = "application/problem+json",
          headers(
              ("Cache-Control" = String, description = "`no-store`"),
-             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
          ))
     )
 )]
@@ -200,11 +239,11 @@ pub(crate) async fn get_key(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
              ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
          )),
-        (status = 503, description = "`index_behind` or `index_unavailable`", body = Problem,
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
          content_type = "application/problem+json",
          headers(
              ("Cache-Control" = String, description = "`no-store`"),
-             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`")
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
          ))
     )
 )]

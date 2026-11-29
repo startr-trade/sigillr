@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Two-factor{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Two-factor</h1>
+{% if let Some(on) = enrolled_on %}
+<p class="mt-4">Set up on {{ on }}, {{ codes_left }} recovery codes left.</p>
+<p class="mt-2 text-sm text-muted">Generation {{ generation }}{% if let Some(r) = renewed_on %}, last replaced on {{ r }}{% endif %}.</p>
+<form method="post" action="/me/2fa/renew" class="mt-6">
+<input type="hidden" name="csrf" value="{{ renew_csrf }}">
+<button type="submit" class="rounded-md border border-seal px-4 py-1.5 font-semibold text-seal">Replace my second factor</button>
+</form>
+<p class="mt-2 text-sm text-muted">Lost your authenticator app or your recovery codes? Your certificate lets you replace both.</p>
+<p class="mt-2 text-sm text-muted">Renewing replaces your authenticator app and recovery codes; your passkeys stay.</p>
+<p class="mt-4">{{ passkeys }} passkey{% if passkeys != 1 %}s{% endif %} for recovery. <a class="text-seal underline" href="/me/passkeys">Manage passkeys</a></p>
+{% else %}
+<p class="mt-4">Not set up.</p>
+<form method="post" action="/me/2fa/enrol" class="mt-6">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Set up</button>
+</form>
+{% endif %}
+<p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
+{% endblock %}

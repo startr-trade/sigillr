@@ -13,6 +13,8 @@ use sigillr_model::{
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::ca::{CaState, CaVerdict};
+
 /// The kind of public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum KeyType {
@@ -37,8 +39,8 @@ pub enum KeyUsage {
     Signing,
 }
 
-/// The key's status at `checked_at`: revoked wins over expired, which wins over not yet valid.
-/// Clients must treat any value they do not know as not valid.
+/// The key's status at `checked_at`: revoked wins over expired, which wins over suspended, which
+/// wins over not yet valid. Clients must treat any value they do not know as not valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyStatus {
@@ -50,6 +52,20 @@ pub enum KeyStatus {
     Expired,
     /// Revoked.
     Revoked,
+    /// The issuing CA has put the certificate on hold (FTR-013): not usable while the hold
+    /// lasts, and not final. Nothing about a hold is in the registry.
+    Suspended,
+}
+
+impl KeyStatus {
+    /// The status once a CA-issued key's suspension is known: a suspended key is `suspended`
+    /// unless it is revoked or expired (revoked, expired, suspended, not yet valid, active).
+    pub fn with_suspension(self, suspended: bool) -> KeyStatus {
+        match self {
+            KeyStatus::Active | KeyStatus::NotYetValid if suspended => KeyStatus::Suspended,
+            s => s,
+        }
+    }
 }
 
 /// Who revoked a key.
@@ -101,6 +117,46 @@ pub enum Issuer {
     Ca(CaIssuer),
 }
 
+/// A CA-issued key's status at its issuing CA, as the last revocation check found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaStatus {
+    /// Not revoked, by an answer that is still fresh (at most 1 hour old).
+    Good,
+    /// Revoked by the issuing CA.
+    Revoked,
+    /// No fresh answer; treat the key as not valid.
+    Unknown,
+    /// On hold by the issuing CA, by an answer that is still fresh (FTR-013); not valid.
+    Held,
+}
+
+impl CaStatus {
+    /// The answer fields for `v`: the status, and for a good one when it was checked.
+    pub fn fields(v: CaVerdict) -> (Option<CaStatus>, Option<OffsetDateTime>) {
+        match v {
+            CaVerdict::Good { checked_at } => (Some(CaStatus::Good), Some(checked_at)),
+            CaVerdict::Revoked => (Some(CaStatus::Revoked), None),
+            CaVerdict::Unknown => (Some(CaStatus::Unknown), None),
+            CaVerdict::Held => (Some(CaStatus::Held), None),
+        }
+    }
+
+    /// The key's status, CA status and check time for a CA-issued key whose registry status is
+    /// `status` and whose CA state is `state` (FTR-013).
+    pub fn apply(
+        status: KeyStatus,
+        state: CaState,
+    ) -> (KeyStatus, Option<CaStatus>, Option<OffsetDateTime>) {
+        let (ca_status, checked_at) = CaStatus::fields(state.verdict);
+        (
+            status.with_suspension(state.suspended),
+            ca_status,
+            checked_at,
+        )
+    }
+}
+
 /// A person or an organisation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -149,9 +205,51 @@ pub struct Identity {
     pub proofing: Proofing,
     /// The lifecycle status.
     pub status: IdentityStatus,
-    /// A pending or recent recovery; null until recovery exists.
-    #[schema(value_type = Option<Object>, required = true)]
-    pub pending_recovery: Option<serde_json::Value>,
+    /// The recovery waiting for its deadline; null when none is pending.
+    #[schema(required = true)]
+    pub pending_recovery: Option<PendingRecovery>,
+}
+
+/// The second factor that authorised a recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryFactor {
+    /// A code from an authenticator app.
+    Totp,
+    /// One of the identity's recovery codes.
+    RecoveryCode,
+    /// A passkey (FTR-010). The record never names the passkey itself.
+    Passkey,
+}
+
+/// A recovery waiting for its deadline: the key it will bind, the second factor that
+/// authorised it, and when it takes effect unless one of the identity's bound keys cancels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PendingRecovery {
+    /// The recovery's id: 26 Crockford base32 characters.
+    pub recovery_id: String,
+    /// The fingerprint of the key it will bind.
+    pub new_key: String,
+    /// The second factor that authorised it.
+    pub authorised_by: RecoveryFactor,
+    /// When it was requested.
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: OffsetDateTime,
+    /// When it takes effect unless cancelled.
+    #[serde(with = "time::serde::rfc3339")]
+    pub effective_after: OffsetDateTime,
+}
+
+impl PendingRecovery {
+    /// The pending recovery in the index's `pending_recovery` JSON; `None` (logged) when it does
+    /// not read.
+    fn from_index(v: &serde_json::Value) -> Option<PendingRecovery> {
+        let p = serde_json::from_value(v.clone());
+        if let Err(e) = &p {
+            tracing::warn!(error = %e, "unreadable pending recovery in the index");
+        }
+        p.ok()
+    }
 }
 
 /// A key, as listed in an identity lookup.
@@ -177,6 +275,18 @@ pub struct Key {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
+    /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
+    /// the last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// treat any value but `good` as not valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; absent otherwise.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ca_checked_at: Option<OffsetDateTime>,
 }
 
 /// The answer to `GET /v1/keys/{fingerprint}`.
@@ -202,6 +312,18 @@ pub struct KeyLookup {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
+    /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
+    /// the last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// treat any value but `good` as not valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; absent otherwise.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ca_checked_at: Option<OffsetDateTime>,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -248,7 +370,7 @@ pub struct Problem {
     /// What went wrong, for people.
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
-    /// `identity_not_found`, `index_behind` or `index_unavailable`.
+    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,11 +461,22 @@ impl Problem {
         )
     }
 
+    /// 503 `registry_not_verified` (DEF-007): retry after 60 s, never stored.
+    pub fn registry_not_verified() -> Problem {
+        Problem::new(
+            503,
+            "Service Unavailable",
+            "registry_not_verified",
+            "The registry failed its integrity check; this instance answers again once its operator has repaired it.",
+        )
+    }
+
     /// The seconds a client should wait before retrying, for a 503.
     pub fn retry_after(&self) -> Option<u32> {
         match self.code.as_str() {
             "index_behind" => Some(1),
             "index_unavailable" => Some(5),
+            "registry_not_verified" => Some(60),
             _ => None,
         }
     }
@@ -385,7 +518,7 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<serde_json::Value>) -> Identity {
+fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -409,7 +542,12 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<serde_json::Valu
 
 impl From<&IdentityView> for Identity {
     fn from(v: &IdentityView) -> Identity {
-        identity_record(&v.record, v.pending_recovery.clone())
+        identity_record(
+            &v.record,
+            v.pending_recovery
+                .as_ref()
+                .and_then(PendingRecovery::from_index),
+        )
     }
 }
 
@@ -433,6 +571,8 @@ impl Key {
                 reason: r.reason.clone(),
             }),
             issuer: issuer(&k.issuer),
+            ca_status: None,
+            ca_checked_at: None,
         }
     }
 }
@@ -457,6 +597,8 @@ impl KeyLookup {
             not_after: k.not_after,
             revoked: k.revoked,
             issuer: k.issuer,
+            ca_status: k.ca_status,
+            ca_checked_at: k.ca_checked_at,
             user_id: a.identity.record.user_id.as_str().to_owned(),
             identity: Identity::from(&a.identity),
             registry_commit: a.commit.to_string(),
@@ -485,5 +627,88 @@ impl IdentityLookup {
             cache_max_age,
             instance: instance.to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FTR-013 R-1: revoked, then expired, then suspended, then not yet valid, then active; a
+    /// stale held answer reports `unknown` while the key stays `suspended`.
+    #[test]
+    fn suspended_status_wins_over_not_yet_valid() {
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(
+            KeyStatus::Active.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
+        assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
+        assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(false),
+            KeyStatus::NotYetValid
+        );
+
+        let held = CaState {
+            verdict: CaVerdict::Held,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, held),
+            (KeyStatus::Suspended, Some(CaStatus::Held), None)
+        );
+        let stale = CaState {
+            verdict: CaVerdict::Unknown,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, stale),
+            (KeyStatus::Suspended, Some(CaStatus::Unknown), None)
+        );
+        let at = OffsetDateTime::UNIX_EPOCH;
+        let lifted = CaState {
+            verdict: CaVerdict::Good { checked_at: at },
+            suspended: false,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, lifted),
+            (KeyStatus::Active, Some(CaStatus::Good), Some(at))
+        );
+        assert_eq!(
+            serde_json::to_value(KeyStatus::Suspended).unwrap(),
+            "suspended"
+        );
+        assert_eq!(serde_json::to_value(CaStatus::Held).unwrap(), "held");
+    }
+
+    #[test]
+    fn recovery_factor_passkey_serialises() {
+        assert_eq!(
+            serde_json::to_value(RecoveryFactor::Passkey).unwrap(),
+            serde_json::json!("passkey")
+        );
+        let back: RecoveryFactor = serde_json::from_value(serde_json::json!("passkey")).unwrap();
+        assert_eq!(back, RecoveryFactor::Passkey);
+        for (f, w) in [
+            (RecoveryFactor::Totp, "totp"),
+            (RecoveryFactor::RecoveryCode, "recovery_code"),
+        ] {
+            assert_eq!(serde_json::to_value(f).unwrap(), serde_json::json!(w));
+        }
+        // An index record with the word reads as a pending recovery.
+        let p = super::PendingRecovery::from_index(&serde_json::json!({
+            "recovery_id": "0123456789ABCDEFGHJKMNPQRS",
+            "new_key": "sha256:00",
+            "authorised_by": "passkey",
+            "requested_at": "2026-11-29T00:00:00Z",
+            "effective_after": "2026-12-01T00:00:00Z",
+        }))
+        .expect("reads");
+        assert_eq!(p.authorised_by, RecoveryFactor::Passkey);
     }
 }

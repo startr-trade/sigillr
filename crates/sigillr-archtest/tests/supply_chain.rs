@@ -86,3 +86,29 @@ fn cargo_deny_check_passes() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// DEF-015 R-1. Every `curve25519-dalek` in `Cargo.lock` is 5.1.0 or later: RUSTSEC-2026-0620
+/// names 4.1.3, and the fix is in 5.1.0.
+#[test]
+fn lock_holds_no_curve25519_dalek_below_5_1() {
+    let lock: toml::Table = read("Cargo.lock").parse().expect("Cargo.lock is TOML");
+    let packages = lock["package"].as_array().expect("[[package]] entries");
+    for p in packages {
+        if p["name"].as_str() != Some("curve25519-dalek") {
+            continue;
+        }
+        let version = p["version"].as_str().expect("a version");
+        let release = version.split(['-', '+']).next().unwrap_or(version);
+        let parts: Vec<u64> = release
+            .split('.')
+            .map(|n| n.parse().expect("a numeric version"))
+            .collect();
+        // A pre-release of 5.1.0 itself comes before 5.1.0.
+        let pre = version[release.len()..].starts_with('-');
+        let floor = [5, 1, 0].as_slice();
+        assert!(
+            parts.as_slice() > floor || (parts.as_slice() == floor && !pre),
+            "Cargo.lock holds curve25519-dalek {version}, below 5.1.0 (RUSTSEC-2026-0620)"
+        );
+    }
+}

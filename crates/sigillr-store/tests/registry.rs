@@ -415,7 +415,8 @@ fn store_only_fast_forwards_head() {
     force_main(&repo, sibling);
     let e = reg.register(register_request(51, NOW), NOW).unwrap_err();
     assert!(
-        matches!(e, StoreError::NotFastForward { expected, found } if expected.object_id() == head && found.object_id() == sibling),
+        // the checked head (DEF-008) refuses a ref that does not descend from the floor
+        matches!(e, StoreError::RolledBack { recorded, head: found } if recorded.object_id() == head && found.object_id() == sibling),
         "{e:?}"
     );
     assert_eq!(repo.find_reference(MAIN).unwrap().id().detach(), sibling);
@@ -540,4 +541,139 @@ fn registry_refuses_other_instance_origin() {
         Registry::init(tr.config()),
         Err(StoreError::AlreadyInitialised)
     ));
+}
+
+#[test]
+fn preconditions_checked_at_fast_forward() {
+    use sigillr_model::Mapping;
+    use sigillr_store::Precondition;
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let a = register_request(1, NOW);
+    let b = register_request(2, NOW);
+    let (alice, bob_fp) = (a.user_id.clone(), b.key.fingerprint);
+    let bob = b.user_id.clone();
+    reg.register(a, NOW).unwrap();
+    reg.register(b, NOW).unwrap();
+    let edit_op = OpKind::new_static("edit");
+
+    let attempt = |id: &UserId, p: Precondition| {
+        reg.commit(id, NOW, |e| {
+            e.require(&p)?;
+            e.push_op(edit_op.clone(), By::User, None, Mapping::new())?;
+            Ok(())
+        })
+    };
+    let refused = |id: &UserId, p: Precondition| {
+        let head = reg.head();
+        match attempt(id, p.clone()) {
+            Err(StoreError::PreconditionFailed(q)) => assert_eq!(q, p),
+            other => panic!("{p:?}: {other:?}"),
+        }
+        assert_eq!(reg.head(), head, "{p:?} moved head");
+        assert_eq!(reg.reader().head().unwrap(), head);
+    };
+
+    // stale or false values fail and leave head unchanged
+    refused(&alice, Precondition::OpsHeadIs(None));
+    refused(&alice, Precondition::OpsHeadIs(Some(OpSeq::new(2))));
+    refused(&alice, Precondition::KeyUnbound(bob_fp));
+    refused(
+        &alice,
+        Precondition::IdentityStatusIs(IdentityStatus::Disabled),
+    );
+    refused(&alice, Precondition::IdentityAbsent);
+    // a revoked key on another identity is still bound
+    reg.revoke_key(&bob, &bob_fp, By::User, "user", None, NOW)
+        .unwrap();
+    refused(&alice, Precondition::KeyUnbound(bob_fp));
+
+    // fresh values go through
+    let fresh = new_key(Alg::P256, NOW).fingerprint;
+    for p in [
+        Precondition::OpsHeadIs(Some(OpSeq::FIRST)),
+        Precondition::KeyUnbound(fresh),
+        Precondition::IdentityStatusIs(IdentityStatus::Active),
+    ] {
+        let head = reg.head();
+        let c = attempt(&alice, p.clone()).unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
+        assert_eq!(c.parent, head);
+        // the next attempt sees the op just pushed
+        if let Precondition::OpsHeadIs(_) = p {
+            refused(&alice, p);
+        }
+    }
+    let carol = user_id(3);
+    let c = reg
+        .commit(&carol, NOW, |e| e.require(&Precondition::IdentityAbsent))
+        .unwrap();
+    assert_eq!(reg.head(), c.commit);
+}
+
+#[test]
+fn revoke_records_revocation_metric() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(
+            PeriodicReader::builder(exporter.clone())
+                .with_interval(std::time::Duration::from_secs(3600))
+                .build(),
+        )
+        .build();
+    let mut tr = TempRegistry::new();
+    tr.registry_mut()
+        .set_metrics(sigillr_telemetry::Metrics::new(&provider.meter("sigillr")));
+    let reg = tr.registry();
+    let later = NOW + time::Duration::hours(1);
+    let mut fps = Vec::new();
+    for i in 1..=3 {
+        let req = register_request(i, NOW);
+        fps.push((req.user_id.clone(), req.key.fingerprint));
+        reg.register(req, NOW).unwrap();
+    }
+    // a failed revoke records nothing
+    let other = new_key(Alg::Ed25519, NOW).fingerprint;
+    assert!(
+        reg.revoke_key(&fps[0].0, &other, By::User, "user", None, later)
+            .is_err()
+    );
+    reg.revoke_key(&fps[0].0, &fps[0].1, By::User, "user", None, later)
+        .unwrap();
+    reg.revoke_key(&fps[1].0, &fps[1].1, By::Ca, "ca", None, later)
+        .unwrap();
+    reg.revoke_key(&fps[2].0, &fps[2].1, By::Service, "service", None, later)
+        .unwrap();
+
+    provider.force_flush().unwrap();
+    let rm = exporter.get_finished_metrics().unwrap().pop().unwrap();
+    let mut seen = Vec::new();
+    for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+        if m.name() != "sigillr.revocations" {
+            continue;
+        }
+        if let AggregatedMetrics::U64(MetricData::Sum(s)) = m.data() {
+            for p in s.data_points() {
+                let by: Vec<String> = p
+                    .attributes()
+                    .map(|kv| kv.value.as_str().to_string())
+                    .collect();
+                seen.push((by, p.value()));
+            }
+        }
+    }
+    let total: u64 = seen.iter().map(|(_, v)| v).sum();
+    assert_eq!(total, 2, "{seen:?}");
+    assert!(
+        seen.iter().any(|(b, v)| b == &["user"] && *v == 1),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter().any(|(b, v)| b == &["ca"] && *v == 1),
+        "{seen:?}"
+    );
 }

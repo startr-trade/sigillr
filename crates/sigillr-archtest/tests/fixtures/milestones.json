@@ -1,0 +1,49 @@
+[
+  {
+    "code": "MS-001",
+    "name": "Open-source shape and CI",
+    "depends_on": []
+  },
+  {
+    "code": "MS-002",
+    "name": "Minimum working release",
+    "depends_on": [
+      "MS-001"
+    ]
+  },
+  {
+    "code": "MS-003",
+    "name": "Authorisations and revocation",
+    "depends_on": [
+      "MS-002"
+    ]
+  },
+  {
+    "code": "MS-004",
+    "name": "Second factor and recovery",
+    "depends_on": [
+      "MS-003"
+    ]
+  },
+  {
+    "code": "MS-005",
+    "name": "Disable, permanence and certificate education",
+    "depends_on": [
+      "MS-004"
+    ]
+  },
+  {
+    "code": "MS-006",
+    "name": "Signing keys and interoperability",
+    "depends_on": [
+      "MS-005"
+    ]
+  },
+  {
+    "code": "MS-007",
+    "name": "Organisations and the directory",
+    "depends_on": [
+      "MS-006"
+    ]
+  }
+]

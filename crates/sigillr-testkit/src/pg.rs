@@ -97,6 +97,69 @@ impl TestDb {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Every row of every table of this database whose text form contains `needle`, as text or
+    /// as the hex of its UTF-8 bytes (so inside a `bytea` too), case ignored, as `<table>: <row>`
+    /// lines (FTR-012 R-3). Every schema but the system ones is searched.
+    pub fn rows_containing(&self, needle: &str) -> Vec<String> {
+        let url = self.url.clone();
+        let needle = needle.to_owned();
+        on_own_thread(move || {
+            block_on(async {
+                let mut conn = PgConnection::connect(&url)
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
+                let tables: Vec<(String, String)> = sqlx::query_as(
+                    "SELECT table_schema::text, table_name::text FROM information_schema.tables \
+                     WHERE table_type = 'BASE TABLE' \
+                     AND table_schema NOT IN ('pg_catalog', 'information_schema') \
+                     ORDER BY 1, 2",
+                )
+                .fetch_all(&mut conn)
+                .await
+                .unwrap_or_else(|e| panic!("cannot list the tables: {e}"));
+                let mut out = Vec::new();
+                for (schema, table) in tables {
+                    let name = format!(
+                        "\"{}\".\"{}\"",
+                        schema.replace('"', "\"\""),
+                        table.replace('"', "\"\"")
+                    );
+                    let sql = format!(
+                        "SELECT t::text FROM {name} t WHERE t::text ILIKE '%' || $1 || '%' \
+                         OR t::text ILIKE '%' || encode(convert_to($1, 'UTF8'), 'hex') || '%'"
+                    );
+                    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                        .bind(&needle)
+                        .fetch_all(&mut conn)
+                        .await
+                        .unwrap_or_else(|e| panic!("cannot search {name}: {e}"));
+                    out.extend(rows.into_iter().map(|r| format!("{schema}.{table}: {r}")));
+                }
+                conn.close().await.ok();
+                out
+            })
+        })
+    }
+
+    /// Runs `sql` against this database (a test breaks a table to see how the code under test
+    /// fails). Panics with the reason if it does not run.
+    pub fn run_sql(&self, sql: &str) {
+        let url = self.url.clone();
+        let sql = sql.to_owned();
+        on_own_thread(move || {
+            block_on(async {
+                let mut conn = PgConnection::connect(&url)
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
+                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut conn)
+                    .await
+                    .unwrap_or_else(|e| panic!("test SQL failed: {e}"));
+                conn.close().await.ok();
+            });
+        });
+    }
 }
 
 impl Default for TestDb {

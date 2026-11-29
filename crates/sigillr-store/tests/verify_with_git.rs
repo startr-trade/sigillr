@@ -84,8 +84,8 @@ fn commits_verify_with_git_cli() {
         &signer,
         &[
             (layout::ALLOWED_SIGNERS, signers.as_bytes()),
-            ("identities/00/alice/ops/000001.yaml", op),
-            ("identities/00/alice/ops/000001.yaml.sig", &op_sig),
+            ("identities/2b/d8/alice/ops/000001.yaml", op),
+            ("identities/2b/d8/alice/ops/000001.yaml.sig", &op_sig),
         ],
     );
 

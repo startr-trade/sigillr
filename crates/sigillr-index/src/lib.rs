@@ -6,25 +6,33 @@
 //! ([`Index::ensure`]) or by an in-process [`Index::rebuild`]; after that, each registry commit
 //! is applied incrementally ([`Index::apply`]). Every row is a pure function of the snapshot at
 //! the recorded commit, whichever way it got there.
+//!
+//! The index never goes back (DEF-008): its live commit is a floor. An apply or a rebuild at a
+//! head that does not descend from it is refused (`StoreError::RolledBack`, recorded in the
+//! reader's integrity) and nothing is rebuilt; only a deliberate [`Index::discard`] (the
+//! operator's `registry restore` or `adopt --from`) gives it up.
 
 mod apply;
 mod core;
 mod dump;
 mod projections;
 mod query;
+pub mod recovery;
 mod schema;
 
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use secrecy::{ExposeSecret, SecretString};
-use sigillr_model::{CommitId, IdentityRecord, KeyRecord, UserId};
+use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
 use sigillr_store::{Reader, Registry, StoreError};
+use sigillr_telemetry::Metrics;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use time::OffsetDateTime;
 
 pub use dump::IndexDump;
+pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.
 #[derive(Debug)]
@@ -64,6 +72,17 @@ pub struct IndexState {
     pub build_seconds: f64,
     /// When `commit` was applied.
     pub applied_at: OffsetDateTime,
+}
+
+/// What `sigillr index status` shows: the schemas present and where the live one stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexStatus {
+    /// The schema hash of the live schema, if one was built.
+    pub live_hash: Option<String>,
+    /// The schema hash of a prepared next schema, if one exists.
+    pub next_hash: Option<String>,
+    /// The live index's state, if one was built.
+    pub state: Option<IndexState>,
 }
 
 /// What a full build did.
@@ -151,6 +170,16 @@ pub enum IndexError {
     Corrupt(String),
 }
 
+/// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
+/// not match its content (DEF-007) or a head that went back (DEF-008): nothing more is read or
+/// indexed from it.
+fn refuse_not_verified(reader: &Reader) -> Result<(), IndexError> {
+    match reader.integrity().not_verified() {
+        Some(fault) => Err(IndexError::Store(StoreError::NotVerified { fault })),
+        None => Ok(()),
+    }
+}
+
 impl From<sqlx::Error> for IndexError {
     fn from(e: sqlx::Error) -> Self {
         // A missing schema or table means nothing was ever built there.
@@ -180,7 +209,8 @@ struct Inner {
     options: PgConnectOptions,
     pool: RwLock<PgPool>,
     apply: tokio::sync::Mutex<()>,
-    applied: Mutex<Option<CommitId>>,
+    applied: tokio::sync::watch::Sender<Option<CommitId>>,
+    metrics: Mutex<Metrics>,
 }
 
 impl std::fmt::Debug for Index {
@@ -212,9 +242,27 @@ impl Index {
                 options,
                 pool: RwLock::new(pool),
                 apply: tokio::sync::Mutex::new(()),
-                applied: Mutex::new(None),
+                applied: tokio::sync::watch::Sender::new(None),
+                metrics: Mutex::new(Metrics::noop()),
             }),
         })
+    }
+
+    /// Records each finished full build on `metrics` (default: nothing).
+    #[must_use]
+    pub fn with_metrics(self, metrics: Metrics) -> Index {
+        *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
+        self
+    }
+
+    fn built(&self, report: &RebuildReport) {
+        let m = self
+            .inner
+            .metrics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        m.index_rebuild_finished(Duration::from_secs_f64(report.seconds), SystemTime::now());
     }
 
     /// The pool in use now.
@@ -238,17 +286,63 @@ impl Index {
     }
 
     pub(crate) fn set_applied(&self, c: CommitId) {
-        *self.inner.applied.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
+        self.inner.applied.send_if_modified(|v| {
+            let changed = *v != Some(c);
+            *v = Some(c);
+            changed
+        });
     }
 
     /// The commit of the last apply, ensure or rebuild in this process (no query).
     pub fn applied(&self) -> Option<CommitId> {
-        *self.inner.applied.lock().unwrap_or_else(|p| p.into_inner())
+        *self.inner.applied.borrow()
+    }
+
+    /// Every change of [`Index::applied`] (DEF-008's record task follows it).
+    pub fn watch_applied(&self) -> tokio::sync::watch::Receiver<Option<CommitId>> {
+        self.inner.applied.subscribe()
+    }
+
+    /// The live index's commit, whatever its schema hash; `None` if there is no live schema
+    /// (DEF-008: the index never goes back past it).
+    pub async fn floor(&self) -> Result<Option<CommitId>, IndexError> {
+        let sql = format!("SELECT commit FROM {}.index_meta", schema::LIVE);
+        match sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+            .fetch_optional(&self.pool())
+            .await
+        {
+            Ok(Some(c)) => Ok(Some(schema::commit_id(c)?)),
+            Ok(None) => Ok(None),
+            Err(e) => match IndexError::from(e) {
+                IndexError::Empty => Ok(None),
+                other => Err(other),
+            },
+        }
+    }
+
+    /// Drops `sigillr_index` and `sigillr_index_next` (the index is disposable, ADR-0001), under
+    /// the apply mutex: a deliberate restore (DEF-008) discards an index that has seen the heads
+    /// it gives up. The next start rebuilds it.
+    pub async fn discard(&self) -> Result<(), IndexError> {
+        let _guard = self.inner.apply.lock().await;
+        let sql = format!(
+            "DROP SCHEMA IF EXISTS {} CASCADE; DROP SCHEMA IF EXISTS {} CASCADE",
+            schema::LIVE,
+            schema::NEXT
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&self.pool())
+            .await?;
+        self.inner.applied.send_if_modified(|v| v.take().is_some());
+        self.reopen().await?;
+        tracing::warn!("index discarded; it is rebuilt at the next start");
+        Ok(())
     }
 
     /// At service start: apply to `head` if the live schema is this binary's; else catch up
     /// and swap in a prepared next schema if it is this binary's; else rebuild.
     pub async fn ensure(&self, reader: &Reader, head: CommitId) -> Result<IndexState, IndexError> {
+        refuse_not_verified(reader)?;
         let mut wait = RETRY_FIRST;
         loop {
             match self.ensure_once(reader, head).await {
@@ -289,8 +383,11 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        refuse_not_verified(reader)?;
         reader.verify_chain(None, at)?;
-        schema::build(&self.pool(), reader, at).await
+        let report = schema::build(&self.pool(), reader, at).await?;
+        self.built(&report);
+        Ok(report)
     }
 
     /// A full build at `at` and the swap, in this process. The open registry has already
@@ -300,6 +397,7 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
         self.rebuild_locked(reader, at).await
     }
@@ -309,8 +407,21 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        // never back past the live commit, whatever its schema hash (DEF-008)
+        if let Some(i) = self.floor().await?
+            && i != at
+        {
+            match reader.verify_chain(Some(i), at) {
+                Ok(_) => {}
+                Err(StoreError::NotFastForward { .. }) => {
+                    return Err(IndexError::Store(reader.refuse_rollback(i, at)));
+                }
+                Err(e) => return Err(IndexError::Store(e)),
+            }
+        }
         let pool = self.pool();
         let report = schema::build(&pool, reader, at).await?;
+        self.built(&report);
         schema::swap(&pool).await?;
         self.reopen().await?;
         self.set_applied(at);
@@ -318,8 +429,10 @@ impl Index {
     }
 
     /// Applies the registry's changes from the index's commit to `to` (R-2), single-flight.
-    /// If the index's commit is not an ancestor of `to`, logs an error and rebuilds.
+    /// If the index's commit is not an ancestor of `to`, the head went back: refused with
+    /// `Store(RolledBack)`, recorded in `reader`'s integrity, and nothing is rebuilt (DEF-008).
     pub async fn apply(&self, reader: &Reader, to: CommitId) -> Result<IndexState, IndexError> {
+        refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
         match apply::apply_in(&self.pool(), schema::LIVE, reader, to).await {
             Ok(state) => {
@@ -327,9 +440,7 @@ impl Index {
                 Ok(state)
             }
             Err(IndexError::NotAncestor { index, head }) => {
-                tracing::error!(%index, %head, "index commit is not an ancestor of head; rebuilding");
-                self.rebuild_locked(reader, to).await?;
-                self.state().await
+                Err(IndexError::Store(reader.refuse_rollback(index, head)))
             }
             Err(e) => Err(e),
         }
@@ -367,20 +478,49 @@ impl Index {
         Ok(state)
     }
 
+    /// The live and next schema hashes and the live state, without requiring them to be this
+    /// binary's (for `sigillr index status`).
+    pub async fn status(&self) -> Result<IndexStatus, IndexError> {
+        let pool = self.pool();
+        let live_hash = schema::schema_hash_of(&pool, schema::LIVE).await?;
+        let next_hash = schema::schema_hash_of(&pool, schema::NEXT).await?;
+        let state = match live_hash {
+            Some(_) => Some(schema::read_meta(&pool).await?.1),
+            None => None,
+        };
+        Ok(IndexStatus {
+            live_hash,
+            next_hash,
+            state,
+        })
+    }
+
     /// In the background: every `follow_interval`, apply the registry's head if it moved.
     pub fn follow(&self, registry: Arc<Registry>) -> tokio::task::JoinHandle<()> {
         let ix = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(ix.inner.cfg.follow_interval);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // once the registry is not verified, the follower says so once and stays quiet
+            // (Integrity has logged the object); apply then reads nothing
+            let mut said_not_verified = false;
             loop {
                 tick.tick().await;
                 let head = registry.head();
                 if ix.applied() == Some(head) {
                     continue;
                 }
-                if let Err(e) = ix.apply(registry.reader(), head).await {
-                    tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
+                match ix.apply(registry.reader(), head).await {
+                    Ok(_) => {}
+                    Err(IndexError::Store(StoreError::NotVerified { .. })) => {
+                        if !said_not_verified {
+                            said_not_verified = true;
+                            tracing::warn!(%head, "index follow: the registry is not verified; stopped");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
+                    }
                 }
             }
         })
@@ -398,6 +538,21 @@ impl Index {
         fp: &sigillr_model::Fingerprint,
     ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
         query::key(&self.pool(), fp).await
+    }
+
+    /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered
+    /// by fingerprint (for the revocation sweep).
+    pub async fn active_ca_keys(&self) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
+        query::active_ca_keys(&self.pool()).await
+    }
+
+    /// Every pending recovery whose `effective_after` is at or before `now` (FEAT-033's
+    /// finaliser), ordered by user_id.
+    pub async fn pending_recoveries_due(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<Vec<(UserId, RecoveryId)>, IndexError> {
+        recovery::due(&self.pool(), now).await
     }
 
     /// The identity `id` with its keys, and the commit read at (also when absent).

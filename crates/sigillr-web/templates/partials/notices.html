@@ -1,0 +1,9 @@
+{#- FEAT-033: the pending-recovery banner every logged-in page and the OIDC screen include. -#}
+{% if let Some(n) = recovery %}
+<div class="border-b border-amber-300 bg-amber-50 text-amber-900" role="alert">
+<div class="mx-auto flex max-w-3xl flex-wrap items-center gap-3 px-4 py-3">
+<p>A recovery was requested on {{ n.requested }} with {{ n.factor }}. At {{ n.deadline }} it will bind the key <code class="font-mono">{{ n.key }}</code>. If this was not you, cancel it now.</p>
+<form method="post" action="/me/recoveries/{{ n.id }}/cancel" class="ml-auto"><input type="hidden" name="csrf" value="{{ n.csrf }}"><button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Cancel</button></form>
+</div>
+</div>
+{% endif %}

@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::Path;
 
 use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey, SshSig};
+use zeroize::Zeroizing;
 
 /// The namespace of commit signatures (git's).
 pub const COMMIT_NAMESPACE: &str = "git";
@@ -51,6 +52,35 @@ pub struct Signer {
     key: PrivateKey,
 }
 
+const OPENSSH_BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+const OPENSSH_END: &str = "-----END OPENSSH PRIVATE KEY-----";
+
+/// The key file's armour with its base64 body wrapped at 70 columns, the only width the
+/// parser takes. `ssh-keygen` writes 70; OpenTofu's `tls` provider and Go tools write 64.
+/// `None` when the file is not an OpenSSH private key armour.
+fn rewrap_openssh(bytes: &[u8]) -> Option<Zeroizing<String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let body = text
+        .trim()
+        .strip_prefix(OPENSSH_BEGIN)?
+        .strip_suffix(OPENSSH_END)?;
+    let mut out = Zeroizing::new(String::with_capacity(text.len() + 16));
+    out.push_str(OPENSSH_BEGIN);
+    let mut col = 70;
+    for c in body.chars().filter(|c| !c.is_ascii_whitespace()) {
+        if col == 70 {
+            out.push('\n');
+            col = 0;
+        }
+        out.push(c);
+        col += 1;
+    }
+    out.push('\n');
+    out.push_str(OPENSSH_END);
+    out.push('\n');
+    Some(out)
+}
+
 impl fmt::Debug for Signer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Signer(<redacted>)")
@@ -60,8 +90,9 @@ impl fmt::Debug for Signer {
 impl Signer {
     /// Reads the key file. Anything but an unencrypted OpenSSH Ed25519 key is refused.
     pub fn load(path: &Path) -> Result<Signer, SignError> {
-        let bytes = std::fs::read(path)?;
-        let key = PrivateKey::from_openssh(&bytes).map_err(|_| SignError::NotEd25519)?;
+        let bytes = Zeroizing::new(std::fs::read(path)?);
+        let pem = rewrap_openssh(&bytes).ok_or(SignError::NotEd25519)?;
+        let key = PrivateKey::from_openssh(pem.as_bytes()).map_err(|_| SignError::NotEd25519)?;
         Signer::from_key(key)
     }
 
@@ -384,6 +415,45 @@ pub fn split_commit(raw: &[u8]) -> SplitCommit {
 mod tests {
     use super::*;
 
+    /// The same key wrapped at `width` columns, as a file.
+    fn key_file(width: usize) -> tempfile::NamedTempFile {
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[7u8; 32]);
+        let pem = PrivateKey::from(kp).to_openssh(LineEnding::LF).unwrap();
+        let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let mut text = String::from(OPENSSH_BEGIN);
+        for chunk in body.as_bytes().chunks(width) {
+            text.push('\n');
+            text.push_str(std::str::from_utf8(chunk).unwrap());
+        }
+        text.push('\n');
+        text.push_str(OPENSSH_END);
+        text.push('\n');
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(f.path(), text).unwrap();
+        f
+    }
+
+    #[test]
+    fn load_accepts_any_line_wrapping() {
+        let want = signer().public_key();
+        for width in [64, 70, 76] {
+            let f = key_file(width);
+            let got = Signer::load(f.path()).unwrap_or_else(|e| panic!("width {width}: {e}"));
+            assert_eq!(got.public_key(), want, "width {width}");
+        }
+    }
+
+    #[test]
+    fn load_refuses_what_is_not_an_openssh_key() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            f.path(),
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        assert!(matches!(Signer::load(f.path()), Err(SignError::NotEd25519)));
+    }
+
     fn signer() -> Signer {
         let kp = ssh_key::private::Ed25519Keypair::from_seed(&[7u8; 32]);
         Signer::from_key(PrivateKey::from(kp)).unwrap()
@@ -439,6 +509,35 @@ mod tests {
             b"-----BEGIN SSH SIGNATURE-----\nQUJD\n-----END SSH SIGNATURE-----\n"
         );
         assert_eq!(split_commit(b"tree a\n\nm").signature, None);
+    }
+
+    /// A fixed commit object without its `gpgsig` header, as `Signer::commit` signs it.
+    const FIXTURE_COMMIT: &[u8] = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\
+author sigillr <sigillr> 1764374400 +0000\n\
+committer sigillr <sigillr> 1764374400 +0000\n\
+\n\
+register 7c3f2a\n";
+    /// A fixed op file, as `Signer::op` signs it.
+    const FIXTURE_OP: &[u8] = b"format: sigillr.op/v1\nop: register\nuser_id: 7c3f2a\n";
+
+    #[test]
+    fn signatures_are_unchanged_by_the_library_upgrade() {
+        // The key comes from a fixed seed: a throwaway test key that protects nothing. The
+        // fixtures were made with ssh-key 0.6.7 before the upgrade to 0.7 (DEF-015); Ed25519 is
+        // deterministic, so any later library must produce the same bytes.
+        let s = signer();
+        let commit = s.sign(COMMIT_NAMESPACE, FIXTURE_COMMIT).unwrap();
+        let op = s.op(FIXTURE_OP).unwrap();
+        let want_commit = include_bytes!("../tests/fixtures/sshsig/commit.sig");
+        let want_op = include_bytes!("../tests/fixtures/sshsig/op.sig");
+        assert_eq!(commit.as_bytes(), want_commit, "commit signature changed");
+        assert_eq!(op, want_op, "op signature changed");
+        let trusted = AllowedSigners::service(s.public_key());
+        assert_eq!(
+            trusted.verify(COMMIT_NAMESPACE, FIXTURE_COMMIT, want_commit),
+            Ok(())
+        );
+        assert_eq!(trusted.verify(OP_NAMESPACE, FIXTURE_OP, want_op), Ok(()));
     }
 
     #[test]

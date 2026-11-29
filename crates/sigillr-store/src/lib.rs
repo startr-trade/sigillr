@@ -3,15 +3,22 @@
 //! The registry is a bare git repository of YAML records and public keys. Every commit and every
 //! op is signed with the service key (ADR-0001); readers refuse anything else.
 
+mod checked;
+pub mod clone;
 mod edit;
 mod error;
 pub mod housekeeping;
 pub mod layout;
+pub mod notice;
+pub mod publish;
 mod reader;
 mod registry;
 pub mod sign;
 
-pub use edit::Edit;
+pub use checked::{Fault, Integrity};
+#[doc(hidden)]
+pub use edit::EDIT_OPERATIONS;
+pub use edit::{Edit, Precondition};
 pub use error::StoreError;
 pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{

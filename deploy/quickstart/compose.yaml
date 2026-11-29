@@ -1,0 +1,46 @@
+# local development aid for scripts/quickstart.sh (FTR-003); not a deployment; binds 127.0.0.1 only
+services:
+  postgres:
+    image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
+    environment:
+      POSTGRES_USER: sigillr
+      POSTGRES_DB: sigillr
+      POSTGRES_PASSWORD: ${QS_DB_PASSWORD:?run scripts/quickstart.sh}
+    volumes: [ "pgdata:/var/lib/postgresql/data" ]
+    networks: [ db ]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "sigillr"], interval: 2s, timeout: 3s, retries: 30 }
+  sigillr:
+    image: ${QS_IMAGE:?run scripts/quickstart.sh}
+    user: "${QS_UID:?}:${QS_GID:?}"
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    tmpfs: [ "/tmp:rw,noexec,nosuid,size=64m" ]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      SIGILLR_REGISTRY_PATH: /var/lib/sigillr/registry
+      SIGILLR_REGISTRY_SIGNING_KEY_FILE: /run/secrets/sigillr/registry-signing-key
+      SIGILLR_INDEX_DATABASE_URL_FILE: /run/secrets/sigillr/database-url
+      SIGILLR_PRIVATE_DATABASE_URL_FILE: /run/secrets/sigillr/database-url
+      SIGILLR_PUBLIC_ORIGIN: https://sigillr.localhost:${QS_PORT:?}
+      SIGILLR_CERT_ORIGIN: https://login.sigillr.localhost:${QS_PORT:?}
+      SIGILLR_LISTEN: 0.0.0.0:8443
+      SIGILLR_TLS_CERT_FILE: /run/secrets/sigillr-tls/public.crt
+      SIGILLR_TLS_KEY_FILE: /run/secrets/sigillr-tls/public.key
+      SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: /run/secrets/sigillr-tls/login.crt
+      SIGILLR_CERT_ORIGIN_TLS_KEY_FILE: /run/secrets/sigillr-tls/login.key
+      SIGILLR_CSRF_KEY_FILE: /run/secrets/sigillr/csrf-key
+      SIGILLR_SEAL_KEY_FILE: /run/secrets/sigillr/seal-key
+      SIGILLR_LOG: info
+    volumes:
+      - "${QS_DIR:?}/registry:/var/lib/sigillr/registry"
+      - "${QS_DIR:?}/secrets:/run/secrets/sigillr:ro"
+      - "${QS_DIR:?}/tls:/run/secrets/sigillr-tls:ro"
+    ports: [ "127.0.0.1:${QS_PORT:?}:8443" ]
+    networks: [ db, edge ]
+    healthcheck: { test: ["CMD", "/sigillr", "healthcheck"], interval: 2s, timeout: 3s, retries: 30, start_period: 5s }
+networks:
+  db: { internal: true }
+  edge: {}
+volumes:
+  pgdata: {}

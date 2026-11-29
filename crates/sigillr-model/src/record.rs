@@ -164,6 +164,10 @@ impl OpKind {
     pub const BIND: OpKind = OpKind::new_static("bind");
     /// `revoke`: a key was revoked.
     pub const REVOKE: OpKind = OpKind::new_static("revoke");
+    /// `renew`: a key's validity was extended from a renewed certificate over the same key
+    /// (FTR-011). Its detail holds `not_after`, `previous_not_after`, `cert_not_before`, `issuer`
+    /// and, when the issuer changed, `previous_issuer`.
+    pub const RENEW: OpKind = OpKind::new_static("renew");
 
     /// A kind named by a literal.
     pub const fn new_static(s: &'static str) -> OpKind {
@@ -195,7 +199,7 @@ impl<'de> Deserialize<'de> for OpKind {
 }
 
 /// A timestamp serialised as RFC 3339 in UTC.
-struct Ts<'a>(&'a OffsetDateTime);
+pub(crate) struct Ts<'a>(pub(crate) &'a OffsetDateTime);
 
 impl Serialize for Ts<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -203,7 +207,7 @@ impl Serialize for Ts<'_> {
     }
 }
 
-mod ts {
+pub(crate) mod ts {
     use serde::{Deserialize, Deserializer, Serializer};
     use time::OffsetDateTime;
 
@@ -490,5 +494,21 @@ impl Serialize for OpRecord {
         st.serialize_field("detail", &self.detail)?;
         st.serialize_field("prev", &Prev(&self.prev))?;
         st.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn op_kind_renew_round_trips() {
+        assert_eq!(OpKind::RENEW.as_str(), "renew");
+        let yaml = serde_saphyr::to_string(&OpKind::RENEW).unwrap();
+        assert_eq!(yaml.trim(), "renew");
+        let back: OpKind = serde_saphyr::from_slice(yaml.as_bytes()).unwrap();
+        assert_eq!(back, OpKind::RENEW);
+        assert_ne!(back, OpKind::BIND);
+        assert_ne!(back, OpKind::REVOKE);
     }
 }

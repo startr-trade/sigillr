@@ -9,6 +9,7 @@ pub mod format;
 pub mod id;
 pub mod names;
 pub mod record;
+pub mod restore;
 
 pub use audit::{Actor, AuditEvent, AuditSink, MemoryAuditSink, Subject, TracingAuditSink};
 pub use clock::{Clock, FixedClock, SystemClock};
@@ -18,3 +19,4 @@ pub use record::{
     Bound, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, Issuer, KeyRecord, KeyStatus,
     KeyType, KeyUsage, Kind, OpKind, OpRecord, Proofing, Revocation,
 };
+pub use restore::RestoreNotice;

@@ -1,0 +1,3 @@
+# Image-scan exceptions (FEAT-023). The only place one lives. Each entry: id (CVE), statement
+# (why it does not apply or is accepted) and expired_at (a date, at most 90 days out; Q-40).
+vulnerabilities: []
