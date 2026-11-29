@@ -1,14 +1,14 @@
 //! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
 //! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
 //! `Access-Control-Allow-Origin: *` (ADR-0023); `/oauth2/token` and `/oauth2/userinfo`
-//! (FEAT-019). On the certificate host: `/oauth2/authorize` with its decision, and the mTLS
-//! aliases of the token endpoint and userinfo.
+//! (FEAT-019); `/oauth2/par` (FTR-009). On the certificate host: `/oauth2/authorize` with its
+//! decision, and the mTLS aliases of the token, PAR and userinfo endpoints.
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::StatusCode;
@@ -43,6 +43,7 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
             "/oauth2/userinfo",
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
+        .route("/oauth2/par", par_route())
         .with_state(Arc::clone(&p));
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
@@ -63,6 +64,7 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
             "/oauth2/userinfo",
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
+        .route("/oauth2/par", par_route())
         .with_state(Arc::clone(&p));
     let state = CertState { app, provider: p };
     let decision = Router::new()
@@ -77,6 +79,11 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)
         .merge(aliases)
+}
+
+/// `POST /oauth2/par`, with its 16 KiB body limit (`413` above it); other methods get `405`.
+fn par_route() -> axum::routing::MethodRouter<Arc<Provider>> {
+    post(crate::par::push).layer(DefaultBodyLimit::max(crate::par::PAR_BODY_LIMIT))
 }
 
 /// A cacheable answer any origin may read.

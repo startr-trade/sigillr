@@ -94,6 +94,16 @@ pub enum EarlyError {
     BadRedirectUri,
 }
 
+impl EarlyError {
+    /// A description for a JSON answer (the PAR endpoint's `error_description`).
+    pub fn description(self) -> &'static str {
+        match self {
+            EarlyError::UnknownClient => "unknown client",
+            EarlyError::BadRedirectUri => "redirect_uri is missing or not registered",
+        }
+    }
+}
+
 /// An error redirected to the client with `state` and `iss`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RedirectError {

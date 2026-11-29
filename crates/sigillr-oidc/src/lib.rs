@@ -25,6 +25,7 @@ pub mod jws;
 pub mod keys;
 pub mod logout;
 pub mod logout_token;
+pub mod par;
 pub mod pkce;
 pub mod refresh;
 pub mod routes;
@@ -61,6 +62,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         routes::jwks,
         dcr::register,
         token::token,
+        par::push,
         userinfo::userinfo_get,
         userinfo::userinfo_post
     ))]
@@ -69,13 +71,14 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 /// Every method and path [`openapi`] describes, as the routers mount them (all on the public host;
-/// token and userinfo again as the certificate host's mTLS aliases), for the contract test.
+/// token, PAR and userinfo again as the certificate host's mTLS aliases), for the contract test.
 pub fn route_table() -> Vec<(&'static str, &'static str)> {
     vec![
         ("GET", "/.well-known/openid-configuration"),
         ("GET", "/oauth2/jwks.json"),
         ("POST", "/oauth2/register"),
         ("POST", "/oauth2/token"),
+        ("POST", "/oauth2/par"),
         ("GET", "/oauth2/userinfo"),
         ("POST", "/oauth2/userinfo"),
     ]
