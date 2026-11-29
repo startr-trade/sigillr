@@ -122,6 +122,19 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    /// Every key published by `now` that is not compromised and whose `retire_at` is after
+    /// `now - window` (FTR-009: the keys an ID token hint may be signed with).
+    fn hint_jwks(&self, now: OffsetDateTime, window: Duration) -> JwkSet {
+        JwkSet {
+            keys: self
+                .entries
+                .iter()
+                .filter(|e| !e.compromised && e.publish_at <= now && e.retire_at > now - window)
+                .map(|e| e.jwk.clone())
+                .collect(),
+        }
+    }
+
     fn jwks(&self, now: OffsetDateTime) -> JwkSet {
         JwkSet {
             keys: self
@@ -196,6 +209,15 @@ impl SigningKeys {
     pub async fn jwks(&self) -> Result<JwkSet, KeyError> {
         let now = self.clock.now();
         Ok(self.snapshot(now).await?.jwks(now))
+    }
+
+    /// Every non-compromised key published by now whose `retire_at` is after `now - window`: the
+    /// keys an ID token hint may be signed with (window = `SIGILLR_REFRESH_ABSOLUTE`, FTR-009).
+    /// A retired key's public half stays in its row, so a hint signed late in a key's life
+    /// still verifies while a grant made with it may live.
+    pub async fn hint_keys(&self, window: Duration) -> Result<JwkSet, KeyError> {
+        let now = self.clock.now();
+        Ok(self.snapshot(now).await?.hint_jwks(now, window))
     }
 
     /// Verifies a token this provider signed, against the published keys, for `typ`.
@@ -459,6 +481,80 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+
+    fn entry(
+        kid: &str,
+        publish_at: OffsetDateTime,
+        retire_at: OffsetDateTime,
+        compromised: bool,
+    ) -> Entry {
+        let jwk: Jwk = serde_json::from_value(serde_json::json!({
+            "kty": "EC", "crv": "P-256", "x": "AA", "y": "AA", "kid": kid
+        }))
+        .expect("a JWK");
+        Entry {
+            kid: kid.to_owned(),
+            alg: Alg::ES256,
+            jwk,
+            publish_at,
+            sign_from: publish_at,
+            sign_until: retire_at - Duration::days(14),
+            retire_at,
+            compromised,
+            key: None,
+        }
+    }
+
+    /// FTR-009 R-3 support: hint keys are the published keys plus those retired within the
+    /// window, never a compromised or not yet published one.
+    #[test]
+    fn hint_keys_include_recently_retired_not_compromised() {
+        let now = datetime!(2026-06-01 00:00 UTC);
+        let window = Duration::days(30);
+        let snap = Snapshot {
+            taken_at: now,
+            entries: vec![
+                entry(
+                    "live",
+                    now - Duration::days(10),
+                    now + Duration::days(80),
+                    false,
+                ),
+                entry(
+                    "retired-10d",
+                    now - Duration::days(120),
+                    now - Duration::days(10),
+                    false,
+                ),
+                entry(
+                    "retired-40d",
+                    now - Duration::days(150),
+                    now - Duration::days(40),
+                    false,
+                ),
+                entry(
+                    "compromised",
+                    now - Duration::days(10),
+                    now + Duration::days(80),
+                    true,
+                ),
+                entry(
+                    "next",
+                    now + Duration::days(1),
+                    now + Duration::days(120),
+                    false,
+                ),
+            ],
+        };
+        let kids = |set: JwkSet| {
+            set.keys
+                .into_iter()
+                .map(|k| k.kid.expect("kid"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kids(snap.hint_jwks(now, window)), ["live", "retired-10d"]);
+        assert_eq!(kids(snap.jwks(now)), ["live"], "jwks() is unchanged");
+    }
 
     async fn store(db: &TestDb) -> PrivateStore {
         let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))

@@ -1,0 +1,7 @@
+{% extends "layout.html" %}
+{% block title %}{% if ended %}Authorisation ended{% else %}Nothing was changed{% endif %}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">{% if ended %}Authorisation ended{% else %}Nothing was changed{% endif %}</h1>
+{% if ended %}<p class="mt-4">Your authorisation of <strong>{{ client_name }}</strong> has ended.</p>{% else %}<p class="mt-4">Nothing was changed.</p>{% endif %}
+<p class="mt-2 text-sm text-muted">Sigillr keeps no sign-in of its own. On a shared computer, close the browser so it stops presenting your certificate.</p>
+{% endblock %}

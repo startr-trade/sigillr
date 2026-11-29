@@ -19,6 +19,7 @@ pub mod clients;
 pub mod dcr;
 pub mod discovery;
 pub mod dpop;
+pub mod end_session;
 pub mod gc;
 pub mod jwks;
 pub mod jws;

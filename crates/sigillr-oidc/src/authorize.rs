@@ -557,7 +557,7 @@ fn count(result: &'static str) {
 
 /// The client's stapled OCSP response (`sigillr-ocsp-staple`, FEAT-017 R-4), decoded as the
 /// certificate host's own login extractor does.
-fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
+pub(crate) fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
     let text = headers
         .get(sigillr_web::auth::OCSP_STAPLE_HEADER)?
         .to_str()
@@ -567,7 +567,7 @@ fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn wants_json(headers: &HeaderMap) -> bool {
+pub(crate) fn wants_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
@@ -724,7 +724,7 @@ fn login_refused(p: &Provider, req: &AuthorizeRequest, r: &Refusal, json: bool) 
     login_refused_page(r, Some(back.as_str()), json)
 }
 
-fn session_of(who: &LoggedIn) -> CertSession {
+pub(crate) fn session_of(who: &LoggedIn) -> CertSession {
     CertSession {
         key_fingerprint: who.key_fingerprint,
         cert_der_sha256: who.cert_der_sha256,
