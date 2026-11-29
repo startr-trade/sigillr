@@ -201,7 +201,7 @@ fn release_workflow_scans_image_before_push() {
         "image-scan must run in a dry run too"
     );
     let publish = job(&jobs, "publish-image");
-    for need in ["image-scan", "image-smoke"] {
+    for need in ["image-scan", "image-smoke", "quickstart"] {
         assert!(
             publish.needs.iter().any(|n| n == need),
             "publish-image does not need {need}"

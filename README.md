@@ -34,8 +34,6 @@ cargo install sigillr
 
 Or a prebuilt binary from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
 
-## Quick start
-
 Build from source, then ask the command what it does:
 
 ```sh
@@ -44,6 +42,18 @@ cargo build --release --locked
 ```
 
 See [Running an instance](docs/guide/running.md) for what the current build does.
+
+## Quick start
+
+Start a local Sigillr and register an identity you can look up, with one command (needs Docker, `openssl`, `ssh-keygen` and `curl`):
+
+```sh
+git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
+```
+
+On Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quickstart.ps1`.
+
+It makes a self-signed certificate, signs up with it over mutual TLS and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
 
 ## How Sigillr differs
 
