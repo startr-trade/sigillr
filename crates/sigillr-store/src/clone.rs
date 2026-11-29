@@ -8,7 +8,7 @@
 //! parents) and the ref moved by compare-and-swap. Nothing in this module talks to the network.
 
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -84,6 +84,14 @@ fn sync_signature() -> gix::actor::Signature {
         email: "sync@sigillr.invalid".into(),
         time: gix::date::Time::new(0, 0),
     }
+}
+
+/// fsync a file, or a directory on Unix (elsewhere a directory cannot be opened to sync).
+fn fsync_path(path: &Path) -> io::Result<()> {
+    if path.is_dir() && !cfg!(unix) {
+        return Ok(());
+    }
+    File::open(path)?.sync_all()
 }
 
 /// fsync a directory, on Unix only.
@@ -212,10 +220,23 @@ impl LocalCopy {
     /// `write_buf(kind, data)`. If the returned id differs from the expected one, that is
     /// `ObjectMismatch`. `order` is children before parents (blobs, then trees, then commits
     /// oldest first), so an interrupted promotion never leaves an object whose links are
-    /// missing.
+    /// missing. Then every object it wrote, and the directories they are in, are synced to disk
+    /// (DEF-008 T16), so the head that [`LocalCopy::advance`] moves next never points at objects
+    /// a crash could lose; a failed sync is an error and the head does not move.
     pub fn promote(&self, incoming: &Incoming, order: &[ObjectId]) -> Result<(), StoreError> {
+        self.promote_with(incoming, order, &mut fsync_path)
+    }
+
+    /// [`LocalCopy::promote`] with the sync of each written file and directory done by `sync`.
+    fn promote_with(
+        &self,
+        incoming: &Incoming,
+        order: &[ObjectId],
+        sync: &mut dyn FnMut(&Path) -> io::Result<()>,
+    ) -> Result<(), StoreError> {
         let repo = self.repo()?;
         let src = incoming.repo.to_thread_local();
+        let mut written = Vec::new();
         for id in order {
             if repo.has_object(id) {
                 continue;
@@ -226,10 +247,28 @@ impl LocalCopy {
                 StoreError::Git(_) => StoreError::ObjectMismatch { id: id.to_string() },
                 other => other,
             })?;
-            let written = repo.objects.write_buf(obj.kind, &obj.data).map_err(git)?;
-            if written != *id {
+            let w = repo.objects.write_buf(obj.kind, &obj.data).map_err(git)?;
+            if w != *id {
                 return Err(StoreError::ObjectMismatch { id: id.to_string() });
             }
+            written.push(w);
+        }
+        // the written loose files, their fan-out directories, then `objects`
+        let objects = self.path.join("objects");
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for id in &written {
+            let hex = id.to_hex().to_string();
+            let dir = objects.join(&hex[..2]);
+            sync(&dir.join(&hex[2..]))?;
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        if !written.is_empty() {
+            dirs.push(objects);
+        }
+        for d in &dirs {
+            sync(d)?;
         }
         Ok(())
     }
@@ -731,6 +770,62 @@ mod tests {
             Err(StoreError::MissingObject { id }) => assert_eq!(id, missing.to_string()),
             other => panic!("expected MissingObject, got {other:?}"),
         }
+    }
+
+    /// T16: the promoted objects are synced before the head can move; a sync that fails stops
+    /// the promotion with an error, so the caller never moves the head.
+    #[test]
+    fn copy_head_never_moves_before_objects_are_synced() {
+        let up = upstream();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let copy = LocalCopy::open_or_init(&dir.path().join("copy.git")).expect("copy");
+        let src = gix::open_opts(&up.path, gix::open::Options::isolated()).expect("open");
+        let order: Vec<ObjectId> = closure(&src, up.root.object_id())
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
+        let inc = copy.incoming().expect("incoming");
+        for id in &order {
+            inc.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
+        }
+        // an injected failure between promotion and the ref update
+        let mut failing = |_: &Path| Err(io::Error::other("injected sync failure"));
+        match copy.promote_with(&inc, &order, &mut failing) {
+            Err(StoreError::Io(e)) => assert_eq!(e.to_string(), "injected sync failure"),
+            other => panic!("expected the sync failure, got {other:?}"),
+        }
+        assert_eq!(copy.head().expect("head"), None, "the head did not move");
+        // a promotion that syncs: every written object and its directory, then `objects`
+        let copy2 = LocalCopy::open_or_init(&dir.path().join("copy2.git")).expect("copy");
+        let inc2 = copy2.incoming().expect("incoming");
+        for id in &order {
+            inc2.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
+        }
+        let mut synced: Vec<PathBuf> = Vec::new();
+        let mut record = |p: &Path| {
+            synced.push(p.to_path_buf());
+            fsync_path(p)
+        };
+        copy2
+            .promote_with(&inc2, &order, &mut record)
+            .expect("promote");
+        let objects = dir.path().join("copy2.git").join("objects");
+        for id in &order {
+            let hex = id.to_hex().to_string();
+            let file = objects.join(&hex[..2]).join(&hex[2..]);
+            let at = synced
+                .iter()
+                .position(|p| *p == file)
+                .expect("object synced");
+            let d = synced
+                .iter()
+                .rposition(|p| *p == objects.join(&hex[..2]))
+                .expect("its directory synced");
+            assert!(at < d, "{id}: the file before its directory");
+        }
+        assert_eq!(synced.last(), Some(&objects));
+        copy2.advance(None, up.root).expect("advance");
+        assert_eq!(copy2.head().expect("head"), Some(up.root));
     }
 
     #[test]
