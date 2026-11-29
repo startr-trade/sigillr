@@ -4047,6 +4047,7 @@ name = "sigillr-api"
 version = "0.1.1"
 dependencies = [
  "axum",
+ "criterion",
  "http",
  "http-body-util",
  "opentelemetry",
