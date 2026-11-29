@@ -459,6 +459,7 @@ fn durations_parse_in_humantime_notation() {
 /// 1) after the retry schedule. `Service::start` needs an index, so this uses the index's
 /// `TestDb`.
 #[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn service_refuses_start_when_private_store_unreachable() {
     let mut reg = sigillr_testkit::TempRegistry::new();
     reg.close();
