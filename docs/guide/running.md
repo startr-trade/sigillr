@@ -76,6 +76,10 @@ copy, because every check re-verifies the whole chain with the current pins.
 | the copy on the claim fails its check | `registry copy invalid: <reason>; see …` | 1 | stops |
 | local I/O or configuration | `registry copy failed: <error>` | 1, or 78 | stops |
 
+When the instance's name (`SIGILLR_SYNC_CONNECT_TO`) does not resolve, the Job looks it up again,
+up to 5 tries 2 s apart (10 s at most), before it skips as "no instance answered"; any other
+failure to reach the instance skips at once.
+
 **The first deploy** skips: Service `sigillr` does not exist yet when the Job runs, so no instance
 answers, and the Deployment builds the index itself. The next release's Job finds an empty copy and
 makes a full clone within the limits; if it stops at a limit, it skips with a warning and the

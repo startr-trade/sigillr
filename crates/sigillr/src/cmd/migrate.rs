@@ -14,8 +14,10 @@
 //! transfer or a busy copy skip the pre-build with a warning; a refusal or an invalid copy fail
 //! the job.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use secrecy::SecretString;
 use sigillr_private::{PrivateConfig, PrivateStore};
@@ -226,8 +228,49 @@ pub fn run() -> ExitCode {
     code
 }
 
+/// How many times the job looks up the instance's name before it lets the sync fail (FTR-008 T10).
+pub const LOOKUP_TRIES: u32 = 5;
+/// The pause between two lookups: 5 tries span 10 s at most.
+pub const LOOKUP_PAUSE: Duration = Duration::from_secs(2);
+
+/// Looks the instance's name up with `lookup`, up to [`LOOKUP_TRIES`] times, [`LOOKUP_PAUSE`]
+/// apart (by `sleep`), while the lookup fails: a pod's first lookup right after start can fail
+/// before the cluster's DNS answers it. `Err` holds the last failure. Only the name lookup is
+/// retried; every other failure of the reach is the sync's, and skips at once.
+pub async fn await_name<L, LF, S, SF>(mut lookup: L, mut sleep: S) -> Result<(), String>
+where
+    L: FnMut() -> LF,
+    LF: Future<Output = Result<(), String>>,
+    S: FnMut(Duration) -> SF,
+    SF: Future<Output = ()>,
+{
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match lookup().await {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= LOOKUP_TRIES => return Err(e),
+            Err(_) => sleep(LOOKUP_PAUSE).await,
+        }
+    }
+}
+
 async fn prebuild_from_copy(opts: &SyncOptions, index_url: &str) -> ExitCode {
     let upstream = opts.upstream.as_str().to_owned();
+    if let Some((host, port)) = &opts.connect_to {
+        // Still failing after the tries: the sync's own lookup fails the same way, and the
+        // pre-build is skipped as before.
+        let _ = await_name(
+            || async {
+                tokio::net::lookup_host((host.as_str(), *port))
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+            tokio::time::sleep,
+        )
+        .await;
+    }
     let (outcome, code) = outcome(crate::sync::sync(opts).await, &upstream);
     match outcome {
         PrebuildOutcome::Skipped(warning) => {
@@ -265,6 +308,77 @@ async fn prebuild_from_copy(opts: &SyncOptions, index_url: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn prebuild_retries_name_lookup_then_skips() {
+        use std::cell::{Cell, RefCell};
+        // A lookup that keeps failing: 5 tries, 2 s apart, then the last failure.
+        let tries = Cell::new(0u32);
+        let slept = RefCell::new(Vec::new());
+        let r = await_name(
+            || {
+                tries.set(tries.get() + 1);
+                async { Err("Name or service not known".to_owned()) }
+            },
+            |d| {
+                slept.borrow_mut().push(d);
+                async {}
+            },
+        )
+        .await;
+        assert_eq!(r, Err("Name or service not known".to_owned()));
+        assert_eq!(tries.get(), 5);
+        assert_eq!(*slept.borrow(), vec![Duration::from_secs(2); 4]);
+        assert!(slept.borrow().iter().sum::<Duration>() <= Duration::from_secs(10));
+        // ... and the sync's resolve failure then skips the pre-build, as before.
+        let up = "https://sigillr.example/registry.git";
+        let (o, c) = outcome(
+            Err(SyncError::NoAnswer(
+                "cannot resolve sigillr.sigillr.svc.cluster.local:443: Name or service not known"
+                    .into(),
+            )),
+            up,
+        );
+        assert_eq!(c, 0);
+        assert!(matches!(o, PrebuildOutcome::Skipped(w)
+            if w.starts_with(&format!("warning: index pre-build skipped: no instance answered at {up}"))));
+
+        // A lookup that answers on the third try: no further tries, two pauses.
+        let tries = Cell::new(0u32);
+        let slept = Cell::new(0u32);
+        let r = await_name(
+            || {
+                tries.set(tries.get() + 1);
+                let n = tries.get();
+                async move {
+                    if n < 3 {
+                        Err("not yet".to_owned())
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            |_| {
+                slept.set(slept.get() + 1);
+                async {}
+            },
+        )
+        .await;
+        assert_eq!(r, Ok(()));
+        assert_eq!((tries.get(), slept.get()), (3, 2));
+
+        // A lookup that answers at once: one try, no pause.
+        let slept = Cell::new(0u32);
+        let r = await_name(
+            || async { Ok(()) },
+            |_| {
+                slept.set(slept.get() + 1);
+                async {}
+            },
+        )
+        .await;
+        assert_eq!((r, slept.get()), (Ok(()), 0));
+    }
 
     #[test]
     fn outcome_maps_each_sync_error() {
