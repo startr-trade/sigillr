@@ -161,6 +161,14 @@ fn already_registered() -> Response {
         .into_response()
 }
 
+/// How the form shows the notice: highlighted (after a refused publish), and with the public-CA
+/// line (FTR-012).
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    highlight: bool,
+    public_ca: bool,
+}
+
 fn form_page(
     st: &AppState,
     session: &CertSession,
@@ -168,8 +176,7 @@ fn form_page(
     user_id: String,
     pseudonym: String,
     error: Option<String>,
-    highlight: bool,
-    public_ca: bool,
+    shown: Shown,
 ) -> Response {
     let p = SignupPage {
         fingerprint: short(&session.key_fingerprint),
@@ -177,9 +184,9 @@ fn form_page(
         user_id,
         pseudonym,
         error,
-        notice: NoticeView::current(highlight),
+        notice: NoticeView::current(shown.highlight),
         permanence_line: notice::line(),
-        public_ca,
+        public_ca: shown.public_ca,
     };
     page(status, &p)
 }
@@ -196,8 +203,10 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
             String::new(),
             String::new(),
             None,
-            false,
-            public_ca(&checked),
+            Shown {
+                highlight: false,
+                public_ca: public_ca(&checked),
+            },
         ),
     }
 }
@@ -257,8 +266,10 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 f.user_id,
                 f.pseudonym.unwrap_or_default(),
                 Some("This form has expired. Please submit it again.".to_owned()),
-                false,
-                from_public_ca,
+                Shown {
+                    highlight: false,
+                    public_ca: from_public_ca,
+                },
             );
         }
         SignUp {
@@ -323,8 +334,10 @@ fn refused(
                     "Nothing was published. Read the notice and tick the box to acknowledge it."
                         .to_owned(),
                 ),
-                true,
-                public_ca,
+                Shown {
+                    highlight: true,
+                    public_ca,
+                },
             );
         }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
@@ -354,8 +367,10 @@ fn refused(
             typed.user_id,
             typed.pseudonym.unwrap_or_default(),
             Some(message),
-            false,
-            public_ca,
+            Shown {
+                highlight: false,
+                public_ca,
+            },
         )
     }
 }
