@@ -188,7 +188,7 @@ fn release_workflow_scans_image_before_push() {
     for needle in [
         "aquasecurity/trivy-action@",
         "scan-type: image",
-        "input: sigillr-image.tar",
+        "input: sigillr-image-oci",
         "severity: HIGH,CRITICAL",
         "ignore-unfixed: true",
         "exit-code: \"1\"",
@@ -1129,5 +1129,95 @@ fn audit_sink_manifests_name_secret_settings_and_spool() {
     assert!(
         spool.starts_with(&format!("{registry_mount}/")),
         "the spool {spool} is on the registry volume {registry_mount}"
+    );
+}
+
+/// DEF-019 R-1. The release's `image-scan` job unpacks the OCI archive into a folder before the
+/// first Trivy step, and every Trivy step reads that folder: Trivy takes a `.tar` as a
+/// `docker save` archive and cannot open an OCI archive.
+#[test]
+fn release_image_scan_reads_unpacked_oci_archive() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let scan = job(&jobs, "image-scan");
+    let unpack = scan
+        .body
+        .find("tar -xf sigillr-image.tar -C sigillr-image-oci")
+        .expect("image-scan unpacks sigillr-image.tar into sigillr-image-oci");
+    let first_trivy = scan
+        .body
+        .find("aquasecurity/trivy-action@")
+        .expect("image-scan runs Trivy");
+    assert!(
+        unpack < first_trivy,
+        "the archive is unpacked before Trivy runs"
+    );
+    let inputs: Vec<&str> = scan
+        .body
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| l.strip_prefix("input:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        inputs.len(),
+        scan.body.matches("aquasecurity/trivy-action@").count(),
+        "every Trivy step names its input"
+    );
+    for input in inputs {
+        assert_eq!(
+            input, "sigillr-image-oci",
+            "a Trivy step reads `{input}`, not the unpacked folder"
+        );
+    }
+    let image = job(&jobs, "image");
+    assert!(
+        image.body.contains("outputs: type=oci,dest=sigillr-image.tar"),
+        "the image job writes the OCI archive the scan unpacks"
+    );
+}
+
+/// DEF-019 R-2. The runtime stage is built on the distroless base without OpenSSL; the one library
+/// the binary loads beyond the C library, `libgcc_s.so.1`, is copied from the builder with its
+/// Debian package record, so the scan checks it; and the release builds for linux/amd64 only, which
+/// the copied path assumes.
+#[test]
+fn runtime_image_has_no_openssl_and_records_libgcc() {
+    let ins = instructions(&read("Dockerfile"));
+    let last_from = ins
+        .iter()
+        .rposition(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    let runtime = &ins[last_from..];
+    assert!(
+        runtime[0].starts_with("FROM gcr.io/distroless/base-nossl-debian12:nonroot@sha256:"),
+        "the runtime base is `{}`, not distroless base-nossl",
+        runtime[0]
+    );
+    for copy in [
+        "COPY --from=builder /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
+        "COPY --from=builder /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
+    ] {
+        assert!(
+            runtime.iter().any(|l| l == copy),
+            "the runtime stage lacks `{copy}`"
+        );
+    }
+    let builder = ins[..last_from].join("\n");
+    assert!(
+        builder.contains("cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1")
+            && builder.contains("dpkg-query -s libgcc-s1 > /out/libgcc-s1.status"),
+        "the builder stage writes the library and its package record to /out"
+    );
+    let release = read(".github/workflows/release.yml");
+    let platforms: Vec<&str> = release
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| l.strip_prefix("platforms:"))
+        .map(str::trim)
+        .collect();
+    assert!(
+        !platforms.is_empty() && platforms.iter().all(|p| *p == "linux/amd64"),
+        "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
     );
 }

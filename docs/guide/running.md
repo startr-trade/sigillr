@@ -169,8 +169,9 @@ is lost, restore it from a clone ([Backup and restore](backup-and-restore.md)).
 
 From 0.2.0 each release is also a container image, `ghcr.io/startr-trade/sigillr:<version>` (and
 `:<major>.<minor>`). There is no `latest` tag: a deployment names the release it runs. The image
-holds only the `sigillr` binary on a distroless base, runs as uid 65532, needs no capabilities, and
-writes nothing to its root filesystem, so it runs with a read-only root.
+holds only the `sigillr` binary and the one runtime library it needs, on a distroless base without
+OpenSSL. It runs as uid 65532, needs no capabilities, and writes nothing to its root filesystem, so
+it runs with a read-only root.
 
 Every setting comes from the environment ([Configuration](configuration.md)).
 `deploy/sigillr.env.example` lists them with safe samples. Secrets and certificates are files you
