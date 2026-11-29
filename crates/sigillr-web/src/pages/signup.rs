@@ -7,6 +7,7 @@ use axum::{Form, Json};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, register};
+use sigillr_pki::AnchorOrigin;
 use sigillr_pki::fingerprint::short;
 use sigillr_telemetry::RegistrationOutcome;
 use utoipa::ToSchema;
@@ -31,6 +32,16 @@ struct SignupPage {
     /// The full permanence notice and its checkbox (FEAT-037).
     notice: NoticeView,
     permanence_line: &'static str,
+    /// The certificate chains to a public root: the highlighted line above the notice (FTR-012).
+    public_ca: bool,
+}
+
+/// Whether `checked` chains to a public root (FTR-012 R-4).
+fn public_ca(checked: &CheckedCert) -> bool {
+    checked
+        .issuer
+        .as_ref()
+        .is_some_and(|i| i.origin == AnchorOrigin::Public)
 }
 
 /// The browser form.
@@ -158,6 +169,7 @@ fn form_page(
     pseudonym: String,
     error: Option<String>,
     highlight: bool,
+    public_ca: bool,
 ) -> Response {
     let p = SignupPage {
         fingerprint: short(&session.key_fingerprint),
@@ -167,6 +179,7 @@ fn form_page(
         error,
         notice: NoticeView::current(highlight),
         permanence_line: notice::line(),
+        public_ca,
     };
     page(status, &p)
 }
@@ -176,7 +189,7 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, _) = req.into_parts();
     match ready(&st, &mut parts).await {
         Ready::Done(r) => r,
-        Ready::Go(session, _) => form_page(
+        Ready::Go(session, checked) => form_page(
             &st,
             &session,
             StatusCode::OK,
@@ -184,6 +197,7 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
             String::new(),
             None,
             false,
+            public_ca(&checked),
         ),
     }
 }
@@ -213,6 +227,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         Ready::Done(r) => return r,
         Ready::Go(s, c) => (s, *c),
     };
+    let from_public_ca = public_ca(&checked);
     let json = sends_json(&parts);
     let req = Request::from_parts(parts, body);
     let form = if json {
@@ -243,6 +258,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 f.pseudonym.unwrap_or_default(),
                 Some("This form has expired. Please submit it again.".to_owned()),
                 false,
+                from_public_ca,
             );
         }
         SignUp {
@@ -277,7 +293,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             .into_response(),
         // FEAT-032: sign-up lands on the two-factor page.
         Ok(_) => see_other("/me/2fa"),
-        Err(e) => refused(&st, &session, e, typed, json),
+        Err(e) => refused(&st, &session, e, typed, json, from_public_ca),
     }
 }
 
@@ -287,6 +303,7 @@ fn refused(
     e: SignUpError,
     typed: SignUp,
     json: bool,
+    public_ca: bool,
 ) -> Response {
     let (status, code, message) = match &e {
         SignUpError::Refused(r) => return refusal_response(r, json),
@@ -307,6 +324,7 @@ fn refused(
                         .to_owned(),
                 ),
                 true,
+                public_ca,
             );
         }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
@@ -337,6 +355,7 @@ fn refused(
             typed.pseudonym.unwrap_or_default(),
             Some(message),
             false,
+            public_ca,
         )
     }
 }
