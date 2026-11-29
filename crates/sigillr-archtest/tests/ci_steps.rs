@@ -323,3 +323,72 @@ fn ci_runs_observability_check() {
         "the Makefile's obs-check target must run --test observability"
     );
 }
+
+/// The digits right after each `needle` in `lines`, as numbers.
+fn majors_after(lines: &[&str], needle: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    for l in lines {
+        let mut rest = *l;
+        while let Some(i) = rest.find(needle) {
+            rest = &rest[i + needle.len()..];
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(n) = digits.parse() {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// The major version of the `postgres:<major>…` service image of the job `job` in ci.yml.
+fn service_postgres_major(text: &str, job: &str) -> Option<u32> {
+    let lines: Vec<&str> = job_lines(text, job)
+        .into_iter()
+        .filter(|l| l.trim_start().starts_with("image:"))
+        .collect();
+    majors_after(&lines, "image: postgres:").first().copied()
+}
+
+/// The major versions of every `postgresql-client-<major>` the job `job` installs.
+fn installed_pg_client_majors(text: &str, job: &str) -> Vec<u32> {
+    let lines: Vec<&str> = job_lines(text, job)
+        .into_iter()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("apt-get install"))
+        .collect();
+    majors_after(&lines, "postgresql-client-")
+}
+
+/// DEF-018 R-1. The integration job's PostgreSQL client tools have the major version of its
+/// PostgreSQL service, are first on the path, and are installed before `make test-pg`:
+/// `pg_dump` refuses a server newer than itself.
+#[test]
+fn integration_job_installs_pg_client_of_service_major() {
+    let ci = read(".github/workflows/ci.yml");
+    let service = service_postgres_major(&ci, "integration")
+        .expect("ci.yml's integration job has a postgres:<major> service image");
+    assert_eq!(
+        installed_pg_client_majors(&ci, "integration"),
+        vec![service],
+        "the integration job must install exactly one postgresql-client, of the service's major version"
+    );
+    let job = job_lines(&ci, "integration");
+    let pos = |needle: &str| {
+        job.iter()
+            .position(|l| !l.trim_start().starts_with('#') && l.contains(needle))
+    };
+    let path = pos(&format!(
+        "echo /usr/lib/postgresql/{service}/bin >> \"$GITHUB_PATH\""
+    ))
+    .expect("the client's folder is added to $GITHUB_PATH");
+    let install = pos("apt-get install").expect("an install step");
+    let tests = pos("run: make test-pg").expect("the make test-pg step");
+    assert!(
+        install < path && path < tests,
+        "the client is installed and put on the path before `make test-pg`"
+    );
+
+    // The helpers read the versions, not the surrounding text.
+    let sample = "jobs:\n  integration:\n    services:\n      postgres:\n        image: postgres:18-alpine@sha256:00\n    steps:\n      - run: sudo apt-get install -y postgresql-client-17\n";
+    assert_eq!(service_postgres_major(sample, "integration"), Some(18));
+    assert_eq!(installed_pg_client_majors(sample, "integration"), vec![17]);
+}
