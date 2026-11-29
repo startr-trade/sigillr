@@ -133,3 +133,40 @@ async fn audited_actions_refused_while_audit_unavailable() {
     assert_eq!(res.status, 201, "{}", res.body);
     assert_ne!(server.head(), head);
 }
+
+/// FTR-011: the renew POST is an audited action. While the sink is not accepting it is refused
+/// 503 `audit_unavailable` and nothing is committed; the renew page (a GET) still answers; once
+/// the sink accepts again the renewal goes through.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn renew_page_is_refused_while_audit_unavailable() {
+    let sink = Arc::new(Switch(AtomicBool::new(true)));
+    let server = TestServer::start_with(Options {
+        audit: Some(sink.clone()),
+        ..Options::default()
+    })
+    .await;
+    let s1 = server.client(Some("s1"));
+    let res = s1
+        .post_json("/signup", support::with_ack(json!({"user_id": "alice-1"})))
+        .await;
+    assert_eq!(res.status, 201, "{}", res.body);
+
+    // s1_remade: s1's key, self-signed again with a later end.
+    let remade = server.client(Some("s1_remade"));
+    let body = json!({ "fingerprint": TestCa::fingerprint("s1").to_string() });
+    sink.0.store(false, Ordering::SeqCst);
+    let head = server.head();
+    let page = remade.get("/keys/renew").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let res = remade.post_json("/keys/renew", body.clone()).await;
+    assert_eq!(res.status, 503, "{}", res.body);
+    assert_eq!(res.error(), "audit_unavailable");
+    assert_eq!(server.head(), head, "nothing is committed");
+
+    sink.0.store(true, Ordering::SeqCst);
+    let res = remade.post_json("/keys/renew", body).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert!(res.json()["commit"].is_string(), "{}", res.body);
+    assert_ne!(server.head(), head);
+}

@@ -50,7 +50,7 @@ pub struct AppState {
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`, its renewal and
-/// `/v1/me/2fa/renew`), the key ticket pages, recovery (`/recover`, `/me/recoveries/{id}/cancel`) and the static
+/// `/v1/me/2fa/renew`), the key ticket pages, the key renewal (`/keys/renew`), recovery (`/recover`, `/me/recoveries/{id}/cancel`) and the static
 /// assets, with the same-origin guard on every POST and the security headers on every response.
 /// The [`audit_gate`] wraps them all: while the audit sink cannot take events, every request but
 /// GET and HEAD is refused 503 `audit_unavailable`.
@@ -88,6 +88,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route(
             "/keys/claim",
             get(pages::keys::claim_form).post(pages::keys::claim_submit),
+        )
+        .route(
+            "/keys/renew",
+            get(pages::keys::renew_form).post(pages::keys::renew_submit),
         )
         .route(
             "/recover",

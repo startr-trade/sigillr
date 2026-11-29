@@ -23,6 +23,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(signup::submit))
         .routes(routes!(keys::claim_submit))
+        .routes(routes!(keys::renew_submit))
         .routes(routes!(notice::show))
         .routes(routes!(second_factor::renew))
         .routes(routes!(second_factor::confirm))
