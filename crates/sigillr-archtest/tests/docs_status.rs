@@ -1,0 +1,368 @@
+//! README and guide say what works today (DOC-001): the version the README names, the comparison and
+//! threat-model pages, the roadmap table and the community templates. No network.
+
+use std::process::Command;
+
+use sigillr_archtest::{read, repo_root};
+
+type Version = (u64, u64, u64);
+
+fn parse_version(s: &str) -> Option<Version> {
+    let mut parts = s.split('.');
+    let v = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    parts.next().is_none().then_some(v)
+}
+
+fn show(v: Version) -> String {
+    format!("{}.{}.{}", v.0, v.1, v.2)
+}
+
+/// The highest `v<major>.<minor>.<patch>.md` under `docs/guide/releases/`.
+fn released_version() -> Version {
+    let dir = repo_root().join("docs/guide/releases");
+    let entries =
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            parse_version(name.strip_prefix('v')?.strip_suffix(".md")?)
+        })
+        .max()
+        .unwrap_or_else(|| {
+            panic!(
+                "no release notes v<major>.<minor>.<patch>.md in {}",
+                dir.display()
+            )
+        })
+}
+
+/// The text of a `## <heading>` section, up to the next `## `.
+fn section(text: &str, heading: &str) -> String {
+    let marker = format!("## {heading}");
+    let start = text
+        .find(&marker)
+        .unwrap_or_else(|| panic!("missing `{marker}`"));
+    let body = &text[start + marker.len()..];
+    let end = body.find("\n## ").unwrap_or(body.len());
+    body[..end].to_string()
+}
+
+/// One entry of the milestones fixture: code, name, dependencies.
+type Milestone = (String, String, Vec<String>);
+
+fn milestones_from_json(text: &str) -> Vec<Milestone> {
+    let value: serde_json::Value = serde_json::from_str(text).expect("milestones are JSON");
+    let mut out: Vec<Milestone> = value
+        .as_array()
+        .expect("milestones are a JSON array")
+        .iter()
+        .map(|m| {
+            let field = |k: &str| {
+                m[k].as_str()
+                    .unwrap_or_else(|| panic!("milestone has `{k}`"))
+                    .to_string()
+            };
+            let deps = m["depends_on"]
+                .as_array()
+                .expect("milestone has depends_on")
+                .iter()
+                .map(|d| d.as_str().expect("dependency is a string").to_string())
+                .collect();
+            (field("code"), field("name"), deps)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn milestones_fixture() -> Vec<Milestone> {
+    milestones_from_json(&read(
+        "crates/sigillr-archtest/tests/fixtures/milestones.json",
+    ))
+}
+
+fn has_date(line: &str) -> bool {
+    let b = line.as_bytes();
+    b.windows(10).any(|w| {
+        w.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
+    })
+}
+
+/// Version-like tokens (`d.d.d`) in text with URLs left out.
+fn version_tokens(text: &str) -> Vec<Version> {
+    text.split_whitespace()
+        .filter(|w| !w.contains("://"))
+        .filter_map(|w| parse_version(w.trim_matches(|c: char| !c.is_ascii_digit())))
+        .collect()
+}
+
+/// A word, matched whole and case-insensitively.
+fn has_word(text: &str, word: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == word)
+}
+
+#[test]
+fn readme_status_matches_version() {
+    let v = released_version();
+    let readme = read("README.md");
+    let status = section(&readme, "Status");
+
+    let line = format!("Released version: {}", show(v));
+    assert!(
+        status.lines().any(|l| l == line),
+        "Status has a line `{line}`"
+    );
+
+    if v != (0, 1, 0) {
+        assert!(
+            !readme.contains("claims the name"),
+            "README still says 0.1.0 claims the name"
+        );
+    }
+
+    // Only the one roadmap line may speak of plans.
+    for l in status.lines() {
+        if l.starts_with("Everything else is planned: see [the roadmap](docs/guide/roadmap.md).") {
+            continue;
+        }
+        for word in ["will", "soon", "planned"] {
+            assert!(!has_word(l, word), "Status line uses `{word}`: {l}");
+        }
+    }
+    assert!(
+        status.contains("Everything else is planned: see [the roadmap](docs/guide/roadmap.md)."),
+        "Status points to the roadmap"
+    );
+
+    // Every note the release index lists exists, and the README names no newer version.
+    let index = read("docs/guide/releases/README.md");
+    let notes: Vec<&str> = index
+        .split("](")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+        .collect();
+    assert!(!notes.is_empty(), "the release index lists notes");
+    for note in notes {
+        assert!(
+            repo_root().join("docs/guide/releases").join(note).is_file(),
+            "release note {note} exists"
+        );
+    }
+    for t in version_tokens(&readme) {
+        assert!(
+            t <= v,
+            "README names version {} above the released {}",
+            show(t),
+            show(v)
+        );
+    }
+
+    // The workspace is at or past the released version.
+    let manifest = read("Cargo.toml");
+    let workspace = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
+        .and_then(parse_version)
+        .expect("workspace version");
+    assert!(
+        workspace >= v,
+        "workspace version {} is below the released {}",
+        show(workspace),
+        show(v)
+    );
+
+    // From 0.2.0 the README names the public instance, and claims no uptime.
+    if v >= (0, 2, 0) {
+        let sentence = "The public instance is run by provr at sigillr.provr.dev.";
+        let line = status
+            .lines()
+            .find(|l| l.contains(sentence))
+            .expect("Status names the public instance");
+        for word in ["live", "available", "up", "online"] {
+            assert!(
+                !has_word(line, word),
+                "public instance line claims `{word}`"
+            );
+        }
+    }
+}
+
+/// The live board's milestones, where `kanbanr` and the board are present.
+fn live_milestones() -> Option<Vec<Milestone>> {
+    let root = repo_root();
+    let board_present = std::env::var_os("KANBANR_DATA_DIR").is_some()
+        || root
+            .parent()
+            .is_some_and(|p| p.join("sigillr.kanbanr").is_dir());
+    if !board_present {
+        return None;
+    }
+    let out = Command::new("kanbanr")
+        .args(["milestone", "list", "--json"])
+        .current_dir(&root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(milestones_from_json(&String::from_utf8(out.stdout).ok()?))
+}
+
+fn rows(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.starts_with("| ") && !l.starts_with("| ---") && !l.starts_with("|---"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn guide_has_comparison_and_threat_model() {
+    let summary = read("docs/guide/SUMMARY.md");
+    for page in [
+        "comparison.md",
+        "threat-model.md",
+        "roadmap.md",
+        "contributing.md",
+    ] {
+        assert!(
+            summary.contains(&format!("]({page})")),
+            "SUMMARY links {page}"
+        );
+        assert!(
+            repo_root().join("docs/guide").join(page).is_file(),
+            "{page} exists"
+        );
+    }
+
+    let comparison = read("docs/guide/comparison.md");
+    for heading in [
+        "# How Sigillr compares",
+        "## What Sigillr is, in one paragraph",
+        "## At a glance",
+        "## Verifiable-credential identity platforms",
+        "## Where Sigillr is different",
+        "## Which should I use",
+    ] {
+        assert!(comparison.contains(heading), "comparison has `{heading}`");
+    }
+    for tool in [
+        "keys.openpgp.org",
+        "Keybase",
+        "Keyoxide",
+        "Sigstore",
+        "did:plc",
+        "NIP-05",
+        "GitHub keys",
+        "Gravatar",
+        "Sovrin",
+        "Trinsic",
+        "Spruce",
+        "walt.id",
+        "Entra Verified ID",
+        "EU Digital Identity Wallet",
+    ] {
+        let row = rows(&comparison)
+            .into_iter()
+            .find(|l| l.contains(tool))
+            .unwrap_or_else(|| panic!("comparison has a row for {tool}"));
+        assert!(row.contains("https://"), "{tool}: row has a link");
+        assert!(has_date(&row), "{tool}: row has a YYYY-MM-DD date");
+    }
+
+    let threat = read("docs/guide/threat-model.md");
+    for heading in ["## In scope", "## Out of scope", "## Assets", "## Actors"] {
+        assert!(threat.contains(heading), "threat model has `{heading}`");
+    }
+    let lower = threat.to_lowercase();
+    for non_goal in ["certificate authority", "private keys", "personal data"] {
+        assert!(
+            lower.contains(non_goal),
+            "threat model names the non-goal `{non_goal}`"
+        );
+    }
+
+    // The roadmap table is the fixture, one row per milestone in code order.
+    let roadmap = read("docs/guide/roadmap.md");
+    let table = roadmap
+        .split("<!-- milestones:start -->")
+        .nth(1)
+        .and_then(|s| s.split("<!-- milestones:end -->").next())
+        .expect("roadmap has the milestone markers");
+    let found: Vec<&str> = table.lines().filter(|l| l.starts_with("| MS-")).collect();
+    let expected: Vec<String> = milestones_fixture()
+        .into_iter()
+        .map(|(code, name, deps)| {
+            let deps = if deps.is_empty() {
+                "none".to_string()
+            } else {
+                deps.join(", ")
+            };
+            format!("| {code} | {name} | {deps} |")
+        })
+        .collect();
+    assert_eq!(
+        found, expected,
+        "roadmap table equals the milestones fixture"
+    );
+
+    match live_milestones() {
+        Some(live) => assert_eq!(
+            live,
+            milestones_fixture(),
+            "fixture equals `kanbanr milestone list --json`"
+        ),
+        None => println!("board not available, skipped"),
+    }
+}
+
+#[test]
+fn community_templates_present() {
+    let security = repo_root().join("SECURITY.md");
+    assert!(security.is_file(), "SECURITY.md exists");
+    let files = [
+        ".github/ISSUE_TEMPLATE/bug_report.md",
+        ".github/ISSUE_TEMPLATE/feature_request.md",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        ".github/pull_request_template.md",
+    ];
+    for f in files {
+        let text = read(f);
+        assert!(
+            text.contains("SECURITY") || text.contains("security/advisories"),
+            "{f} points to security reporting"
+        );
+        assert!(text.contains("sigillr-board"), "{f} points to the board");
+        // A simple email check: `@` followed by a dotted domain.
+        for (i, _) in text.match_indices('@') {
+            let after: String = text[i + 1..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            assert!(
+                !after.contains('.'),
+                "{f} holds something like an email address: @{after}"
+            );
+        }
+    }
+    for f in &files[..2] {
+        assert!(read(f).contains("SECURITY.md"), "{f} names SECURITY.md");
+    }
+    assert!(
+        read(files[3]).contains("SECURITY.md"),
+        "PR template names SECURITY.md"
+    );
+    assert!(
+        read(files[2]).contains("blank_issues_enabled: false"),
+        "blank issues are off"
+    );
+}

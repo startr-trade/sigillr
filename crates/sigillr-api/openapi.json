@@ -1,0 +1,2404 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "sigillr lookup API",
+    "description": "Look up which identity a public key or user_id is bound to, its status, and the registry commit the answer was read at.",
+    "license": {
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
+    },
+    "version": "1"
+  },
+  "paths": {
+    "/.well-known/openid-configuration": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`GET /.well-known/openid-configuration`.",
+        "description": "The discovery document (OpenID Connect Discovery 1.0, RFC 8414), on the public host; cacheable for an hour, readable from any origin.",
+        "operationId": "openid_configuration",
+        "responses": {
+          "200": {
+            "description": "The provider's metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discovery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/keys/claim": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /keys/claim`: claims the ticket with the code for the presented certificate's key.\nThe form (with its CSRF token) answers with a page; a JSON body\n(`{\"ticket\": …, \"code\": …}`) answers `200 {\"claimed\": true}`. An unknown, voided or expired\nticket, a malformed id and a wrong code all answer `403 {\"error\": \"no_matching_ticket\"}`.",
+        "operationId": "claim_key_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Claimed: the key of the presented certificate waits for the opening identity's confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable, or no open ticket matches the id and code (`no_matching_ticket`, the same answer for every cause)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_registered`: the presented key is already bound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry or index is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/keys/renew": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /keys/renew`: records the presented certificate's later validity (and its issuer) on\nits bound key, in one signed `renew` op. The certificate must be over the key the body\nnames, pass the sign-up checks, and end later than the record. The form answers `303` to\n`/me`; a JSON body (`{\"fingerprint\": …}`, with the notice acknowledgement while the identity\nhas not acknowledged the current version) answers `200`, with `commit: null` when the record\nwas already current.",
+        "operationId": "renew_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed (or already current): the key record's new end of validity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyRenewDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable, its key is not bound or is revoked, or it does not extend the record (`not_renewable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`renewal_mismatch`: the body names another key than the presented certificate's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: the current permanence notice must be acknowledged first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry, index, private store or audit sink is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notice/permanence": {
+      "get": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`GET /notice/permanence`: the current permanence notice. A client shows `text` to the\nperson and, once they acknowledge it, sends `version` and `sha256` back with what it\npublishes (`notice_version`, `notice_sha256`).",
+        "operationId": "permanence_notice",
+        "responses": {
+          "200": {
+            "description": "The current permanence notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/jwks.json": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "The JWKS from the keys' snapshot; `503` when there is none to answer from.",
+        "description": "The public keys that sign ID tokens and access tokens (ES256 and RS256), including the next key from 7 days before it signs; cacheable for an hour, readable from any origin.",
+        "operationId": "jwks",
+        "responses": {
+          "200": {
+            "description": "The JWK Set; no private member is ever present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JwkSet"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable`: no key snapshot to answer from"
+          }
+        }
+      }
+    },
+    "/oauth2/par": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/par` (both hosts).",
+        "description": "Pushed Authorization Requests (RFC 9126). A public client pushes on the public host, optionally with a DPoP proof (`DPoP` header, or `dpop_jkt`; when both are sent they must agree); a confidential client pushes on the certificate host's alias (`mtls_endpoint_aliases.pushed_authorization_request_endpoint`) over mTLS. The request is validated as the authorisation endpoint would; the answer's `request_uri` is single use, bound to the client, and expires after `expires_in` seconds. Send it to the authorisation endpoint with `client_id`.",
+        "operationId": "par",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ParRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The request is stored; its single-use reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`, `invalid_scope`, `invalid_target`, `unsupported_response_type`, `request_not_supported` or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only POST is accepted"
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB"
+          },
+          "429": {
+            "description": "`slow_down` (with `Retry-After`): the client holds too many unused references",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the client registry or the private store cannot be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/register": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/register`.",
+        "description": "Dynamic Client Registration (RFC 7591) with an initial access token (`Authorization: Bearer sgr_iat_…`). Shared client secrets are not offered; unknown members are dropped. The answer echoes the validated metadata with `client_id` and `client_id_issued_at`, and no secret.",
+        "operationId": "register_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The client is registered: the validated metadata with `client_id` and `client_id_issued_at`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_client_metadata` or `invalid_redirect_uri`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_token`: no valid initial access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/token": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/token`.",
+        "description": "The authorization code grant with PKCE S256, and the refresh grant. Public clients call it on the public host with a DPoP proof (`DPoP` header); confidential clients call the certificate host's alias (`mtls_endpoint_aliases.token_endpoint`) over mTLS (`self_signed_tls_client_auth`, `tls_client_auth`, or `private_key_jwt` with a TLS client certificate). A refresh token is single-use and rotates: presenting a used one ends the whole authorisation; a public client's refresh needs a proof from the DPoP key it logged in with.",
+        "operationId": "token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The bound access token; from a code exchange also the ID token; with `offline_access` the next refresh token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`, `invalid_grant`, `invalid_scope`, `unsupported_grant_type` or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): no signing key, no private store, or no fresh revocation answer for the login certificate; the code or refresh token is not consumed and may be presented again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/userinfo": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`GET /oauth2/userinfo`.",
+        "description": "OpenID Connect userinfo (R-4): only `sub`, the user_id. The access token is sender-constrained: `Authorization: DPoP` with a DPoP proof on the public host, or `Authorization: Bearer` over the TLS client certificate it is bound to on the certificate host's alias.",
+        "operationId": "userinfo_get",
+        "responses": {
+          "200": {
+            "description": "Exactly the user_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bound token; `WWW-Authenticate` says why."
+          },
+          "503": {
+            "description": "The private store or the keys cannot be reached."
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/userinfo`.",
+        "description": "As `GET /oauth2/userinfo`.",
+        "operationId": "userinfo_post",
+        "responses": {
+          "200": {
+            "description": "Exactly the user_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bound token; `WWW-Authenticate` says why."
+          },
+          "503": {
+            "description": "The private store or the keys cannot be reached."
+          }
+        }
+      }
+    },
+    "/signup": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …, \"notice_version\": …, \"notice_sha256\": …}`).\nEither must carry the acknowledgement of the current permanence notice (FEAT-037), else\n`422`: the form re-rendered with the notice highlighted, or `{\"error\": \"notice_required\"}`.\nSuccess is `303` to `/me/2fa` for the form and `201 {\"user_id\", \"commit\"}` for JSON.",
+        "operationId": "sign_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered: the key of the presented certificate is bound to the user_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_registered` or `user_id_taken`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`); nothing is published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupRefused"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry or index is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/identities/{user_id}": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "Look up an identity by user_id.",
+        "description": "Returns the identity and each of its keys with its status, revoked and expired ones\nincluded, sorted by fingerprint.",
+        "operationId": "get_identity",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The identity and its keys",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`identity_not_found`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys/{fingerprint}": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "Look up a key by fingerprint.",
+        "description": "Returns the identity the key is bound to, the key's status and validity, the proofing\nlevel and the registry commit the answer was read at.",
+        "operationId": "get_key",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "`sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex, case-insensitive",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The key and its identity",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_fingerprint`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`key_not_found`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/2fa/renew": {
+      "post": {
+        "tags": [
+          "second-factor"
+        ],
+        "summary": "`POST /v1/me/2fa/renew`: new factors, shown once. The old factors keep working until the\nconfirm step.",
+        "operationId": "renew_second_factor",
+        "responses": {
+          "200": {
+            "description": "New factors, shown once: confirm them with `POST /v1/me/2fa/renew/confirm` within the pending lifetime; the old ones keep working until then",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewBegun"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate (`no_client_certificate`, ...): only the certificate renews the second factor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_enrolled`: no second factor is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many renewals begun in the last hour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`two_factor_unavailable` or `unavailable`; nothing was changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/2fa/renew/confirm": {
+      "post": {
+        "tags": [
+          "second-factor"
+        ],
+        "summary": "`POST /v1/me/2fa/renew/confirm`: with a code from the new entry, the new factors replace the\nold ones and the public `renew-2fa` operation is committed (or queued, `op_committed: false`).",
+        "operationId": "confirm_second_factor_renewal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed: the old TOTP entry and every old recovery code stop working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_pending_renewal` or `renewal_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`wrong_code` (counted against the shared second-factor lockout), or `notice_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`locked`: too many wrong second-factor codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CaIssuer": {
+        "type": "object",
+        "description": "A certificate authority, named by its distinguished name.",
+        "required": [
+          "dn"
+        ],
+        "properties": {
+          "dn": {
+            "type": "string",
+            "description": "The issuer distinguished name."
+          }
+        }
+      },
+      "CaStatus": {
+        "type": "string",
+        "description": "A CA-issued key's status at its issuing CA, as the last revocation check found it.",
+        "enum": [
+          "good",
+          "revoked",
+          "unknown",
+          "held"
+        ]
+      },
+      "ClaimDone": {
+        "type": "object",
+        "description": "The `200` body of a JSON claim.",
+        "required": [
+          "claimed"
+        ],
+        "properties": {
+          "claimed": {
+            "type": "boolean",
+            "description": "Always `true`: the ticket now waits for the opening identity's confirmation."
+          }
+        }
+      },
+      "ClaimJson": {
+        "type": "object",
+        "description": "The JSON body of a claim.",
+        "required": [
+          "ticket",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The ticket's one-time code."
+          },
+          "ticket": {
+            "type": "string",
+            "description": "The ticket id, as the opening identity shows it."
+          }
+        }
+      },
+      "ClientMetadata": {
+        "type": "object",
+        "description": "The client metadata as given (RFC 7591 §2, and the operator file's `client_id`,\n`client_type` and `allowed_resources`). Members are kept loosely typed, so [`validate`] can\nname the member it refuses; unknown members are dropped on reading.",
+        "properties": {
+          "allowed_resources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The access-token audiences; the operator file's only."
+          },
+          "backchannel_logout_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The back-channel logout URI (OpenID Connect Back-Channel Logout 1.0 §2.2): `https`, no\nfragment, used exactly."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id; the operator file's only (DCR assigns one)."
+          },
+          "client_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signed_response_alg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jwks": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "post_logout_redirect_uris": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Where the end-session endpoint may return the browser (RP-Initiated Logout §3.1): `https`,\nor `http` on `127.0.0.1` for a confidential client; no fragment; matched exactly."
+          },
+          "redirect_uris": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_pushed_authorization_requests": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the client's authorisation requests must be pushed (RFC 9126 §6); default false."
+          },
+          "response_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "tls_client_auth_subject_dn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_endpoint_auth_method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "description": "`/.well-known/openid-configuration`.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "userinfo_endpoint",
+          "jwks_uri",
+          "registration_endpoint",
+          "scopes_supported",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "subject_types_supported",
+          "id_token_signing_alg_values_supported",
+          "token_endpoint_auth_methods_supported",
+          "token_endpoint_auth_signing_alg_values_supported",
+          "code_challenge_methods_supported",
+          "claims_supported",
+          "acr_values_supported",
+          "prompt_values_supported",
+          "request_parameter_supported",
+          "request_uri_parameter_supported",
+          "authorization_response_iss_parameter_supported",
+          "tls_client_certificate_bound_access_tokens",
+          "dpop_signing_alg_values_supported",
+          "mtls_endpoint_aliases",
+          "backchannel_logout_supported",
+          "backchannel_logout_session_supported",
+          "pushed_authorization_request_endpoint",
+          "require_pushed_authorization_requests",
+          "end_session_endpoint"
+        ],
+        "properties": {
+          "acr_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "backchannel_logout_session_supported": {
+            "type": "boolean",
+            "description": "No `sid` is sent: a logout token for `sub` ends every session of the user at the client."
+          },
+          "backchannel_logout_supported": {
+            "type": "boolean",
+            "description": "Back-Channel Logout 1.0 (FEAT-028): logout tokens go to each client's\n`backchannel_logout_uri`."
+          },
+          "claims_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpop_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "end_session_endpoint": {
+            "type": "string",
+            "description": "RP-Initiated Logout 1.0 (FTR-009), on the certificate host: ends the client's\nauthorisation for the person, who confirms with their certificate."
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "jwks_uri": {
+            "type": "string"
+          },
+          "mtls_endpoint_aliases": {
+            "$ref": "#/components/schemas/MtlsAliases"
+          },
+          "prompt_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pushed_authorization_request_endpoint": {
+            "type": "string",
+            "description": "Pushed Authorization Requests (RFC 9126 §5, FTR-009), on the public host for public\nclients; confidential clients use the mTLS alias."
+          },
+          "registration_endpoint": {
+            "type": "string"
+          },
+          "request_parameter_supported": {
+            "type": "boolean"
+          },
+          "request_uri_parameter_supported": {
+            "type": "boolean"
+          },
+          "require_pushed_authorization_requests": {
+            "type": "boolean",
+            "description": "Whether every client must push its requests (`SIGILLR_REQUIRE_PAR`); a client's own\n`require_pushed_authorization_requests` applies either way."
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tls_client_certificate_bound_access_tokens": {
+            "type": "boolean"
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "userinfo_endpoint": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The error body of a refused JSON sign-up or ticket route.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "A stable machine-readable code, such as `user_id_taken`."
+          },
+          "key_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The presented key's status, for certificate refusals."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A human-readable explanation (absent for certificate refusals)."
+          }
+        }
+      },
+      "Identity": {
+        "type": "object",
+        "description": "An identity.",
+        "required": [
+          "user_id",
+          "kind",
+          "pseudonym",
+          "proofing",
+          "status",
+          "pending_recovery"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/IdentityKind",
+            "description": "Person or organisation."
+          },
+          "pending_recovery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingRecovery",
+                "description": "The recovery waiting for its deadline; null when none is pending."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proofing": {
+            "$ref": "#/components/schemas/Proofing",
+            "description": "The proofing level."
+          },
+          "pseudonym": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pseudonym; null once blanked by a retire or disable."
+          },
+          "status": {
+            "$ref": "#/components/schemas/IdentityStatus",
+            "description": "The lifecycle status."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The user_id."
+          }
+        }
+      },
+      "IdentityKind": {
+        "type": "string",
+        "description": "A person or an organisation.",
+        "enum": [
+          "person",
+          "organisation"
+        ]
+      },
+      "IdentityLookup": {
+        "type": "object",
+        "description": "The answer to `GET /v1/identities/{user_id}`.",
+        "required": [
+          "identity",
+          "keys",
+          "registry_commit",
+          "checked_at",
+          "cache_max_age",
+          "instance"
+        ],
+        "properties": {
+          "cache_max_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many seconds the answer may be cached.",
+            "minimum": 0
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the statuses were computed."
+          },
+          "identity": {
+            "$ref": "#/components/schemas/Identity",
+            "description": "The identity."
+          },
+          "instance": {
+            "type": "string",
+            "description": "The instance that answered: its origin, the same value as its OpenID Connect `iss`."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            },
+            "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
+      "IdentityStatus": {
+        "type": "string",
+        "description": "The identity's lifecycle status.",
+        "enum": [
+          "active",
+          "disabling",
+          "disabled",
+          "retired"
+        ]
+      },
+      "Issuer": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SelfSigned",
+            "description": "`\"self-signed\"`"
+          },
+          {
+            "$ref": "#/components/schemas/CaIssuer",
+            "description": "`{\"dn\": …}`"
+          }
+        ],
+        "description": "The issuer of the key's certificate: `\"self-signed\"`, or the CA."
+      },
+      "Jwk": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JwkParams",
+            "description": "The key type and its public parameters."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "alg": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The algorithm the key is for."
+              },
+              "kid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key id; sigillr's own keys use the RFC 7638 thumbprint."
+              },
+              "use": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The intended use (`sig`)."
+              }
+            }
+          }
+        ],
+        "description": "A public JSON Web Key."
+      },
+      "JwkParams": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An elliptic-curve key (`kty: EC`).",
+            "required": [
+              "crv",
+              "x",
+              "y",
+              "kty"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve; only `P-256` is accepted."
+              },
+              "kty": {
+                "type": "string",
+                "enum": [
+                  "EC"
+                ]
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (`kty: RSA`).",
+            "required": [
+              "n",
+              "e",
+              "kty"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent."
+              },
+              "kty": {
+                "type": "string",
+                "enum": [
+                  "RSA"
+                ]
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus."
+              }
+            }
+          }
+        ],
+        "description": "The key type (`kty`) and its public parameters, base64url without padding."
+      },
+      "JwkSet": {
+        "type": "object",
+        "description": "A JWK Set: `{\"keys\":[…]}`.",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jwk"
+            },
+            "description": "The keys."
+          }
+        }
+      },
+      "Key": {
+        "type": "object",
+        "description": "A key, as listed in an identity lookup.",
+        "required": [
+          "fingerprint",
+          "key_type",
+          "usage",
+          "status",
+          "not_before",
+          "not_after",
+          "revoked",
+          "issuer"
+        ],
+        "properties": {
+          "ca_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the CA's `good` answer was checked; absent otherwise."
+          },
+          "ca_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaStatus",
+                "description": "CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at\nthe last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/Issuer",
+            "description": "The certificate's issuer."
+          },
+          "key_type": {
+            "$ref": "#/components/schemas/KeyType",
+            "description": "x509, ssh or openpgp."
+          },
+          "not_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "End of validity; null when the key does not expire."
+          },
+          "not_before": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of validity."
+          },
+          "revoked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Revocation",
+                "description": "The revocation, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/KeyStatus",
+            "description": "The status at `checked_at`."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/KeyUsage",
+            "description": "login or signing."
+          }
+        }
+      },
+      "KeyLookup": {
+        "type": "object",
+        "description": "The answer to `GET /v1/keys/{fingerprint}`.",
+        "required": [
+          "fingerprint",
+          "key_type",
+          "usage",
+          "status",
+          "not_before",
+          "not_after",
+          "revoked",
+          "issuer",
+          "user_id",
+          "identity",
+          "registry_commit",
+          "checked_at",
+          "cache_max_age",
+          "instance"
+        ],
+        "properties": {
+          "ca_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the CA's `good` answer was checked; absent otherwise."
+          },
+          "ca_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CaStatus",
+                "description": "CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at\nthe last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache_max_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many seconds the answer may be cached.",
+            "minimum": 0
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the status was computed."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
+          },
+          "identity": {
+            "$ref": "#/components/schemas/Identity",
+            "description": "The identity the key is bound to."
+          },
+          "instance": {
+            "type": "string",
+            "description": "The instance that answered: its origin, the same value as its OpenID Connect `iss`."
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/Issuer",
+            "description": "The certificate's issuer."
+          },
+          "key_type": {
+            "$ref": "#/components/schemas/KeyType",
+            "description": "x509, ssh or openpgp."
+          },
+          "not_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "End of validity; null when the key does not expire."
+          },
+          "not_before": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of validity."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "revoked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Revocation",
+                "description": "The revocation, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/KeyStatus",
+            "description": "The status at `checked_at`."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/KeyUsage",
+            "description": "login or signing."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The user_id the key is bound to."
+          }
+        }
+      },
+      "KeyRenewDone": {
+        "type": "object",
+        "description": "The `200` body of a JSON renewal.",
+        "required": [
+          "fingerprint",
+          "not_after"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The renew commit; `null` when the record was already current."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The key renewed."
+          },
+          "not_after": {
+            "type": "string",
+            "description": "The key record's end of validity now (RFC 3339)."
+          }
+        }
+      },
+      "KeyStatus": {
+        "type": "string",
+        "description": "The key's status at `checked_at`: revoked wins over expired, which wins over suspended, which\nwins over not yet valid. Clients must treat any value they do not know as not valid.",
+        "enum": [
+          "active",
+          "not_yet_valid",
+          "expired",
+          "revoked",
+          "suspended"
+        ]
+      },
+      "KeyType": {
+        "type": "string",
+        "description": "The kind of public key.",
+        "enum": [
+          "x509",
+          "ssh",
+          "openpgp"
+        ]
+      },
+      "KeyUsage": {
+        "type": "string",
+        "description": "What the key is used for.",
+        "enum": [
+          "login",
+          "signing"
+        ]
+      },
+      "MtlsAliases": {
+        "type": "object",
+        "description": "The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.",
+        "required": [
+          "token_endpoint",
+          "userinfo_endpoint",
+          "pushed_authorization_request_endpoint"
+        ],
+        "properties": {
+          "pushed_authorization_request_endpoint": {
+            "type": "string",
+            "description": "The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009)."
+          },
+          "token_endpoint": {
+            "type": "string",
+            "description": "The token endpoint for clients that authenticate with a certificate."
+          },
+          "userinfo_endpoint": {
+            "type": "string",
+            "description": "The userinfo endpoint for certificate-bound access tokens."
+          }
+        }
+      },
+      "NoticeBody": {
+        "type": "object",
+        "description": "The notice as `GET /notice/permanence` returns it.",
+        "required": [
+          "name",
+          "version",
+          "sha256",
+          "text",
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "string",
+            "description": "The one-line form."
+          },
+          "name": {
+            "type": "string",
+            "description": "The notice's name (`permanence`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lower-case hex SHA-256 of `text`; send it back as `notice_sha256`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The full text (Markdown)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The current version; send it back as `notice_version`.",
+            "minimum": 0
+          }
+        }
+      },
+      "NoticeRef": {
+        "type": "object",
+        "description": "The notice named in a `notice_required` refusal.",
+        "required": [
+          "name",
+          "version",
+          "sha256",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The notice's name (`permanence`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The hash of its text."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where to read it: `/notice/permanence`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version to acknowledge.",
+            "minimum": 0
+          }
+        }
+      },
+      "NoticeRequiredBody": {
+        "type": "object",
+        "description": "The `422` body when the current notice is not acknowledged.",
+        "required": [
+          "error",
+          "notice"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`notice_required`."
+          },
+          "notice": {
+            "$ref": "#/components/schemas/NoticeRef",
+            "description": "The notice to acknowledge."
+          }
+        }
+      },
+      "OAuthError": {
+        "type": "object",
+        "description": "An OAuth error (RFC 6749 §5.2).",
+        "required": [
+          "error",
+          "error_description"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "The error code."
+          },
+          "error_description": {
+            "type": "string",
+            "description": "What went wrong."
+          }
+        }
+      },
+      "ParRequest": {
+        "type": "object",
+        "description": "The form of a pushed request: the authorisation request's parameters, plus the client's\nauthentication (RFC 9126 §2.1).",
+        "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client assertion (`private_key_jwt`)."
+          },
+          "client_assertion_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`)."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client."
+          },
+          "code_challenge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The PKCE S256 challenge (required)."
+          },
+          "code_challenge_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`S256`."
+          },
+          "dpop_jkt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A public client's DPoP key thumbprint (RFC 9449 §10); taken from the `DPoP` proof when\nabsent."
+          },
+          "nonce": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Put in the ID token."
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A registered redirect URI."
+          },
+          "response_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`code`."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`openid`, optionally `offline_access`."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Returned with the code."
+          }
+        }
+      },
+      "ParResponse": {
+        "type": "object",
+        "description": "The PAR answer (RFC 9126 §2.2).",
+        "required": [
+          "request_uri",
+          "expires_in"
+        ],
+        "properties": {
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds until the reference expires."
+          },
+          "request_uri": {
+            "type": "string",
+            "description": "The single-use reference to send to the authorisation endpoint with `client_id`."
+          }
+        }
+      },
+      "PendingRecovery": {
+        "type": "object",
+        "description": "A recovery waiting for its deadline: the key it will bind, the second factor that\nauthorised it, and when it takes effect unless one of the identity's bound keys cancels it.",
+        "required": [
+          "recovery_id",
+          "new_key",
+          "authorised_by",
+          "requested_at",
+          "effective_after"
+        ],
+        "properties": {
+          "authorised_by": {
+            "$ref": "#/components/schemas/RecoveryFactor",
+            "description": "The second factor that authorised it."
+          },
+          "effective_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it takes effect unless cancelled."
+          },
+          "new_key": {
+            "type": "string",
+            "description": "The fingerprint of the key it will bind."
+          },
+          "recovery_id": {
+            "type": "string",
+            "description": "The recovery's id: 26 Crockford base32 characters."
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was requested."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error, as `application/problem+json` (RFC 9457).",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "cache_max_age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many seconds the answer may be cached (on a 404, as on a 200).",
+            "minimum": 0
+          },
+          "code": {
+            "type": "string",
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What went wrong, for people."
+          },
+          "registry_commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry commit, when the index answered."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "The HTTP status phrase."
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `about:blank`: `code` tells the problems apart."
+          }
+        }
+      },
+      "Proofing": {
+        "type": "string",
+        "description": "How far the identity has been proofed.",
+        "enum": [
+          "self-asserted",
+          "verified"
+        ]
+      },
+      "RecoveryFactor": {
+        "type": "string",
+        "description": "The second factor that authorised a recovery.",
+        "enum": [
+          "totp",
+          "recovery_code",
+          "passkey"
+        ]
+      },
+      "RenewBegun": {
+        "type": "object",
+        "description": "The `200` body of `POST /v1/me/2fa/renew`, shown once.",
+        "required": [
+          "totp_uri",
+          "recovery_codes"
+        ],
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The 10 new recovery codes."
+          },
+          "totp_uri": {
+            "type": "string",
+            "description": "The `otpauth://` URI of the new secret, for the authenticator app."
+          }
+        }
+      },
+      "RenewConfirm": {
+        "type": "object",
+        "description": "The body of `POST /v1/me/2fa/renew/confirm`.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The 6-digit code the new authenticator entry shows."
+          },
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
+          }
+        }
+      },
+      "RenewDone": {
+        "type": "object",
+        "description": "The `200` body of `POST /v1/me/2fa/renew/confirm`.",
+        "required": [
+          "generation",
+          "op_committed"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The second factor's generation now (1 at enrolment, +1 per renewal).",
+            "minimum": 0
+          },
+          "op_committed": {
+            "type": "boolean",
+            "description": "Whether the public `renew-2fa` operation is committed already; `false`: it is queued\nand committed shortly."
+          }
+        }
+      },
+      "RenewJson": {
+        "type": "object",
+        "description": "The JSON body of a renewal.",
+        "required": [
+          "fingerprint"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "The key to renew: the presented certificate's fingerprint (`sha256:…`)."
+          },
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
+          }
+        }
+      },
+      "Revocation": {
+        "type": "object",
+        "description": "How a key was revoked.",
+        "required": [
+          "at",
+          "by",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "by": {
+            "$ref": "#/components/schemas/RevokedBy",
+            "description": "Who."
+          },
+          "reason": {
+            "type": "string",
+            "description": "A literal code: `user`, `key_compromise`, `ca:<crl reason>` or `identity_disabled`."
+          }
+        }
+      },
+      "RevokedBy": {
+        "type": "string",
+        "description": "Who revoked a key.",
+        "enum": [
+          "user",
+          "ca",
+          "service"
+        ]
+      },
+      "SelfSigned": {
+        "type": "string",
+        "description": "The literal `\"self-signed\"`.",
+        "enum": [
+          "self-signed"
+        ]
+      },
+      "SignupDone": {
+        "type": "object",
+        "description": "The `201` body of a JSON sign-up.",
+        "required": [
+          "user_id",
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The registry commit that recorded the registration."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The registered user_id."
+          }
+        }
+      },
+      "SignupJson": {
+        "type": "object",
+        "description": "The JSON body a command-line client sends.",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text, from `GET /notice/permanence`."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice the person acknowledged\n(`GET /notice/permanence`); required with `notice_sha256`.",
+            "minimum": 0
+          },
+          "pseudonym": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An optional display pseudonym, checked like the user_id."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The pseudonymous user_id to register; never an email address."
+          }
+        }
+      },
+      "SignupRefused": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ErrorBody",
+            "description": "The user_id or pseudonym is refused."
+          },
+          {
+            "$ref": "#/components/schemas/NoticeRequiredBody",
+            "description": "The current permanence notice was not acknowledged."
+          }
+        ],
+        "description": "The `422` body of a refused JSON sign-up: a refused name ([`ErrorBody`]) or the notice to\nacknowledge ([`NoticeRequiredBody`], FEAT-037)."
+      },
+      "TokenRequest": {
+        "type": "object",
+        "description": "The form of a code exchange (RFC 6749 §4.1.3, RFC 7636, RFC 7523) or a refresh (RFC 6749 §6).",
+        "required": [
+          "grant_type"
+        ],
+        "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client assertion (`private_key_jwt`)."
+          },
+          "client_assertion_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`)."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client (a public client always sends it)."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`authorization_code`: the code from the authorisation response."
+          },
+          "code_verifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`authorization_code`: the PKCE verifier."
+          },
+          "grant_type": {
+            "type": "string",
+            "description": "`authorization_code` or `refresh_token`."
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`authorization_code`: the redirect URI of the authorisation request."
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`refresh_token`: the newest refresh token; it is single-use."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`refresh_token`: a subset of the scopes granted; all of them when absent."
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "description": "The tokens.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "The access token (RFC 9068), bound by `cnf`."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds until the access token expires."
+          },
+          "id_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ID token: identity claims only `iss` and `sub`. Only from the code exchange; a\nrefresh returns none (Core §12.2)."
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next refresh token, when `offline_access` was granted (FEAT-020). Single-use: keep\nonly the newest."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The scopes of the access token."
+          },
+          "token_type": {
+            "type": "string",
+            "description": "`DPoP` for a DPoP binding, `Bearer` for a certificate binding."
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "description": "What `sub` userinfo answers: the user_id only.",
+        "required": [
+          "sub"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string",
+            "description": "The user_id."
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "lookup",
+      "description": "Public, anonymous lookups"
+    }
+  ]
+}

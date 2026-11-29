@@ -1,0 +1,95 @@
+# Development only (FEAT-023 T15, decided 2026-11-28): creates the registry on the registry volume
+# the first time a development instance is applied, and does nothing when one is already there
+# (`registry init --if-absent` prints the existing root and exits 0). The OpenTofu module applies it
+# only with `dev_postgres` on, before the migration Job and the Deployment. In production the
+# operator runs `sigillr registry init` once by hand (docs/guide/running.md): an empty volume must
+# never be initialised in place of a restore. Since DEF-008 `registry init` also records the root
+# as the first verified head in the private store, so it needs the private database address and
+# runs after the development PostgreSQL; it migrates the private store itself, so it can run
+# before the migration Job. On a registry with no recorded head it exits 1 and names
+# `sigillr registry adopt`: it never adopts one silently.
+# IMAGE_TAG is replaced by OpenTofu; never apply this file with the sentinel.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-registry-init-IMAGE_TAG
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: registry-init
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: registry-init
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry-init
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["registry", "init", "--if-absent"]
+          # Only what `registry init` reads: the path, the signing key file, the origin, and the
+          # private database address (the first recorded head, DEF-008).
+          env:
+            - name: SIGILLR_REGISTRY_PATH
+              valueFrom:
+                configMapKeyRef: { name: sigillr, key: SIGILLR_REGISTRY_PATH }
+            - name: SIGILLR_REGISTRY_SIGNING_KEY_FILE
+              valueFrom:
+                configMapKeyRef: { name: sigillr, key: SIGILLR_REGISTRY_SIGNING_KEY_FILE }
+            - name: SIGILLR_PUBLIC_ORIGIN
+              valueFrom:
+                configMapKeyRef: { name: sigillr, key: SIGILLR_PUBLIC_ORIGIN }
+            - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            # The server's registry volume: the same claim the Deployment mounts afterwards.
+            - { name: registry, mountPath: /var/lib/sigillr }
+            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }
+            - { name: database, mountPath: /run/secrets/sigillr-db, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: registry
+          persistentVolumeClaim:
+            claimName: sigillr-registry
+        - name: signing-key
+          secret:
+            secretName: sigillr
+            items:
+              - { key: registry-signing-key, path: registry-signing-key }
+        # Just the private database address of Secret sigillr, as the migration Job mounts it.
+        - name: database
+          secret:
+            secretName: sigillr
+            items:
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+        - name: tmp
+          emptyDir: {}

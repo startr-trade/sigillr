@@ -1,12 +1,34 @@
 [package]
 name = "sigillr-store"
-description = "sigillr: the only writer of the registry repository"
+description = "Internal crate of Sigillr: the only writer of the registry repository. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
+
+[dependencies]
+gix.workspace = true
+sigillr-telemetry.workspace = true
+sigillr-model.workspace = true
+ssh-key.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+sigillr-testkit.workspace = true
+tempfile.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+time = { workspace = true, features = ["macros"] }
+
+[[bench]]
+name = "commit"
+harness = false
 
 [lints]
 workspace = true

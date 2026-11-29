@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars and set your own values. example.org names are placeholders only.
+image_tag             = "0.2.0"
+public_origin         = "https://sigillr.example.org"
+login_origin          = "https://login.sigillr.example.org"
+database_url_secret   = "sigillr"
+tls_secret_name       = "sigillr-tls"
+login_tls_secret_name = "sigillr-login-tls"
+kubeconfig_path       = "~/.kube/config"
+# The registry signing key's public line (placeholder key, not a real one).
+registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLACEHOLDER"

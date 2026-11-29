@@ -1,0 +1,209 @@
+//! The `sigillr` command line.
+
+use std::process::ExitCode;
+
+use crate::config::Config;
+
+/// Sigillr: a public identity registry with nothing personal behind it.
+#[derive(clap::Parser)]
+#[command(name = "sigillr", version, about, long_about = None, after_help = PLANNED)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Run an instance: read the configuration, open the registry, the index and the private
+    /// store, then serve the public host and the certificate host on SIGILLR_LISTEN until
+    /// SIGTERM. Refuses to start (exit 78) when a setting is missing or invalid. Required:
+    /// SIGILLR_REGISTRY_PATH, SIGILLR_REGISTRY_SIGNING_KEY_FILE, SIGILLR_INDEX_DATABASE_URL,
+    /// SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_PUBLIC_ORIGIN, SIGILLR_TLS_CERT_FILE,
+    /// SIGILLR_TLS_KEY_FILE, SIGILLR_CSRF_KEY and SIGILLR_SEAL_KEY; with SIGILLR_CERT_ORIGIN set, also
+    /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE.
+    Serve,
+    /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
+    Openapi,
+    /// Inspect the configuration read from the environment.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Create or verify the registry repository.
+    Registry {
+        #[command(subcommand)]
+        command: crate::cmd::registry::RegistryCommand,
+    },
+    /// Prepare or inspect the relational index.
+    Index {
+        #[command(subcommand)]
+        command: crate::cmd::index::IndexCommand,
+    },
+    /// Ask the local service whether it is ready (exit 0) or not (exit 1); the container probe.
+    Healthcheck(crate::cmd::healthcheck::HealthcheckArgs),
+    /// The OpenID Connect provider: initial access tokens and signing keys.
+    Oidc {
+        #[command(subcommand)]
+        command: crate::oidc_cmd::OidcCommand,
+    },
+    /// Verify the stored audit events or inspect the local audit spool.
+    Audit {
+        #[command(subcommand)]
+        command: crate::cmd::audit::AuditCommand,
+    },
+    /// Run one job of the server's scheduler once, now (`sigillr jobs run <name>`).
+    Jobs {
+        #[command(subcommand)]
+        command: crate::cmd::jobs::JobsCommand,
+    },
+    /// The migration job: apply the private-store migrations, then prepare the index.
+    Migrate,
+    /// Fetch a registry from an instance's clone address, verify its signed history against
+    /// pinned signers and the pinned origin, and advance a local copy fast-forward only. Exit
+    /// codes: 0 ok, 1 local I/O, 2 no answer, 3 refused, 4 busy, 5 transfer, 6 copy invalid,
+    /// 78 configuration.
+    Sync(crate::cmd::sync::SyncArgs),
+}
+
+#[derive(clap::Subcommand)]
+enum ConfigCommand {
+    /// Print each setting, its effective value and its source; secrets print as `(set)`.
+    Show,
+}
+
+const PLANNED: &str = "Commands arrive in later releases: lookup (check a key or certificate), index rebuild (rebuild the index from the registry).";
+
+/// The exit code for a refused configuration (EX_CONFIG).
+pub const EXIT_CONFIG: u8 = 78;
+
+/// Parses the command line and runs the chosen command.
+///
+/// clap handles `--version`, `--help` and argument errors itself (exit 0 or 2).
+pub fn run() -> ExitCode {
+    let cli = <Cli as clap::Parser>::parse();
+    match cli.command {
+        None => ExitCode::SUCCESS,
+        Some(Command::Serve) => serve(),
+        Some(Command::Openapi) => {
+            print!("{}", crate::contract::openapi_json());
+            ExitCode::SUCCESS
+        }
+        Some(Command::Config {
+            command: ConfigCommand::Show,
+        }) => config_show(),
+        Some(Command::Registry { command }) => crate::cmd::registry::run(command),
+        Some(Command::Index { command }) => crate::cmd::index::run(command),
+        Some(Command::Healthcheck(args)) => crate::cmd::healthcheck::run(&args),
+        Some(Command::Oidc { command }) => crate::oidc_cmd::run(command),
+        Some(Command::Audit { command }) => crate::cmd::audit::run(command),
+        Some(Command::Jobs { command }) => crate::cmd::jobs::run(command),
+        Some(Command::Migrate) => crate::cmd::migrate::run(),
+        Some(Command::Sync(args)) => crate::cmd::sync::run(args),
+    }
+}
+
+fn config_show() -> ExitCode {
+    match Config::from_env() {
+        Ok(config) => {
+            print!("{}", crate::config::show(&config));
+            for var in &config.unknown {
+                eprintln!("warning: {var} names no setting; ignored");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(EXIT_CONFIG)
+        }
+    }
+}
+
+fn serve() -> ExitCode {
+    // 1. Configuration first: on error nothing is opened or bound (FEAT-022 R-2).
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
+    // 2. Logging.
+    init_logging(&config.log);
+    for var in &config.unknown {
+        tracing::warn!(variable = %var, "SIGILLR_ variable names no setting; ignored");
+    }
+    // 3. The service.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async {
+        // Metrics from the environment; without an endpoint they are off and the server starts.
+        let exporter = match crate::serve::start_exporter(None, env!("CARGO_PKG_VERSION")) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(EXIT_CONFIG);
+            }
+        };
+        let opts = crate::service::StartOptions {
+            metrics: exporter.metrics.clone(),
+            ..crate::service::StartOptions::default()
+        };
+        let code = match crate::service::Service::start_with(config, opts).await {
+            Ok(service) => {
+                // 4. The listener: both hosts on the one port, until SIGTERM.
+                let served = match crate::serve::bind(&service.config).await {
+                    Ok(listener) => {
+                        crate::serve::run(&service, listener, crate::serve::shutdown_signal()).await
+                    }
+                    Err(e) => Err(e),
+                };
+                match served {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::from(crate::serve::exit_code(&e))
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                let code = crate::service::exit_code(&e);
+                ExitCode::from(u8::try_from(code).unwrap_or(1))
+            }
+        };
+        // Graceful shutdown: flush the last metrics.
+        exporter.shutdown().await;
+        code
+    })
+}
+
+pub(crate) fn init_logging(log: &crate::config::LogConfig) {
+    use std::io::IsTerminal;
+    use tracing_subscriber::EnvFilter;
+
+    let filter = EnvFilter::try_new(&log.filter).unwrap_or_else(|e| {
+        eprintln!("SIGILLR_LOG: {e}; using info");
+        EnvFilter::new("info")
+    });
+    let json = match log.format {
+        Some(f) => f == crate::config::LogFormat::Json,
+        None => !std::io::stdout().is_terminal(),
+    };
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    let result = if json {
+        builder.json().try_init()
+    } else {
+        builder.try_init()
+    };
+    if let Err(e) = result {
+        eprintln!("cannot initialise logging: {e}");
+    }
+}

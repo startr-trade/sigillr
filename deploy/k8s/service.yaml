@@ -1,0 +1,19 @@
+# One port, 443 to the container's 8443. The service ends its own TLS (B-028); the instance's load
+# balancer or TLS-passthrough ingress is the operator's, and both host names resolve to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sigillr
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: server
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+      protocol: TCP

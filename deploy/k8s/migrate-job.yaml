@@ -1,0 +1,101 @@
+# Migrations run as a Job with the new image before the new version starts (B-065, ADR-0028). The
+# name carries the release. A rollback, or an apply after the TTL removed the Job, reruns it; that
+# is safe because migrations are idempotent (B-066, decided 2026-11-23).
+# IMAGE_TAG is replaced by OpenTofu; never apply this file with the sentinel.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-migrate-IMAGE_TAG
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: migrate
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: migrate
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["migrate"]
+          # Only what `sigillr migrate` reads: the two database addresses, as files (`_FILE`), so no
+          # password is in the container's environment (FEAT-023 T16); and the public registry,
+          # fetched from the running instance through Service sigillr and verified against the
+          # pinned signers in ConfigMap sigillr-sync (FTR-008). No SIGILLR_REGISTRY_PATH, no signing,
+          # TLS or CSRF key, and never the server's volume: the copy lives on the Job's own claim
+          # sigillr-migrate-copy, so each upgrade fetches only what is new.
+          env:
+            - name: SIGILLR_INDEX_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_INDEX_DATABASE_URL
+            - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
+              value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
+            - name: SIGILLR_SYNC_UPSTREAM
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_UPSTREAM } }
+            - name: SIGILLR_SYNC_INSTANCE
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_INSTANCE } }
+            - name: SIGILLR_SYNC_CONNECT_TO
+              valueFrom: { configMapKeyRef: { name: sigillr-sync, key: SIGILLR_SYNC_CONNECT_TO } }
+            - name: SIGILLR_SYNC_TRUSTED_SIGNERS
+              value: /etc/sigillr-sync/allowed_signers
+            - name: SIGILLR_SYNC_CA_FILE
+              value: /etc/sigillr-sync/ca.pem
+            - name: SIGILLR_SYNC_CLONE
+              value: /var/lib/sigillr-migrate/registry.git
+            - name: TMPDIR
+              value: /tmp
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # Placeholders until FEAT-021's load benchmark measures steady-state use.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - { name: database, mountPath: /run/secrets/sigillr-db, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: sync, mountPath: /etc/sigillr-sync, readOnly: true }
+            - { name: copy, mountPath: /var/lib/sigillr-migrate }
+      volumes:
+        # Just the two database addresses of Secret sigillr: no signing key, no TLS key.
+        - name: database
+          secret:
+            secretName: sigillr
+            items:
+              - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+        # Only $TMPDIR: pack downloads go to the copy's quarantine on the claim.
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        # The pins and the CA (public).
+        - name: sync
+          configMap:
+            name: sigillr-sync
+        # The Job's own claim (FTR-008), never the server's volume; public registry data only.
+        - name: copy
+          persistentVolumeClaim:
+            claimName: sigillr-migrate-copy

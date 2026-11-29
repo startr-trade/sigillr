@@ -43,12 +43,15 @@ fn workflow_make_steps(text: &str, job: &str) -> Vec<String> {
 }
 
 /// R-1. The ordered `make ci` steps equal the ordered `run: make <target>` steps of ci.yml
-/// (`lint` then `test`), except `actionlint`, which `lint` runs in CI and `make lint` does not need.
+/// (`lint`, `test`, `integration`, then `observability`, FTR-007 decision Q-1), except
+/// `actionlint`, which `lint` runs in CI and `make lint` does not need.
 #[test]
 fn make_ci_matches_ci_workflow_steps() {
     let ci = read(".github/workflows/ci.yml");
     let mut steps = workflow_make_steps(&ci, "lint");
     steps.extend(workflow_make_steps(&ci, "test"));
+    steps.extend(workflow_make_steps(&ci, "integration"));
+    steps.extend(workflow_make_steps(&ci, "observability"));
     steps.retain(|s| s != "actionlint");
     assert_eq!(
         make_ci_targets(),
@@ -257,5 +260,66 @@ fn make_ci_runs_no_c_without_base() {
         text.contains("CC=/bin/false"),
         "make ci skipped the no-C build without a base:\n{text}{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// FTR-007 R-4. ci.yml has a top-level job `observability`, run on every CI run (no `if:`), with
+/// a `timeout-minutes` of 30 or less, a `docker pull` of exactly the otel-lgtm digest the harness
+/// pins, and a `run: make obs-check` step; the Makefile's `obs-check:` target runs the
+/// `observability` test binary.
+#[test]
+fn ci_runs_observability_check() {
+    let ci = read(".github/workflows/ci.yml");
+    let job = job_lines(&ci, "observability");
+    assert!(
+        !job.is_empty(),
+        "ci.yml has no top-level job `observability`"
+    );
+    let field = |name: &str| {
+        job.iter()
+            .find_map(|l| l.strip_prefix(&format!("    {name}:")))
+            .map(str::trim)
+    };
+    assert!(
+        field("if").is_none(),
+        "the observability job must not be conditional"
+    );
+    let timeout: u32 = field("timeout-minutes")
+        .expect("the observability job has a timeout-minutes")
+        .parse()
+        .expect("timeout-minutes is a number");
+    assert!(
+        timeout <= 30,
+        "the observability job's timeout is {timeout} > 30 minutes"
+    );
+    let harness = read("crates/sigillr/tests/obs/lgtm.rs");
+    let image = harness
+        .split('"')
+        .find(|s| s.starts_with("grafana/otel-lgtm@sha256:"))
+        .expect("the harness pins otel-lgtm by digest");
+    assert!(
+        job.iter()
+            .any(|l| l.trim() == format!("run: docker pull {image}")),
+        "the observability job must pull {image}"
+    );
+    assert!(
+        job.iter().any(|l| l.trim() == "run: make obs-check"),
+        "the observability job must run make obs-check"
+    );
+    let makefile = read("Makefile");
+    let recipe: Vec<&str> = makefile
+        .lines()
+        .skip_while(|l| !l.starts_with("obs-check:"))
+        .skip(1)
+        .take_while(|l| {
+            l.starts_with('\t')
+                || l.starts_with("ifeq")
+                || l.starts_with("else")
+                || l.starts_with("endif")
+        })
+        .collect();
+    assert!(
+        recipe.iter().any(|l| l.contains("--test observability")),
+        "the Makefile's obs-check target must run --test observability"
     );
 }

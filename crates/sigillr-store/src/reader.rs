@@ -1,0 +1,739 @@
+//! The verifying reader: chain verification, snapshots pinned to a commit, and tree diffs.
+//!
+//! Readers are lock-free and may run alongside the writer. A [`Snapshot`] is pinned to one commit
+//! and never sees a half-written one.
+//!
+//! Every object is read through [`crate::checked`] (DEF-007): rehashed when it is read, refused
+//! if its content does not match its id, and a mismatch makes the reader not verified.
+//!
+//! The head is read through a floor (DEF-008): the last head this process accepted, shared by
+//! every clone of the reader. A head that does not descend from it is refused and makes the
+//! reader not verified, so a ref moved back on the volume is never served or built on.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use gix::ObjectId;
+use sigillr_model::{
+    CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
+};
+
+use crate::checked::{self, Fault, Integrity};
+use crate::error::{StoreError, git};
+use crate::layout;
+use crate::sign::{self, AllowedSigners, VerifyError};
+
+/// The registry branch.
+pub const MAIN: &str = "refs/heads/main";
+
+/// A read-only view of a registry repository (the service's, a clone or a mirror).
+#[derive(Clone)]
+pub struct Reader {
+    repo: gix::ThreadSafeRepository,
+    trusted: Arc<AllowedSigners>,
+    integrity: Integrity,
+    /// The last head this process accepted (DEF-008); `None` on a bare reader.
+    floor: Arc<Mutex<Option<CommitId>>>,
+}
+
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reader")
+            .field("path", &self.repo.git_dir())
+            .finish_non_exhaustive()
+    }
+}
+
+/// One identity's directory at a commit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdentityDir {
+    /// `identity.yaml`.
+    pub identity: IdentityRecord,
+    /// `keys/*.yaml`, by fingerprint file name.
+    pub keys: Vec<KeyRecord>,
+    /// `ops/*.yaml`, by seq.
+    pub ops: Vec<OpRecord>,
+}
+
+impl Reader {
+    /// Opens the bare repository at `path`, trusting the keys in `trusted`.
+    pub fn open(path: &Path, trusted: &AllowedSigners) -> Result<Reader, StoreError> {
+        if !path.exists() {
+            return Err(StoreError::NotInitialised);
+        }
+        let repo = gix::open_opts(path, gix::open::Options::isolated())
+            .map_err(|_| StoreError::NotInitialised)?
+            .into_sync();
+        Ok(Reader {
+            repo,
+            trusted: Arc::new(trusted.clone()),
+            integrity: Integrity::default(),
+            floor: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    fn floor_lock(&self) -> std::sync::MutexGuard<'_, Option<CommitId>> {
+        self.floor.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The last head this process accepted; `None` on a bare reader (CLI tools, copies).
+    pub fn floor(&self) -> Option<CommitId> {
+        *self.floor_lock()
+    }
+
+    /// Whether `head` is `floor` or a first-parent descendant of it, verifying every commit in
+    /// between: on a `NotFastForward` the fault is recorded and `RolledBack` returned.
+    fn descend(&self, floor: CommitId, head: CommitId) -> Result<u64, StoreError> {
+        match self.verify_chain(Some(floor), head) {
+            Ok(n) => Ok(n),
+            Err(StoreError::NotFastForward { .. }) => Err(self.refuse_rollback(floor, head)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// For each floor in the order given, `verify_chain(Some(f), head)`. The first
+    /// `NotFastForward` records `RolledBack { recorded: f, head }` and returns `Err(RolledBack)`.
+    /// With no floors: `verify_chain(None, head)`. On success, the floor becomes `head`. Returns
+    /// the most commits one walk verified.
+    pub fn check_descends(&self, floors: &[CommitId], head: CommitId) -> Result<u64, StoreError> {
+        let mut floor = self.floor_lock();
+        let mut most = 0;
+        if floors.is_empty() {
+            most = self.verify_chain(None, head)?;
+        }
+        for f in floors {
+            most = most.max(self.descend(*f, head)?);
+        }
+        *floor = Some(head);
+        Ok(most)
+    }
+
+    /// Records `RolledBack { recorded, head }` in this reader's integrity and returns
+    /// [`StoreError::RolledBack`] (the index's refusal, DEF-008).
+    pub fn refuse_rollback(&self, recorded: CommitId, head: CommitId) -> StoreError {
+        self.integrity.record(Fault::RolledBack { recorded, head });
+        StoreError::RolledBack { recorded, head }
+    }
+
+    /// After the registry moved main from `parent` to `new`: if the floor is `parent` (or
+    /// unset), it becomes `new` with no walk; otherwise `new` must descend from the floor.
+    pub(crate) fn advance_floor_written(
+        &self,
+        parent: CommitId,
+        new: CommitId,
+    ) -> Result<(), StoreError> {
+        let mut floor = self.floor_lock();
+        match *floor {
+            None => {}
+            Some(f) if f == parent || f == new => {}
+            Some(f) => {
+                self.descend(f, new)?;
+            }
+        }
+        *floor = Some(new);
+        Ok(())
+    }
+
+    /// This reader's integrity, shared by all its clones and its snapshots.
+    pub fn integrity(&self) -> &Integrity {
+        &self.integrity
+    }
+
+    /// `checked::rehash_reachable` from `head` with this reader's integrity: every object,
+    /// verified or the first mismatch named (and recorded).
+    pub fn rehash_all(&self, head: CommitId) -> Result<u64, StoreError> {
+        checked::rehash_reachable(&self.local(), head.object_id(), &self.integrity)
+    }
+
+    /// A repository handle for writing objects and refs only (registry.rs). Never read
+    /// objects through it; the archtest enforces that.
+    pub(crate) fn write_repo(&self) -> gix::Repository {
+        self.local()
+    }
+
+    /// A thread-local handle, for refs and for the checked reads.
+    fn local(&self) -> gix::Repository {
+        self.repo.to_thread_local()
+    }
+
+    /// The checked bytes of the commit `id`.
+    fn commit_bytes(&self, repo: &gix::Repository, id: ObjectId) -> Result<Vec<u8>, StoreError> {
+        checked::find_kind(repo, id, gix::object::Kind::Commit, &self.integrity)
+    }
+
+    /// The trusted signers.
+    pub fn trusted(&self) -> &AllowedSigners {
+        &self.trusted
+    }
+
+    /// The repository directory.
+    pub fn path(&self) -> &Path {
+        self.repo.git_dir()
+    }
+
+    /// `refs/heads/main`, checked against the floor (DEF-008):
+    /// 1. not verified: `Err(NotVerified { fault })`, and the ref is not read;
+    /// 2. the ref is read;
+    /// 3. no floor, or the ref is the floor: `Ok(ref)`;
+    /// 4. otherwise, under the floor's mutex, `verify_chain(Some(floor), ref)`: on success the
+    ///    floor becomes the ref; a `NotFastForward` records `RolledBack { recorded: floor,
+    ///    head: ref }` and returns `Err(RolledBack)`; any other error is returned and the floor
+    ///    is unchanged.
+    pub fn head(&self) -> Result<CommitId, StoreError> {
+        self.integrity.check()?;
+        let head = self.read_ref()?;
+        if self.floor().is_none_or(|f| f == head) {
+            return Ok(head);
+        }
+        let mut floor = self.floor_lock();
+        match *floor {
+            None => return Ok(head),
+            Some(f) if f == head => return Ok(head),
+            Some(f) => {
+                self.descend(f, head)?;
+            }
+        }
+        *floor = Some(head);
+        Ok(head)
+    }
+
+    /// Where `refs/heads/main` points on the volume, unchecked.
+    fn read_ref(&self) -> Result<CommitId, StoreError> {
+        let repo = self.local();
+        let mut r = repo
+            .try_find_reference(MAIN)
+            .map_err(git)?
+            .ok_or(StoreError::NotInitialised)?;
+        Ok(CommitId::new(r.peel_to_id().map_err(git)?.detach()))
+    }
+
+    /// The checked commit `id`: its tree, its parents and its message (DEF-008's notice check).
+    pub(crate) fn commit_parts(
+        &self,
+        id: CommitId,
+    ) -> Result<(ObjectId, Vec<ObjectId>, Vec<u8>), StoreError> {
+        let repo = self.local();
+        let bytes = self.commit_bytes(&repo, id.object_id())?;
+        let c = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+        Ok((c.tree(), c.parents().collect(), c.message.to_vec()))
+    }
+
+    /// The root commit of the first-parent chain that ends at `head`.
+    pub fn root(&self, head: CommitId) -> Result<CommitId, StoreError> {
+        let repo = self.local();
+        let mut id = head.object_id();
+        loop {
+            let bytes = self.commit_bytes(&repo, id)?;
+            let parent = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
+                .map_err(git)?
+                .parents()
+                .next();
+            match parent {
+                Some(p) => id = p,
+                None => return Ok(CommitId::new(id)),
+            }
+        }
+    }
+
+    /// Verifies every first-parent commit after `from` up to and including `to`: each has at
+    /// most one parent and a `gpgsig` SSHSIG (namespace `git`) by a trusted key over the commit
+    /// without that header. Returns how many were checked. If the walk reaches the root without
+    /// meeting `from`, `from` is not an ancestor and the history was rewritten:
+    /// [`StoreError::NotFastForward`].
+    pub fn verify_chain(&self, from: Option<CommitId>, to: CommitId) -> Result<u64, StoreError> {
+        let repo = self.local();
+        let mut next = Some(to.object_id());
+        let mut count = 0u64;
+        while let Some(id) = next {
+            if Some(id) == from.map(|c| c.object_id()) {
+                return Ok(count);
+            }
+            let cid = CommitId::new(id);
+            let data = self.commit_bytes(&repo, id)?;
+            let parents: Vec<ObjectId> =
+                gix::objs::CommitRef::from_bytes(&data, gix::hash::Kind::Sha1)
+                    .map_err(git)?
+                    .parents()
+                    .collect();
+            if parents.len() > 1 {
+                return Err(StoreError::MergeCommit(cid));
+            }
+            verify_commit_bytes(&self.trusted, cid, &data)?;
+            count += 1;
+            next = parents.first().copied();
+        }
+        match from {
+            None => Ok(count),
+            Some(f) => Err(StoreError::NotFastForward {
+                expected: f,
+                found: to,
+            }),
+        }
+    }
+
+    /// A snapshot of the tree at `at`.
+    pub fn snapshot(&self, at: CommitId) -> Result<Snapshot, StoreError> {
+        let repo = self.local();
+        let bytes = self.commit_bytes(&repo, at.object_id())?;
+        let tree = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
+            .map_err(git)?
+            .tree();
+        Ok(Snapshot {
+            commit: at,
+            tree,
+            repo,
+            integrity: self.integrity.clone(),
+            trees: Mutex::new(TreeCache::new(TREE_CACHE_BYTES)),
+        })
+    }
+
+    /// The identities whose directory differs between `from` and `to`, in path order. `from`
+    /// must be an ancestor of `to`.
+    pub fn changed_identities(
+        &self,
+        from: CommitId,
+        to: CommitId,
+    ) -> Result<Vec<UserId>, StoreError> {
+        let a = self.snapshot(from)?;
+        let b = self.snapshot(to)?;
+        let ta = a.subtree(layout::IDENTITIES)?;
+        let tb = b.subtree(layout::IDENTITIES)?;
+        let mut out = Vec::new();
+        if ta == tb {
+            return Ok(out);
+        }
+        let ba = a.list(ta)?;
+        let bb = b.list(tb)?;
+        let find =
+            |v: &[(String, ObjectId)], n: &str| v.iter().find(|(x, _)| x == n).map(|(_, o)| *o);
+        let mut buckets: Vec<&str> = ba.iter().chain(&bb).map(|(n, _)| n.as_str()).collect();
+        buckets.sort_unstable();
+        buckets.dedup();
+        for bucket in buckets {
+            let (oa, ob) = (find(&ba, bucket), find(&bb, bucket));
+            if oa == ob {
+                continue;
+            }
+            let (ua, ub) = (a.list(oa)?, b.list(ob)?);
+            let mut names: Vec<&str> = ua.iter().chain(&ub).map(|(n, _)| n.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            for name in names {
+                if find(&ua, name) != find(&ub, name) {
+                    out.push(UserId::from_registry(name).map_err(|e| bad_path(name, e))?);
+                }
+            }
+        }
+        out.sort_by(|x, y| x.as_str().cmp(y.as_str()));
+        out.dedup();
+        Ok(out)
+    }
+}
+
+fn bad_path(name: &str, e: impl std::fmt::Display) -> StoreError {
+    StoreError::Git(format!("bad path component `{name}`: {e}"))
+}
+
+/// Checks one raw commit object's signature against `trusted`.
+pub(crate) fn verify_commit_bytes(
+    trusted: &AllowedSigners,
+    cid: CommitId,
+    raw: &[u8],
+) -> Result<(), StoreError> {
+    let split = sign::split_commit(raw);
+    let sig = split.signature.ok_or(StoreError::Unsigned(cid))?;
+    match trusted.verify(sign::COMMIT_NAMESPACE, &split.payload, &sig) {
+        Ok(()) => Ok(()),
+        Err(VerifyError::Untrusted) => Err(StoreError::UntrustedSigner(cid)),
+        Err(VerifyError::Bad | VerifyError::Malformed) => Err(StoreError::BadSignature(cid)),
+    }
+}
+
+/// The most checked tree bytes one snapshot keeps: 16 MiB, set by `rebuild_at_size` at 10^4
+/// (16 MiB 3.26 s, 64 MiB 3.25 s: within 2 %, so the smaller; DEF-007 T11).
+const TREE_CACHE_BYTES: usize = 16 << 20;
+
+/// Checked tree bytes by id, at most `budget` bytes in all. When an insert would go over the
+/// budget the map is cleared first; a tree larger than the budget is never kept.
+struct TreeCache {
+    map: HashMap<ObjectId, Arc<Vec<u8>>>,
+    bytes: usize,
+    budget: usize,
+}
+
+impl TreeCache {
+    fn new(budget: usize) -> TreeCache {
+        TreeCache {
+            map: HashMap::new(),
+            bytes: 0,
+            budget,
+        }
+    }
+
+    fn get(&self, id: &ObjectId) -> Option<Arc<Vec<u8>>> {
+        self.map.get(id).cloned()
+    }
+
+    fn insert(&mut self, id: ObjectId, data: Arc<Vec<u8>>) {
+        let len = data.len();
+        if len > self.budget {
+            return;
+        }
+        if self.bytes + len > self.budget {
+            self.map.clear();
+            self.bytes = 0;
+        }
+        if self.map.insert(id, data).is_none() {
+            self.bytes += len;
+        }
+    }
+}
+
+/// The registry's tree at one commit.
+pub struct Snapshot {
+    /// The commit it is pinned to.
+    pub commit: CommitId,
+    tree: ObjectId,
+    repo: gix::Repository,
+    integrity: Integrity,
+    trees: Mutex<TreeCache>, // checked tree bytes by id, at most TREE_CACHE_BYTES
+}
+
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("commit", &self.commit)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Snapshot {
+    /// The checked bytes of the tree `id`, from this snapshot's cache or read and cached.
+    fn tree_bytes(&self, id: ObjectId) -> Result<Arc<Vec<u8>>, StoreError> {
+        let lock = || self.trees.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(b) = lock().get(&id) {
+            return Ok(b);
+        }
+        let data = Arc::new(checked::find_kind(
+            &self.repo,
+            id,
+            gix::object::Kind::Tree,
+            &self.integrity,
+        )?);
+        lock().insert(id, Arc::clone(&data));
+        Ok(data)
+    }
+
+    /// The id of the entry at `path`, if any: a walk from the root tree, one checked tree per
+    /// component. A missing component, or one that is not a tree before the last, is `None`.
+    pub(crate) fn entry(&self, path: &str) -> Result<Option<ObjectId>, StoreError> {
+        let mut id = self.tree;
+        let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+        while let Some(name) = parts.next() {
+            let bytes = self.tree_bytes(id)?;
+            let tree =
+                gix::objs::TreeRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+            let Some(e) = tree.entries.iter().find(|e| e.filename == name.as_bytes()) else {
+                return Ok(None);
+            };
+            if parts.peek().is_some() && !e.mode.is_tree() {
+                return Ok(None);
+            }
+            id = e.oid.to_owned();
+        }
+        Ok(Some(id))
+    }
+
+    /// The tree id at `path`, if it is there.
+    pub(crate) fn subtree(&self, path: &str) -> Result<Option<ObjectId>, StoreError> {
+        self.entry(path)
+    }
+
+    /// Whether anything exists at `path`.
+    pub fn exists(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self.entry(path)?.is_some())
+    }
+
+    /// The bytes of the blob at `path`, if any.
+    pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        match self.entry(path)? {
+            None => Ok(None),
+            Some(id) => Ok(Some(self.blob(id)?)),
+        }
+    }
+
+    /// The (name, id) entries of a tree, in git's order; empty for `None`.
+    pub(crate) fn list(
+        &self,
+        tree: Option<ObjectId>,
+    ) -> Result<Vec<(String, ObjectId)>, StoreError> {
+        let Some(tree) = tree else {
+            return Ok(Vec::new());
+        };
+        let bytes = self.tree_bytes(tree)?;
+        let tree = gix::objs::TreeRef::from_bytes(&bytes, gix::hash::Kind::Sha1).map_err(git)?;
+        Ok(tree
+            .entries
+            .iter()
+            .map(|e| (e.filename.to_string(), e.oid.to_owned()))
+            .collect())
+    }
+
+    /// The instance origin recorded in `.sigillr/format`.
+    pub fn origin(&self) -> Result<String, StoreError> {
+        Ok(self.format()?.origin)
+    }
+
+    /// `.sigillr/format`, checked: a version this reader knows.
+    pub fn format(&self) -> Result<layout::FormatInfo, StoreError> {
+        let bytes = self
+            .read(layout::FORMAT)?
+            .ok_or(sigillr_model::FormatError::MissingFormat)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let info = layout::parse_format_file(&text)
+            .ok_or_else(|| sigillr_model::FormatError::Yaml("bad .sigillr/format".into()))?;
+        if info.version != layout::FORMAT_VERSION {
+            return Err(sigillr_model::FormatError::UnknownVersion(info.version).into());
+        }
+        Ok(info)
+    }
+
+    /// The identity `id`: its record, keys and ops; `None` if it has no directory.
+    pub fn identity(&self, id: &UserId) -> Result<Option<IdentityDir>, StoreError> {
+        let Some(bytes) = self.read(&layout::identity_file(id))? else {
+            return Ok(None);
+        };
+        let identity: IdentityRecord = from_yaml(&bytes)?;
+        let mut keys = Vec::new();
+        for (name, oid) in self.list(self.subtree(&layout::keys_dir(id))?)? {
+            if name.ends_with(".yaml") {
+                keys.push(from_yaml::<KeyRecord>(&self.blob(oid)?)?);
+            }
+        }
+        let mut ops = Vec::new();
+        for (name, oid) in self.list(self.subtree(&layout::ops_dir(id))?)? {
+            if name.ends_with(".yaml") {
+                ops.push(from_yaml::<OpRecord>(&self.blob(oid)?)?);
+            }
+        }
+        ops.sort_by_key(|o| o.seq);
+        Ok(Some(IdentityDir {
+            identity,
+            keys,
+            ops,
+        }))
+    }
+
+    /// The bytes of op `seq` of `id`, if any.
+    pub fn op_bytes(&self, id: &UserId, seq: OpSeq) -> Result<Option<Vec<u8>>, StoreError> {
+        self.read(&layout::op_file(id, seq))
+    }
+
+    pub(crate) fn blob(&self, id: ObjectId) -> Result<Vec<u8>, StoreError> {
+        checked::find_kind(&self.repo, id, gix::object::Kind::Blob, &self.integrity)
+    }
+
+    /// The identity a key is bound to, if it was ever bound.
+    pub fn owner_of(&self, fp: &Fingerprint) -> Result<Option<UserId>, StoreError> {
+        match self.read(&layout::fingerprint_file(fp))? {
+            None => Ok(None),
+            Some(b) => {
+                let s = String::from_utf8_lossy(&b);
+                let s = s.trim();
+                Ok(Some(UserId::from_registry(s).map_err(|e| bad_path(s, e))?))
+            }
+        }
+    }
+
+    /// The user_ids of every identity, in path order.
+    pub fn user_ids(&self) -> Result<Vec<UserId>, StoreError> {
+        let mut out = Vec::new();
+        for (_, bucket) in self.list(self.subtree(layout::IDENTITIES)?)? {
+            for (name, _) in self.list(Some(bucket))? {
+                out.push(UserId::from_registry(&name).map_err(|e| bad_path(&name, e))?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every identity, in path order (deterministic).
+    pub fn identities(&self) -> impl Iterator<Item = Result<IdentityDir, StoreError>> + '_ {
+        let ids = self.user_ids();
+        let (ids, err) = match ids {
+            Ok(v) => (v, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        err.into_iter().map(Err).chain(ids.into_iter().filter_map(
+            move |id| match self.identity(&id) {
+                Ok(Some(d)) => Some(Ok(d)),
+                Ok(None) => None,
+                Err(e) => Some(Err(e)),
+            },
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gix::objs::Write as _;
+    use sigillr_testkit::tamper;
+
+    use super::*;
+    use crate::registry::tests::{add, fresh};
+
+    #[test]
+    fn head_refuses_ref_moved_back() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        assert_eq!(reg.reader().floor(), Some(c2));
+        tamper::rewind_main(&cfg.path, c1);
+        match reg.reader().head() {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c2, c1))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        let fault = Fault::RolledBack {
+            recorded: c2,
+            head: c1,
+        };
+        assert_eq!(reg.reader().integrity().not_verified(), Some(fault.clone()));
+        // the floor is not moved, and from now on nothing is read
+        assert_eq!(reg.reader().floor(), Some(c2));
+        tamper::rewind_main(&cfg.path, c2);
+        match reg.reader().clone().head() {
+            Err(StoreError::NotVerified { fault: f }) => assert_eq!(f, fault),
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn head_advances_floor_on_descendant() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        r.check_descends(&[c1], c1).expect("at c1");
+        assert_eq!(r.floor(), Some(c1));
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let c3 = add(&reg, "carol-3").expect("carol").commit;
+        // another reader's floor moves by the walk; the writer's own by its write
+        assert_eq!(r.head().expect("head"), c3);
+        assert_eq!(r.floor(), Some(c3));
+        assert_eq!(reg.reader().floor(), Some(c3));
+        assert_ne!(c2, c3);
+        assert_eq!(r.integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn head_without_floor_checks_nothing() {
+        let (_dir, cfg, reg) = fresh();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let _c2 = add(&reg, "bob-2").expect("bob").commit;
+        let bare = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        assert_eq!(bare.floor(), None);
+        tamper::rewind_main(&cfg.path, c1);
+        assert_eq!(bare.head().expect("unchecked"), c1);
+        assert_eq!(bare.floor(), None);
+        assert_eq!(bare.integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn check_descends_names_first_failing_floor() {
+        let (_dir, cfg, reg) = fresh();
+        let root = reg.head();
+        let c1 = add(&reg, "alice-1").expect("alice").commit;
+        let c2 = add(&reg, "bob-2").expect("bob").commit;
+        let c3 = add(&reg, "carol-3").expect("carol").commit;
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        // every floor an ancestor: the floor becomes the head
+        assert_eq!(r.check_descends(&[root, c1], c2).expect("descends"), 2);
+        assert_eq!(r.floor(), Some(c2));
+        // the first floor the head does not descend from is the one named
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        match r.check_descends(&[c1, c3, root], c2) {
+            Err(StoreError::RolledBack { recorded, head }) => {
+                assert_eq!((recorded, head), (c3, c2))
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+        assert_eq!(r.floor(), None);
+        assert_eq!(
+            r.integrity().not_verified(),
+            Some(Fault::RolledBack {
+                recorded: c3,
+                head: c2
+            })
+        );
+        // no floor at all: the whole chain is verified
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        assert_eq!(r.check_descends(&[], c3).expect("whole chain"), 4);
+    }
+
+    #[test]
+    fn snapshot_lookup_refuses_substituted_tree() {
+        let (_dir, cfg, reg) = fresh();
+        let head = reg.head();
+        let dot = tamper::blob_at(&cfg.path, head, ".sigillr");
+        // another valid tree, written into the registry, put in place of `.sigillr`
+        let repo = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
+        let blob = repo
+            .objects
+            .write_buf(gix::object::Kind::Blob, b"x\n")
+            .expect("blob");
+        let other = repo
+            .write_object(gix::objs::Tree {
+                entries: vec![gix::objs::tree::Entry {
+                    mode: gix::objs::tree::EntryKind::Blob.into(),
+                    filename: "format".into(),
+                    oid: blob,
+                }],
+            })
+            .expect("tree")
+            .detach();
+        tamper::substitute(&cfg.path, &dot, &other);
+        let reader = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        let snap = reader.snapshot(head).expect("snapshot");
+        match snap.format() {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, dot.to_string()),
+            other => panic!("expected ObjectMismatch, got {other:?}"),
+        }
+        assert_eq!(
+            reader.integrity().not_verified(),
+            Some(crate::Fault::ObjectMismatch(dot))
+        );
+        // the reader's clones and new snapshots read nothing more
+        let clone = reader.clone();
+        match clone.snapshot(head) {
+            Err(StoreError::NotVerified { fault }) => {
+                assert_eq!(fault, crate::Fault::ObjectMismatch(dot))
+            }
+            other => panic!("expected NotVerified, got {other:?}"),
+        }
+        // and the writer's own reader, separate, is still verified
+        assert_eq!(reg.reader().integrity().not_verified(), None);
+    }
+
+    #[test]
+    fn tree_cache_clears_over_budget() {
+        let id = |b: u8| ObjectId::from_bytes_or_panic(&[b; 20]);
+        let mut c = TreeCache::new(10);
+        c.insert(id(1), Arc::new(vec![0; 4]));
+        c.insert(id(2), Arc::new(vec![0; 4]));
+        assert!(c.get(&id(1)).is_some() && c.get(&id(2)).is_some());
+        assert_eq!(c.bytes, 8);
+        // over the budget: cleared first, then kept
+        c.insert(id(3), Arc::new(vec![0; 4]));
+        assert!(c.get(&id(1)).is_none() && c.get(&id(2)).is_none());
+        assert!(c.get(&id(3)).is_some());
+        assert_eq!(c.bytes, 4);
+        // larger than the whole budget: returned by the caller, never kept
+        c.insert(id(4), Arc::new(vec![0; 11]));
+        assert!(c.get(&id(4)).is_none());
+        assert!(c.get(&id(3)).is_some());
+        // the same id twice counts once
+        c.insert(id(3), Arc::new(vec![0; 4]));
+        assert_eq!(c.bytes, 4);
+    }
+}

@@ -1,6 +1,6 @@
 name: release
 
-# A tag vX.Y.Z publishes the crate and the binaries. A manual run (workflow_dispatch) does everything
+# A tag vX.Y.Z publishes the crates and the binaries. A manual run (workflow_dispatch) does everything
 # up to publishing and, with dry_run (the default), publishes nothing: run it once before the cut.
 on:
   push:
@@ -12,6 +12,10 @@ on:
         description: "Build and check everything, publish nothing"
         type: boolean
         default: true
+      scan_selftest:
+        description: "Also check that the image-scan gate stops a deliberately vulnerable image"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -114,6 +118,8 @@ jobs:
           name="sigillr-${VERSION}-${TARGET}"
           mkdir -p "dist/${name}"
           cp "target/${TARGET}/release/sigillr" README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
+          mkdir -p "dist/${name}/public-roots"
+          cp crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 crates/sigillr-pki/public-roots/SOURCE "dist/${name}/public-roots/"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           rm -rf "dist/${name}"
           cd dist
@@ -126,6 +132,8 @@ jobs:
           $name = "sigillr-$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/$env:TARGET/release/sigillr.exe", README.md, LICENSE-MIT, LICENSE-APACHE -Destination "dist/$name"
+          New-Item -ItemType Directory -Force -Path "dist/$name/public-roots" | Out-Null
+          Copy-Item crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0, crates/sigillr-pki/public-roots/SOURCE -Destination "dist/$name/public-roots"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force "dist/$name"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name.zip").Hash.ToLower()
@@ -205,7 +213,8 @@ jobs:
   publish:
     needs: [build, sbom, artifact-scan]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # MNT-003: the first release of a new crate name can wait about 80 minutes on crates.io's limit.
+    timeout-minutes: 150
     permissions:
       contents: write
       id-token: write
@@ -213,6 +222,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # The one list of the crates published, in dependency order (release_publishes_every_crate_sigillr_needs).
+      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-account sigillr-api sigillr-web sigillr-oidc sigillr
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
@@ -227,14 +238,50 @@ jobs:
           sha256sum -c -- *.sha256
           test "$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
-      # B-015, B-016: the crate is published from the tag's commit, after a dry run.
+      # B-015, B-016, MNT-003: every crate the server needs is published from the tag's commit, after one
+      # dry run of the whole set (cargo packages unpublished workspace dependencies locally for it).
       - name: cargo publish --dry-run
-        run: cargo publish -p sigillr --locked --dry-run
+        run: cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run
+      # One crate at a time, in PUBLISH_ORDER. A crate whose exact version is already on crates.io is
+      # skipped, so a re-run resumes where a stopped run left off. crates.io allows 5 new crate names
+      # at once and then one every 10 minutes: on that refusal the step waits and retries. Any other
+      # failure stops the job.
       - name: cargo publish
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish -p sigillr --locked
+        run: |
+          meta="$(cargo metadata --no-deps --format-version 1 --locked)"
+          for crate in $PUBLISH_ORDER; do
+            version="$(jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version' <<<"$meta")"
+            test -n "$version" || { echo "$crate: not a workspace crate"; exit 1; }
+            if curl -fsS "https://index.crates.io/${crate:0:2}/${crate:2:2}/${crate}" 2>/dev/null \
+              | jq -e --arg v "$version" 'select(.vers == $v)' >/dev/null; then
+              echo "$crate $version: skipped, already on crates.io"
+              continue
+            fi
+            unindexed=0
+            while :; do
+              if cargo publish -p "$crate" --locked 2>&1 | tee publish.log; then
+                echo "$crate $version: published"
+                break
+              elif grep -q "already exists on crates.io index" publish.log; then
+                echo "$crate $version: skipped, already on crates.io"
+                break
+              elif grep -q "too many new crates" publish.log; then
+                echo "$crate $version: waited 10 minutes on crates.io's limit for new crate names"
+                sleep 600
+              elif grep -q -e "failed to select a version" -e "no matching package named" publish.log \
+                && [ "$unindexed" -lt 10 ]; then
+                unindexed=$((unindexed + 1))
+                echo "$crate $version: waited 1 minute for crates.io to index a dependency"
+                sleep 60
+              else
+                echo "$crate $version: failed; stopping here, a re-run resumes at this crate"
+                exit 1
+              fi
+            done
+          done
       # R-6: build provenance for every archive.
       - name: attest
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -251,3 +298,231 @@ jobs:
             --notes-file "docs/guide/releases/${GITHUB_REF_NAME}.md" \
             artifacts/* \
             scripts/install.sh scripts/install.ps1
+
+  # FEAT-024 R-1: the two dashboards are validated and attached to the release as
+  # sigillr-<version>-service-health.json and sigillr-<version>-release-view.json. Applying them
+  # to Grafana happens only when both GRAFANA_URL and GRAFANA_TOKEN are set (else Provr applies them).
+  dashboards:
+    needs: [ci-green, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: validate the dashboards
+        run: |
+          for f in service-health release-view; do
+            jq -e '(.panels | type == "array" and length > 0)' "deploy/dashboards/$f.json" > /dev/null \
+              || { echo "deploy/dashboards/$f.json is not JSON with a non-empty panels array"; exit 1; }
+          done
+      - name: attach the dashboards to the release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in service-health release-view; do
+            cp "deploy/dashboards/$f.json" "sigillr-${version}-$f.json"
+          done
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            "sigillr-${version}-service-health.json" "sigillr-${version}-release-view.json"
+      - name: apply the dashboards to Grafana
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+        run: |
+          if [ -z "$GRAFANA_URL" ] || [ -z "$GRAFANA_TOKEN" ]; then
+            echo "GRAFANA_URL and GRAFANA_TOKEN are not both set: not applying the dashboards"
+            exit 0
+          fi
+          for f in service-health release-view; do
+            jq '{dashboard: (. + {id: null}), overwrite: true}' "deploy/dashboards/$f.json" \
+              | curl --fail --silent --show-error -X POST "${GRAFANA_URL%/}/api/dashboards/db" \
+                  -H "Authorization: Bearer $GRAFANA_TOKEN" -H "Content-Type: application/json" \
+                  --data-binary @- > /dev/null
+          done
+  # FEAT-023 R-1: the container image, built from the tag commit once CI is green (B-020). The output is
+  # an OCI archive: the bytes scanned and smoke-tested are the bytes publish-image pushes.
+  image:
+    needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dryrun"; fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # B-042: the cache is saved from the default branch only; a tag run restores it read-only.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: ghcr.io/startr-trade/sigillr:${{ env.VERSION }}
+          outputs: type=oci,dest=sigillr-image.tar
+          cache-from: type=gha,scope=sigillr-image
+          cache-to: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'type=gha,scope=sigillr-image,mode=max' || '' }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ env.CREATED }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-image
+          path: sigillr-image.tar
+          if-no-files-found: error
+
+  # FEAT-023 R-2: a fixable high or critical finding without a recorded exception stops the release. It
+  # runs in the dry run too, so the dry run before the cut is this job's result (B-051).
+  image-scan:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - name: trivy image over the image archive
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: sigillr-image.tar
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+      # B-027: the image SBOM, attached to the release by publish-image.
+      - name: image SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: sigillr-image.tar
+          format: cyclonedx
+          output: sigillr-image.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-image-sbom
+          path: sigillr-image.cdx.json
+          if-no-files-found: error
+
+  # FEAT-023 R-2 evidence: the same scan of a deliberately vulnerable image must exit 1.
+  image-scan-selftest:
+    needs: image
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_selftest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: the scan gate stops a vulnerable image
+        run: scripts/image-scan-selftest.sh
+
+  # FEAT-023 R-1: the image starts from environment configuration only and reports ready.
+  image-smoke:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
+        env:
+          POSTGRES_USER: sigillr
+          POSTGRES_PASSWORD: sample-db-password-not-real
+          POSTGRES_DB: sigillr
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sigillr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - name: load the image
+        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: smoke test
+        run: scripts/image-smoke.sh sigillr:ci
+
+  # FTR-003 R-1, R-2: the quickstart registers and looks up, and stays local.
+  quickstart:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - name: load the image
+        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: quickstart test
+        run: scripts/quickstart-test.sh sigillr:ci
+
+  # FEAT-023 R-1: the scanned bytes are pushed, so the published digest is the scanned one; provenance is
+  # attested in the registry (B-050). Skipped in a dry run. Idempotent: rerunnable alone.
+  publish-image:
+    needs: [image, image-scan, image-smoke, quickstart, artifact-scan, publish]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/startr-trade/sigillr
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sigillr-image-sbom
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # B-072: a release tag and its major.minor; no latest tag.
+      - name: push the scanned image
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          minor="${version%.*}"
+          skopeo copy --preserve-digests --digestfile digest.txt oci-archive:sigillr-image.tar "docker://${IMAGE}:${version}"
+          skopeo copy --preserve-digests oci-archive:sigillr-image.tar "docker://${IMAGE}:${minor}"
+          echo "DIGEST=$(cat digest.txt)" >> "$GITHUB_ENV"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+      - name: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/startr-trade/sigillr
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      # B-049: the notes name the image by digest; the SBOM and digest are release assets.
+      - name: attach the SBOM and digest to the release
+        shell: bash
+        run: |
+          cp sigillr-image.cdx.json "sigillr-${VERSION}-image.cdx.json"
+          echo "${IMAGE}@${DIGEST}" > "sigillr-${VERSION}-image-digest.txt"
+          gh release upload "$GITHUB_REF_NAME" --clobber "sigillr-${VERSION}-image.cdx.json" "sigillr-${VERSION}-image-digest.txt"
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
+          if ! grep -qF "${IMAGE}@${DIGEST}" notes.md; then
+            tick='`'
+            printf '\n\nContainer image: %s%s@%s%s (tags %s, %s)\n' "$tick" "$IMAGE" "$DIGEST" "$tick" "$VERSION" "${VERSION%.*}" >> notes.md
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          fi

@@ -15,7 +15,16 @@ Documentation: <https://startr-trade.github.io/sigillr/> (the user guide sources
 
 ## Status
 
-Early. Version 0.1.0 claims the name and answers `--version` and `--help`; the registry itself is still being built.
+Released version: 0.1.1
+
+- Install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
+- Run `sigillr --version` and `sigillr --help`.
+- Read the [user guide](docs/guide/).
+- Each release carries checksums, an SBOM and a build-provenance attestation.
+
+The registry itself does not run yet.
+
+Everything else is planned: see [the roadmap](docs/guide/roadmap.md).
 
 ## Install
 
@@ -25,13 +34,43 @@ cargo install sigillr
 
 Or a prebuilt binary from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
 
-## Quick start
+Build from source, then ask the command what it does:
 
 ```sh
-sigillr --help
-sigillr --version
+cargo build --release --locked
+./target/release/sigillr --help
 ```
+
+See [Running an instance](docs/guide/running.md) for what the current build does.
+
+## Quick start
+
+Start a local Sigillr and register an identity you can look up, with one command (needs Docker, `openssl`, `ssh-keygen` and `curl`):
+
+```sh
+git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
+```
+
+It makes a self-signed certificate, signs up with it over mutual TLS and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
+
+## How Sigillr differs
+
+- You log in with the certificate whose key you register.
+- Every binding is in a public git history that anyone can read and mirror.
+- It holds no personal data.
+
+See [how Sigillr compares](docs/guide/comparison.md).
+
+## What an answer proves
+
+An answer says a key is bound to a pseudonymous `user_id`, and in what state. It does not say who the person is. See [the threat model](docs/guide/threat-model.md).
+
+## Taking part
+
+Read [Taking part](docs/guide/contributing.md) and [CONTRIBUTING](CONTRIBUTING.md). Planned work is on the [public board](https://github.com/startr-trade/sigillr-board). Report a vulnerability privately: see [SECURITY](SECURITY.md).
 
 ## License
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+The public root bundle in `crates/sigillr-pki/public-roots/` is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.

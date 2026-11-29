@@ -1,0 +1,19 @@
+# What the migration Job's `sigillr sync` reads (FTR-008): the instance's public clone address,
+# its origin, the in-cluster host to connect to, and the trust anchors. All public: no key, no
+# SIGILLR_REGISTRY_PATH, no secret. OpenTofu writes the values; these are placeholders.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sigillr-sync
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: migrate
+data:
+  SIGILLR_SYNC_UPSTREAM: "https://sigillr.example/registry.git"
+  SIGILLR_SYNC_INSTANCE: "https://sigillr.example"
+  SIGILLR_SYNC_CONNECT_TO: "sigillr.sigillr.svc.cluster.local:443"
+  # The pinned signers (OpenSSH allowed_signers), taken out of band, never from the registry.
+  allowed_signers: ""
+  # PEM certificates replacing the system roots (a private CA, as on kind); empty = system roots.
+  ca.pem: ""

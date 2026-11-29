@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block title %}End your authorisation of {{ client_name }}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">End your authorisation of {{ client_name }}</h1>
+<p class="mt-4"><strong>{{ client_name }}</strong>{% if let Some(host) = return_host %} (<code class="font-mono">{{ host }}</code>){% endif %} asks to end your authorisation. It will no longer be able to renew its access to your Sigillr identity <code class="font-mono">{{ user_id }}</code>. Access it already has ends within 10 minutes.</p>
+<p class="mt-2 text-sm text-muted">Sigillr keeps no sign-in of its own. On a shared computer, close the browser so it stops presenting your certificate.</p>
+<form method="post" action="/oauth2/logout/decision" class="mt-6 space-y-4">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for (name, value) in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}
+<button type="submit" name="choice" value="end" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">End it</button>
+<button type="submit" name="choice" value="keep" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Keep it</button>
+</form>
+{% endblock %}
