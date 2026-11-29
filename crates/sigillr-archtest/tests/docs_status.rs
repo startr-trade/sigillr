@@ -477,3 +477,29 @@ fn guide_has_registering_page() {
         );
     }
 }
+
+/// DEF-016 R-1: the guide's stylesheet widens the content column past mdBook's 750 px and lets
+/// table cells wrap.
+#[test]
+fn guide_stylesheet_widens_content_and_wraps_tables() {
+    let css = read("docs/guide/theme/brand.css");
+    let line = css
+        .lines()
+        .find(|l| l.contains("--content-max-width"))
+        .expect("brand.css sets --content-max-width");
+    let px: Vec<u32> = line
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    assert!(
+        px.iter().any(|&n| n > 750),
+        "--content-max-width is more than 750px: `{line}`"
+    );
+    let cells = css.lines().filter(|l| l.contains(".content table")).count();
+    assert!(cells > 0, "brand.css has a rule for `.content table`");
+    assert!(
+        css.contains("overflow-wrap"),
+        "brand.css wraps long table cells (overflow-wrap)"
+    );
+}
