@@ -158,6 +158,35 @@ pub fn restore_notice(
     Ok(Some(notice))
 }
 
+/// Every restore notice on the first-parent chain ending at `head`, oldest first (`registry
+/// verify`): each commit whose `.sigillr/restores` tree differs from its parent's must be a
+/// valid notice ([`restore_notice`]), else `Err(BadRestoreNotice)`.
+pub fn restore_notices(
+    reader: &Reader,
+    head: CommitId,
+) -> Result<Vec<(CommitId, RestoreNotice)>, StoreError> {
+    let mut out = Vec::new();
+    let mut next = Some(head);
+    while let Some(c) = next {
+        let (_, parents, _) = reader.commit_parts(c)?;
+        let parent = parents.first().map(|p| CommitId::new(*p));
+        let mine = reader.snapshot(c)?.subtree(layout::RESTORES)?;
+        let theirs = match parent {
+            Some(p) => reader.snapshot(p)?.subtree(layout::RESTORES)?,
+            None => None,
+        };
+        if mine != theirs {
+            match restore_notice(reader, c)? {
+                Some(n) => out.push((c, n)),
+                None => return Err(bad(c, "it changes the restore notices")),
+            }
+        }
+        next = parent;
+    }
+    out.reverse();
+    Ok(out)
+}
+
 /// Whether `a` and `b` hold the same entries with the same ids, apart from `except`.
 fn same_except(a: &[(String, ObjectId)], b: &[(String, ObjectId)], except: &str) -> bool {
     let strip = |v: &[(String, ObjectId)]| -> Vec<(String, ObjectId)> {

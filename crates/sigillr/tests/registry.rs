@@ -56,9 +56,12 @@ fn write_outside_service_refused() {
 
 /// `registry init --if-absent` (FEAT-023 T15): a new registry, the same root again, and a
 /// non-empty folder that holds no registry still refused. Without the flag an existing registry
-/// is refused as before.
+/// is refused as before. Since DEF-008 init also records the root in the private store, so this
+/// needs PostgreSQL: `make test-pg`.
 #[test]
+#[ignore = "needs PostgreSQL: make test-pg"]
 fn registry_init_if_absent_is_idempotent() {
+    let db = sigillr_testkit::pg::TestDb::new();
     let dir = tempfile::tempdir().unwrap();
     let key = dir.path().join("signing-key");
     sigillr_testkit::write_ed25519_key(&key);
@@ -77,7 +80,13 @@ fn registry_init_if_absent_is_idempotent() {
             "https://sigillr.example.org",
         ];
         args.extend_from_slice(extra);
-        sigillr(&args)
+        Command::new(env!("CARGO_BIN_EXE_sigillr"))
+            .args(&args)
+            .env_remove("SIGILLR_REGISTRY_PATH")
+            .env_remove("SIGILLR_PRIVATE_DATABASE_URL_FILE")
+            .env("SIGILLR_PRIVATE_DATABASE_URL", db.url())
+            .output()
+            .expect("sigillr binary runs")
     };
 
     let first = init(&repo, &["--if-absent"]);
