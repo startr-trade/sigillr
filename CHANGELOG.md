@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 
 - The registry: a git repository of YAML records and public keys, written only by the service with signed commits (FEAT-011), and a disposable relational index rebuilt from it (FEAT-012).

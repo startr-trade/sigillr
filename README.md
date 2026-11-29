@@ -15,7 +15,7 @@ Documentation: <https://sigillr.startr.trade> (the user guide sources are in [do
 
 ## Status
 
-Released version: 0.1.1
+Released version: 0.2.0
 
 - Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
 - Look up a key, a certificate or a user_id and get the bound identity and its status.

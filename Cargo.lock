@@ -4007,7 +4007,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigillr"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4053,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-account"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4092,7 +4092,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-api"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "criterion",
@@ -4130,7 +4130,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-archtest"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -4139,7 +4139,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-audit"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "reqwest",
@@ -4188,7 +4188,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-index"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4210,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-model"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "gix-hash",
@@ -4229,7 +4229,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-oidc"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4261,7 +4261,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-pki"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4291,7 +4291,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-private"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4316,7 +4316,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-store"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "gix",
@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-telemetry"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-testkit"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "askama",
  "axum",
