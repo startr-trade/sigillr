@@ -1743,7 +1743,8 @@
         "description": "The second factor that authorised a recovery.",
         "enum": [
           "totp",
-          "recovery_code"
+          "recovery_code",
+          "passkey"
         ]
       },
       "RenewBegun": {
