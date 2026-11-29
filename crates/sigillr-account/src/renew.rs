@@ -9,6 +9,7 @@ use sigillr_model::{
     Actor, AuditEvent, By, CommitId, Fingerprint, Issuer, KeyStatus, Mapping, OpKind, OpSeq,
     Subject, format::rfc3339,
 };
+use sigillr_private::HoldReason;
 use sigillr_store::{Edit, StoreError};
 use time::OffsetDateTime;
 
@@ -109,8 +110,9 @@ pub(crate) fn apply_renew(
 /// Renews `cand`'s key. The form's fingerprint must be the presented one (else `Mismatch`,
 /// nothing done) and the notice is pre-checked. Under the advisory lock `revoke:<fp>` (the lock
 /// a CA revocation takes, so the two never interleave): the revocation inputs move to the new
-/// certificate (a self-signed one has none) and the old certificate's `ca_status` row goes, both
-/// before the commit; then one commit through the publishing gate; then the audit event
+/// certificate (a self-signed one has none), the old certificate's `ca_status` row goes, and a
+/// `superseded` hold is lifted, all before the commit (a `certificateHold` refuses the renewal,
+/// `HeldByCa`); then one commit through the publishing gate; then the audit event
 /// `key.renewed`. A record already current answers `commit: None`.
 pub async fn renew(
     deps: &AccountDeps,
@@ -155,6 +157,15 @@ async fn renew_locked(
         tracing::warn!(error = %e, "private store unavailable; renewal refused");
         RenewError::Refused(Refusal::Unavailable)
     };
+    // FTR-013 / FTR-011 T8: a CA's certificateHold suspends the key and refuses a renewal; a
+    // `superseded` hold (the CA revoked the recorded certificate because it renewed it) is what
+    // a renewal lifts, below.
+    let superseded = match crate::ca_revocation::hold_of(deps, &fp).await {
+        Ok(Some(h)) if h.hold_reason == HoldReason::Superseded => true,
+        Ok(Some(_)) => return Err(RenewError::Refused(Refusal::HeldByCa)),
+        Ok(None) => false,
+        Err(e) => return Err(unavailable(e)),
+    };
     // 1. The private revocation inputs follow the new certificate, before the commit. If the
     //    commit then fails, they name a newer valid certificate over the same key, which is
     //    still a correct revocation subject.
@@ -175,6 +186,16 @@ async fn renew_locked(
         .delete(&fp)
         .await
         .map_err(unavailable)?;
+    // The `superseded` hold goes with the old certificate (FTR-011 T8).
+    if superseded {
+        deps.private
+            .ca_holds()
+            .lift(&fp)
+            .await
+            .map_err(unavailable)?;
+        deps.metrics
+            .hold_event(sigillr_telemetry::HoldEvent::Lifted);
+    }
 
     // 2. One commit through the publishing gate.
     let detail = renew_detail(&cand.offer, cand.checked.cert.not_before);

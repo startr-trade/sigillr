@@ -6,7 +6,8 @@
 //! `ca_good_renewed` (int), `ca_good_renewed_int2` (a second intermediate `int2` under the
 //! root), `ca_good_renewed_untrusted` (issuer `untrusted_ca`, not accepted),
 //! `ca_revoked_renewed` (revoked), `ca_good2` and `ca_good2_renewed` (a second identity's key),
-//! `ca_good_ceased` (ca_good's key, revoked for cessationOfOperation), `s1_remade` (s1's key,
+//! `ca_good_ceased` and `ca_good_superseded` (ca_good's key, revoked for cessationOfOperation
+//! and superseded), `ocsp_superseded_ca_good.der` (ca_good itself revoked as superseded), `s1_remade` (s1's key,
 //! self-signed again), their OCSP responses (`ocsp_good_<leaf>.der`,
 //! `ocsp_revoked_ca_revoked_renewed.der`, thisUpdate in `renewal.epoch`) and the CRLs
 //! `int_renewal.crl` and `int2.crl`, valid until 2045.
@@ -80,7 +81,8 @@ impl TestCa {
             "ca_good_renewed"
             | "ca_good_renewed_int2"
             | "ca_good_renewed_untrusted"
-            | "ca_good_ceased" => "ca_good",
+            | "ca_good_ceased"
+            | "ca_good_superseded" => "ca_good",
             "ca_revoked_renewed" => "ca_revoked",
             "ca_good2_renewed" => "ca_good2",
             "s1_remade" => "s1",
@@ -155,6 +157,7 @@ impl TestCa {
             ("ca_good2_renewed", "ocsp_good_ca_good2_renewed.der"),
             ("ca_revoked_renewed", "ocsp_revoked_ca_revoked_renewed.der"),
             ("ca_good_ceased", "ocsp_revoked_ca_good_ceased.der"),
+            ("ca_good_superseded", "ocsp_revoked_ca_good_superseded.der"),
         ] {
             Self::serve_ocsp(fetch, leaf, file);
         }

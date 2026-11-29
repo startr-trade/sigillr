@@ -7,9 +7,9 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, CheckResult, CheckSource, KEY, KIND, KmsOperation, LogoutResult, LookupKey,
-    LookupResult, OPERATION, OUTCOME, RESULT, RecoveryResult, RegistrationOutcome, RevokedBy,
-    SOURCE, TokenKind, active_as_str,
+    ACTIVE, BY, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KmsOperation, LogoutResult,
+    LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RecoveryResult, RegistrationOutcome,
+    RevokedBy, SOURCE, TokenKind, active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -34,6 +34,10 @@ pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success
 pub const REVOCATION_CHECKS: &str = "sigillr.revocation.checks";
 /// `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`).
 pub const CA_STATUS_UNKNOWN_KEYS: &str = "sigillr.ca_status.unknown_keys";
+/// `sigillr.ca.held_keys` (`sigillr_ca_held_keys`), FTR-013.
+pub const CA_HELD_KEYS: &str = "sigillr.ca.held_keys";
+/// `sigillr.ca.hold_events` (`sigillr_ca_hold_events_total`), FTR-013.
+pub const CA_HOLD_EVENTS: &str = "sigillr.ca.hold_events";
 /// `sigillr.kms.errors` (`sigillr_kms_errors_total`).
 pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 /// `sigillr.recoveries` (`sigillr_recoveries_total`).
@@ -62,6 +66,8 @@ struct Instruments {
     second_factor_renewals: Counter<u64>,
     revocation_checks: Counter<u64>,
     ca_status_unknown_keys: Gauge<u64>,
+    ca_held_keys: Gauge<u64>,
+    ca_hold_events: Counter<u64>,
     kms_errors: Counter<u64>,
     recoveries: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
@@ -117,6 +123,10 @@ fn check_attrs(source: CheckSource, result: CheckResult) -> [KeyValue; 2] {
         KeyValue::new(SOURCE, source.as_str()),
         KeyValue::new(RESULT, result.as_str()),
     ]
+}
+
+fn hold_attrs(event: HoldEvent) -> [KeyValue; 1] {
+    [KeyValue::new(EVENT, event.as_str())]
 }
 
 fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
@@ -188,6 +198,16 @@ impl Metrics {
                 .with_unit("{key}")
                 .with_description("CA-issued keys with no fresh revocation answer")
                 .build(),
+            ca_held_keys: meter
+                .u64_gauge(CA_HELD_KEYS)
+                .with_unit("{key}")
+                .with_description("Bound keys whose certificate their CA has put on hold")
+                .build(),
+            ca_hold_events: meter
+                .u64_counter(CA_HOLD_EVENTS)
+                .with_unit("{event}")
+                .with_description("CA holds on bound keys started, lifted or made final")
+                .build(),
             kms_errors: meter
                 .u64_counter(KMS_ERRORS)
                 .with_unit("{error}")
@@ -252,6 +272,10 @@ impl Metrics {
             }
         }
         i.ca_status_unknown_keys.record(0, &[]);
+        i.ca_held_keys.record(0, &[]);
+        for e in HoldEvent::ALL {
+            i.ca_hold_events.add(0, &hold_attrs(e));
+        }
         for o in KmsOperation::ALL {
             i.kms_errors.add(0, &kms_attrs(o));
         }
@@ -381,6 +405,21 @@ impl Metrics {
         }
     }
 
+    /// The number of bound keys on hold by their CA; set (not added) at the end of each CA
+    /// sweep (FTR-013).
+    pub fn ca_held_keys(&self, n: u64) {
+        if let Some(i) = &self.inner {
+            i.ca_held_keys.record(n, &[]);
+        }
+    }
+
+    /// A CA's hold on a bound key started, was lifted, or became final (FTR-013).
+    pub fn hold_event(&self, event: HoldEvent) {
+        if let Some(i) = &self.inner {
+            i.ca_hold_events.add(1, &hold_attrs(event));
+        }
+    }
+
     /// A key-management seal or open failed.
     pub fn kms_error(&self, operation: KmsOperation) {
         if let Some(i) = &self.inner {
@@ -478,6 +517,10 @@ mod tests {
             }
         }
         m.ca_status_unknown_keys(3);
+        m.ca_held_keys(2);
+        for e in HoldEvent::ALL {
+            m.hold_event(e);
+        }
         for o in KmsOperation::ALL {
             m.kms_error(o);
         }
@@ -496,6 +539,7 @@ mod tests {
             .chain(TokenKind::ALL.iter().map(|v| v.as_str()))
             .chain(CheckSource::ALL.iter().map(|v| v.as_str()))
             .chain(CheckResult::ALL.iter().map(|v| v.as_str()))
+            .chain(HoldEvent::ALL.iter().map(|v| v.as_str()))
             .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
@@ -528,11 +572,12 @@ mod tests {
                 _ => panic!("unexpected kind for {}", metric.name()),
             }
         }
-        let expected: BTreeSet<String> =
-            [OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION]
-                .iter()
-                .map(|k| k.to_string())
-                .collect();
+        let expected: BTreeSet<String> = [
+            OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION, EVENT,
+        ]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
         assert_eq!(keys, expected);
 
         for (k, _) in rm.resource().iter() {
@@ -630,6 +675,8 @@ mod tests {
         m.second_factor_renewal();
         m.revocation_check(CheckSource::None, CheckResult::Unknown);
         m.ca_status_unknown_keys(1);
+        m.ca_held_keys(1);
+        m.hold_event(HoldEvent::Lifted);
         m.kms_error(KmsOperation::Open);
         m.recovery(RecoveryResult::Lapsed);
     }

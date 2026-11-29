@@ -195,6 +195,14 @@ pub(crate) fn wording(
             "Record the new validity to keep using this key.",
             Some(("/keys/renew", "Record the new validity")),
         ),
+        // Provisional, to compile over FTR-013 T3 (merged for FTR-011 T8); FTR-013's web task
+        // writes the page that names the CA, and replaces this arm.
+        Refusal::HeldByCa => (
+            "Certificate on hold",
+            "The certificate authority that issued this certificate has put it on hold.",
+            "Try again once your certificate authority lifts the hold, or log in with another certificate.",
+            None,
+        ),
         Refusal::NotRenewable => (
             "Nothing to renew",
             "This certificate does not extend its key's recorded validity.",

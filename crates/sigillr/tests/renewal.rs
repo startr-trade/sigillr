@@ -8,7 +8,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use sigillr_account::{SignUp, apply_ca_revocation, register};
+use sigillr_account::{SignUp, apply_ca_status, register};
 use sigillr_model::{
     AuditEvent, AuditSink, Fingerprint, KeyRecord, KeyStatus, OpKind, OpRecord, UserId,
     format::{from_yaml, parse_rfc3339},
@@ -638,13 +638,15 @@ async fn renewal_and_ca_revocation_serialise() {
     let revoked = CaStatus::Revoked {
         source: Source::Ocsp,
         revoked_at: s.service.clock.now(),
-        reason: None,
+        // A compromise: published whichever certificate over the key is recorded by then.
+        reason: Some(sigillr_pki::revocation::CrlReason::KeyCompromise),
         issuer_dn: "CN=Sigillr Test Intermediate CA,O=Sigillr Test".into(),
     };
+    let serial = TestCa::serial("ca_good");
     let client = s.client(Some("ca_good_renewed"));
     let (renew, revoke) = tokio::join!(
         client.post_json("/keys/renew", support::with_ack(renew_body("ca_good"))),
-        apply_ca_revocation(&s.service.account, &user, &fp, &revoked)
+        apply_ca_status(&s.service.account, &user, &fp, &serial, &revoked)
     );
     revoke.expect("the CA revocation is applied");
 
@@ -666,4 +668,124 @@ async fn renewal_and_ca_revocation_serialise() {
         assert_eq!(renew.error(), "key_revoked");
         assert_eq!(key.not_after, Some(OLD_END), "the renewal was refused");
     }
+}
+
+/// The CA revokes the recorded certificate `ca_good` as superseded (it renewed it): the sweep
+/// suspends the key through a `superseded` hold and publishes nothing.
+async fn superseded_by_the_ca(s: &TestServer, user_id: &str) -> Fingerprint {
+    sign_up(&s.client(Some("ca_good")), user_id).await;
+    let fp = TestCa::fingerprint("ca_good");
+    TestCa::serve_ocsp(&s.fetch, "ca_good", "ocsp_superseded_ca_good.der");
+    s.clock.advance(Duration::minutes(61));
+    let head = s.head();
+    s.run_sweep().await.expect("sweep");
+    assert_eq!(s.head(), head, "a superseded revocation publishes nothing");
+    let hold = s
+        .service
+        .account
+        .private
+        .ca_holds()
+        .get(&fp)
+        .await
+        .expect("ca_holds readable")
+        .expect("the key is held");
+    assert_eq!(hold.hold_reason, sigillr_private::HoldReason::Superseded);
+    assert_eq!(hold.serial, TestCa::serial("ca_good"));
+    assert_eq!(
+        key_record(s, user_id, &fp).status,
+        KeyStatus::Active,
+        "the record is not revoked"
+    );
+    fp
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn superseded_old_certificate_publishes_nothing() {
+    let s = server().await;
+    let fp = superseded_by_the_ca(&s, "erika-superseded").await;
+
+    // Another certificate over the key revoked as superseded: refused, nothing published, the
+    // hold and the inputs as they were.
+    let (head, before) = (s.head(), inputs(&s, &fp).await);
+    let res = s.client(Some("ca_good_superseded")).get_json("/me").await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    unchanged(&s, &fp, head, before).await;
+    let hold = s
+        .service
+        .account
+        .private
+        .ca_holds()
+        .get(&fp)
+        .await
+        .expect("ca_holds readable")
+        .expect("still held");
+    assert_eq!(
+        hold.serial,
+        TestCa::serial("ca_good"),
+        "the recorded certificate's hold"
+    );
+
+    // The same for a key that is not held: refused, nothing at all recorded.
+    let s = server().await;
+    sign_up(&s.client(Some("ca_good")), "erika-clean").await;
+    let (head, before) = (s.head(), inputs(&s, &fp).await);
+    let res = s.client(Some("ca_good_superseded")).get_json("/me").await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "key_revoked");
+    unchanged(&s, &fp, head, before).await;
+    assert!(
+        s.service
+            .account
+            .private
+            .ca_holds()
+            .get(&fp)
+            .await
+            .expect("ca_holds readable")
+            .is_none(),
+        "no hold for another certificate's answer"
+    );
+    let me = s.client(Some("ca_good")).get("/me").await;
+    assert_eq!(
+        me.status, 200,
+        "the recorded certificate still logs in: {}",
+        me.body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn renewal_lifts_superseded_suspension() {
+    let sink = Arc::new(Recorder::default());
+    let s = server_with(Some(sink.clone())).await;
+    let fp = superseded_by_the_ca(&s, "erika-lift").await;
+    let renewed = s.client(Some("ca_good_renewed"));
+
+    // Suspended: the renewed certificate does not log in yet.
+    let me = renewed.get_json("/me").await;
+    assert_eq!(me.status, 403, "{}", me.body);
+    assert_eq!(me.error(), "certificate_on_hold");
+
+    // The renewal page accepts it, and the renewal lifts the hold.
+    let page = renewed.get("/keys/renew").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let res = renewed
+        .post_json("/keys/renew", support::with_ack(renew_body("ca_good")))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(head_op(&s).op, OpKind::RENEW);
+    assert!(
+        s.service
+            .account
+            .private
+            .ca_holds()
+            .get(&fp)
+            .await
+            .expect("ca_holds readable")
+            .is_none(),
+        "the superseded hold is lifted"
+    );
+    assert_eq!(sink.count("key.renewed"), 1);
+    let me = renewed.get("/me").await;
+    assert_eq!(me.status, 200, "{}", me.body);
 }
