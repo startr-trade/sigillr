@@ -961,6 +961,8 @@ mod tests {
             allowed_resources: vec![],
             source: ClientSource::Operator,
             backchannel_logout_uri: None,
+            post_logout_redirect_uris: vec![],
+            require_pushed_authorization_requests: false,
         }
     }
 

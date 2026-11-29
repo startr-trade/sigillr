@@ -20,6 +20,10 @@
 //!   passes [`crate::ssrf::check_uri`]: `https` to a public host, or `http` to a loopback host
 //!   only when private targets are allowed (`SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS`, tests and
 //!   kind). It is used exactly as registered.
+//! - `post_logout_redirect_uris` (FTR-009), if given, are absolute, without a fragment or `*`,
+//!   `https`, or `http` on `127.0.0.1` only for a confidential client (RP-Initiated Logout
+//!   §3.1). They match only exactly ([`post_logout_matches`]).
+//! - `require_pushed_authorization_requests` (FTR-009, RFC 9126 §6) defaults to `false`.
 //! - Unknown members are dropped. `allowed_resources` (the access-token audiences) is read only
 //!   from the operator file.
 
@@ -146,6 +150,10 @@ pub struct Client {
     pub source: ClientSource,
     /// Where back-channel logout tokens are POSTed (FEAT-028); `None`: the client is not told.
     pub backchannel_logout_uri: Option<Url>,
+    /// Where the end-session endpoint may send the browser back (FTR-009); default empty.
+    pub post_logout_redirect_uris: Vec<Url>,
+    /// Whether this client's authorisation requests must be pushed (RFC 9126 §6, FTR-009).
+    pub require_pushed_authorization_requests: bool,
 }
 
 impl Client {
@@ -172,6 +180,19 @@ impl Client {
         }
         if let Some(uri) = &self.backchannel_logout_uri {
             obj.insert("backchannel_logout_uri".into(), uri.as_str().into());
+        }
+        if !self.post_logout_redirect_uris.is_empty() {
+            obj.insert(
+                "post_logout_redirect_uris".into(),
+                self.post_logout_redirect_uris
+                    .iter()
+                    .map(Url::as_str)
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+        }
+        if self.require_pushed_authorization_requests {
+            obj.insert("require_pushed_authorization_requests".into(), true.into());
         }
         m
     }
@@ -211,6 +232,13 @@ pub struct ClientMetadata {
     /// fragment, used exactly.
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
+    /// Where the end-session endpoint may return the browser (RP-Initiated Logout §3.1): `https`,
+    /// or `http` on `127.0.0.1` for a confidential client; no fragment; matched exactly.
+    #[serde(default)]
+    pub post_logout_redirect_uris: Option<Vec<String>>,
+    /// Whether the client's authorisation requests must be pushed (RFC 9126 §6); default false.
+    #[serde(default)]
+    pub require_pushed_authorization_requests: Option<bool>,
 }
 
 /// The RFC 7591 error code of a refusal.
@@ -444,6 +472,15 @@ pub fn validate_with(
         Some(text) => Some(logout_uri(text, allow_private_targets)?),
     };
 
+    let post_logout_redirect_uris = meta
+        .post_logout_redirect_uris
+        .unwrap_or_default()
+        .iter()
+        .map(|u| post_logout_uri(u, client_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    let require_pushed_authorization_requests =
+        meta.require_pushed_authorization_requests.unwrap_or(false);
+
     Ok(Client {
         client_id,
         client_name,
@@ -457,7 +494,50 @@ pub fn validate_with(
         allowed_resources,
         source,
         backchannel_logout_uri,
+        post_logout_redirect_uris,
+        require_pushed_authorization_requests,
     })
+}
+
+/// One post-logout redirect URI, checked: absolute, no fragment, no wildcard, `https`, or `http`
+/// on `127.0.0.1` only for a confidential client (RP-Initiated Logout §3.1).
+fn post_logout_uri(text: &str, client_type: ClientType) -> Result<Url, MetadataError> {
+    const FIELD: &str = "post_logout_redirect_uris";
+    if text.contains('*') {
+        return Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: wildcards are not allowed"),
+        ));
+    }
+    let url = Url::parse(text)
+        .map_err(|e| MetadataError::meta(FIELD, format!("{text} is not an absolute URL: {e}")))?;
+    if url.fragment().is_some() {
+        return Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: a fragment is not allowed"),
+        ));
+    }
+    match url.scheme() {
+        "https" if url.host().is_some() => Ok(url),
+        "http" if is_loopback(&url) && client_type == ClientType::Confidential => Ok(url),
+        "http" if is_loopback(&url) => Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: http on 127.0.0.1 is allowed only for a confidential client"),
+        )),
+        _ => Err(MetadataError::meta(
+            FIELD,
+            format!("{text}: must be https (or http on 127.0.0.1 for a confidential client)"),
+        )),
+    }
+}
+
+/// Whether a presented `post_logout_redirect_uri` is one the client registered: exact string
+/// equality, with no loopback-port relaxation (RP-Initiated Logout §3).
+pub fn post_logout_matches(client: &Client, presented: &str) -> bool {
+    client
+        .post_logout_redirect_uris
+        .iter()
+        .any(|u| u.as_str() == presented)
 }
 
 /// The back-channel logout URI, checked: absolute, no fragment, no wildcard, and the
@@ -921,5 +1001,118 @@ mod tests {
             }
             other => panic!("expected an entry error, got {other:?}"),
         }
+    }
+
+    fn with_post_logout(method: &str, uris: &[&str]) -> ClientMetadata {
+        let mut m = meta(method, "https://rp.example/cb");
+        if method == "tls_client_auth" {
+            m.tls_client_auth_subject_dn = Some("CN=rp".into());
+        }
+        m.post_logout_redirect_uris = Some(uris.iter().map(|u| (*u).to_owned()).collect());
+        m
+    }
+
+    /// FTR-009 R-3 support: post-logout URIs are https, or loopback http only for a confidential
+    /// client; a fragment, a wildcard or a relative URL is refused, naming the member.
+    #[test]
+    fn post_logout_redirect_uris_validated() {
+        let ok = validate(
+            with_post_logout("none", &["https://rp.example/bye"]),
+            ClientSource::Dcr,
+        )
+        .unwrap();
+        assert_eq!(
+            ok.post_logout_redirect_uris
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            ["https://rp.example/bye"]
+        );
+        assert_eq!(
+            ok.metadata_json()["post_logout_redirect_uris"],
+            json!(["https://rp.example/bye"])
+        );
+        for bad in [
+            "http://127.0.0.1:8080/bye",
+            "http://rp.example/bye",
+            "https://rp.example/bye#x",
+            "https://*.example/bye",
+            "/bye",
+            "ftp://rp.example/bye",
+        ] {
+            let e = validate(with_post_logout("none", &[bad]), ClientSource::Dcr).expect_err(bad);
+            assert_eq!(
+                (e.error_code(), e.field),
+                ("invalid_client_metadata", "post_logout_redirect_uris"),
+                "{bad}"
+            );
+        }
+        let conf = validate(
+            with_post_logout("tls_client_auth", &["http://127.0.0.1:8080/bye"]),
+            ClientSource::Dcr,
+        )
+        .unwrap();
+        assert_eq!(conf.post_logout_redirect_uris.len(), 1);
+        let none = validate(meta("none", "https://rp.example/cb"), ClientSource::Dcr).unwrap();
+        assert!(none.post_logout_redirect_uris.is_empty());
+        assert!(
+            none.metadata_json()
+                .get("post_logout_redirect_uris")
+                .is_none()
+        );
+    }
+
+    /// FTR-009 R-3 support: post-logout matching is exact, with no loopback-port relaxation.
+    #[test]
+    fn post_logout_matches_is_exact() {
+        let c = validate(
+            with_post_logout(
+                "tls_client_auth",
+                &["https://rp.example/bye", "http://127.0.0.1:8080/bye"],
+            ),
+            ClientSource::Dcr,
+        )
+        .unwrap();
+        assert!(post_logout_matches(&c, "https://rp.example/bye"));
+        assert!(post_logout_matches(&c, "http://127.0.0.1:8080/bye"));
+        assert!(!post_logout_matches(&c, "http://127.0.0.1:9090/bye"));
+        assert!(!post_logout_matches(&c, "http://127.0.0.1/bye"));
+        assert!(!post_logout_matches(&c, "https://rp.example/bye/"));
+        assert!(!post_logout_matches(&c, "https://rp.example/bye?x=1"));
+        assert!(!post_logout_matches(&c, "https://rp.example/cb"));
+    }
+
+    /// FTR-009 R-2 support: `require_pushed_authorization_requests` round-trips through the DCR
+    /// echo and the clients file, and defaults to false.
+    #[test]
+    fn require_par_metadata_round_trips() {
+        let mut m = meta("none", "https://rp.example/cb");
+        m.require_pushed_authorization_requests = Some(true);
+        let c = validate(m, ClientSource::Dcr).unwrap();
+        assert!(c.require_pushed_authorization_requests);
+        let echoed = c.metadata_json();
+        assert_eq!(echoed["require_pushed_authorization_requests"], true);
+        let again: ClientMetadata = serde_json::from_value(echoed).unwrap();
+        assert!(
+            validate(again, ClientSource::Dcr)
+                .unwrap()
+                .require_pushed_authorization_requests
+        );
+        let plain = validate(meta("none", "https://rp.example/cb"), ClientSource::Dcr).unwrap();
+        assert!(!plain.require_pushed_authorization_requests);
+        assert!(
+            plain
+                .metadata_json()
+                .get("require_pushed_authorization_requests")
+                .is_none()
+        );
+        let yaml = b"clients:\n  - client_id: a\n    client_name: A\n    token_endpoint_auth_method: none\n    redirect_uris: [https://a.example/cb]\n    require_pushed_authorization_requests: true\n";
+        let reg = ClientRegistry::from_yaml(yaml).unwrap();
+        assert!(
+            reg.operator_clients()
+                .next()
+                .expect("client a")
+                .require_pushed_authorization_requests
+        );
     }
 }

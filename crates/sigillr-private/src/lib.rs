@@ -29,6 +29,7 @@ mod logout_outbox;
 mod oidc_clients;
 mod op_outbox;
 mod purge;
+mod pushed_requests;
 mod refresh;
 mod replay;
 mod signing_keys;
@@ -48,6 +49,7 @@ pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
+pub use pushed_requests::{PushedRequest, PushedRequests};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
     TOKEN_PREFIX, TokenHash,
@@ -321,8 +323,13 @@ impl PrivateStore {
         Replay::new(&self.pool)
     }
 
-    /// The hourly `oidc-gc` job's work: deletes expired codes, authorisation transactions and
-    /// replay entries, and access-token rows that expired more than a day before `now`.
+    /// The pushed authorisation requests, keyed by the hash of their reference (FTR-009).
+    pub fn pushed_requests(&self) -> PushedRequests<'_> {
+        PushedRequests::new(&self.pool)
+    }
+
+    /// The hourly `oidc-gc` job's work: deletes expired codes, authorisation transactions,
+    /// pushed authorisation requests (used or not) and replay entries, and access-token rows that expired more than a day before `now`.
     /// Idempotent. Returns how many rows it deleted.
     pub async fn oidc_gc(&self, now: OffsetDateTime) -> Result<u64, PrivateError> {
         let mut n = 0;
@@ -330,6 +337,7 @@ impl PrivateStore {
             "DELETE FROM oidc_codes WHERE expires_at < $1",
             "DELETE FROM oidc_auth_txns WHERE expires_at < $1",
             "DELETE FROM oauth_replay WHERE expires_at < $1",
+            "DELETE FROM oidc_pushed_requests WHERE expires_at < $1",
         ] {
             n += sqlx::query(sql)
                 .bind(now)

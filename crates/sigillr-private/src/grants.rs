@@ -71,6 +71,9 @@ pub enum RevokeReason {
     SigningKeyCompromised,
     /// The client revoked it (RFC 7009, FEAT-029).
     ClientRevoked,
+    /// The client sent the person to the end-session endpoint and they confirmed
+    /// (RP-Initiated Logout, FTR-009).
+    RpLogout,
 }
 
 impl RevokeReason {
@@ -86,6 +89,7 @@ impl RevokeReason {
             RevokeReason::IdentityDisabled => "identity_disabled",
             RevokeReason::SigningKeyCompromised => "signing_key_compromised",
             RevokeReason::ClientRevoked => "client_revoked",
+            RevokeReason::RpLogout => "rp_logout",
         }
     }
 
@@ -101,6 +105,7 @@ impl RevokeReason {
             "identity_disabled" => RevokeReason::IdentityDisabled,
             "signing_key_compromised" => RevokeReason::SigningKeyCompromised,
             "client_revoked" => RevokeReason::ClientRevoked,
+            "rp_logout" => RevokeReason::RpLogout,
             _ => return None,
         })
     }
@@ -403,6 +408,31 @@ impl<'a> Grants<'a> {
         now: OffsetDateTime,
     ) -> Result<Vec<Grant>, PrivateError> {
         end_matching(self.pool, "login_key = $1", &fp.to_string(), why, now).await
+    }
+
+    /// Ends every live grant of (`user`, `client_id`) in one transaction through
+    /// [`end_grants`], and returns them (empty: nothing to end, not an error).
+    pub async fn revoke_for_client(
+        &self,
+        user: &UserId,
+        client_id: &str,
+        why: RevokeReason,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Grant>, PrivateError> {
+        let mut tx = self.pool.begin().await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
+             AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
+        )
+        .bind(user.as_str())
+        .bind(client_id)
+        .bind(now)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids: Vec<GrantId> = ids.into_iter().map(GrantId).collect();
+        let ended = end_grants(&mut tx, &ids, why, now).await?;
+        tx.commit().await?;
+        Ok(ended)
     }
 
     /// Ends every live grant of the person, and returns them.

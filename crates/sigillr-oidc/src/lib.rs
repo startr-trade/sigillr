@@ -112,10 +112,16 @@ pub struct FlowConfig {
     /// The longest a grant lives, before its login certificate's end
     /// (`SIGILLR_REFRESH_ABSOLUTE`, FEAT-020).
     pub refresh_absolute: time::Duration,
+    /// How long a pushed authorisation request is accepted (`SIGILLR_PAR_LIFETIME`, FTR-009).
+    pub par_lifetime: time::Duration,
+    /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
+    /// FTR-009); a client's own `require_pushed_authorization_requests` applies either way.
+    pub require_par: bool,
 }
 
 impl Default for FlowConfig {
-    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d.
+    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d;
+    /// a 60 s pushed request lifetime, and pushing not required.
     fn default() -> Self {
         Self {
             lifetimes: TokenLifetimes::default(),
@@ -125,6 +131,8 @@ impl Default for FlowConfig {
             assertion_max_lifetime: time::Duration::minutes(5),
             refresh_idle: refresh::MAX_REFRESH_IDLE,
             refresh_absolute: refresh::MAX_REFRESH_ABSOLUTE,
+            par_lifetime: time::Duration::seconds(60),
+            require_par: false,
         }
     }
 }

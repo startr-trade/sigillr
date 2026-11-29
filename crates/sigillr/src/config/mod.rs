@@ -137,6 +137,12 @@ pub struct OidcSettings {
     pub dpop_skew: Duration,
     /// The longest a client assertion may live (`SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME`).
     pub client_assertion_max_lifetime: Duration,
+    /// How long a pushed authorisation request is accepted (`SIGILLR_PAR_LIFETIME`, 60 s, at
+    /// least 10 s; FTR-009).
+    pub par_lifetime: Duration,
+    /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
+    /// false; FTR-009).
+    pub require_par: bool,
 }
 
 /// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
@@ -698,6 +704,16 @@ impl Config {
         let dpop_max_age = raw.duration("SIGILLR_DPOP_MAX_AGE");
         let dpop_skew = raw.duration("SIGILLR_DPOP_SKEW");
         let assertion_max = raw.duration("SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME");
+        let par_lifetime = raw.duration("SIGILLR_PAR_LIFETIME").and_then(|d| {
+            if d < Duration::from_secs(10) {
+                let s = setting("SIGILLR_PAR_LIFETIME").expect("in SETTINGS");
+                raw.err.invalid.push((s, "must be at least 10s".into()));
+                None
+            } else {
+                Some(d)
+            }
+        });
+        let require_par = raw.parse("SIGILLR_REQUIRE_PAR", parse::boolean);
         let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
             let n = parse::count(t)?;
             if n < 2048 {
@@ -806,6 +822,8 @@ impl Config {
                 dpop_max_age: dpop_max_age?,
                 dpop_skew: dpop_skew?,
                 client_assertion_max_lifetime: assertion_max?,
+                par_lifetime: par_lifetime?,
+                require_par: require_par?,
             },
             second_factor: second_factor?,
             revocation: RevocationSettings {

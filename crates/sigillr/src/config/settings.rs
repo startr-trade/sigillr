@@ -132,6 +132,8 @@ pub static SETTINGS: &[Setting] = &[
     s("oldest DPoP proof accepted", "SIGILLR_DPOP_MAX_AGE", Kind::Duration, Value("60s"), false, "FEAT-019"),
     s("DPoP clock skew", "SIGILLR_DPOP_SKEW", Kind::Duration, Value("5s"), false, "FEAT-019"),
     s("client assertion lifetime, at most", "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME", Kind::Duration, Value("5m"), false, "FEAT-019"),
+    s("pushed request lifetime", "SIGILLR_PAR_LIFETIME", Kind::Duration, Value("60s"), false, "FTR-009"),
+    s("every client must push its requests", "SIGILLR_REQUIRE_PAR", Kind::Text, Value("false"), false, "FTR-009"),
     s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
@@ -194,6 +196,7 @@ pub const SHORTEN_ONLY: &[&str] = &[
     "SIGILLR_REFRESH_IDLE",
     "SIGILLR_REFRESH_ABSOLUTE",
     "SIGILLR_REVOCATION_CACHE_MAX",
+    "SIGILLR_PAR_LIFETIME",
 ];
 
 /// The settings that may only be lengthened from their default (the audit retention, B-078).
