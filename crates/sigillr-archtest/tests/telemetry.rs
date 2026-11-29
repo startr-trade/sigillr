@@ -123,6 +123,8 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_registry_verified",
     "sigillr_registry_rehash_duration_seconds",
     "sigillr_registry_rehash_last_success_timestamp_seconds",
+    // FTR-013
+    "sigillr_ca_held_keys",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.
