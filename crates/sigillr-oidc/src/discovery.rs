@@ -17,6 +17,8 @@ pub struct MtlsAliases {
     pub token_endpoint: String,
     /// The userinfo endpoint for certificate-bound access tokens.
     pub userinfo_endpoint: String,
+    /// The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009).
+    pub pushed_authorization_request_endpoint: String,
 }
 
 /// `/.well-known/openid-configuration`.
@@ -51,6 +53,15 @@ pub struct Discovery {
     pub backchannel_logout_supported: bool,
     /// No `sid` is sent: a logout token for `sub` ends every session of the user at the client.
     pub backchannel_logout_session_supported: bool,
+    /// Pushed Authorization Requests (RFC 9126 §5, FTR-009), on the public host for public
+    /// clients; confidential clients use the mTLS alias.
+    pub pushed_authorization_request_endpoint: String,
+    /// Whether every client must push its requests (`SIGILLR_REQUIRE_PAR`); a client's own
+    /// `require_pushed_authorization_requests` applies either way.
+    pub require_pushed_authorization_requests: bool,
+    /// RP-Initiated Logout 1.0 (FTR-009), on the certificate host: ends the client's
+    /// authorisation for the person, who confirms with their certificate.
+    pub end_session_endpoint: String,
 }
 
 /// The signing algorithms, everywhere one is advertised.
@@ -102,9 +113,13 @@ impl Discovery {
             mtls_endpoint_aliases: MtlsAliases {
                 token_endpoint: cfg.cert_url("/oauth2/token"),
                 userinfo_endpoint: cfg.cert_url("/oauth2/userinfo"),
+                pushed_authorization_request_endpoint: cfg.cert_url("/oauth2/par"),
             },
             backchannel_logout_supported: true,
             backchannel_logout_session_supported: false,
+            pushed_authorization_request_endpoint: cfg.public_url("/oauth2/par"),
+            require_pushed_authorization_requests: cfg.flow.require_par,
+            end_session_endpoint: cfg.cert_url("/oauth2/logout"),
         }
     }
 }
@@ -135,6 +150,23 @@ mod tests {
             d.mtls_endpoint_aliases.token_endpoint,
             "https://login.sigillr.provr.dev/oauth2/token"
         );
+        assert_eq!(
+            d.pushed_authorization_request_endpoint,
+            "https://sigillr.provr.dev/oauth2/par"
+        );
+        assert_eq!(
+            d.mtls_endpoint_aliases
+                .pushed_authorization_request_endpoint,
+            "https://login.sigillr.provr.dev/oauth2/par"
+        );
+        assert_eq!(
+            d.end_session_endpoint,
+            "https://login.sigillr.provr.dev/oauth2/logout"
+        );
+        assert!(!d.require_pushed_authorization_requests);
+        let mut c = cfg();
+        c.flow.require_par = true;
+        assert!(Discovery::new(&c).require_pushed_authorization_requests);
     }
 
     /// R-1 support: the document advertises back-channel logout, without sessions.
