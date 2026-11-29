@@ -64,6 +64,14 @@ pub fn run(args: SyncArgs) -> ExitCode {
     };
     match runtime.block_on(crate::sync::sync(&opts)) {
         Ok(r) => {
+            if let Some(f) = &r.restore {
+                let line = format!(
+                    "followed restore {}: from {} to {}; discarded {}",
+                    f.notice, f.from, f.to, f.discarded
+                );
+                tracing::warn!(notice = %f.notice, from = %f.from, to = %f.to, discarded = %f.discarded, "the copy followed a restore of the registry");
+                println!("{line}");
+            }
             println!("{}", success_line(&r));
             ExitCode::SUCCESS
         }

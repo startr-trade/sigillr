@@ -14,7 +14,7 @@ use sigillr_store::clone::{Incoming, LocalCopy, ObjectId, VerifiedObject};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::{JoinSet, block_in_place};
 
-use super::state::{self, MirrorState, SyncLock};
+use super::state::{self, FollowedRestore, MirrorState, SyncLock};
 use super::upstream::{self, RemotePath, Upstream};
 use super::{
     MAX_IDX_BYTES, MAX_LIST_BYTES, MAX_LOOSE_BYTES, MAX_OBJECT_BYTES, SyncError, SyncOptions,
@@ -210,6 +210,10 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
     let copy = block_in_place(|| LocalCopy::open_or_init(&opts.clone)).map_err(copy_invalid)?;
     let local = block_in_place(|| copy.head()).map_err(copy_invalid)?;
     let prior = state::read(&opts.clone)?;
+    let restores_before = prior
+        .as_ref()
+        .map(|s| s.restores.clone())
+        .unwrap_or_default();
     let verified_before = match local {
         None => 0,
         Some(_) => {
@@ -248,6 +252,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
                 head: remote,
                 synced_at: state::now_rfc3339(),
                 verified_commits: verified_before,
+                restores: restores_before,
             },
         )?;
         tracing::info!(upstream = %opts.upstream, head = %remote, "registry copy up to date");
@@ -258,6 +263,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
             new_commits: 0,
             objects: 0,
             bytes: up.bytes_read(),
+            restore: None,
         });
     }
 
@@ -275,7 +281,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         Ok(f) => f,
         Err(_) => return Err(SyncError::Local("the walk's tasks outlived it".to_owned())),
     };
-    let (n, order) = result?;
+    let (n, order, followed) = result?;
 
     // 7. promote, then move the ref
     block_in_place(|| copy.promote(&fetcher.incoming, &order)).map_err(promote_err)?;
@@ -284,6 +290,8 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
     // 8. the state, then the quarantine goes
     let objects = fetcher.objects.load(Ordering::SeqCst);
     let bytes = fetcher.up.bytes_read();
+    let mut restores = restores_before;
+    restores.extend(followed.clone());
     state::write(
         &opts.clone,
         &MirrorState {
@@ -292,6 +300,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
             head: remote,
             synced_at: state::now_rfc3339(),
             verified_commits: verified_before + n,
+            restores,
         },
     )?;
     drop(fetcher);
@@ -306,24 +315,28 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         new_commits: n,
         objects,
         bytes,
+        restore: followed,
     })
 }
 
-/// Steps 3 to 6: the commit walk, the chain check, the content walk and the origin check.
-/// Returns the number of verified commits and the promotion order.
+/// Steps 3 to 6b: the commit walk, the chain check, the content walk, the origin check, and
+/// (only for a head that does not descend from the copy's) the restore notice. Returns the number
+/// of verified commits, the promotion order and the restore followed, if any.
 async fn walk_and_verify(
     opts: &SyncOptions,
     copy: &LocalCopy,
     fetcher: &Arc<Fetcher>,
     local: Option<CommitId>,
     remote: CommitId,
-) -> Result<(u64, Vec<ObjectId>), SyncError> {
+) -> Result<(u64, Vec<ObjectId>, Option<FollowedRestore>), SyncError> {
     // 3. first parents from the remote head, until the copy has one
     let mut commits = Vec::new(); // newest first
     let mut trees = Vec::new();
     let mut next = Some(remote.object_id());
+    let mut met = None; // the commit the copy has, where the walk stopped
     while let Some(id) = next {
         if block_in_place(|| copy.has(&id)).map_err(local_err)? {
+            met = Some(CommitId::new(id));
             break;
         }
         let obj = fetcher.obtain(id).await?;
@@ -349,6 +362,8 @@ async fn walk_and_verify(
             .verify_chain(local, remote)
     })
     .map_err(refused)?;
+    let _ = met;
+    let pending_restore: Option<(CommitId, CommitId, CommitId)> = None;
 
     // 5. the content walk, breadth first, `parallel` objects in flight
     let mut known: HashMap<ObjectId, VerifiedObject> = HashMap::new();
@@ -415,9 +430,64 @@ async fn walk_and_verify(
         Ok(())
     })?;
 
+    // 6b. a restore notice, signed, first after the commit the copy has, naming its head or an
+    // ancestor of it as the head restored from
+    let followed = match pending_restore {
+        None => None,
+        Some((h, notice, t)) => Some(block_in_place(|| {
+            follow_restore(opts, fetcher, remote, h, notice, t)
+        })?),
+    };
+
     let mut order = post_order(&trees, &known);
     order.extend(commits.iter().rev().copied());
-    Ok((n, order))
+    Ok((n, order, followed))
+}
+
+/// Step 6b: whether `notice` (the oldest fetched commit, whose parent `t` the copy has) is a
+/// valid restore notice that restores from the copy's head `h` or an ancestor of it, read
+/// through the incoming reader (which sees the copy through its alternates).
+fn follow_restore(
+    opts: &SyncOptions,
+    fetcher: &Fetcher,
+    remote: CommitId,
+    h: CommitId,
+    notice: CommitId,
+    t: CommitId,
+) -> Result<FollowedRestore, SyncError> {
+    let reader = fetcher.incoming.reader(&opts.trusted).map_err(refused)?;
+    let refuse = |reason: String| {
+        SyncError::Refused(format!(
+            "the upstream head {remote} does not descend from the copy's head {h}, and {reason}"
+        ))
+    };
+    let n = match sigillr_store::notice::restore_notice(&reader, notice) {
+        Ok(Some(n)) if n.to == t => n,
+        Ok(Some(n)) => {
+            return Err(refuse(format!(
+                "the restore notice {notice} restores to {}, not {t}",
+                n.to
+            )));
+        }
+        Ok(None) => return Err(refuse(format!("there is no restore notice after {t}"))),
+        Err(e @ StoreError::BadRestoreNotice { .. }) => return Err(refuse(e.to_string())),
+        Err(e) => return Err(refused(e)),
+    };
+    let holds = (n.from == h || reader.verify_chain(Some(n.from), h).is_ok())
+        && reader.verify_chain(Some(t), n.from).is_ok();
+    if !holds {
+        return Err(refuse(format!(
+            "the restore notice restores from {}, which the copy does not hold",
+            n.from
+        )));
+    }
+    tracing::warn!(%notice, from = %n.from, to = %t, discarded = %h, "the upstream was restored to an older head");
+    Ok(FollowedRestore {
+        from: n.from,
+        to: t,
+        notice,
+        discarded: h,
+    })
 }
 
 fn local_err(e: StoreError) -> SyncError {

@@ -46,6 +46,49 @@ pub fn commit_on(
     CommitId::new(r.write_object(&commit).expect("write").detach())
 }
 
+/// A commit on `parent` whose tree is `parent`'s with `files` (path, bytes) added or replaced,
+/// signed by `signer` (unsigned when `None`). Written loose; no ref moves (DEF-008's forged
+/// restore notices).
+pub fn commit_with_files(
+    repo: &Path,
+    parent: CommitId,
+    files: &[(String, Vec<u8>)],
+    signer: Option<&Signer>,
+    message: &str,
+) -> CommitId {
+    let r = open(repo);
+    let p = r.find_commit(parent.object_id()).expect("parent");
+    let who = p
+        .committer()
+        .expect("committer")
+        .to_owned()
+        .expect("signature");
+    let base: gix::objs::Tree = p.tree().expect("tree").decode().expect("decode").into();
+    let mut editor = gix::objs::tree::Editor::new(base, &r.objects, gix::hash::Kind::Sha1);
+    for (path, bytes) in files {
+        let id = r.write_blob(bytes).expect("blob").detach();
+        editor
+            .upsert(path.split('/'), gix::objs::tree::EntryKind::Blob, id)
+            .expect("upsert");
+    }
+    let tree = editor
+        .write(|t| r.write_object(t).map(|id| id.detach()))
+        .expect("tree");
+    let mut commit = gix::objs::Commit {
+        tree,
+        parents: vec![parent.object_id()].into(),
+        author: who.clone(),
+        committer: who,
+        encoding: None,
+        message: message.into(),
+        extra_headers: Vec::new(),
+    };
+    if let Some(s) = signer {
+        s.commit(&mut commit).expect("sign");
+    }
+    CommitId::new(r.write_object(&commit).expect("write").detach())
+}
+
 /// The first parent of `id`.
 pub fn parent_of(repo: &Path, id: CommitId) -> CommitId {
     let r = open(repo);

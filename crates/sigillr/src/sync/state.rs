@@ -25,6 +25,25 @@ pub struct MirrorState {
     pub synced_at: String,
     /// Commits verified over every sync of this copy.
     pub verified_commits: u64,
+    /// Each restore this copy followed (DEF-008), oldest first. Absent in older state files
+    /// and while empty, so FTR-002's format is unchanged for a copy that never followed one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restores: Vec<FollowedRestore>,
+}
+
+/// A deliberate restore of the upstream that this copy followed (DEF-008): its head did not
+/// descend from the copy's, and a valid restore notice named the copy's head or an ancestor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowedRestore {
+    /// The head the restore discarded, as the notice names it.
+    pub from: CommitId,
+    /// The restored head: the notice's parent.
+    pub to: CommitId,
+    /// The notice commit.
+    pub notice: CommitId,
+    /// The copy's head before it followed the restore.
+    pub discarded: CommitId,
 }
 
 /// Now, RFC 3339 UTC.
@@ -122,6 +141,7 @@ mod tests {
                 .expect("id"),
             synced_at: now_rfc3339(),
             verified_commits: 7,
+            restores: Vec::new(),
         };
         write(dir.path(), &state).expect("write");
         assert_eq!(read(dir.path()).expect("read"), Some(state.clone()));
@@ -159,6 +179,36 @@ mod tests {
         // a corrupt file is CopyInvalid, never silently rebuilt
         std::fs::write(dir.path().join(STATE_FILE), b"{\"head\": 1").expect("corrupt");
         assert!(matches!(read(dir.path()), Err(SyncError::CopyInvalid(_))));
+    }
+
+    /// An FTR-008 state file from before DEF-008 (no `restores`) still parses; a followed
+    /// restore round-trips.
+    #[test]
+    fn state_file_without_restores_parses() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::write(
+            dir.path().join(STATE_FILE),
+            format!(
+                "{{\"upstream\": \"https://sigillr.test/registry.git\", \"instance\": \
+                 \"https://sigillr.test\", \"head\": \"{head}\", \"synced_at\": \
+                 \"2026-11-28T12:00:00Z\", \"verified_commits\": 3}}\n"
+            ),
+        )
+        .expect("write");
+        let st = read(dir.path()).expect("read").expect("present");
+        assert!(st.restores.is_empty());
+        assert_eq!(st.head.to_string(), head);
+        let id: CommitId = head.parse().expect("id");
+        let mut with = st.clone();
+        with.restores.push(FollowedRestore {
+            from: id,
+            to: id,
+            notice: id,
+            discarded: id,
+        });
+        write(dir.path(), &with).expect("write");
+        assert_eq!(read(dir.path()).expect("read"), Some(with));
     }
 
     #[test]

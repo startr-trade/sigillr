@@ -97,6 +97,8 @@ pub struct SyncReport {
     pub objects: u64,
     /// Body bytes read.
     pub bytes: u64,
+    /// The restore this sync followed, if its head did not descend from the copy's (DEF-008).
+    pub restore: Option<state::FollowedRestore>,
 }
 
 /// Why a sync failed; each kind has its exit code.

@@ -279,6 +279,7 @@ mod tests {
             new_commits: n,
             objects: 0,
             bytes: 0,
+            restore: None,
         };
         assert_eq!(
             outcome(Ok(rep(true, 5)), up),

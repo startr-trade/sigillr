@@ -642,3 +642,178 @@ async fn sync_refuses_copy_with_altered_record_exits_6() {
         "no request reaches the upstream"
     );
 }
+
+/// The notice file and its `.sig` (by `sig_by`) restoring `to` from `from`, as seq 1.
+fn notice_files(from: CommitId, to: CommitId, sig_by: &Signer) -> Vec<(String, Vec<u8>)> {
+    let notice = sigillr_model::RestoreNotice {
+        seq: 1,
+        at: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("time"),
+        origin: ORIGIN.to_owned(),
+        from,
+        to,
+    };
+    let bytes = sigillr_model::to_yaml(&notice);
+    let sig = sig_by.op(&bytes).expect("sign");
+    vec![
+        (sigillr_store::layout::restore_file(1), bytes),
+        (sigillr_store::layout::restore_sig_file(1), sig),
+    ]
+}
+
+/// A copy of the volume at `backup`, at `dir/<name>`, whose head is moved to `head`.
+fn volume_at(backup: &Path, dir: &Path, name: &str) -> PathBuf {
+    let to = dir.join(name);
+    sigillr_testkit::tamper::copy_registry(backup, &to);
+    to
+}
+
+/// Serves the volume at `path` on loopback, as the instance would.
+async fn serve(path: &Path, trusted: &AllowedSigners) -> Served {
+    let reader = sigillr_store::Reader::open(path, trusted).expect("reader");
+    Served::start(sigillr_api::registry_git::router(reader)).await
+}
+
+/// `fx.opts()` against `served`, into the copy at `clone`.
+fn opts_for(fx: &Fixture, served: &Served, clone: &Path) -> SyncOptions {
+    let mut o = fx.opts();
+    o.upstream = Url::parse(&served.url()).expect("url");
+    o.clone = clone.to_path_buf();
+    o
+}
+
+/// DEF-008 R-4: a copy accepts an upstream head that does not descend from its own only after
+/// a valid, signed restore notice that names its head or an ancestor of it; otherwise it
+/// refuses, and a copy behind the discarded head is refused too.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_accepts_head_after_signed_restore_notice() {
+    let mut fx = Fixture::new(1).await;
+    let c1 = fx.head();
+    let work = tempfile::tempdir().expect("tempdir");
+    let backup = volume_at(fx.tr.path(), work.path(), "backup.git");
+    // copy Y at C2, copy X at C3
+    fx.add(1);
+    let c2 = fx.head();
+    let y = work.path().join("y.git");
+    sigillr::sync::sync(&opts_for(&fx, &fx.served, &y))
+        .await
+        .expect("sync Y");
+    fx.add(1);
+    let c3 = fx.head();
+    let x = fx.clone_dir();
+    sigillr::sync::sync(&fx.opts()).await.expect("sync X");
+    // copies of X at C3 for the forged upstreams
+    let x_copy = |name: &str| {
+        let to = work.path().join(name);
+        sigillr_testkit::tamper::copy_registry(&x, &to);
+        to
+    };
+    let forged_copies: Vec<PathBuf> = ["x3", "x4", "x5", "x6", "x7"]
+        .iter()
+        .map(|n| x_copy(n))
+        .collect();
+
+    // the instance restored to C1: the notice N on the backup, by the service
+    let restored = volume_at(&backup, work.path(), "restored.git");
+    let n = {
+        let mut cfg = fx.tr.config().clone();
+        cfg.path = restored.clone();
+        let reg = sigillr_store::Registry::open_at(&cfg, &[]).expect("open the backup");
+        reg.write_restore_notice(c3, OffsetDateTime::now_utc())
+            .expect("notice")
+            .commit
+    };
+    let up = serve(&restored, &fx.trusted).await;
+
+    // (1) X (at C3, the discarded head) follows the restore
+    let r = sigillr::sync::sync(&opts_for(&fx, &up, &x))
+        .await
+        .expect("X follows the restore");
+    assert_eq!(r.head, n);
+    let followed = state::FollowedRestore {
+        from: c3,
+        to: c1,
+        notice: n,
+        discarded: c3,
+    };
+    assert_eq!(r.restore, Some(followed.clone()));
+    let st = state::read(&x).expect("state").expect("present");
+    assert_eq!(st.head, n);
+    assert_eq!(st.restores, vec![followed]);
+    let again = sigillr::sync::sync(&opts_for(&fx, &up, &x))
+        .await
+        .expect("again");
+    assert!(again.up_to_date && again.restore.is_none());
+
+    // (2) Y (at C2, behind the discarded head) refuses, and is unchanged
+    let before = snapshot(&y);
+    match sigillr::sync::sync(&opts_for(&fx, &up, &y)).await {
+        Err(SyncError::Refused(m)) => assert!(
+            m.contains(&format!("restores from {c3}, which the copy does not hold")),
+            "{m}"
+        ),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(snapshot(&y), before);
+
+    // forged upstreams, each against a copy at C3
+    let service = fx.service_signer();
+    let foreign = foreign_signer(work.path());
+    let forged = |name: &str, files: Vec<(String, Vec<u8>)>, signer: Option<&Signer>| {
+        let v = volume_at(&backup, work.path(), name);
+        let c = forge::commit_with_files(
+            &v,
+            c1,
+            &files,
+            signer,
+            "restore registry\n\nSigillr-Op: restore\n",
+        );
+        forge::set_main(&v, c);
+        v
+    };
+    let refused_with = |r: Result<sigillr::sync::SyncReport, SyncError>, needle: &str| match r {
+        Err(SyncError::Refused(m)) => assert!(m.contains(needle), "{needle}: {m}"),
+        other => panic!("expected a refusal naming `{needle}`, got {other:?}"),
+    };
+
+    // (3) the notice's own signature is by an untrusted key
+    let v = forged("f3", notice_files(c3, c1, &foreign), Some(&service));
+    let s = serve(&v, &fx.trusted).await;
+    let res = sigillr::sync::sync(&opts_for(&fx, &s, &forged_copies[0])).await;
+    refused_with(res, "is not a valid restore notice");
+
+    // (4) a valid notice, but the commit itself is not signed
+    let v = forged("f4", notice_files(c3, c1, &service), None);
+    let s = serve(&v, &fx.trusted).await;
+    let res = sigillr::sync::sync(&opts_for(&fx, &s, &forged_copies[1])).await;
+    refused_with(res, "is not signed");
+
+    // (5) a valid notice that also changes another file
+    let mut files = notice_files(c3, c1, &service);
+    files.push((
+        sigillr_store::layout::README.to_owned(),
+        b"changed\n".to_vec(),
+    ));
+    let v = forged("f5", files, Some(&service));
+    let s = serve(&v, &fx.trusted).await;
+    let res = sigillr::sync::sync(&opts_for(&fx, &s, &forged_copies[2])).await;
+    refused_with(res, "changes more than its notice");
+
+    // (6) a plain rollback to C1, no notice
+    let v = volume_at(&backup, work.path(), "f6");
+    let s = serve(&v, &fx.trusted).await;
+    let res = sigillr::sync::sync(&opts_for(&fx, &s, &forged_copies[3])).await;
+    refused_with(res, &format!("there is no restore notice after {c1}"));
+
+    // (7) a valid notice restoring from C2, an ancestor of the copy's C3: accepted
+    let v = forged("f7", notice_files(c2, c1, &service), Some(&service));
+    let s = serve(&v, &fx.trusted).await;
+    let r = sigillr::sync::sync(&opts_for(&fx, &s, &forged_copies[4]))
+        .await
+        .expect("a notice from an ancestor is followed");
+    assert_eq!(
+        r.restore.map(|f| (f.from, f.to, f.discarded)),
+        Some((c2, c1, c3))
+    );
+}
