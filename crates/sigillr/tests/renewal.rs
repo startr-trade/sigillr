@@ -173,7 +173,7 @@ async fn rest(c: &reqwest::Client, s: &TestServer, path: &str) -> Value {
         .await
         .expect("request");
     assert_eq!(res.status().as_u16(), 200, "{path}");
-    res.json().await.expect("json")
+    serde_json::from_str(&res.text().await.expect("body")).expect("json")
 }
 
 /// One protobuf field: its number and either a varint or the bytes of a length-delimited value.
@@ -480,7 +480,7 @@ async fn renewal_refused_for_foreign_or_revoked_key() {
             sigillr_model::By::User,
             "lost",
             None,
-            s.clock.now(),
+            s.service.clock.now(),
         )
         .expect("revoked");
     account
