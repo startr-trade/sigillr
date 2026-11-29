@@ -511,6 +511,35 @@ mod tests {
         assert_eq!(split_commit(b"tree a\n\nm").signature, None);
     }
 
+    /// A fixed commit object without its `gpgsig` header, as `Signer::commit` signs it.
+    const FIXTURE_COMMIT: &[u8] = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\
+author sigillr <sigillr> 1764374400 +0000\n\
+committer sigillr <sigillr> 1764374400 +0000\n\
+\n\
+register 7c3f2a\n";
+    /// A fixed op file, as `Signer::op` signs it.
+    const FIXTURE_OP: &[u8] = b"format: sigillr.op/v1\nop: register\nuser_id: 7c3f2a\n";
+
+    #[test]
+    fn signatures_are_unchanged_by_the_library_upgrade() {
+        // The key comes from a fixed seed: a throwaway test key that protects nothing. The
+        // fixtures were made with ssh-key 0.6.7 before the upgrade to 0.7 (DEF-015); Ed25519 is
+        // deterministic, so any later library must produce the same bytes.
+        let s = signer();
+        let commit = s.sign(COMMIT_NAMESPACE, FIXTURE_COMMIT).unwrap();
+        let op = s.op(FIXTURE_OP).unwrap();
+        let want_commit = include_bytes!("../tests/fixtures/sshsig/commit.sig");
+        let want_op = include_bytes!("../tests/fixtures/sshsig/op.sig");
+        assert_eq!(commit.as_bytes(), want_commit, "commit signature changed");
+        assert_eq!(op, want_op, "op signature changed");
+        let trusted = AllowedSigners::service(s.public_key());
+        assert_eq!(
+            trusted.verify(COMMIT_NAMESPACE, FIXTURE_COMMIT, want_commit),
+            Ok(())
+        );
+        assert_eq!(trusted.verify(OP_NAMESPACE, FIXTURE_OP, want_op), Ok(()));
+    }
+
     #[test]
     fn signer_debug_is_redacted() {
         assert_eq!(format!("{:?}", signer()), "Signer(<redacted>)");

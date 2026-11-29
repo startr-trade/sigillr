@@ -41,13 +41,13 @@ sha2 = "0.10.9"
 thiserror = "2.0.18"
 time = { version = "0.3.47", features = ["serde", "formatting", "parsing"] }
 tracing = "0.1.44"
-ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519", "std", "alloc"] }
+ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["ed25519", "std", "alloc"] }
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "parallel"] }
 tempfile = "3.20.0"
 # rustls without a bundled provider: HttpFetch hands it a config built on graviola (Q-2).
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
-ed25519-dalek = { version = "2.1.1", default-features = false, features = ["std", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
 getrandom = "0.2.16"
 rusty-s3 = { version = "0.7.0", default-features = false }
