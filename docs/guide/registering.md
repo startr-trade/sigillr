@@ -49,8 +49,8 @@ The instance then binds the key to your `user_id` and publishes the binding. You
 ## Logging in
 
 Open the instance's login address with the same certificate. The browser presents it and the site
-recognises its key; there is no password. If you set up two-factor, it asks for a code after the
-certificate. Your account page, `/me`, lists your `user_id`, each key with its status and
+recognises its key; there is no password. The second factor is never asked for at login: it
+exists to recover the identity when the certificate is lost. Your account page, `/me`, lists your `user_id`, each key with its status and
 validity, and any key waiting for confirmation.
 
 If you lose the certificate, see [Recovering an identity](recovery.md).

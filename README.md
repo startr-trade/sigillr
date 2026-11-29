@@ -18,9 +18,9 @@ Documentation: <https://sigillr.startr.trade> (the user guide sources are in [do
 Released version: 0.1.1
 
 - Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
-- Look up a key, a certificate or a user_id and get the bound identity and its status, online or from a mirror.
+- Look up a key, a certificate or a user_id and get the bound identity and its status.
 - Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id.
-- Protect an account with a second factor and recovery codes, and verify the registry's git history.
+- Recover an identity with a second factor (an authenticator code, recovery codes or a passkey), and verify the registry's git history.
 - Run it from the container image or with the quickstart, and install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
 - Read the [user guide](docs/guide/).
 - Each release carries checksums, an SBOM and a build-provenance attestation.

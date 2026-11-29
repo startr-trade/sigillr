@@ -22,15 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The container image (FEAT-023).
 - Metrics for registrations, revocations, lookups and index rebuilds (FEAT-024).
 - OpenID Connect Back-Channel Logout (FEAT-028).
-- Two-factor login with a TOTP code and recovery codes (FEAT-032).
+- A second factor for recovering an identity: an authenticator code (TOTP) and recovery codes. It is never used to log in (FEAT-032).
 - Recovery of an identity after a 48-hour waiting window (FEAT-033).
 - Renewing the second factor with the certificate (FEAT-034).
 - A notice, and an acknowledgement, that published values stay in the public history before anything is published (FEAT-037).
-- Binding SSH and GPG signing keys by signing a challenge (FEAT-041).
 - An audit sink to S3-compatible object storage with object lock (FTR-001).
-- A local, read-only mirror: an instance served from a verified clone of the registry (FTR-002).
 - A quickstart: a local registry with a registered identity from one command, `scripts/quickstart.sh` (FTR-003).
-- The `sigillr-client` crate, for verifiers: lookups online or from a mirror, with a bounded cache (FTR-004).
+- The `sigillr-client` crate, for verifiers: lookups of keys and identities with a bounded cache (FTR-004).
 - An observability check that proves the dashboards and alert rules against a running instance, locally or on a given Grafana (FTR-007).
 - `sigillr sync`: fetch and verify a registry from an instance; the migrate job pre-builds the index from a clone (FTR-008).
 - Pushed Authorisation Requests, and logout started by the relying party (FTR-009).
