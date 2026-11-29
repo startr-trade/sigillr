@@ -14,7 +14,7 @@ use sigillr_model::{
 };
 use sigillr_pki::revocation::CaStatus;
 use sigillr_pki::{
-    CertError, CertKind, ClientCert, PresentedChain, TrustAnchors, VerifiedIssuer,
+    CertError, CertKind, ClientCert, PresentedChain, TrustAnchors, TrustError, VerifiedIssuer,
     parse_client_cert,
 };
 use time::OffsetDateTime;
@@ -40,6 +40,9 @@ pub enum Refusal {
     },
     /// A CA-issued certificate whose issuer is not accepted.
     IssuerNotAccepted,
+    /// A certificate from a public CA marked for server authentication: not a personal
+    /// identity (FTR-012 R-2).
+    ServerCertificate,
     /// The key is not bound to any identity.
     NotBound,
     /// The bound key was revoked in the registry.
@@ -90,6 +93,7 @@ impl Refusal {
             Refusal::NotYetValid { .. } => "certificate_not_yet_valid",
             Refusal::Expired { .. } | Refusal::KeyExpired { .. } => "certificate_expired",
             Refusal::IssuerNotAccepted => "issuer_not_accepted",
+            Refusal::ServerCertificate => "server_certificate",
             Refusal::NotBound => "not_registered",
             Refusal::KeyRevoked | Refusal::RevokedByCa => "key_revoked",
             Refusal::IdentityNotActive => "identity_not_active",
@@ -284,10 +288,10 @@ impl LoginCheck {
         let issuer = match cert.kind {
             CertKind::SelfSigned => None,
             CertKind::CaIssued => {
-                let issuer = self
-                    .trust
-                    .verify(chain, now)
-                    .map_err(|_| Refusal::IssuerNotAccepted)?;
+                let issuer = self.trust.verify(chain, now).map_err(|e| match e {
+                    TrustError::ServerCertificate => Refusal::ServerCertificate,
+                    _ => Refusal::IssuerNotAccepted,
+                })?;
                 ca_status(
                     self.revocation
                         .check_presented(&cert, &issuer, staple)
@@ -532,6 +536,14 @@ mod tests {
         assert_eq!(who.proofing, Proofing::SelfAsserted);
         assert_eq!(who.auth_time, INSIDE);
         assert_eq!(who.cert_not_after, datetime!(2036-01-01 00:00 UTC));
+    }
+
+    #[test]
+    fn server_certificate_refusal_code_and_status() {
+        let r = Refusal::ServerCertificate;
+        assert_eq!(r.code(), "server_certificate");
+        assert_eq!(r.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(r.key_status(), None);
     }
 
     #[tokio::test]

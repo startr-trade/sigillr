@@ -73,6 +73,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | CRL cache size | `SIGILLR_REVOCATION_CRL_CACHE_BYTES` | `64MiB` | read |
 | revocation fetches to private addresses | `SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES` | `false` | read |
 | accepted certificate issuers | `SIGILLR_ACCEPTED_ISSUERS` | unset | read |
+| accept public certificate authorities | `SIGILLR_PUBLIC_ROOTS` | `true` | read |
+| public root bundle, replacing the built-in one | `SIGILLR_PUBLIC_ROOTS_FILE` | unset | read |
 | OIDC operator clients file | `SIGILLR_CLIENTS_FILE` | unset | read |
 | client registration initial token hashes (*secret*) | `SIGILLR_DCR_INITIAL_TOKEN_HASHES` | unset | read |
 | sealer | `SIGILLR_SEALER` | `local` | read |
@@ -164,9 +166,47 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   CRL answer, a login is refused.
 - The housekeeping interval, connection counts and index intervals are starting values, to be
   tuned by benchmark.
-- `SIGILLR_ACCEPTED_ISSUERS` is the path of a PEM bundle of the certificate authorities whose
-  certificates may log in. Unset, no CA is accepted: only self-signed certificates log in. Which
-  issuers the public instance accepts is an open question.
+- Three kinds of certificate sign up and log in:
+  - self-signed certificates, always;
+  - certificates from the operator's own certificate authorities: `SIGILLR_ACCEPTED_ISSUERS` is
+    the path of a PEM bundle of them (unset: none). They are tried first, and a leaf with no
+    extended key usage, or one that allows client authentication, is accepted;
+  - certificates that public certificate authorities issue to persons, under the public roots
+    built into the binary: Mozilla's web and email roots, generated from CCADB's published report
+    (`make public-roots`, refreshed and committed at each release; its source, date and hashes
+    are in `crates/sigillr-pki/public-roots/SOURCE`). Roots with a Mozilla distrust date for every
+    purpose they are trusted for, or with name constraints Mozilla applies, are left out.
+    `SIGILLR_PUBLIC_ROOTS_FILE` replaces the built-in set with another PEM bundle; a file that
+    cannot be read or holds no certificate stops the start (exit code 78).
+- Which public-CA certificates are a person's identity: every intermediate must allow client
+  authentication or email protection (or carry no extended key usage), and the leaf must be
+  marked for client authentication or email protection. A leaf marked for server authentication
+  is refused as `server_certificate`, even when it also allows client authentication; a leaf with
+  no extended key usage is refused as `issuer_not_accepted`. In short, under a public root:
+  - no extended key usage: refused;
+  - client authentication: accepted;
+  - email protection only: accepted (an operator CA refuses it);
+  - server authentication, alone or with client authentication: refused (an operator CA accepts
+    the dual-use one).
+- `SIGILLR_PUBLIC_ROOTS=false` turns the public roots off: only self-signed certificates and the
+  operator's CAs are accepted, and `SIGILLR_PUBLIC_ROOTS_FILE` is ignored with a warning. Keys
+  already bound under a public root then fail login with `issuer_not_accepted`; their CA
+  revocation sweep and their lookup status go on, and their existing OIDC refresh grants keep
+  refreshing until their absolute lifetime, since the refresh re-check does not verify the
+  chain. The start log says how many anchors each set holds: `accepted issuers: operator=<n>
+  public=<m>`. OIDC `tls_client_auth` trusts only the operator's CAs, never the public roots.
+- Install the certificate with its intermediate certificates: browsers send what was installed,
+  and Sigillr fetches no missing intermediates. The server names no CA in its certificate
+  request, so browsers offer every client certificate they hold.
+- What is kept and published: nothing of a certificate's subject or alternative names (a name or
+  an email address in it) is stored, logged or published. The registry publishes permanently the
+  public key, its validity and the issuing CA's name; the private store keeps the serial, the
+  issuing CA's certificate, the OCSP and CRL addresses and the end of validity, for revocation
+  checks. Anyone who holds the certificate can compute its key's fingerprint and find the
+  user_id, and version 2 of the permanence notice says so before anything is published.
+- OCSP privacy: each OCSP request tells the CA that the certificate with this serial is in use
+  with this Sigillr instance, at login when no answer is cached and at each sweep (at most hourly
+  per key). A CRL fetch reveals nothing about one certificate.
 - With `SIGILLR_CERT_ORIGIN` unset, one host serves both the public pages and the certificate
   login (single-host development mode). When it is set, its host is the certificate host's TLS
   name, and `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` become

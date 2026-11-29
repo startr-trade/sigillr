@@ -7,6 +7,7 @@ use axum::{Form, Json};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, register};
+use sigillr_pki::AnchorOrigin;
 use sigillr_pki::fingerprint::short;
 use sigillr_telemetry::RegistrationOutcome;
 use utoipa::ToSchema;
@@ -31,6 +32,16 @@ struct SignupPage {
     /// The full permanence notice and its checkbox (FEAT-037).
     notice: NoticeView,
     permanence_line: &'static str,
+    /// The certificate chains to a public root: the highlighted line above the notice (FTR-012).
+    public_ca: bool,
+}
+
+/// Whether `checked` chains to a public root (FTR-012 R-4).
+fn public_ca(checked: &CheckedCert) -> bool {
+    checked
+        .issuer
+        .as_ref()
+        .is_some_and(|i| i.origin == AnchorOrigin::Public)
 }
 
 /// The browser form.
@@ -150,6 +161,14 @@ fn already_registered() -> Response {
         .into_response()
 }
 
+/// How the form shows the notice: highlighted (after a refused publish), and with the public-CA
+/// line (FTR-012).
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    highlight: bool,
+    public_ca: bool,
+}
+
 fn form_page(
     st: &AppState,
     session: &CertSession,
@@ -157,7 +176,7 @@ fn form_page(
     user_id: String,
     pseudonym: String,
     error: Option<String>,
-    highlight: bool,
+    shown: Shown,
 ) -> Response {
     let p = SignupPage {
         fingerprint: short(&session.key_fingerprint),
@@ -165,8 +184,9 @@ fn form_page(
         user_id,
         pseudonym,
         error,
-        notice: NoticeView::current(highlight),
+        notice: NoticeView::current(shown.highlight),
         permanence_line: notice::line(),
+        public_ca: shown.public_ca,
     };
     page(status, &p)
 }
@@ -176,14 +196,17 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
     let (mut parts, _) = req.into_parts();
     match ready(&st, &mut parts).await {
         Ready::Done(r) => r,
-        Ready::Go(session, _) => form_page(
+        Ready::Go(session, checked) => form_page(
             &st,
             &session,
             StatusCode::OK,
             String::new(),
             String::new(),
             None,
-            false,
+            Shown {
+                highlight: false,
+                public_ca: public_ca(&checked),
+            },
         ),
     }
 }
@@ -213,6 +236,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         Ready::Done(r) => return r,
         Ready::Go(s, c) => (s, *c),
     };
+    let from_public_ca = public_ca(&checked);
     let json = sends_json(&parts);
     let req = Request::from_parts(parts, body);
     let form = if json {
@@ -242,7 +266,10 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 f.user_id,
                 f.pseudonym.unwrap_or_default(),
                 Some("This form has expired. Please submit it again.".to_owned()),
-                false,
+                Shown {
+                    highlight: false,
+                    public_ca: from_public_ca,
+                },
             );
         }
         SignUp {
@@ -277,7 +304,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             .into_response(),
         // FEAT-032: sign-up lands on the two-factor page.
         Ok(_) => see_other("/me/2fa"),
-        Err(e) => refused(&st, &session, e, typed, json),
+        Err(e) => refused(&st, &session, e, typed, json, from_public_ca),
     }
 }
 
@@ -287,6 +314,7 @@ fn refused(
     e: SignUpError,
     typed: SignUp,
     json: bool,
+    public_ca: bool,
 ) -> Response {
     let (status, code, message) = match &e {
         SignUpError::Refused(r) => return refusal_response(r, json),
@@ -306,7 +334,10 @@ fn refused(
                     "Nothing was published. Read the notice and tick the box to acknowledge it."
                         .to_owned(),
                 ),
-                true,
+                Shown {
+                    highlight: true,
+                    public_ca,
+                },
             );
         }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
@@ -336,7 +367,10 @@ fn refused(
             typed.user_id,
             typed.pseudonym.unwrap_or_default(),
             Some(message),
-            false,
+            Shown {
+                highlight: false,
+                public_ca,
+            },
         )
     }
 }

@@ -40,6 +40,7 @@ LABEL org.opencontainers.image.title="sigillr" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.created="${CREATED}"
 COPY --from=builder /out/sigillr /sigillr
+COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/sigillr"]

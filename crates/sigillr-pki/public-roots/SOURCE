@@ -1,0 +1,18 @@
+source: https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportPEMCSV
+fetched: 2026-11-28
+report-sha256: 950040aeca7f48627527f3cd82cdc362e7e606552e43da13ea25ce28bfb60b70
+trust-bits: Websites, Email
+rule-distrust: per purpose: a TLS distrust date removes Websites, an S/MIME one Email; dropped when no bit is left
+rule-applied-constraints: dropped when Mozilla applies name constraints; empty or "No name constraints are to be applied" is none
+rule-expired: dropped when Valid To is before fetched
+rows: 167
+rows-not-web-or-email: 2
+rows-web-or-email: 165
+roots: 161
+excluded-distrust-after: 3
+excluded-applied-constraints: 1
+excluded-expired: 0
+excluded-duplicate: 0
+bundle-sha256: b12176935518f2924aff75638c0981dc6be8105a7a138b1c6382ad37bc16e296
+licence: CDLA-Permissive-2.0 (CCADB Data Usage Terms, https://www.ccadb.org/rootstores/usage#ccadb-data-usage-terms)
+generator: scripts/public-roots.sh

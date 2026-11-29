@@ -1,7 +1,9 @@
 //! The test PKI committed under `tests/fixtures/pki/` (made by `scripts/gen-test-pki.sh`): a
 //! root and an intermediate CA, the leaves `ca_good`, `ca_revoked` and `ca_unknown`, the
 //! self-signed `s1` to `s4`, `s_rsa`, `expired` and `rsa1024`, and the two server certificates;
-//! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name.
+//! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name; and FTR-012's
+//! fixture "public" PKI (`pub_root`, `pub_int`, `pub_server_int`, the `pub_*` leaves) and the
+//! operator-CA dual-use leaf `ca_dual`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -136,6 +138,46 @@ impl TestCa {
         Self::serve_ocsp(fetch, "ca_revoked", "ocsp_revoked_ca_revoked.der");
         Self::serve_ocsp(fetch, "ca_unknown", "ocsp_unknown_ca_unknown.der");
         fetch.serve(Self::CRL_URL, Self::bytes("int.crl"));
+    }
+
+    /// The fixture "public" root (FTR-012), which tests make public with
+    /// `SIGILLR_PUBLIC_ROOTS_FILE`. It anchors `pub_int` (clientAuth, emailProtection) and
+    /// `pub_server_int` (serverAuth), and through them every `pub_*` leaf.
+    pub fn pub_root_path() -> PathBuf {
+        Self::path("pub_root.cert.pem")
+    }
+
+    /// The OCSP responder every `pub_*` leaf names (AIA).
+    pub const PUB_OCSP_URL: &'static str = "http://ocsp.public-test.invalid/";
+    /// The CRL every `pub_*` leaf names (CDP); it lists `pub_revoked`.
+    pub const PUB_CRL_URL: &'static str = "http://crl.public-test.invalid/pub_int.crl";
+
+    /// The public fixtures' epoch: their OCSP responses' thisUpdate (nextUpdate 7 days later).
+    /// They were made apart from FEAT-017's, so they carry their own.
+    pub fn pub_epoch() -> OffsetDateTime {
+        let text = std::fs::read_to_string(Self::path("pub_revocation.epoch")).expect("epoch");
+        sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses")
+    }
+
+    /// The fixture public CA's responders: OCSP for `pub_person`, `pub_client` (good) and
+    /// `pub_revoked` (revoked), and `pub_int.crl`.
+    pub fn serve_public(fetch: &FixtureFetch) {
+        fetch.serve_ocsp_for(
+            Self::PUB_OCSP_URL,
+            &Self::serial("pub_person"),
+            Self::bytes("ocsp_good_pub_person.der"),
+        );
+        fetch.serve_ocsp_for(
+            Self::PUB_OCSP_URL,
+            &Self::serial("pub_client"),
+            Self::bytes("ocsp_good_pub_client.der"),
+        );
+        fetch.serve_ocsp_for(
+            Self::PUB_OCSP_URL,
+            &Self::serial("pub_revoked"),
+            Self::bytes("ocsp_revoked_pub_revoked.der"),
+        );
+        fetch.serve(Self::PUB_CRL_URL, Self::bytes("pub_int.crl"));
     }
 
     /// `name`'s certificate as the login check accepts it at `now`, chained to the root, with no

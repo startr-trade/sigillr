@@ -22,12 +22,13 @@ pub struct Notice {
     pub line: &'static str,
 }
 
-/// The permanence notice, version 1.
+/// The permanence notice, version 2: version 1 plus the paragraph about the certificate's public
+/// key (FTR-012 R-4). Every identity acknowledges it once before its next publish.
 pub const CURRENT: Notice = Notice {
     name: "permanence",
-    version: 1,
-    text: include_str!("../notices/permanence/1.md"),
-    line: include_str!("../notices/permanence/1.line.txt"),
+    version: 2,
+    text: include_str!("../notices/permanence/2.md"),
+    line: include_str!("../notices/permanence/2.line.txt"),
 };
 
 /// Lower-case hex SHA-256 of the notice's full text: what a form sends back to prove the
@@ -108,11 +109,18 @@ mod tests {
 
     /// `(version, sha256 of <version>.md, sha256 of <version>.line.txt)` for every shipped
     /// version. Never edit a row: a changed wording is a new version and a new row.
-    const SHIPPED: &[(u32, &str, &str)] = &[(
-        1,
-        "4e6a94ccf03ec2045edda6071f500d3f1646f86dee66edcfcc3fabe7bd878636",
-        "13d25c006b2bd65325a5c9b61c4154f5be23c7b7104cd4d79f8af6277c19951b",
-    )];
+    const SHIPPED: &[(u32, &str, &str)] = &[
+        (
+            1,
+            "4e6a94ccf03ec2045edda6071f500d3f1646f86dee66edcfcc3fabe7bd878636",
+            "13d25c006b2bd65325a5c9b61c4154f5be23c7b7104cd4d79f8af6277c19951b",
+        ),
+        (
+            2,
+            "fcda59f6eaebb4921b9580a38e94c8b4f76708a861c12b3bb02eb14b679ba89c",
+            "4dd2cefdc60a9fb3370c0aa895924a676b9f54179013b074b91677eba4605157",
+        ),
+    ];
 
     fn hash(s: &str) -> String {
         to_hex(&sha256(s.as_bytes()))
@@ -140,14 +148,14 @@ mod tests {
     #[test]
     fn require_rules() {
         let ok = NoticeAck {
-            version: 1,
+            version: CURRENT.version,
             sha256: sha256_hex(&CURRENT),
         };
-        assert_eq!(require(Some(1), None), Ok(None));
-        assert_eq!(require(None, Some(&ok)), Ok(Some(1)));
+        assert_eq!(require(Some(CURRENT.version), None), Ok(None));
+        assert_eq!(require(None, Some(&ok)), Ok(Some(CURRENT.version)));
         assert_eq!(require(None, None), Err(NoticeRequired::Missing));
         let bad = NoticeAck {
-            version: 1,
+            version: CURRENT.version,
             sha256: "00".into(),
         };
         assert_eq!(

@@ -34,7 +34,7 @@ HEAVY_DOCKER := $(if $(and $(shell command -v heavy 2>/dev/null),$(if $(CI),,yes
 endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css image kind-up kind-test kind-down
+.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -146,6 +146,9 @@ no-c: ## Build everything, tests included, with no C compiler available (the bui
 
 css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the templates (Tailwind standalone CLI; not part of ci).
 	$(TAILWIND) -i $(WEB)/tailwind/input.css -o $(WEB)/assets/app.css --minify
+
+public-roots: ## Regenerate the committed public root bundle from CCADB (network; not part of ci).
+	scripts/public-roots.sh
 
 image: ## Build the container image as sigillr:dev (and the ghcr.io name the kind manifests use).
 	$(HEAVY_EXCL) docker build -t sigillr:dev -t $(IMAGE_DEV) .

@@ -214,7 +214,7 @@ fn check_tls_client_auth(
     chain: &PresentedChain,
     now: OffsetDateTime,
 ) -> Result<(), ClientAuthError> {
-    p.trust.verify(chain, now).map_err(|_| {
+    p.client_trust.verify(chain, now).map_err(|_| {
         ClientAuthError::InvalidClient("the TLS client certificate's issuer is not accepted")
     })?;
     let dn = subject_dn(chain.leaf.as_ref())

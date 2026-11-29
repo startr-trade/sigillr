@@ -35,3 +35,5 @@ sigillr --version
 ## License
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+The public root bundle in `crates/sigillr-pki/public-roots/` is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.

@@ -924,6 +924,7 @@ pub(crate) mod tests {
         let issuer = VerifiedIssuer {
             issuer_der: cert_der_of("int"),
             path_der: vec![cert_der_of("int"), cert_der_of("root")],
+            origin: crate::trust::AnchorOrigin::Operator,
         };
         RevocationSubject::from_presented(&cert, &issuer)
     }

@@ -39,6 +39,17 @@ fn head_ops(server: &TestServer, user: &UserId) -> Vec<String> {
 /// An identity written by the registry writer directly, with no acknowledgement, as identities
 /// created before FEAT-037 are; the index is brought up to it.
 async fn pre_notice_identity(server: &TestServer, cert: &str, user_id: &str) -> UserId {
+    identity_at_notice(server, cert, user_id, None).await
+}
+
+/// An identity written by the registry writer directly, its last acknowledgement for notice
+/// `version` (none when `None`); the index is brought up to it.
+async fn identity_at_notice(
+    server: &TestServer,
+    cert: &str,
+    user_id: &str,
+    version: Option<u32>,
+) -> UserId {
     let chain = PresentedChain {
         leaf: TestCa::leaf(cert),
         intermediates: Vec::new(),
@@ -51,7 +62,7 @@ async fn pre_notice_identity(server: &TestServer, cert: &str, user_id: &str) -> 
         pseudonym: None,
         tags: Vec::new(),
         key: new_key(&parsed),
-        notice_version: None,
+        notice_version: version,
     };
     let deps = &server.service.account;
     let done = deps
@@ -145,7 +156,7 @@ async fn nothing_published_before_acknowledgement() {
         let v = res.json();
         assert_eq!(v["error"], "notice_required");
         assert_eq!(v["notice"]["name"], "permanence");
-        assert_eq!(v["notice"]["version"], 1);
+        assert_eq!(v["notice"]["version"], CURRENT.version);
         assert_eq!(v["notice"]["sha256"], sha256_hex(&CURRENT));
         assert_eq!(v["notice"]["url"], "/notice/permanence");
         assert_eq!(server.head(), head, "nothing committed ({body})");
@@ -187,7 +198,11 @@ async fn acknowledgement_op_records_notice_version() {
     assert_eq!(ops.len(), 2, "{ops:?}");
     assert!(ops[0].contains("op: acknowledge"), "{}", ops[0]);
     assert!(ops[0].contains("seq: 1"), "{}", ops[0]);
-    assert!(ops[0].contains("notice_version: 1"), "{}", ops[0]);
+    assert!(
+        ops[0].contains(&format!("notice_version: {}", CURRENT.version)),
+        "{}",
+        ops[0]
+    );
     assert!(ops[1].contains("op: bind"), "{}", ops[1]);
 
     // An identity from before the notice confirms a key with the acknowledgement: the
@@ -208,7 +223,11 @@ async fn acknowledgement_op_records_notice_version() {
     let ops = head_ops(&server, &old);
     assert_eq!(ops.len(), 2, "{ops:?}");
     assert!(ops[0].contains("op: acknowledge"), "{}", ops[0]);
-    assert!(ops[0].contains("notice_version: 1"), "{}", ops[0]);
+    assert!(
+        ops[0].contains(&format!("notice_version: {}", CURRENT.version)),
+        "{}",
+        ops[0]
+    );
     assert!(ops[1].contains("op: bind"), "{}", ops[1]);
     assert_eq!(
         server.owner_of(&TestCa::fingerprint("s3")),
@@ -222,6 +241,67 @@ async fn acknowledgement_op_records_notice_version() {
         !me.body.contains("notice_sha256"),
         "no notice once acknowledged"
     );
+    let token = csrf_for(&me.body, &confirm);
+    let res = s2
+        .post_form(&confirm, &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let ops = head_ops(&server, &old);
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(ops[0].contains("op: bind"), "{}", ops[0]);
+}
+
+/// FTR-012 R-4 supporting (Q-39 (a)): an identity whose last acknowledgement is version 1 is asked
+/// once for version 2 before its next publish, and not again after acknowledging it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn existing_identity_acknowledges_v2_once() {
+    assert_eq!(CURRENT.version, 2);
+    let server = TestServer::start().await;
+    let (s2, s3, s4) = (
+        server.client(Some("s2")),
+        server.client(Some("s3")),
+        server.client(Some("s4")),
+    );
+    let old = identity_at_notice(&server, "s2", "old-v1", Some(1)).await;
+
+    // Adding a key: the publish is refused with the notice naming version 2, nothing committed.
+    let confirm = claimed_ticket(&s2, &s3).await;
+    let me = s2.get("/me").await;
+    assert!(me.body.contains(&sha256_hex(&CURRENT)), "v2 is asked for");
+    let head = server.head();
+    let token = csrf_for(&me.body, &confirm);
+    let res = s2
+        .post_form(&confirm, &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(res.status, 422, "{}", res.body);
+    assert!(
+        res.body.contains(&format!(
+            "name=\"notice_version\" value=\"{}\"",
+            CURRENT.version
+        )),
+        "the refusal names version 2: {}",
+        res.body
+    );
+    assert_eq!(server.head(), head, "nothing committed");
+
+    // Acknowledging v2, the publish goes through: the acknowledgement first, then the bind.
+    let me = s2.get("/me").await;
+    let token = csrf_for(&me.body, &confirm);
+    let res = s2
+        .post_form(&confirm, &format!("csrf={token}&{}", ack_form()), false)
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let ops = head_ops(&server, &old);
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert!(ops[0].contains("op: acknowledge"), "{}", ops[0]);
+    assert!(ops[0].contains("notice_version: 2"), "{}", ops[0]);
+    assert!(ops[1].contains("op: bind"), "{}", ops[1]);
+
+    // A second publish needs no acknowledgement.
+    let confirm = claimed_ticket(&s2, &s4).await;
+    let me = s2.get("/me").await;
+    assert!(!me.body.contains("notice_sha256"), "not asked again");
     let token = csrf_for(&me.body, &confirm);
     let res = s2
         .post_form(&confirm, &format!("csrf={token}"), false)

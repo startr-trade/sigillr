@@ -23,7 +23,7 @@ use sigillr_oidc::{
     TokenLifetimes, rotation_job,
 };
 use sigillr_pki::revocation::RowStatus;
-use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
+use sigillr_pki::{AnchorOrigin, LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
 use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
 use sigillr_web::{AppState, CertFiles, TlsSettings};
@@ -38,6 +38,9 @@ use crate::service::Service;
 pub enum ServeError {
     /// `SIGILLR_ACCEPTED_ISSUERS` names a bundle that cannot be read or holds no certificate.
     AcceptedIssuers(TrustError),
+    /// `SIGILLR_PUBLIC_ROOTS_FILE`, or the built-in bundle, cannot be read or holds no usable
+    /// certificate (FTR-012).
+    PublicRoots(TrustError),
     /// The listen address could not be bound.
     Bind(SocketAddr, std::io::Error),
     /// The listener failed (a server certificate could not be loaded, for instance).
@@ -52,6 +55,10 @@ impl fmt::Display for ServeError {
             ServeError::AcceptedIssuers(e) => {
                 write!(f, "invalid setting SIGILLR_ACCEPTED_ISSUERS: {e}")
             }
+            ServeError::PublicRoots(e) => write!(
+                f,
+                "invalid public roots (SIGILLR_PUBLIC_ROOTS_FILE or the built-in bundle): {e}"
+            ),
             ServeError::Bind(addr, e) => write!(f, "cannot listen on {addr}: {e}"),
             ServeError::Io(e) => write!(f, "the listener stopped: {e}"),
             ServeError::Oidc(e) => write!(f, "{e}"),
@@ -65,19 +72,18 @@ impl std::error::Error for ServeError {}
 /// anything else 1.
 pub fn exit_code(e: &ServeError) -> u8 {
     match e {
-        ServeError::AcceptedIssuers(_) | ServeError::Oidc(_) => 78,
+        ServeError::AcceptedIssuers(_) | ServeError::PublicRoots(_) | ServeError::Oidc(_) => 78,
         ServeError::Bind(..) | ServeError::Io(_) => 1,
     }
 }
 
-/// The web app's state over the service: the login check (accepted issuers from
-/// `SIGILLR_ACCEPTED_ISSUERS`, none when unset), the account dependencies, the form-token key and
-/// the service clock.
-pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
+/// The web app's state over the service: the login check over `person` (the login trust set
+/// from [`trust_sets`]), the account dependencies, the form-token key and the service clock.
+pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppState, ServeError> {
     let web = &service.config.web;
     let login = LoginCheck::new(
         service.index.clone(),
-        trust_anchors(service)?,
+        Arc::clone(person),
         Arc::new(CaChecks::new(Arc::clone(&service.account))),
         Arc::clone(&service.clock),
     );
@@ -125,12 +131,35 @@ pub fn ca_status_source(service: &Service) -> Arc<dyn CaStatusSource> {
     })
 }
 
-/// The accepted certificate issuers (`SIGILLR_ACCEPTED_ISSUERS`); none when unset.
-fn trust_anchors(service: &Service) -> Result<Arc<TrustAnchors>, ServeError> {
-    Ok(Arc::new(match &service.config.web.accepted_issuers {
+/// The trust sets, built once at start (FTR-012), as `(person, client)`:
+/// - `person`, for login: the operator's accepted issuers (`SIGILLR_ACCEPTED_ISSUERS`, none when
+///   unset) and, when `SIGILLR_PUBLIC_ROOTS` is true, the public roots (the built-in bundle, or
+///   `SIGILLR_PUBLIC_ROOTS_FILE`);
+/// - `client`, for OIDC `tls_client_auth`: the operator's set only.
+pub fn trust_sets(service: &Service) -> Result<(Arc<TrustAnchors>, Arc<TrustAnchors>), ServeError> {
+    let web = &service.config.web;
+    let operator = match &web.accepted_issuers {
         Some(path) => TrustAnchors::from_pem_file(path).map_err(ServeError::AcceptedIssuers)?,
         None => TrustAnchors::empty(),
-    }))
+    };
+    let person = match (web.public_roots, &web.public_roots_file) {
+        (true, None) => operator.with_public_roots(),
+        (true, Some(path)) => operator.with_public_roots_from(path),
+        (false, file) => {
+            if file.is_some() {
+                tracing::warn!("SIGILLR_PUBLIC_ROOTS_FILE is ignored: public roots are off");
+            }
+            Ok(operator)
+        }
+    }
+    .map_err(ServeError::PublicRoots)?;
+    tracing::info!(
+        "accepted issuers: operator={} public={}",
+        person.count(AnchorOrigin::Operator),
+        person.count(AnchorOrigin::Public)
+    );
+    let client = person.operator_only();
+    Ok((Arc::new(person), Arc::new(client)))
 }
 
 /// The authorisation code flow's settings (FEAT-019): the lifetimes and the refresh limits
@@ -207,7 +236,14 @@ pub fn signing_keys(
 /// keys in the private store, sealed by the configured sealer under the configured lifetimes,
 /// and the clients: the operator's from `SIGILLR_CLIENTS_FILE` (an invalid entry refuses the
 /// start) and those registered through DCR in the private store.
-pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
+///
+/// `person` and `client` are the sets from [`trust_sets`]: the refresh re-check uses `person`,
+/// `tls_client_auth` only `client` (the operator's issuers).
+pub fn oidc_provider(
+    service: &Service,
+    person: &Arc<TrustAnchors>,
+    client: &Arc<TrustAnchors>,
+) -> Result<Arc<Provider>, ServeError> {
     let config = &service.config;
     let o = &config.oidc;
     let keys = signing_keys(config, service.private.clone(), Arc::clone(&service.clock))?;
@@ -232,7 +268,8 @@ pub fn oidc_provider(service: &Service) -> Result<Arc<Provider>, ServeError> {
         keys: Arc::new(keys),
         clients: Arc::new(clients),
         account: Arc::clone(&service.account),
-        trust: trust_anchors(service)?,
+        client_trust: Arc::clone(client),
+        person_trust: Arc::clone(person),
     }))
 }
 
@@ -335,9 +372,10 @@ pub async fn run(
     listener: TcpListener,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServeError> {
-    let state = app_state(service)?;
+    let (person, client) = trust_sets(service)?;
+    let state = app_state(service, &person)?;
     let tls = tls_settings(&service.config);
-    let provider = oidc_provider(service)?;
+    let provider = oidc_provider(service, &person, &client)?;
     bootstrap_keys(service, &provider).await;
     let public = public_routes(service).merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
     let cert_host = sigillr_web::cert_host_routes(state.clone())

@@ -118,6 +118,8 @@ jobs:
           name="sigillr-${VERSION}-${TARGET}"
           mkdir -p "dist/${name}"
           cp "target/${TARGET}/release/sigillr" README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
+          mkdir -p "dist/${name}/public-roots"
+          cp crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 crates/sigillr-pki/public-roots/SOURCE "dist/${name}/public-roots/"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           rm -rf "dist/${name}"
           cd dist
@@ -130,6 +132,8 @@ jobs:
           $name = "sigillr-$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/$env:TARGET/release/sigillr.exe", README.md, LICENSE-MIT, LICENSE-APACHE -Destination "dist/$name"
+          New-Item -ItemType Directory -Force -Path "dist/$name/public-roots" | Out-Null
+          Copy-Item crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0, crates/sigillr-pki/public-roots/SOURCE -Destination "dist/$name/public-roots"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force "dist/$name"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name.zip").Hash.ToLower()
