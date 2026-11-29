@@ -11,6 +11,20 @@ lock. Nobody can change or delete an uploaded event before its retention ends, n
 bucket's owner. The retention is seven years by default (`SIGILLR_AUDIT_RETENTION`, which may
 only be lengthened).
 
+## Registry head events
+
+Four events concern the last verified registry head (DEF-008). Each carries commit ids only.
+
+| Kind | Actor | Subjects | When |
+|---|---|---|---|
+| `registry.initialised` | operator | the root commit | the first start after `sigillr registry init` |
+| `registry.adopted` | operator | the adopted head | the first start after `sigillr registry adopt` |
+| `registry.restored` | operator | the restore notice, `restored_to`, `discarded_head` | the first start after `sigillr registry restore` |
+| `registry.rollback_refused` | service | the volume's head, `recorded_head` | once, when a running server finds its volume head went back |
+
+The first three are written at the start after the command, once the audit sink is up; a crash
+before the start finishes writes them again at the next start (at least once, never dropped).
+
 ## Audit sink
 
 The sink is configured by the `SIGILLR_AUDIT_*` settings (see [Configuration](configuration.md)).

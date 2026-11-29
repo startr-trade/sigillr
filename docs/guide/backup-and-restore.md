@@ -3,8 +3,9 @@
 An instance keeps two kinds of data. The registry is a git repository: copy it like any
 repository, and every clone is a backup. The private store holds what is never published:
 authorisations given to OpenID Connect clients and refresh-token hashes. It lives in the
-`sigillr_private` schema of PostgreSQL. The relational index is disposable and is rebuilt from
-the registry, so it needs no backup.
+`sigillr_private` schema of PostgreSQL. The private store also records the last registry head the
+server verified, so that a registry volume moved back to an older head is refused. The relational
+index is disposable and is rebuilt from the registry, so it needs no backup.
 
 ## Back up the private store
 
@@ -30,10 +31,85 @@ sigillr migrate
 Users who disabled their identity before the backup was taken have their private data deleted
 again by the next purge; nothing is resurrected for them.
 
+An older dump records an older verified head. That never blocks a start: the registry's head
+descends from it, and the server moves the record forward. A private store restored **empty**
+records no head, and the server refuses to start (`no verified registry head is recorded`).
+Check the volume's head against a mirror, then record it once, with the service stopped:
+
+```sh
+sigillr registry adopt --head <head>
+```
+
+The head is the 40-digit commit the refusal names. `adopt` reads the same settings as the
+service, takes the registry's lock, and verifies the whole chain before it records anything.
+
 ## Restore the registry
 
 The registry is restored from a copy or clone of it, never created anew. Check what you restored
-with `sigillr registry verify` before the service starts on it.
+with `sigillr registry verify` before the service starts on it. With the private database address
+set, `verify` also checks the restored head against the recorded one:
+
+```sh
+SIGILLR_PRIVATE_DATABASE_URL_FILE=/run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL \
+  sigillr registry verify --path <copy>
+```
+
+- **It prints `head descends from the recorded head <A>`.** Put the copy on the volume and start
+  the service. No other command is needed: nothing recorded since is lost.
+- **It prints `the registry head <h> does not descend from the last verified head <A>`.** The copy
+  is older than what the server last verified, and the server refuses to start on it. Look for a
+  newer copy first: any mirror or clone that passes the check above. Only when none exists,
+  accept the older backup deliberately, with the service stopped:
+
+  ```sh
+  sigillr registry restore --to <h> --from <A>
+  ```
+
+  Both ids are typed in full. `restore` needs the service stopped (it takes the registry's lock),
+  the database credentials of the private store and the index, and the same settings as the
+  service. It discards the index, writes a signed **restore notice** as the first commit after
+  `<h>`, records the restore in the private store, and the next start emits `registry.restored`
+  to the audit log. If it is interrupted, run the same command again: it completes the restore
+  and writes no second notice.
+
+On Kubernetes run it as a one-off Job modelled on `deploy/k8s/migrate-job.yaml`, with the
+`sigillr-registry` claim mounted where the Deployment mounts it, the signing key and both database
+addresses (this snippet is not shipped):
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata: { name: sigillr-registry-restore, namespace: sigillr }
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: ghcr.io/startr-trade/sigillr:<version>
+          args: ["registry", "restore", "--to", "<h>", "--from", "<A>"]
+          envFrom: [{ configMapRef: { name: sigillr } }]
+          volumeMounts:
+            - { name: registry, mountPath: /var/lib/sigillr }
+            - { name: secrets, mountPath: /run/secrets/sigillr, readOnly: true }
+      volumes:
+        - { name: registry, persistentVolumeClaim: { claimName: sigillr-registry } }
+        - { name: secrets, secret: { secretName: sigillr } }
+```
+
+Scale the Deployment to 0 first; the Job fails with `stop the service first` while it holds the
+lock.
+
+After a restore:
+
+1. Re-record, from the audit log, the revocations and recoveries made after the backup's time:
+   they are not in the restored history (`key.revoked` events in the object-locked bucket).
+2. Tell mirror operators. A copy that holds the discarded head, or a later one, follows the
+   restore notice at its next `sigillr sync`. A copy that is behind the discarded head refuses
+   (`which the copy does not hold`) and must be re-seeded from scratch.
+3. The notice is public and permanent: it names the discarded and the restored heads and the
+   time.
 
 Never run `sigillr registry init` on an empty volume in place of a restore. A new registry is a
 new history: a new root commit with no link to the old one. Every published identity, key and

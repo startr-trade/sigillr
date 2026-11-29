@@ -122,9 +122,11 @@ resource "kubernetes_manifest" "registry_init" {
     update = "5m"
   }
 
+  # init records the first head in the private store (DEF-008): after the dev PostgreSQL
   depends_on = [
     kubernetes_manifest.configmap,
     kubernetes_manifest.pvc,
+    kubernetes_manifest.dev_postgres,
   ]
 }
 

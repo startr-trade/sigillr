@@ -117,8 +117,12 @@ sigillr registry init \
 ```
 
 Each flag defaults to its setting (`SIGILLR_REGISTRY_PATH`, `SIGILLR_REGISTRY_SIGNING_KEY_FILE`,
-`SIGILLR_PUBLIC_ORIGIN`). It prints the root commit, and refuses a folder that is not empty. With
-the container image, run it with the registry and signing-key volumes the service uses:
+`SIGILLR_PUBLIC_ORIGIN`). It also needs the private database address
+(`SIGILLR_PRIVATE_DATABASE_URL_FILE` or `SIGILLR_PRIVATE_DATABASE_URL`): it records the root as
+the first verified head there, migrating the private store first, so it may run before the
+migration Job. It prints the root commit, and refuses a folder that is not empty. With the
+container image, run it with the registry and signing-key volumes the service uses, and the
+private database address:
 
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -128,9 +132,29 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   ghcr.io/startr-trade/sigillr:0.2.0 registry init
 ```
 
-On Kubernetes, run it once in a pod that mounts the `sigillr-registry` claim and the signing
-key the way `deploy/k8s/dev/registry-init.yaml` does, before the first `tofu apply` rolls out the
-Deployment.
+On Kubernetes, run it once in a pod that mounts the `sigillr-registry` claim, the signing key and
+the private database address the way `deploy/k8s/dev/registry-init.yaml` does, before the first
+`tofu apply` rolls out the Deployment.
+
+### The recorded head
+
+The private store is required at start. The server keeps there the last registry head it
+verified, and starts only on a head that is that commit or a descendant of it, and of the index's
+own commit. A start is refused, and the pod restarts until the cause is fixed, when:
+
+- the private store is unreachable or not migrated (`cannot reach the private store: …`);
+- the private store records no head (`no verified registry head is recorded`). For a new registry
+  run `sigillr registry init`. For an existing registry with no record (a private store restored
+  empty) run `sigillr registry adopt --head <head>`, with the service stopped, after checking the
+  head against a mirror;
+- the volume's head does not descend from the recorded one (`the registry head <h> does not
+  descend from the last verified head <r>`): the volume was moved back or restored from an older
+  backup. Follow [Backup and restore](backup-and-restore.md#restore-the-registry).
+
+The upgrade to this release needs no adoption: no instance runs an earlier release. A
+development volume from before it (kind, the quickstart) is recreated, or adopted once with
+`registry adopt`. A running server goes on answering through an outage of the private store;
+the record catches up afterwards.
 
 Never create a registry on an empty volume in place of a restore. A new registry is a new
 history, with a new root commit and no link to the old one: every published identity and key

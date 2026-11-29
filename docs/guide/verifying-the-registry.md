@@ -56,6 +56,51 @@ To repair it:
 5. Never edit the repository with git.
 6. Treat the volume as compromised until you know how it was altered.
 
+### Restore notices and the recorded head
+
+An operator who accepts an older backup deliberately (`sigillr registry restore`) leaves a signed
+**restore notice** in the registry: the first commit after the restored head adds
+`.sigillr/restores/<seq>.yaml` (format `sigillr.restore/v1`: `seq`, `at`, `origin`, `from`, the
+discarded head, and `to`, the restored head) and its `.sig`, and changes nothing else.
+`registry verify` checks every notice on the chain and lists each one:
+
+```text
+restore notice <commit>: from <discarded head> to <restored head> at <time>
+```
+
+With the private database address set (`SIGILLR_PRIVATE_DATABASE_URL` or its `_FILE`), it also
+checks the head against the last head the server verified: `head descends from the recorded head
+<A>` (exit 0), or `the registry head <h> does not descend from the last verified head <A>`
+(exit 1), or `no head is recorded: run sigillr registry adopt --head <h>` (exit 1). Without it, it
+prints `recorded head not checked: SIGILLR_PRIVATE_DATABASE_URL is not set` and exits 0.
+
+A server whose volume head goes back while it runs stops answering as it does for an altered
+object: lookups answer 503 `registry_not_verified`, `/readyz` names both commits, writes are
+refused, `sigillr_registry_verified` is 0 and `RegistryNotVerified` fires, and one
+`registry.rollback_refused` audit event is written.
+
+### For verifiers that cache a registry head
+
+A verifier (koshr, a mirror, a plain clone) that remembers a head `H` may later meet a head that
+does not descend from it. That is a rollback unless a valid restore notice covers it. Accept the
+new head only when every check below holds, and refuse it otherwise:
+
+1. Walk first parents from the new head, verifying each commit's signature, until you reach a
+   commit `T` that you hold. Let `N` be the commit right after `T` on that walk.
+2. `N` has exactly one parent, `T`.
+3. Against `T`'s tree, `N` adds exactly two paths, `.sigillr/restores/<seq>.yaml` and
+   `.sigillr/restores/<seq>.yaml.sig`, where `<seq>` is six digits and one more than the number of
+   `*.yaml` files under `.sigillr/restores` at `T`. Every other entry at the root and under
+   `.sigillr` has the same id as in `T`.
+4. The file parses as `sigillr.restore/v1` with that `seq`, `to` equal to `T`, `from` different
+   from `to`, and `origin` equal to the origin in `T`'s `.sigillr/format`.
+5. The `.sig` is an SSH signature in namespace `sigillr-op` over the file's exact bytes, by a key
+   you trust (the registry's `.sigillr/allowed_signers` at the root, or your pins).
+6. `from` is `H`, or an ancestor of `H`; and `T` is an ancestor of `from`.
+
+If `from` is not a commit you hold (you are behind the discarded head), refuse and fetch the
+registry again from scratch. `sigillr sync` runs exactly these checks.
+
 ## Keep a verified copy with `sigillr sync`
 
 `sigillr sync` keeps a local copy of an instance's registry that is only ever moved to a verified head. It reads the same `/registry.git` files `git clone` does, so it needs no account and no key:

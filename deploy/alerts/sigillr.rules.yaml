@@ -46,7 +46,8 @@ groups:
   - name: sigillr-registry # DEF-007
     rules:
       - alert: RegistryNotVerified
-        # A registry object read by the server does not hash to its id: the volume was altered.
+        # A registry object read by the server does not hash to its id, its head went back, or no
+        # verified head is recorded (DEF-007, DEF-008): the volume was altered.
         expr: min(sigillr_registry_verified) == 0
         for: 0m
         labels:
@@ -61,6 +62,16 @@ groups:
             `sigillr registry verify --path <copy>`; 4. run `sigillr registry verify` on the
             restored volume, then start the service; 5. never edit the repository with git;
             6. treat the volume as compromised until you know how it was altered.
+            If the message says `does not descend from the last verified head`: 1. stop the
+            service; 2. find a backup or mirror copy for which `sigillr registry verify --path
+            <copy>` prints `head descends from the recorded head`, and put it on the volume;
+            3. only if none exists, run `sigillr registry restore` (docs/guide/backup-and-restore.md),
+            then re-record, from the audit log, the revocations lost after the backup's time;
+            4. treat the volume as compromised until you know how the ref was moved.
+            If it says `no verified registry head is recorded`: if the private store was
+            restored empty, or this is an instance to adopt, run
+            `sigillr registry adopt --head <head>` after checking the head against a mirror;
+            never run `init` on a non-empty volume.
       - alert: RegistryRehashStale
         # The daily full rehash of the registry has not passed for two days.
         expr: time() - sigillr_registry_rehash_last_success_timestamp_seconds > 2 * 86400
