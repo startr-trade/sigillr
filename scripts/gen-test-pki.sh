@@ -214,6 +214,8 @@ hold() {
   }
   hold_leaf ca_held 0x1301
   hold_leaf ca_held_renewed 0x1302
+  # The same key under the renewed certificate's name, for a client presenting it.
+  cp "$OUT/ca_held.test-key.pem" "$OUT/ca_held_renewed.test-key.pem"
   # hold_db NAME STATUS REVINFO: a database with ca_held as STATUS (and ca_held_renewed valid).
   hold_db() {
     mkdir -p "$WORK/$1.db"
