@@ -754,6 +754,31 @@ mod tests {
             &["sigillr_audit_oldest_unuploaded_age_seconds"],
             &[],
         ),
+        (
+            "max(sigillr_ca_held_keys)",
+            &["sigillr_ca_held_keys"],
+            &[],
+        ),
+        (
+            "increase(sigillr_ca_hold_events_total{event=\"held\"}[1h]) > 20",
+            &["sigillr_ca_hold_events_total"],
+            &[("sigillr_ca_hold_events_total", &["event"])],
+        ),
+        (
+            "min(sigillr_registry_verified)",
+            &["sigillr_registry_verified"],
+            &[],
+        ),
+        (
+            "min(sigillr_registry_verified) == 0",
+            &["sigillr_registry_verified"],
+            &[],
+        ),
+        (
+            "time() - sigillr_registry_rehash_last_success_timestamp_seconds > 2 * 86400",
+            &["sigillr_registry_rehash_last_success_timestamp_seconds"],
+            &[],
+        ),
     ];
 
     #[test]
