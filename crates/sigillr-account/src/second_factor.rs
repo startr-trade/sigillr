@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::AccountDeps;
 use crate::passkey::{PasskeyStore, open_key};
-use crate::totp::{matching_step, otpauth_uri};
+use crate::totp::{matching_step, matching_steps, otpauth_uri};
 use crate::webauthn::{AssertionChecker, CredentialRecord, ParsedAssertion};
 
 /// How many recovery codes an identity gets (Q-33).
@@ -863,11 +863,16 @@ impl SecondFactor<'_> {
             return Err(FactorError::WrongCode);
         }
         let secret = self.open(user, &live).await?;
-        let Some(step) = matching_step(&secret, code, now) else {
-            return Err(self.fail(&subject, user, now).await);
-        };
-        let step = i64::try_from(step).unwrap_or(i64::MAX);
-        if !self.codes.accept_step(user, step).await? {
+        // Adjacent steps can share a code: the first matching step not yet used is accepted.
+        let mut accepted = false;
+        for step in matching_steps(&secret, code, now) {
+            let step = i64::try_from(step).unwrap_or(i64::MAX);
+            if self.codes.accept_step(user, step).await? {
+                accepted = true;
+                break;
+            }
+        }
+        if !accepted {
             return Err(self.fail(&subject, user, now).await);
         }
         self.attempts.clear(&subject).await?;
@@ -1541,6 +1546,61 @@ mod tests {
         ));
         rig.clock.advance(Duration::seconds(30));
         let code = rig.code(&b32);
+        rig.sf()
+            .verify_totp(&u, AttemptScope::Signed, &code)
+            .await
+            .unwrap();
+        assert!(matches!(
+            rig.sf().verify_totp(&u, AttemptScope::Signed, &code).await,
+            Err(FactorError::WrongCode)
+        ));
+    }
+
+    #[tokio::test]
+    async fn totp_accepts_current_step_when_previous_step_collides() {
+        // Steps C-1 and C share a code for this secret (found by search); FEAT-032 T10.
+        const SECRET: &[u8] = b"12345678901234567890";
+        const C: u64 = 62_075_369;
+        assert_eq!(
+            crate::totp::hotp(SECRET, C - 1),
+            crate::totp::hotp(SECRET, C)
+        );
+        let at = |step: u64| {
+            OffsetDateTime::from_unix_timestamp(i64::try_from(step * 30).unwrap() + 1).unwrap()
+        };
+        let rig = Rig::new(true);
+        let u = alice();
+        // Enrol this known secret, sealed as begin_enrolment seals it, confirmed well before C.
+        rig.clock.set(at(C - 10));
+        let sealed = rig
+            .sealer
+            .seal(SealPurpose::TotpSecret, u.as_str().as_bytes(), SECRET)
+            .await
+            .unwrap();
+        let stored = SealedSecret {
+            key_id: format!("{}:{}", sealed.scheme, rig.cfg.key_ref),
+            ct: sealed.bytes,
+        };
+        let now = rig.clock.now();
+        rig.codes
+            .upsert_enrolment(&u, &stored, now, now + rig.cfg.enrol_ttl)
+            .await
+            .unwrap();
+        let b32 = data_encoding::BASE32_NOPAD.encode(SECRET);
+        rig.sf()
+            .confirm_enrolment(&u, &rig.code(&b32))
+            .await
+            .unwrap();
+
+        let code = format!("{:06}", crate::totp::hotp(SECRET, C));
+        // At C-1 the code is accepted for step C-1.
+        rig.clock.set(at(C - 1));
+        rig.sf()
+            .verify_totp(&u, AttemptScope::Signed, &code)
+            .await
+            .unwrap();
+        // At C step C-1 is used, so the same code is accepted for step C, once.
+        rig.clock.set(at(C));
         rig.sf()
             .verify_totp(&u, AttemptScope::Signed, &code)
             .await

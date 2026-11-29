@@ -40,27 +40,34 @@ pub fn step(now: OffsetDateTime) -> u64 {
     u64::try_from(now.unix_timestamp().div_euclid(STEP_SECONDS)).unwrap_or(0)
 }
 
-/// The step at which `code` is valid for `secret`, trying steps T-1, T and T+1 around `now`.
-/// `code` must be exactly 6 ASCII digits. Every candidate is compared in constant time.
+/// The step at which `code` is valid for `secret`, trying steps T-1, T and T+1 around `now`:
+/// the earliest of [`matching_steps`].
 pub fn matching_step(secret: &[u8], code: &str, now: OffsetDateTime) -> Option<u64> {
+    matching_steps(secret, code, now).into_iter().next()
+}
+
+/// Every step at which `code` is valid for `secret`, among T-1, T and T+1 around `now`, in
+/// ascending order. Two adjacent steps can share a code; a caller that refuses a used step tries
+/// the next one. `code` must be exactly 6 ASCII digits. Every candidate is compared in constant
+/// time.
+pub fn matching_steps(secret: &[u8], code: &str, now: OffsetDateTime) -> Vec<u64> {
+    let mut found = Vec::new();
     if code.len() != DIGITS as usize || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+        return found;
     }
     let t = step(now);
-    let mut found = None;
     for s in [t.checked_sub(1), Some(t), t.checked_add(1)]
         .into_iter()
         .flatten()
     {
         let expected = Zeroizing::new(format!("{:06}", hotp(secret, s)));
-        if bool::from(expected.as_bytes().ct_eq(code.as_bytes())) && found.is_none() {
-            found = Some(s);
+        if bool::from(expected.as_bytes().ct_eq(code.as_bytes())) {
+            found.push(s);
         }
     }
     found
 }
 
-/// Percent-encodes everything outside the RFC 3986 unreserved set.
 fn pct(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
