@@ -46,7 +46,11 @@ impl Fixture {
                 .register(register_request(i, now), now)
                 .expect("register");
         }
-        let served = Served::start(app(tr.registry().reader().clone())).await;
+        // a bare reader (no floor, DEF-008), as an upstream that serves whatever its volume
+        // holds: the copy's own checks are what these tests prove
+        let bare = sigillr_store::Reader::open(tr.path(), tr.registry().reader().trusted())
+            .expect("reader");
+        let served = Served::start(app(bare)).await;
         let signer = Signer::load(tr.signing_key_path()).expect("signer");
         let trusted = AllowedSigners::service(signer.public_key());
         let work = tempfile::tempdir().expect("tempdir");

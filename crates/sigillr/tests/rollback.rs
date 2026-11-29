@@ -747,6 +747,7 @@ async fn start_without_recorded_head_refuses_until_init_or_adopt() {
     let behind = backup(&server, dir.path(), "behind.git");
     tamper::rewind_main(&behind, c1);
     let empty_private = TestDb::new();
+    support::server::private_store(empty_private.url()).await;
     let mut avars = vars_on(&server, &behind);
     avars.insert(
         "SIGILLR_PRIVATE_DATABASE_URL".into(),
