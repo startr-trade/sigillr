@@ -2,7 +2,8 @@
 # Smoke test of the sigillr image (FEAT-023 R-1): it starts from environment configuration only,
 # runs as uid 65532 on a read-only root with no capabilities, reports ready through
 # `sigillr healthcheck`, leaks no secret value into its logs or layers, and refuses to start when a
-# required setting is missing.
+# required setting is missing; and it loads the built-in public roots, whose SOURCE and licence ship
+# in it (FTR-012).
 #
 #   scripts/image-smoke.sh <image>          e.g. scripts/image-smoke.sh sigillr:ci
 #
@@ -112,6 +113,16 @@ while IFS= read -r line; do
   [ -z "$line" ] && continue
   printf '%s' "$line" | jq -e . >/dev/null 2>&1 || fail "a log line is not structured: $line"
 done <"$logs"
+
+# image_has_public_roots (FTR-012): the default start loads the built-in public roots (at least
+# 100), and their provenance and licence ship in the image.
+public="$(sed -n 's/.*accepted issuers: operator=[0-9]* public=\([0-9]*\).*/\1/p' "$logs" | head -n1)"
+[ -n "$public" ] || fail "the start log has no 'accepted issuers: ... public=' line"
+[ "$public" -ge 100 ] || fail "only $public public roots loaded (expected at least 100)"
+docker cp "$name:/usr/share/doc/sigillr/public-roots/SOURCE" "$tmp/public-roots-SOURCE" >/dev/null \
+  || fail "the image lacks /usr/share/doc/sigillr/public-roots/SOURCE"
+docker cp "$name:/usr/share/doc/sigillr/public-roots/LICENSE-CDLA-Permissive-2.0" "$tmp/public-roots-LICENSE" >/dev/null \
+  || fail "the image lacks the public roots' licence"
 
 docker rm -f "$name" >/dev/null
 

@@ -453,3 +453,98 @@ async fn ca_key_without_revocation_inputs_is_unknown() {
     assert_eq!(res.status, 503, "{}", res.body);
     assert_eq!(res.error(), "certificate_status_unknown");
 }
+
+/// A server accepting the test root and, as its public set, the fixture public root, at the
+/// public fixtures' epoch plus one minute, with every responder served (FTR-012).
+async fn public_server() -> TestServer {
+    let s = TestServer::start_with(Options {
+        accepted_issuers: Some(TestCa::root_path()),
+        public_roots_file: Some(TestCa::pub_root_path()),
+        start: Some(TestCa::pub_epoch() + Duration::minutes(1)),
+        ..Options::default()
+    })
+    .await;
+    TestCa::serve_all(&s.fetch);
+    TestCa::serve_public(&s.fetch);
+    s
+}
+
+/// Binds fixture `name`, issued under the fixture public root, to `user_id` without a revocation
+/// check, and stores its revocation inputs.
+async fn bind_public_unchecked(s: &TestServer, name: &str, user_id: &str) -> UserId {
+    let deps = &s.service.account;
+    let chain = TestCa::presented(name);
+    let cert = sigillr_pki::cert::parse_client_cert(&chain).expect("parses");
+    let trust = sigillr_pki::TrustAnchors::empty()
+        .with_public_roots_from(&TestCa::pub_root_path())
+        .expect("public root");
+    let issuer = trust
+        .verify(&chain, s.service.clock.now())
+        .expect("chains to the public root");
+    assert_eq!(issuer.origin, sigillr_pki::AnchorOrigin::Public);
+    let checked = sigillr_account::CheckedCert {
+        cert: cert.clone(),
+        issuer: Some(issuer.clone()),
+    };
+    let form = SignUp {
+        user_id: user_id.to_owned(),
+        pseudonym: None,
+        notice: Some(sigillr_account::NoticeAck::of(
+            &sigillr_account::notice::CURRENT,
+        )),
+    };
+    let done = register(deps, checked, form).await.expect("registered");
+    record_revocation_inputs(deps, &done.user_id, &cert, &issuer)
+        .await
+        .expect("inputs stored");
+    done.user_id
+}
+
+/// The revoke op the registry holds for `user` at the head, if any.
+fn revoke_op_of(s: &TestServer, user: &UserId) -> Option<String> {
+    let dir = format!("{}/", sigillr_store::layout::ops_dir(user));
+    s.files_containing("op: revoke")
+        .into_iter()
+        .filter_map(|p| p.split_once(':').map(|(_, path)| path.to_owned()))
+        .filter(|p| p.starts_with(&dir))
+        .filter_map(|p| s.read(&p))
+        .map(|b| String::from_utf8(b).expect("utf-8"))
+        .next()
+}
+
+/// FTR-012 supporting: a certificate under a public CA takes FEAT-017's path unchanged. OCSP
+/// answers revoked: login is refused `key_revoked`, and the revocation is committed naming the
+/// public CA. With the OCSP responder down, the CRL that lists it gives the same answer.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_ca_revocation_checked() {
+    // (a) OCSP answers revoked.
+    let s = public_server().await;
+    let user = bind_public_unchecked(&s, "pub_revoked", "rita-ocsp").await;
+    s.fetch.clear_calls();
+    let me = s.client(Some("pub_revoked")).get_json("/me").await;
+    assert_eq!(me.status, 403, "{}", me.body);
+    assert_eq!(me.json()["error"], "key_revoked");
+    assert_eq!(s.fetch.kinds(), vec![FetchKind::Ocsp]);
+    past_cache(&s);
+    s.run_sweep().await.expect("sweep runs");
+    let op = revoke_op_of(&s, &user).expect("a revoke op for rita-ocsp");
+    for line in ["op: revoke", "by: ca", "Example Public Personal CA"] {
+        assert!(op.contains(line), "{line:?} not in\n{op}");
+    }
+
+    // (b) The OCSP responder is down: the CRL lists the certificate.
+    let s = public_server().await;
+    s.fetch.set_down("ocsp.public-test.invalid", true);
+    let user = bind_public_unchecked(&s, "pub_revoked", "rita-crl").await;
+    s.fetch.clear_calls();
+    let me = s.client(Some("pub_revoked")).get_json("/me").await;
+    assert_eq!(me.status, 403, "{}", me.body);
+    assert_eq!(me.json()["error"], "key_revoked");
+    assert_eq!(s.fetch.kinds(), vec![FetchKind::Ocsp, FetchKind::Crl]);
+    past_cache(&s);
+    s.run_sweep().await.expect("sweep runs");
+    let op = revoke_op_of(&s, &user).expect("a revoke op for rita-crl");
+    assert!(op.contains("Example Public Personal CA"), "{op}");
+    assert!(op.contains("source: crl"), "{op}");
+}

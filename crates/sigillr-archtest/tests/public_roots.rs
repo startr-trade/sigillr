@@ -128,7 +128,6 @@ fn public_roots_bundle_is_recent() {
 /// R-1 supporting. The CDLA-Permissive-2.0 text ships beside the bundle: in both release archives
 /// and in the image, with `SOURCE`.
 #[test]
-#[ignore = "until FTR-012 T9"]
 fn public_roots_licence_ships() {
     let licence = read(&format!("{DIR}/LICENSE-CDLA-Permissive-2.0"));
     assert!(
