@@ -4209,6 +4209,7 @@ dependencies = [
  "rustls",
  "secrecy",
  "sigillr-pki",
+ "sigillr-testkit",
  "tempfile",
  "thiserror",
  "tokio",
@@ -4321,16 +4322,18 @@ dependencies = [
  "getrandom 0.2.17",
  "gix",
  "p256",
+ "secrecy",
  "serde_json",
  "sha2 0.10.9",
  "sigillr-model",
+ "sigillr-pg",
  "sigillr-pki",
  "sigillr-store",
- "sqlx",
  "ssh-key",
  "tempfile",
  "time",
  "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
