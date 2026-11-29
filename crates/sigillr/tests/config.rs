@@ -511,3 +511,137 @@ fn audit_settings_required_with_endpoint() {
         "{e}"
     );
 }
+
+/// A started service over a fresh index (the private store unreachable, which start allows) with
+/// `extra` settings on top of the required ones.
+async fn service_with(
+    extra: &[(&str, &str)],
+) -> (
+    sigillr::service::Service,
+    sigillr_testkit::pg::TestDb,
+    sigillr_testkit::TempRegistry,
+) {
+    let mut reg = sigillr_testkit::TempRegistry::new();
+    reg.close();
+    let db = sigillr_testkit::pg::TestDb::new();
+    let mut vars = required();
+    vars.insert(
+        "SIGILLR_REGISTRY_PATH".into(),
+        reg.path().to_str().expect("utf8").into(),
+    );
+    vars.insert(
+        "SIGILLR_REGISTRY_SIGNING_KEY_FILE".into(),
+        reg.signing_key_path().to_str().expect("utf8").into(),
+    );
+    vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().into());
+    vars.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        "postgres://u:p@127.0.0.1:1/private".into(),
+    );
+    vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
+    for (k, v) in extra {
+        vars.insert((*k).into(), (*v).into());
+    }
+    let config = Config::from_map(&vars).expect("config");
+    let service = sigillr::service::Service::start(config)
+        .await
+        .expect("starts");
+    (service, db, reg)
+}
+
+/// A writer into a shared buffer, for capturing the start log.
+#[derive(Clone, Default)]
+struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Buf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `trust_sets` run under a subscriber writing into a buffer: its result and the log text.
+fn trust_sets_logged(
+    service: &sigillr::service::Service,
+) -> (
+    Result<
+        (
+            std::sync::Arc<sigillr_pki::TrustAnchors>,
+            std::sync::Arc<sigillr_pki::TrustAnchors>,
+        ),
+        sigillr::serve::ServeError,
+    >,
+    String,
+) {
+    let buf = Buf::default();
+    let writer = buf.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let r = tracing::subscriber::with_default(subscriber, || sigillr::serve::trust_sets(service));
+    let log = String::from_utf8(buf.0.lock().unwrap().clone()).expect("utf-8 log");
+    (r, log)
+}
+
+/// FTR-012 R-5 supporting: a public root file that holds no certificate stops the start with
+/// exit code 78, and the message names `SIGILLR_PUBLIC_ROOTS_FILE`.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_roots_file_unusable_stops_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("not-roots.pem");
+    std::fs::write(&file, "no certificate here\n").unwrap();
+    let (service, _db, _reg) =
+        service_with(&[("SIGILLR_PUBLIC_ROOTS_FILE", file.to_str().unwrap())]).await;
+    let (r, _) = trust_sets_logged(&service);
+    let e = r
+        .err()
+        .expect("an unusable public root file stops the start");
+    assert_eq!(sigillr::serve::exit_code(&e), 78);
+    assert!(
+        e.to_string().contains("SIGILLR_PUBLIC_ROOTS_FILE"),
+        "message: {e}"
+    );
+    // Off, the same file is ignored with a warning, and the start goes on.
+    let (service, _db2, _reg2) = service_with(&[
+        ("SIGILLR_PUBLIC_ROOTS", "false"),
+        ("SIGILLR_PUBLIC_ROOTS_FILE", file.to_str().unwrap()),
+    ])
+    .await;
+    let (r, log) = trust_sets_logged(&service);
+    assert!(r.is_ok());
+    assert!(
+        log.contains("SIGILLR_PUBLIC_ROOTS_FILE is ignored: public roots are off"),
+        "{log}"
+    );
+    assert!(log.contains("public=0"), "{log}");
+}
+
+/// FTR-012 R-5 supporting: by default the built-in bundle is on, and the start logs its count.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_roots_defaults_on_with_builtin_bundle() {
+    let (service, _db, _reg) = service_with(&[]).await;
+    assert!(service.config.web.public_roots);
+    assert!(service.config.web.public_roots_file.is_none());
+    let (r, log) = trust_sets_logged(&service);
+    let (person, client) = r.expect("the built-in bundle loads");
+    let line = log
+        .lines()
+        .find(|l| l.contains("accepted issuers: operator=0 public="))
+        .unwrap_or_else(|| panic!("no start line: {log}"));
+    let n: usize = line
+        .rsplit("public=")
+        .next()
+        .and_then(|t| t.split_whitespace().next())
+        .and_then(|t| t.parse().ok())
+        .expect("a count");
+    assert!(n >= 100, "{line}");
+    assert_eq!(person.count(sigillr_pki::AnchorOrigin::Public), n);
+    assert_eq!(client.count(sigillr_pki::AnchorOrigin::Public), 0);
+}

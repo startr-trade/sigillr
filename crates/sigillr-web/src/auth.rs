@@ -156,7 +156,13 @@ pub(crate) fn wording(
         Refusal::IssuerNotAccepted => (
             "Issuer not accepted",
             "The certificate was issued by a certificate authority this site does not accept.",
-            "Use a self-signed certificate, or one from an accepted issuer.",
+            "Use a self-signed certificate, or a personal certificate from an accepted or public certificate authority, installed with its intermediate certificates.",
+            None,
+        ),
+        Refusal::ServerCertificate => (
+            "Server certificate",
+            "This certificate was issued to a web server, not to a person.",
+            "Use a personal certificate (one for client authentication or email), or a self-signed one.",
             None,
         ),
         Refusal::NotBound => (

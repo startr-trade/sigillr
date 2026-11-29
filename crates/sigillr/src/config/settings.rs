@@ -142,6 +142,8 @@ pub static SETTINGS: &[Setting] = &[
     s("CRL cache size", "SIGILLR_REVOCATION_CRL_CACHE_BYTES", Kind::Text, Value("64MiB"), false, "FEAT-017"),
     s("revocation fetches to private addresses", "SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES", Kind::Text, Value("false"), false, "FEAT-017"),
     s("accepted certificate issuers", "SIGILLR_ACCEPTED_ISSUERS", Kind::Path, Unset, false, "FEAT-016, FEAT-017"),
+    s("accept public certificate authorities", "SIGILLR_PUBLIC_ROOTS", Kind::Text, Value("true"), false, "FTR-012"),
+    s("public root bundle, replacing the built-in one", "SIGILLR_PUBLIC_ROOTS_FILE", Kind::Path, Unset, false, "FTR-012"),
     s("OIDC operator clients file", "SIGILLR_CLIENTS_FILE", Kind::Path, Unset, false, "FEAT-018"),
     s("client registration initial token hashes", "SIGILLR_DCR_INITIAL_TOKEN_HASHES", Kind::Text, Unset, true, "FEAT-018"),
     s("sealer", "SIGILLR_SEALER", Kind::Text, Value("local"), false, "FEAT-018"),

@@ -94,6 +94,11 @@ pub struct WebSettings {
     pub cert_origin_tls: Option<TlsFiles>,
     /// A PEM bundle of the accepted certificate issuers; `None` accepts self-signed only.
     pub accepted_issuers: Option<PathBuf>,
+    /// Whether certificates from public CAs are accepted (`SIGILLR_PUBLIC_ROOTS`, true; FTR-012).
+    pub public_roots: bool,
+    /// A PEM bundle replacing the built-in public roots (`SIGILLR_PUBLIC_ROOTS_FILE`); `None` is
+    /// the built-in bundle.
+    pub public_roots_file: Option<PathBuf>,
     /// The form-token key (secret; its `Debug` prints nothing of it).
     pub csrf_key: sigillr_web::CsrfKey,
     /// How long a key ticket stays open.
@@ -661,6 +666,8 @@ impl Config {
             _ => None,
         };
         let accepted_issuers = raw.text("SIGILLR_ACCEPTED_ISSUERS").map(PathBuf::from);
+        let public_roots = raw.parse("SIGILLR_PUBLIC_ROOTS", parse::boolean);
+        let public_roots_file = raw.text("SIGILLR_PUBLIC_ROOTS_FILE").map(PathBuf::from);
         let csrf_key = raw.parse("SIGILLR_CSRF_KEY", |t| {
             sigillr_web::CsrfKey::from_base64(t).map_err(|_| "must be 32 bytes in base64".into())
         });
@@ -837,6 +844,8 @@ impl Config {
                 },
                 cert_origin_tls,
                 accepted_issuers,
+                public_roots: public_roots?,
+                public_roots_file,
                 csrf_key: csrf_key?,
                 key_ticket_ttl: key_ticket_ttl?,
                 shutdown_grace: shutdown_grace?,

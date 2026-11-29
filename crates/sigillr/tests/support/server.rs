@@ -48,6 +48,10 @@ pub struct Options {
     pub audit: Option<Arc<dyn sigillr_model::AuditSink>>,
     /// The full-rehash schedule (DEF-007); `None`: the service's constants.
     pub rehash: Option<sigillr::service::RehashSchedule>,
+    /// `SIGILLR_PUBLIC_ROOTS_FILE` (FTR-012); `None`: the built-in bundle.
+    pub public_roots_file: Option<PathBuf>,
+    /// `SIGILLR_PUBLIC_ROOTS` (FTR-012); `None`: the default (on).
+    pub public_roots: Option<bool>,
 }
 
 /// A running server.
@@ -129,6 +133,15 @@ impl TestServer {
                 "SIGILLR_ACCEPTED_ISSUERS".into(),
                 path.to_str().expect("utf-8").into(),
             );
+        }
+        if let Some(path) = &opts.public_roots_file {
+            vars.insert(
+                "SIGILLR_PUBLIC_ROOTS_FILE".into(),
+                path.to_str().expect("utf-8").into(),
+            );
+        }
+        if let Some(on) = opts.public_roots {
+            vars.insert("SIGILLR_PUBLIC_ROOTS".into(), on.to_string());
         }
         vars.extend(
             env.iter()

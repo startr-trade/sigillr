@@ -53,7 +53,9 @@ async fn client_registration_records_type() {
     .await;
 
     // (a) The clients file: one confidential, one public client.
-    let provider = sigillr::serve::oidc_provider(&server.service).expect("provider");
+    let (person, client) = sigillr::serve::trust_sets(&server.service).expect("trust sets");
+    let provider =
+        sigillr::serve::oidc_provider(&server.service, &person, &client).expect("provider");
     let koshr = provider
         .clients
         .get(&ClientId("koshr".into()))
@@ -184,4 +186,57 @@ async fn client_registration_records_type() {
         res.header("www-authenticate"),
         Some("Bearer error=\"invalid_token\"")
     );
+}
+
+/// FTR-012 (decision of 2026-11-28): `tls_client_auth` trusts only the operator's issuers. A
+/// client registered with `pub_client`'s subject DN is refused `invalid_client` when it presents
+/// `pub_client`, although the public roots are on and the same chain logs a person in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn tls_client_auth_ignores_public_roots() {
+    use support::TestCa;
+    use support::oidc::{CONFIDENTIAL_CLIENT, OidcTestClient, REDIRECT, RpKind};
+
+    let dn = sigillr_pki::subject_dn(TestCa::leaf("pub_client").as_ref()).expect("DN");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("clients.yaml");
+    let yaml = format!(
+        "clients:\n\
+         \x20 - client_id: {CONFIDENTIAL_CLIENT}\n\
+         \x20   client_name: Server app\n\
+         \x20   client_type: confidential\n\
+         \x20   token_endpoint_auth_method: tls_client_auth\n\
+         \x20   tls_client_auth_subject_dn: {}\n\
+         \x20   redirect_uris: [{REDIRECT}]\n",
+        serde_json::Value::String(dn.clone())
+    );
+    std::fs::write(&file, yaml).expect("clients file");
+    let server = TestServer::start_with_env(
+        Options {
+            accepted_issuers: Some(TestCa::root_path()),
+            public_roots_file: Some(TestCa::pub_root_path()),
+            ..Options::default()
+        },
+        &[("SIGILLR_CLIENTS_FILE", file.to_str().expect("utf-8"))],
+    )
+    .await;
+
+    // The provider's two sets: the login set holds the public root, the client set does not.
+    let (person, client) = sigillr::serve::trust_sets(&server.service).expect("trust sets");
+    let provider =
+        sigillr::serve::oidc_provider(&server.service, &person, &client).expect("provider");
+    let chain = TestCa::presented("pub_client");
+    let now = server.service.clock.now();
+    assert!(provider.person_trust.verify(&chain, now).is_ok());
+    assert_eq!(
+        provider.client_trust.verify(&chain, now).err(),
+        Some(sigillr_pki::TrustError::NotAccepted)
+    );
+
+    // Over the wire: the token endpoint refuses the client before it looks at the code.
+    let rp = OidcTestClient::new(server.addr, RpKind::Confidential("pub_client")).await;
+    let res = rp
+        .exchange("not-a-code", &support::oidc::verifier(1), 0)
+        .await;
+    assert_eq!(res.json()["error"], "invalid_client", "{}", res.body);
 }

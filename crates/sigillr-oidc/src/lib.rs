@@ -157,8 +157,12 @@ pub struct Provider {
     pub clients: Arc<ClientRegistry>,
     /// The private store, index, clock and audit sink.
     pub account: Arc<AccountDeps>,
-    /// The accepted certificate issuers (`SIGILLR_ACCEPTED_ISSUERS`), for `tls_client_auth`.
-    pub trust: Arc<TrustAnchors>,
+    /// The operator's accepted issuers only (`SIGILLR_ACCEPTED_ISSUERS`), for `tls_client_auth`
+    /// (RFC 8705 §2.1). The public roots are never trusted here: `tls_client_auth` matches a
+    /// subject DN, which any public CA could issue (FTR-012).
+    pub client_trust: Arc<TrustAnchors>,
+    /// The login trust set (operator and public roots), for the refresh re-check.
+    pub person_trust: Arc<TrustAnchors>,
 }
 
 impl std::fmt::Debug for Provider {

@@ -220,7 +220,7 @@ pub async fn refresh(
     // 3. Re-check the login key, before any lock: a CA check can take seconds.
     let check = LoginCheck::new(
         p.account.index.clone(),
-        Arc::clone(&p.trust),
+        Arc::clone(&p.person_trust),
         Arc::new(CaChecks::new(Arc::clone(&p.account))),
         Arc::clone(&p.account.clock),
     );
