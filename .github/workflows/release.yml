@@ -391,11 +391,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sigillr-image
+      # DEF-019: the image job writes an OCI archive, which Trivy reads only as an unpacked folder.
+      - name: unpack the OCI archive (Trivy reads an OCI layout as a folder)
+        run: mkdir sigillr-image-oci && tar -xf sigillr-image.tar -C sigillr-image-oci
       - name: trivy image over the image archive
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          input: sigillr-image.tar
+          input: sigillr-image-oci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
@@ -405,7 +408,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          input: sigillr-image.tar
+          input: sigillr-image-oci
           format: cyclonedx
           output: sigillr-image.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
