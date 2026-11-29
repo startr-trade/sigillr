@@ -87,8 +87,17 @@ fn parse_seg_name(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// fsync a directory, on Unix. Elsewhere a directory cannot be opened as a file, and the call
+/// succeeds without doing anything, as the registry store's does (DEF-013).
+#[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
+}
+
+/// fsync a directory, on Unix; here it succeeds without doing anything (DEF-013).
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Writes `contents` to `dir/name` atomically (temporary file, fsync, rename, fsync of the dir).
@@ -575,6 +584,14 @@ mod tests {
     use crate::verify::verify_chain;
     use sigillr_model::{Actor, Subject, UserId};
     use time::macros::datetime;
+
+    /// DEF-013 R-2: syncing the spool's directory succeeds on every system (on Unix it is
+    /// synced, elsewhere it cannot be opened and is skipped), so the spool opens.
+    #[test]
+    fn spool_opens_where_a_directory_cannot_be_synced() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        sync_dir(dir.path()).expect("the directory sync succeeds");
+    }
 
     fn ev(i: usize) -> AuditEvent {
         AuditEvent {

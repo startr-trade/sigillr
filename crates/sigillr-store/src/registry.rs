@@ -234,8 +234,11 @@ fn sync_dir(_dir: &Path) {
 fn sync_object(objects: &Path, id: &gix::oid) {
     let hex = id.to_hex().to_string();
     let dir = objects.join(&hex[..2]);
-    if let Ok(f) = File::open(dir.join(&hex[2..])) {
-        let _ = f.sync_all();
+    let file = dir.join(&hex[2..]);
+    if file.is_file() {
+        // through the handle the system allows (DEF-013): a read-only one on Unix, a writable
+        // one elsewhere
+        let _ = crate::clone::fsync_path(&file);
         sync_dir(&dir);
     }
 }
@@ -771,8 +774,9 @@ fn checked_entry(
 /// fsync the ref file and its reflog.
 fn sync_ref(path: &Path) {
     for p in [path.join(MAIN), path.join("logs").join(MAIN)] {
-        if let Ok(f) = File::open(&p) {
-            let _ = f.sync_all();
+        if p.is_file() {
+            // through the handle the system allows (DEF-013)
+            let _ = crate::clone::fsync_path(&p);
         }
     }
     sync_dir(&path.join("refs/heads"));

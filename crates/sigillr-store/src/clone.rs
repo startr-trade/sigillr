@@ -86,12 +86,48 @@ fn sync_signature() -> gix::actor::Signature {
     }
 }
 
-/// fsync a file, or a directory on Unix (elsewhere a directory cannot be opened to sync).
-fn fsync_path(path: &Path) -> io::Result<()> {
-    if path.is_dir() && !cfg!(unix) {
+/// fsync a file, or a directory on Unix (elsewhere a directory cannot be opened to sync, and
+/// the call succeeds without doing anything). On Unix a file is synced through a handle opened
+/// for reading; elsewhere through one opened for writing, which Windows needs (DEF-013).
+pub(crate) fn fsync_path(path: &Path) -> io::Result<()> {
+    if path.is_dir() {
+        #[cfg(unix)]
+        return File::open(path)?.sync_all();
+        #[cfg(not(unix))]
         return Ok(());
     }
-    File::open(path)?.sync_all()
+    #[cfg(unix)]
+    return File::open(path)?.sync_all();
+    #[cfg(not(unix))]
+    return sync_through_write_handle(path);
+}
+
+/// fsync a file through a handle opened for writing. A loose object is written read-only, and
+/// such a file cannot be opened for writing: when the open is refused (`PermissionDenied`) and
+/// the file's permissions say read-only, the read-only flag is cleared for the sync and set
+/// again whether the sync succeeded or not, and the sync's result is returned. Any other error
+/// is returned. Used on systems other than Unix; compiled everywhere so its test runs on each.
+#[cfg_attr(unix, allow(dead_code))]
+fn sync_through_write_handle(path: &Path) -> io::Result<()> {
+    let refused = match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(f) => return f.sync_all(),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => e,
+        Err(e) => return Err(e),
+    };
+    let perms = std::fs::metadata(path)?.permissions();
+    if !perms.readonly() {
+        return Err(refused);
+    }
+    let mut writable = perms.clone();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    std::fs::set_permissions(path, writable)?;
+    let synced = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.sync_all());
+    let _ = std::fs::set_permissions(path, perms);
+    synced
 }
 
 /// fsync a directory, on Unix only.
@@ -504,6 +540,38 @@ impl Drop for Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DEF-013 R-2: a read-only file (a loose object) and a directory are synced without an
+    /// error, and the file stays read-only; the write-handle path Windows takes runs here too.
+    #[test]
+    fn promoted_object_is_synced_through_a_writable_handle() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("object");
+        std::fs::write(&file, b"loose object").expect("write");
+        let mut perms = std::fs::metadata(&file).expect("meta").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).expect("read-only");
+        fsync_path(&file).expect("a read-only file is synced");
+        assert!(
+            std::fs::metadata(&file)
+                .expect("meta")
+                .permissions()
+                .readonly()
+        );
+        sync_through_write_handle(&file).expect("synced through a writable handle");
+        assert!(
+            std::fs::metadata(&file)
+                .expect("meta")
+                .permissions()
+                .readonly(),
+            "the file is read-only again"
+        );
+        fsync_path(dir.path()).expect("a directory is synced, or skipped");
+        let mut perms = std::fs::metadata(&file).expect("meta").permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&file, perms).expect("writable for removal");
+    }
     use crate::registry::{Registry, RegistryConfig};
     use crate::sign::Signer;
 
