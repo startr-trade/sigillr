@@ -1994,7 +1994,7 @@ mod tests {
                     "kind {}: {out:?}",
                     kind % KINDS
                 );
-                if kind % KINDS == 0 {
+                if kind.is_multiple_of(KINDS) {
                     last = resp;
                 }
                 kind += 1;
