@@ -642,6 +642,8 @@ async fn start_without_recorded_head_refuses_until_init_or_adopt() {
     // (1) a registry made by Registry::init alone: no record, and the start is refused
     let setup = Setup::new();
     let root = setup.root();
+    // the private store migrated (as the migration Job does), with nothing recorded
+    setup.private().await;
     let e = refused(setup.start(Options::default()).await);
     match &e {
         StartError::Registry(StoreError::NotRecorded { head }) => assert_eq!(*head, root),
