@@ -35,7 +35,7 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test
+.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -96,9 +96,9 @@ endif
 
 test-pg: ## The PostgreSQL tests (the #[ignore]d ones; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability)'
+	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'
 else
-	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored \
+	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer \
 	  --skip dashboards_show_data_from_running_instance --skip alert_rules_read_only_emitted_metrics \
 	  --skip observability_check_runs_against_given_grafana --skip check_given_grafana_from_env
 endif
@@ -176,3 +176,14 @@ quickstart-down:
 
 quickstart-test: ## The quickstart's container checks, both scripts (the PowerShell one when pwsh is installed), against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
 	$(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
+
+# The local Sigstore test (FEAT-025): cosign signs through a local Fulcio and Rekor that trust a
+# local Sigillr. Heavy, on demand and nightly, never part of `make ci`. Needs `make image` first.
+sigstore-up: ## Start the local Sigstore stack and Sigillr on kind (scripts/sigstore/up.sh).
+	$(HEAVY_DOCKER) scripts/sigstore/up.sh
+
+sigstore-test: sigstore-up ## Run the local Sigstore test against the stack sigstore-up starts.
+	$(HEAVY) cargo test -p sigillr --locked --test sigstore_local -- --ignored --nocapture
+
+sigstore-down: ## Stop the port-forwards and delete the local Sigstore kind cluster.
+	scripts/sigstore/down.sh

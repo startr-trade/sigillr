@@ -7,3 +7,5 @@ deploy/tofu/envs/kind/*.tfstate*
 deploy/tofu/**/.terraform/
 # The quickstart's local state (FTR-003): certificates, keys and secrets
 deploy/quickstart/state/
+# The local Sigstore test's state, logs and pinned tools (FEAT-025)
+.sigstore/
