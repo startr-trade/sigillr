@@ -76,6 +76,19 @@ pub enum StoreError {
         /// The configured `SIGILLR_PUBLIC_ORIGIN`.
         configured: String,
     },
+    /// `.sigillr/format` names a layout scheme other than the one this build reads (FTR-015).
+    #[error(
+        "the registry uses layout scheme `{found}`, but this build reads only layout scheme \
+         `{expected}`; a registry made by a development build before this release must be made \
+         again: `sigillr registry init` on an empty directory, or `scripts/quickstart.sh --down` \
+         and then a new quickstart run"
+    )]
+    LayoutMismatch {
+        /// The scheme `.sigillr/format` names.
+        found: String,
+        /// The scheme this build reads ([`crate::layout::LAYOUT_SCHEME`]).
+        expected: &'static str,
+    },
     /// A record or the format marker could not be read.
     #[error(transparent)]
     Format(#[from] FormatError),
