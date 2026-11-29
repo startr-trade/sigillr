@@ -1172,7 +1172,9 @@ fn release_image_scan_reads_unpacked_oci_archive() {
     }
     let image = job(&jobs, "image");
     assert!(
-        image.body.contains("outputs: type=oci,dest=sigillr-image.tar"),
+        image
+            .body
+            .contains("outputs: type=oci,dest=sigillr-image.tar"),
         "the image job writes the OCI archive the scan unpacks"
     );
 }
