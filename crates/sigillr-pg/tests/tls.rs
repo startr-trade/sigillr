@@ -60,8 +60,7 @@ async fn plaintext_server_refuses_tls_and_is_classified() {
     let pool = sigillr_pg::pool(&secret(plain.url()), &tls_db.tls(), opts()).expect("a pool");
     let err = sigillr_pg::first_connection(&pool)
         .await
-        .err()
-        .expect("a plaintext server must be refused");
+        .expect_err("a plaintext server must be refused");
     assert!(err.is_tls_refusal(), "classified as a TLS refusal: {err}");
     assert!(
         err.to_string().contains("server does not support TLS"),

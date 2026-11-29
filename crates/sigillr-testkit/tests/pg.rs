@@ -68,8 +68,7 @@ fn tls_harness_serves_only_tls() {
         let plain = sigillr_pg::pool(&url, &DbTls::Off, opts()).expect("a pool");
         let err = sigillr_pg::first_connection(&plain)
             .await
-            .err()
-            .expect("plaintext must be refused");
+            .expect_err("plaintext must be refused");
         assert_eq!(
             err.code(),
             Some("28000"),
