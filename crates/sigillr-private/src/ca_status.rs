@@ -73,6 +73,16 @@ impl CaStatusTable {
         }))
     }
 
+    /// Deletes the row for `fp`, if any (FTR-011: a renewal moves the key to a new certificate,
+    /// so the old certificate's answer goes). Returns whether a row was deleted.
+    pub async fn delete(&self, fp: &Fingerprint) -> Result<bool, PrivateError> {
+        let done = sqlx::query("DELETE FROM ca_status WHERE fingerprint = $1")
+            .bind(fp.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Records the last answer for `fp`, replacing the earlier one. The row's `user_id` is the
     /// one in `revocation_inputs`; a key with no inputs row (a certificate checked before it is
     /// bound, at sign-up) gets no row, and `Ok(false)` says so.

@@ -2,6 +2,13 @@
 //! root and an intermediate CA, the leaves `ca_good`, `ca_revoked` and `ca_unknown`, the
 //! self-signed `s1` to `s4`, `s_rsa`, `expired` and `rsa1024`, and the two server certificates;
 //! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name.
+//! FTR-011 adds renewals (a new certificate over the same key, a new serial, a later end):
+//! `ca_good_renewed` (int), `ca_good_renewed_int2` (a second intermediate `int2` under the
+//! root), `ca_good_renewed_untrusted` (issuer `untrusted_ca`, not accepted),
+//! `ca_revoked_renewed` (revoked), `ca_good2` and `ca_good2_renewed` (a second identity's key),
+//! `s1_remade` (s1's key, self-signed again), their OCSP responses (`ocsp_good_<leaf>.der`,
+//! `ocsp_revoked_ca_revoked_renewed.der`, thisUpdate in `renewal.epoch`) and the CRLs
+//! `int_renewal.crl` and `int2.crl`, valid until 2045.
 
 use std::path::PathBuf;
 use std::sync::Arc;

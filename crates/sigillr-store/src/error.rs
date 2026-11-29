@@ -38,6 +38,10 @@ pub enum StoreError {
     /// The key is already revoked.
     #[error("the key is already revoked")]
     KeyAlreadyRevoked,
+    /// A renewal (FTR-011) would not extend the key: its recorded validity already ends at or
+    /// after the certificate's. Nothing was written.
+    #[error("the key's recorded validity already ends at or after the certificate's")]
+    NotLater,
     /// A precondition of the write did not hold at head; nothing was written.
     #[error("precondition failed: {0:?}")]
     PreconditionFailed(crate::edit::Precondition),

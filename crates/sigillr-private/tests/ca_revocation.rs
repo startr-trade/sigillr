@@ -288,3 +288,66 @@ async fn ca_status_row_keeps_serial() {
     assert_eq!(back.serial, None);
     assert!(back.reusable_status(t, "CN=int", &alice.serial).is_none());
 }
+
+/// FTR-011 T2: a renewal deletes the old certificate's rows. `revocation_inputs.delete` removes
+/// the identity's row (and not another identity's), and `ca_status.delete` removes the answer.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn revocation_inputs_delete_removes_row() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let alice = inputs("ca_good", "alice");
+    s.revocation_inputs().put(&alice).await.expect("put");
+    let t = epoch();
+    let row = CaStatusRow {
+        status: RowStatus::Good,
+        source: Some(Source::Ocsp),
+        checked_at: t,
+        fresh_until: Some(t + time::Duration::hours(1)),
+        revoked_at: None,
+        reason: None,
+        serial: Some(alice.serial.clone()),
+    };
+    s.ca_status()
+        .save(&alice.fingerprint, &row)
+        .await
+        .expect("save");
+
+    let bob = UserId::from_registry("bob").expect("user_id");
+    assert!(
+        !s.revocation_inputs()
+            .delete(&alice.fingerprint, &bob)
+            .await
+            .expect("delete"),
+        "another identity's row is kept"
+    );
+    assert!(
+        s.revocation_inputs()
+            .delete(&alice.fingerprint, &alice.user_id)
+            .await
+            .expect("delete")
+    );
+    assert_eq!(
+        s.revocation_inputs()
+            .get(&alice.fingerprint)
+            .await
+            .expect("get"),
+        None
+    );
+    assert!(
+        s.ca_status()
+            .delete(&alice.fingerprint)
+            .await
+            .expect("delete")
+    );
+    assert_eq!(
+        s.ca_status().load(&alice.fingerprint).await.expect("load"),
+        None
+    );
+    assert!(
+        !s.ca_status()
+            .delete(&alice.fingerprint)
+            .await
+            .expect("again")
+    );
+}
