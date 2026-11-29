@@ -139,6 +139,84 @@
         }
       }
     },
+    "/oauth2/par": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/par` (both hosts).",
+        "description": "Pushed Authorization Requests (RFC 9126). A public client pushes on the public host, optionally with a DPoP proof (`DPoP` header, or `dpop_jkt`; when both are sent they must agree); a confidential client pushes on the certificate host's alias (`mtls_endpoint_aliases.pushed_authorization_request_endpoint`) over mTLS. The request is validated as the authorisation endpoint would; the answer's `request_uri` is single use, bound to the client, and expires after `expires_in` seconds. Send it to the authorisation endpoint with `client_id`.",
+        "operationId": "par",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ParRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The request is stored; its single-use reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`, `invalid_scope`, `invalid_target`, `unsupported_response_type`, `request_not_supported` or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only POST is accepted"
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB"
+          },
+          "429": {
+            "description": "`slow_down` (with `Retry-After`): the client holds too many unused references",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the client registry or the private store cannot be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth2/register": {
       "post": {
         "tags": [
@@ -861,6 +939,16 @@
               "null"
             ]
           },
+          "post_logout_redirect_uris": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Where the end-session endpoint may return the browser (RP-Initiated Logout §3.1): `https`,\nor `http` on `127.0.0.1` for a confidential client; no fragment; matched exactly."
+          },
           "redirect_uris": {
             "type": [
               "array",
@@ -869,6 +957,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "require_pushed_authorization_requests": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the client's authorisation requests must be pushed (RFC 9126 §6); default false."
           },
           "response_types": {
             "type": [
@@ -922,7 +1017,10 @@
           "dpop_signing_alg_values_supported",
           "mtls_endpoint_aliases",
           "backchannel_logout_supported",
-          "backchannel_logout_session_supported"
+          "backchannel_logout_session_supported",
+          "pushed_authorization_request_endpoint",
+          "require_pushed_authorization_requests",
+          "end_session_endpoint"
         ],
         "properties": {
           "acr_values_supported": {
@@ -963,6 +1061,10 @@
               "type": "string"
             }
           },
+          "end_session_endpoint": {
+            "type": "string",
+            "description": "RP-Initiated Logout 1.0 (FTR-009), on the certificate host: ends the client's\nauthorisation for the person, who confirms with their certificate."
+          },
           "grant_types_supported": {
             "type": "array",
             "items": {
@@ -990,6 +1092,10 @@
               "type": "string"
             }
           },
+          "pushed_authorization_request_endpoint": {
+            "type": "string",
+            "description": "Pushed Authorization Requests (RFC 9126 §5, FTR-009), on the public host for public\nclients; confidential clients use the mTLS alias."
+          },
           "registration_endpoint": {
             "type": "string"
           },
@@ -998,6 +1104,10 @@
           },
           "request_uri_parameter_supported": {
             "type": "boolean"
+          },
+          "require_pushed_authorization_requests": {
+            "type": "boolean",
+            "description": "Whether every client must push its requests (`SIGILLR_REQUIRE_PAR`); a client's own\n`require_pushed_authorization_requests` applies either way."
           },
           "response_modes_supported": {
             "type": "array",
@@ -1530,9 +1640,14 @@
         "description": "The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.",
         "required": [
           "token_endpoint",
-          "userinfo_endpoint"
+          "userinfo_endpoint",
+          "pushed_authorization_request_endpoint"
         ],
         "properties": {
+          "pushed_authorization_request_endpoint": {
+            "type": "string",
+            "description": "The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009)."
+          },
           "token_endpoint": {
             "type": "string",
             "description": "The token endpoint for clients that authenticate with a certificate."
@@ -1641,6 +1756,108 @@
           "error_description": {
             "type": "string",
             "description": "What went wrong."
+          }
+        }
+      },
+      "ParRequest": {
+        "type": "object",
+        "description": "The form of a pushed request: the authorisation request's parameters, plus the client's\nauthentication (RFC 9126 §2.1).",
+        "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client assertion (`private_key_jwt`)."
+          },
+          "client_assertion_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`)."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client."
+          },
+          "code_challenge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The PKCE S256 challenge (required)."
+          },
+          "code_challenge_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`S256`."
+          },
+          "dpop_jkt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A public client's DPoP key thumbprint (RFC 9449 §10); taken from the `DPoP` proof when\nabsent."
+          },
+          "nonce": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Put in the ID token."
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A registered redirect URI."
+          },
+          "response_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`code`."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`openid`, optionally `offline_access`."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Returned with the code."
+          }
+        }
+      },
+      "ParResponse": {
+        "type": "object",
+        "description": "The PAR answer (RFC 9126 §2.2).",
+        "required": [
+          "request_uri",
+          "expires_in"
+        ],
+        "properties": {
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds until the reference expires."
+          },
+          "request_uri": {
+            "type": "string",
+            "description": "The single-use reference to send to the authorisation endpoint with `client_id`."
           }
         }
       },
