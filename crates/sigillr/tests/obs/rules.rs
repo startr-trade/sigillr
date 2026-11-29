@@ -85,6 +85,7 @@ mod tests {
             [
                 ("sigillr-second-factor", "KmsErrors"),
                 ("sigillr-revocation", "CaStatusUnknown"),
+                ("sigillr-revocation", "CaHoldsSurge"),
                 ("sigillr-audit", "SigillrAuditBacklog"),
             ]
         );
