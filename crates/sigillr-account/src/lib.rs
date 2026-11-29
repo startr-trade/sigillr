@@ -28,6 +28,7 @@ pub mod register;
 pub mod renew;
 pub mod renewal;
 pub mod second_factor;
+pub mod signing_keys;
 pub mod totp;
 pub mod webauthn;
 
