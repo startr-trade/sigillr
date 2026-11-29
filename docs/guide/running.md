@@ -336,12 +336,11 @@ never on a pull request.
 
 ## What later releases add
 
-The current build is the workspace skeleton: it has the command-line entry point and nothing that
-serves requests yet. Later releases add, in order, the registry repository and index, mutual-TLS
-login and key registration, public verification, revocation checks (CRL and OCSP), and the OpenID
-Connect provider. Each release's notes are under [Release notes](releases/README.md).
+This release serves the registry: mutual-TLS login and key registration, public verification,
+revocation checks and the OpenID Connect provider all work. The milestones that follow are on the
+[roadmap](roadmap.md). Each release's notes are under [Release notes](releases/README.md).
 
-The settings an instance will take are listed in [Configuration](configuration.md).
+The settings an instance takes are listed in [Configuration](configuration.md).
 
 ## Publishing this guide
 

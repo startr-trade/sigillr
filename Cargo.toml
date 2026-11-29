@@ -9,6 +9,7 @@ rust-version = "1.99"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/startr-trade/sigillr"
 homepage = "https://github.com/startr-trade/sigillr"
+documentation = "https://sigillr.startr.trade"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

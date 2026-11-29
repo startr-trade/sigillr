@@ -366,3 +366,35 @@ fn community_templates_present() {
         "blank issues are off"
     );
 }
+
+/// DOC-003 R-1: the README and the introduction say what the release does.
+#[test]
+fn readme_and_introduction_describe_working_release() {
+    let readme = read("README.md");
+    assert!(
+        readme.contains("https://sigillr.startr.trade"),
+        "README links the guide at sigillr.startr.trade"
+    );
+    assert!(
+        !readme.contains("github.io"),
+        "README names the old github.io address"
+    );
+    let status = section(&readme, "Status").to_lowercase();
+    let intro = read("docs/guide/introduction.md").to_lowercase();
+    for (name, text) in [("README Status", &status), ("introduction", &intro)] {
+        for phrase in [
+            "does not run yet",
+            "project is at its start",
+            "is at its start",
+        ] {
+            assert!(!text.contains(phrase), "{name} says `{phrase}`");
+        }
+    }
+    for word in ["register", "look up", "openid connect"] {
+        assert!(status.contains(word), "Status names `{word}`");
+    }
+    assert!(
+        readme.contains("The public instance is run by provr at sigillr.provr.dev."),
+        "README has the public-instance sentence"
+    );
+}
