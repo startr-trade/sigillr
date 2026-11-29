@@ -400,7 +400,9 @@ fn release_publishes_every_crate_sigillr_needs() {
             if pkg.publish.as_ref().is_some_and(Vec::is_empty) {
                 problems.push(format!("{name}: has publish = false, but sigillr needs it"));
             }
-            if pinned != Some(format!("={}", pkg.version).as_str()) {
+            // `sigillr` is the root: no crate depends on it, so it needs no entry.
+            let unneeded = name == "sigillr" && entry.is_none();
+            if !unneeded && pinned != Some(format!("={}", pkg.version).as_str()) {
                 problems.push(format!(
                     "{name}: its [workspace.dependencies] entry must carry version = \"={}\", has {pinned:?}",
                     pkg.version
