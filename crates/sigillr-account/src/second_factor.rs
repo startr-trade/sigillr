@@ -1865,6 +1865,7 @@ mod tests {
             let mut a = SoftAuthenticator::new_es256();
             let (r, u) = rig(limit, &a).await;
             let good = r.good(&u, &mut a, SESSION).await;
+            r.reset_spies();
             let corpus = unparseable(&good);
             for i in 0..(10 * limit as usize) {
                 let bad = &corpus[i % corpus.len()];

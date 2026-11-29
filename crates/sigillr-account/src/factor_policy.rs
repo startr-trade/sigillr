@@ -260,6 +260,7 @@ mod passkey_tests {
         r.totp(&u).await;
         r.enrol(&u, &a).await;
         let good = r.good(&u, &mut a, SESSION).await;
+        r.reset_spies();
         // A passkey under the Signed scope is refused without counting (no caller exists).
         let signed = prove_with(
             &r.sf(),

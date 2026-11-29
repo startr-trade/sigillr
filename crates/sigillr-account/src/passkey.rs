@@ -1001,6 +1001,19 @@ pub(crate) mod rig {
         pub(crate) fn checks(&self) -> usize {
             self.checker.calls.load(Ordering::SeqCst)
         }
+
+        /// Zeroes the spies after a test's setup (enrolment takes its own challenge).
+        pub(crate) fn reset_spies(&self) {
+            for c in [
+                &self.store.takes,
+                &self.store.lookups,
+                &self.store.handles,
+                &self.checker.calls,
+                &self.attempts.failures,
+            ] {
+                c.store(0, Ordering::SeqCst);
+            }
+        }
     }
 
     /// `json` with `response.<field>` decoded, changed by `f`, and encoded again.
