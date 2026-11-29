@@ -63,5 +63,9 @@ harness = false
 name = "second_factor"
 harness = false
 
+[[bench]]
+name = "passkey"
+harness = false
+
 [lints]
 workspace = true
