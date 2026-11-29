@@ -92,7 +92,7 @@ fn bench_renewal(c: &mut Criterion) {
     let db = TestDb::new();
     let clock = FixedClock::new(now);
     let d = rt.block_on(async {
-        let index = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let index = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("index");
         index

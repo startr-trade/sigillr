@@ -791,6 +791,7 @@ impl Config {
             },
             index: IndexConfig {
                 database_url: index_url?,
+                tls: sigillr_pg::DbTls::Off, // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
                 max_connections: index_max?,
                 follow_interval: follow?,
                 catchup_timeout: catchup?,

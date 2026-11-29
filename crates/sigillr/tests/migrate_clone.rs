@@ -133,9 +133,12 @@ fn text(o: &Output) -> (String, String) {
 }
 
 async fn next_hash(index: &TestDb) -> Option<String> {
-    let ix = Index::connect(IndexConfig::new(SecretString::from(index.url().to_owned())))
-        .await
-        .expect("connect");
+    let ix = Index::connect(IndexConfig::new(
+        SecretString::from(index.url().to_owned()),
+        index.tls(),
+    ))
+    .await
+    .expect("connect");
     ix.status().await.expect("status").next_hash
 }
 

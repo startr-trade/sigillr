@@ -296,9 +296,12 @@ async fn open_for_operator(path: Option<PathBuf>) -> Result<Opened, (u8, String)
         .check_migrated()
         .await
         .map_err(|e| fail(format!("cannot reach the private store: {e}")))?;
-    let index = Index::connect(IndexConfig::new(config.index.database_url.clone()))
-        .await
-        .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
+    let index = Index::connect(IndexConfig::new(
+        config.index.database_url.clone(),
+        config.index.tls.clone(),
+    ))
+    .await
+    .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
     Ok(Opened {
         cfg,
         registry,

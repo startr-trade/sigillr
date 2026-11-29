@@ -3,20 +3,23 @@
 //! order, `insert` in forward order.
 
 use sigillr_model::UserId;
+use sigillr_pg::GenericClient;
 use sigillr_store::IdentityDir;
-use sqlx::postgres::PgConnection;
 
 use crate::{IndexError, core, recovery};
 
 /// Deletes every projection's rows for `ids`, last projection first.
-pub(crate) async fn delete(tx: &mut PgConnection, ids: &[UserId]) -> Result<(), IndexError> {
+pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
     recovery::delete(tx, ids).await?;
     core::delete(tx, ids).await?;
     Ok(())
 }
 
 /// Inserts every projection's rows for `dirs`, first projection first.
-pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Result<(), IndexError> {
+pub(crate) async fn insert(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
     core::insert(tx, dirs).await?;
     recovery::insert(tx, dirs).await?;
     Ok(())

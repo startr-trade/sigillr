@@ -46,7 +46,7 @@ impl Env {
         tr.close();
         let registry = Arc::new(Registry::open(tr.config()).expect("open"));
         let db = TestDb::new();
-        let index = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let index = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("index");
         index

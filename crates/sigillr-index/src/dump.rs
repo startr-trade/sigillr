@@ -1,8 +1,7 @@
 //! A dump of every answer, for tests that compare two indexes.
 
 use sigillr_model::{CommitId, KeyRecord, UserId};
-use sqlx::postgres::PgPool;
-use sqlx::{AssertSqlSafe, Connection};
+use sigillr_pg::{IsolationLevel, Pool};
 
 use crate::core::{IDENTITY_COLS, KEY_COLS, identity_from_row, key_from_row};
 use crate::schema::commit_id;
@@ -19,30 +18,28 @@ pub struct IndexDump {
     pub keys: Vec<(UserId, KeyRecord)>,
 }
 
-pub(crate) async fn dump(pool: &PgPool) -> Result<IndexDump, IndexError> {
-    let mut conn = pool.acquire().await?;
-    let mut tx = conn.begin().await?;
-    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
+pub(crate) async fn dump(pool: &Pool) -> Result<IndexDump, IndexError> {
+    let mut conn = pool.get().await?;
+    let tx = conn
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
         .await?;
-    let commit: String = sqlx::query_scalar("SELECT commit FROM index_meta")
-        .fetch_optional(&mut *tx)
+    let st = tx.prepare_cached("SELECT commit FROM index_meta").await?;
+    let commit: String = tx
+        .query_opt(&st, &[])
         .await?
-        .ok_or(IndexError::Empty)?;
-    let rows = sqlx::query(AssertSqlSafe(format!(
-        "SELECT {IDENTITY_COLS} FROM identities i ORDER BY i.user_id"
-    )))
-    .fetch_all(&mut *tx)
-    .await?;
+        .ok_or(IndexError::Empty)?
+        .try_get(0)?;
+    let sql = format!("SELECT {IDENTITY_COLS} FROM identities i ORDER BY i.user_id");
+    let rows = tx.query(sql.as_str(), &[]).await?;
     let identities = rows
         .iter()
         .map(identity_from_row)
         .collect::<Result<_, _>>()?;
-    let rows = sqlx::query(AssertSqlSafe(format!(
-        "SELECT {KEY_COLS} FROM keys k ORDER BY k.fingerprint"
-    )))
-    .fetch_all(&mut *tx)
-    .await?;
+    let sql = format!("SELECT {KEY_COLS} FROM keys k ORDER BY k.fingerprint");
+    let rows = tx.query(sql.as_str(), &[]).await?;
     let keys = rows.iter().map(key_from_row).collect::<Result<_, _>>()?;
     tx.commit().await?;
     Ok(IndexDump {
