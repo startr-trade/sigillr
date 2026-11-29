@@ -1,7 +1,11 @@
 //! Property tests on the passkey answer's phase-1 parse (FTR-010 §8): it is total, and an `Ok`
-//! holds every mandatory part. The Design's peak-allocation bound needs a counting global
-//! allocator, which the workspace's `forbid(unsafe_code)` rules out here; it waits on the
-//! coordinator's answer.
+//! holds every mandatory part, each within its §3b bound.
+//!
+//! Allocation is bounded by construction, not measured by an allocator (the workspace forbids
+//! `unsafe`; the coordinator's decision of 2026-11-29): every length is checked against its
+//! bound before its bytes are decoded, copied or collected. Here, every accepted parse keeps
+//! decoded parts whose lengths sum to at most the input's length (fixed overhead: 0 bytes, since
+//! each part decodes from its own base64url text, which is longer than it).
 //!
 //! Proptest runs 2 000 cases per property; `PROPTEST_CASES` overrides it in the full tier.
 
@@ -110,9 +114,25 @@ fn unb64(s: &str) -> Vec<u8> {
 }
 
 /// One input through both parsers: never a panic, and an `Ok` that holds every mandatory part
-/// exactly as sent.
+/// exactly as sent, each within its bound, their sum within the input's length.
 fn check_parse(bytes: &[u8]) {
+    use sigillr_account::webauthn::limits::*;
     if let Ok(p) = ParsedAssertion::parse(bytes) {
+        let parts = [
+            p.credential_id().len(),
+            p.client_data_json().len(),
+            p.authenticator_data().len(),
+            p.signature().len(),
+            p.user_handle().map_or(0, <[u8]>::len),
+        ];
+        assert!(parts[0] <= MAX_CREDENTIAL_ID && parts[1] <= MAX_CLIENT_DATA);
+        assert!((MIN_AUTH_DATA..=MAX_AUTH_DATA).contains(&parts[2]));
+        assert!((MIN_SIGNATURE..=MAX_SIGNATURE).contains(&parts[3]) && parts[4] <= MAX_USER_HANDLE);
+        assert!(
+            parts.iter().sum::<usize>() <= bytes.len(),
+            "{parts:?} for {} bytes",
+            bytes.len()
+        );
         let o = oracle(bytes);
         assert_eq!(p.client_data_json(), unb64(&o.client_data_json).as_slice());
         assert_eq!(
@@ -125,6 +145,8 @@ fn check_parse(bytes: &[u8]) {
         );
     }
     if let Ok(p) = ParsedRegistration::parse(bytes) {
+        let (id, cd) = (p.credential_id().len(), p.client_data_json().len());
+        assert!(id <= MAX_CREDENTIAL_ID && cd <= MAX_CLIENT_DATA && id + cd <= bytes.len());
         let o = oracle(bytes);
         assert_eq!(p.client_data_json(), unb64(&o.client_data_json).as_slice());
     }

@@ -55,6 +55,8 @@ mod tests {
     use super::*;
     use crate::webauthn::cbor_strict::cbor_strict;
     use crate::webauthn::test_support::*;
+    #[allow(unused_imports)]
+    use crate::webauthn::test_support::{att_object, cbor, ec2_key, reg_auth_data};
     use crate::webauthn::{ParsedAssertion, ParsedRegistration};
 
     fn shape(r: Result<ParsedAssertion, ShapeError>) -> ShapeError {
@@ -227,5 +229,123 @@ mod tests {
             "stray trailing bits"
         );
         assert_eq!(b64("x", "AA", 4).unwrap(), vec![0]);
+    }
+
+    // ---- Allocation bounded by construction (FTR-010 T2, the coordinator's option (c)): each
+    // length is checked against its bound before its bytes are decoded, copied or collected.
+
+    #[test]
+    fn each_bound_refusal_names_it() {
+        let over = |p: &AssertionParts| ParsedAssertion::parse(p.json().as_bytes()).err();
+        let base = AssertionParts::valid();
+        let mut p = base.clone();
+        p.credential_id = vec![1; MAX_CREDENTIAL_ID + 1];
+        assert_eq!(over(&p), Some(ShapeError::TooLarge("id")));
+        let mut p = base.clone();
+        p.client_data = client_data_of_len("webauthn.get", &[1; 32], ORIGIN, MAX_CLIENT_DATA + 1);
+        assert_eq!(over(&p), Some(ShapeError::TooLarge("clientDataJSON")));
+        let mut p = base.clone();
+        p.auth_data = assertion_auth_data_of_len(MAX_AUTH_DATA + 1);
+        assert_eq!(over(&p), Some(ShapeError::TooLarge("authenticatorData")));
+        let mut p = base.clone();
+        p.signature = vec![0x30; MAX_SIGNATURE + 1];
+        assert_eq!(over(&p), Some(ShapeError::TooLarge("signature")));
+        let mut p = base.clone();
+        p.user_handle = Some(vec![2; MAX_USER_HANDLE + 1]);
+        assert_eq!(over(&p), Some(ShapeError::TooLarge("userHandle")));
+        let body = format!(
+            "{{{}{}",
+            " ".repeat(MAX_BODY + 1 - base.json().len()),
+            &base.json()[1..]
+        );
+        assert_eq!(
+            ParsedAssertion::parse(body.as_bytes()).err(),
+            Some(ShapeError::TooLarge("body"))
+        );
+        let reg = RegistrationParts::valid().with_att_object_len(MAX_ATTESTATION_OBJECT + 1);
+        assert_eq!(
+            ParsedRegistration::parse(reg.json().as_bytes()).err(),
+            Some(ShapeError::TooLarge("attestationObject"))
+        );
+        // The credential id length inside authData, declared one over the bound.
+        let mut r = RegistrationParts::valid();
+        let key = cbor(&ec2_key(&[3; 32], &[4; 32]));
+        let mut auth = reg_auth_data(RP_ID, FLAGS_UP_UV, 0, &[1; 16], &key);
+        auth[37 + 16..37 + 18].copy_from_slice(&((MAX_CREDENTIAL_ID + 1) as u16).to_be_bytes());
+        r.attestation_object = att_object("none", ciborium::Value::Map(vec![]), &auth);
+        assert_eq!(
+            ParsedRegistration::parse(r.json().as_bytes()).err(),
+            Some(ShapeError::TooLarge("credentialId"))
+        );
+        // Nesting and item count, before recursing.
+        let deep = [0x81u8; CBOR_MAX_DEPTH]
+            .iter()
+            .copied()
+            .chain([0x00])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            cbor_strict(&deep, CBOR_MAX_DEPTH, CBOR_MAX_ITEMS),
+            Err(ShapeError::Cbor("depth"))
+        );
+        let mut many = vec![0x98, CBOR_MAX_ITEMS as u8];
+        many.extend(std::iter::repeat_n(0x00, CBOR_MAX_ITEMS));
+        assert_eq!(
+            cbor_strict(&many, CBOR_MAX_DEPTH, CBOR_MAX_ITEMS),
+            Err(ShapeError::Cbor("items"))
+        );
+    }
+
+    #[test]
+    fn declared_huge_lengths_refused_by_bound() {
+        // CBOR heads declaring far more than the input holds, with a short body: refused by the
+        // "declared length exceeds the remaining input" check, Cbor("length"), before anything
+        // of that size is read or allocated.
+        let huge_bytes = [
+            0x5b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 2, 3,
+        ];
+        let huge_text = [0x7a, 0xff, 0xff, 0xff, 0xff, b'a'];
+        let huge_array = [0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
+        let huge_map = [
+            0xbb, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+        ];
+        for head in [
+            &huge_bytes[..],
+            &huge_text[..],
+            &huge_array[..],
+            &huge_map[..],
+        ] {
+            assert_eq!(
+                cbor_strict(head, CBOR_MAX_DEPTH, CBOR_MAX_ITEMS),
+                Err(ShapeError::Cbor("length")),
+                "{head:02x?}"
+            );
+        }
+        // The same inside an answer: an attestation object that is such a head.
+        let mut r = RegistrationParts::valid();
+        r.attestation_object = huge_map.to_vec();
+        assert_eq!(
+            ParsedRegistration::parse(r.json().as_bytes()).err(),
+            Some(ShapeError::Cbor("length"))
+        );
+        // A huge declared credential id length in authData with a short rest.
+        let mut auth = reg_auth_data(RP_ID, FLAGS_UP_UV, 0, &[], &[]);
+        auth[37 + 16..37 + 18].copy_from_slice(&u16::MAX.to_be_bytes());
+        let mut r = RegistrationParts::valid();
+        r.attestation_object = att_object("none", ciborium::Value::Map(vec![]), &auth);
+        assert_eq!(
+            ParsedRegistration::parse(r.json().as_bytes()).err(),
+            Some(ShapeError::TooLarge("credentialId"))
+        );
+        // JSON carries no length header; a field's text is measured before it is decoded.
+        let mut p = AssertionParts::valid();
+        p.signature = vec![0; 2 * MAX_SIGNATURE];
+        assert_eq!(
+            ParsedAssertion::parse(p.json().as_bytes()).err(),
+            Some(ShapeError::TooLarge("signature"))
+        );
+        assert_eq!(
+            b64("x", &"A".repeat(b64_chars(64) + 1), 64),
+            Err(ShapeError::TooLarge("x"))
+        );
     }
 }
