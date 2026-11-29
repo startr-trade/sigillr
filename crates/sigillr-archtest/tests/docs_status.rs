@@ -503,3 +503,31 @@ fn guide_stylesheet_widens_content_and_wraps_tables() {
         "brand.css wraps long table cells (overflow-wrap)"
     );
 }
+
+/// DEF-016 R-2: no guide page outside the release notes describes the project before its first
+/// working release or cites an internal question number.
+#[test]
+fn guide_pages_describe_the_working_release() {
+    let dir = repo_root().join("docs/guide");
+    let mut pages: Vec<String> = std::fs::read_dir(&dir)
+        .expect("docs/guide is readable")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md"))
+        .collect();
+    pages.sort();
+    assert!(pages.len() > 10, "found the guide pages");
+    for page in pages {
+        let text = read(&format!("docs/guide/{page}"));
+        let lower = text.to_lowercase();
+        for phrase in ["only claims the name", "registry is on the roadmap"] {
+            assert!(!lower.contains(phrase), "{page} says `{phrase}`");
+        }
+        let bytes = text.as_bytes();
+        let cites_question = text.match_indices("Q-").any(|(i, _)| {
+            let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            before_ok && bytes.get(i + 2).is_some_and(u8::is_ascii_digit)
+        });
+        assert!(!cites_question, "{page} cites an internal question number");
+    }
+}
