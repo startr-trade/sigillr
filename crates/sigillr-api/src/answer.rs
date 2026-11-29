@@ -13,7 +13,7 @@ use sigillr_model::{
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::ca::CaVerdict;
+use crate::ca::{CaState, CaVerdict};
 
 /// The kind of public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -39,8 +39,8 @@ pub enum KeyUsage {
     Signing,
 }
 
-/// The key's status at `checked_at`: revoked wins over expired, which wins over not yet valid.
-/// Clients must treat any value they do not know as not valid.
+/// The key's status at `checked_at`: revoked wins over expired, which wins over suspended, which
+/// wins over not yet valid. Clients must treat any value they do not know as not valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyStatus {
@@ -52,6 +52,20 @@ pub enum KeyStatus {
     Expired,
     /// Revoked.
     Revoked,
+    /// The issuing CA has put the certificate on hold (FTR-013): not usable while the hold
+    /// lasts, and not final. Nothing about a hold is in the registry.
+    Suspended,
+}
+
+impl KeyStatus {
+    /// The status once a CA-issued key's suspension is known: a suspended key is `suspended`
+    /// unless it is revoked or expired (revoked, expired, suspended, not yet valid, active).
+    pub fn with_suspension(self, suspended: bool) -> KeyStatus {
+        match self {
+            KeyStatus::Active | KeyStatus::NotYetValid if suspended => KeyStatus::Suspended,
+            s => s,
+        }
+    }
 }
 
 /// Who revoked a key.
@@ -113,6 +127,8 @@ pub enum CaStatus {
     Revoked,
     /// No fresh answer; treat the key as not valid.
     Unknown,
+    /// On hold by the issuing CA, by an answer that is still fresh (FTR-013); not valid.
+    Held,
 }
 
 impl CaStatus {
@@ -122,7 +138,22 @@ impl CaStatus {
             CaVerdict::Good { checked_at } => (Some(CaStatus::Good), Some(checked_at)),
             CaVerdict::Revoked => (Some(CaStatus::Revoked), None),
             CaVerdict::Unknown => (Some(CaStatus::Unknown), None),
+            CaVerdict::Held => (Some(CaStatus::Held), None),
         }
+    }
+
+    /// The key's status, CA status and check time for a CA-issued key whose registry status is
+    /// `status` and whose CA state is `state` (FTR-013).
+    pub fn apply(
+        status: KeyStatus,
+        state: CaState,
+    ) -> (KeyStatus, Option<CaStatus>, Option<OffsetDateTime>) {
+        let (ca_status, checked_at) = CaStatus::fields(state.verdict);
+        (
+            status.with_suspension(state.suspended),
+            ca_status,
+            checked_at,
+        )
     }
 }
 
@@ -242,8 +273,8 @@ pub struct Key {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
-    /// CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
-    /// check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
+    /// the last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must
     /// treat any value but `good` as not valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_status: Option<CaStatus>,
@@ -279,8 +310,8 @@ pub struct KeyLookup {
     pub revoked: Option<Revocation>,
     /// The certificate's issuer.
     pub issuer: Issuer,
-    /// CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last
-    /// check; `good` only while that answer is fresh. Absent for self-signed keys. Clients must
+    /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
+    /// the last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must
     /// treat any value but `good` as not valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_status: Option<CaStatus>,
@@ -594,5 +625,62 @@ impl IdentityLookup {
             cache_max_age,
             instance: instance.to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FTR-013 R-1: revoked, then expired, then suspended, then not yet valid, then active; a
+    /// stale held answer reports `unknown` while the key stays `suspended`.
+    #[test]
+    fn suspended_status_wins_over_not_yet_valid() {
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(
+            KeyStatus::Active.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
+        assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
+        assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(false),
+            KeyStatus::NotYetValid
+        );
+
+        let held = CaState {
+            verdict: CaVerdict::Held,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, held),
+            (KeyStatus::Suspended, Some(CaStatus::Held), None)
+        );
+        let stale = CaState {
+            verdict: CaVerdict::Unknown,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, stale),
+            (KeyStatus::Suspended, Some(CaStatus::Unknown), None)
+        );
+        let at = OffsetDateTime::UNIX_EPOCH;
+        let lifted = CaState {
+            verdict: CaVerdict::Good { checked_at: at },
+            suspended: false,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, lifted),
+            (KeyStatus::Active, Some(CaStatus::Good), Some(at))
+        );
+        assert_eq!(
+            serde_json::to_value(KeyStatus::Suspended).unwrap(),
+            "suspended"
+        );
+        assert_eq!(serde_json::to_value(CaStatus::Held).unwrap(), "held");
     }
 }

@@ -16,13 +16,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sigillr_account::{CaChecks, LoginCheck, Scheduler, sweep_job};
-use sigillr_api::ca::{CaStatusSource, CaVerdict, async_trait};
+use sigillr_api::ca::{CaState, CaStatusSource, CaVerdict, async_trait};
 use sigillr_model::{Clock, Fingerprint};
 use sigillr_oidc::{
     ClientRegistry, FlowConfig, KeyPolicy, OidcConfig, Provider, ROTATION_LOCK, SigningKeys,
     TokenLifetimes, rotation_job,
 };
-use sigillr_pki::revocation::RowStatus;
+use sigillr_pki::revocation::{CrlReason, RowStatus};
 use sigillr_pki::{LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
 use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
@@ -91,7 +91,8 @@ pub fn app_state(service: &Service) -> Result<AppState, ServeError> {
 }
 
 /// The lookup API's CA status over the private `ca_status` table (FEAT-017 T10): a fresh row's
-/// status; no row, a stale row or the private store down is unknown, never good.
+/// status; no row, a stale row or the private store down is unknown, never good. A hold
+/// (FTR-013) is read in the same query from `ca_holds`: `suspended`, whatever the row's age.
 pub struct PrivateCaStatus {
     table: CaStatusTable,
     clock: Arc<dyn Clock>,
@@ -99,19 +100,27 @@ pub struct PrivateCaStatus {
 
 #[async_trait]
 impl CaStatusSource for PrivateCaStatus {
-    async fn status(&self, fp: &Fingerprint) -> CaVerdict {
-        match self.table.fresh(fp, self.clock.now()).await {
-            Ok(Some(row)) => match row.status {
-                RowStatus::Good => CaVerdict::Good {
-                    checked_at: row.checked_at,
+    async fn state(&self, fp: &Fingerprint) -> CaState {
+        match self.table.state(fp, self.clock.now()).await {
+            Ok(st) => CaState {
+                verdict: match st.fresh {
+                    Some(row) => match row.status {
+                        RowStatus::Good => CaVerdict::Good {
+                            checked_at: row.checked_at,
+                        },
+                        RowStatus::Revoked if row.reason == Some(CrlReason::CertificateHold) => {
+                            CaVerdict::Held
+                        }
+                        RowStatus::Revoked => CaVerdict::Revoked,
+                        RowStatus::Unknown => CaVerdict::Unknown,
+                    },
+                    None => CaVerdict::Unknown,
                 },
-                RowStatus::Revoked => CaVerdict::Revoked,
-                RowStatus::Unknown => CaVerdict::Unknown,
+                suspended: st.suspended,
             },
-            Ok(None) => CaVerdict::Unknown,
             Err(e) => {
                 tracing::warn!(error = %e, "ca_status unreadable: CA status unknown");
-                CaVerdict::Unknown
+                CaState::UNKNOWN
             }
         }
     }
