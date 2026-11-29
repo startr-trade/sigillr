@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A notice, and an acknowledgement, that published values stay in the public history before anything is published (FEAT-037).
 - Binding SSH and GPG signing keys by signing a challenge (FEAT-041).
 - An audit sink to S3-compatible object storage with object lock (FTR-001).
-- `sigillr mirror`: a local, read-only instance served from a verified clone of the registry (FTR-002).
+- A local, read-only mirror: an instance served from a verified clone of the registry (FTR-002).
 - A quickstart: a local registry with a registered identity from one command, `scripts/quickstart.sh` (FTR-003).
 - The `sigillr-client` crate, for verifiers: lookups online or from a mirror, with a bounded cache (FTR-004).
 - An observability check that proves the dashboards and alert rules against a running instance, locally or on a given Grafana (FTR-007).
