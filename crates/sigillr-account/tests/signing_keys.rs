@@ -189,12 +189,8 @@ fn ssh_sk_and_certificate_types_refused() {
         ))
     );
 
-    let ed = ed25519(9, "")
-        .public_key()
-        .key_data()
-        .ed25519()
-        .expect("ed25519");
-    let ed = *ed;
+    let private = ed25519(9, "");
+    let ed = *private.public_key().key_data().ed25519().expect("ed25519");
     let sk = PublicKey::from(KeyData::SkEd25519(SkEd25519::new(ed, "ssh:")));
     let sk_line = sk.to_openssh().expect("openssh");
     assert_eq!(
