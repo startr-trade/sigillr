@@ -563,19 +563,17 @@ impl std::io::Write for Buf {
     }
 }
 
+/// The `(person, client)` trust sets, or why the start stopped.
+type TrustSets = Result<
+    (
+        std::sync::Arc<sigillr_pki::TrustAnchors>,
+        std::sync::Arc<sigillr_pki::TrustAnchors>,
+    ),
+    sigillr::serve::ServeError,
+>;
+
 /// `trust_sets` run under a subscriber writing into a buffer: its result and the log text.
-fn trust_sets_logged(
-    service: &sigillr::service::Service,
-) -> (
-    Result<
-        (
-            std::sync::Arc<sigillr_pki::TrustAnchors>,
-            std::sync::Arc<sigillr_pki::TrustAnchors>,
-        ),
-        sigillr::serve::ServeError,
-    >,
-    String,
-) {
+fn trust_sets_logged(service: &sigillr::service::Service) -> (TrustSets, String) {
     let buf = Buf::default();
     let writer = buf.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -599,9 +597,7 @@ async fn public_roots_file_unusable_stops_start() {
     let (service, _db, _reg) =
         service_with(&[("SIGILLR_PUBLIC_ROOTS_FILE", file.to_str().unwrap())]).await;
     let (r, _) = trust_sets_logged(&service);
-    let e = r
-        .err()
-        .expect("an unusable public root file stops the start");
+    let e = r.expect_err("an unusable public root file stops the start");
     assert_eq!(sigillr::serve::exit_code(&e), 78);
     assert!(
         e.to_string().contains("SIGILLR_PUBLIC_ROOTS_FILE"),
