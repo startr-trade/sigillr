@@ -95,9 +95,11 @@ else
   echo "kind-smoke: the migration Job pre-built the index from its verified copy"
 fi
 
-# The dev PostgreSQL's schema, as a hash, to show a migration rerun changes nothing.
+# The dev PostgreSQL's schema, as a hash, to show a migration rerun changes nothing. pg_dump 17.6
+# and later wrap the dump in \restrict and \unrestrict lines with a random key each run: dropped.
 schema_hash() {
-  k exec deploy/postgres -- pg_dump --schema-only --no-owner -U sigillr sigillr | sha256sum | cut -d' ' -f1
+  k exec deploy/postgres -- pg_dump --schema-only --no-owner -U sigillr sigillr |
+    grep -vE '^\\(un)?restrict ' | sha256sum | cut -d' ' -f1
 }
 
 if [ "${1:-}" = "--rollback" ]; then
