@@ -29,3 +29,22 @@ html.ayu .brand-lockup .on-dark { display: inline; }
 main h1:first-child:has(+ .brand-lockup) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
+
+/* Layout (DEF-016): mdBook caps the content at 750px and lets wide tables scroll the page.
+   The column grows with the screen; prose keeps a readable measure; tables, code and diagrams
+   use the full width, wrap their cells, and scroll inside their own box only if still too wide. */
+:root { --content-max-width: min(1200px, 100%); }
+.content main > p,
+.content main > ul,
+.content main > ol,
+.content main > blockquote,
+.content main > h1,
+.content main > h2,
+.content main > h3,
+.content main > h4 { max-width: 100ch; }
+.content .table-wrapper { overflow-x: auto; max-width: 100%; }
+.content table { font-size: 0.9em; margin: 1em 0; }
+.content table th,
+.content table td { padding: 6px 10px; vertical-align: top; overflow-wrap: break-word; word-break: normal; }
+.content table td a,
+.content table td code { overflow-wrap: anywhere; }
