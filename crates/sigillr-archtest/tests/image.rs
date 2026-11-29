@@ -1223,3 +1223,58 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
     );
 }
+
+/// DEF-020 R-1. Every artifact download in the release workflow names what it takes; the
+/// `artifact-scan` and `publish` jobs take `sigillr-*`, and only the `build` and `sbom` jobs upload
+/// under that prefix, so the image's artifacts cannot reach the archive scan or the release's assets.
+#[test]
+fn release_downloads_name_what_they_take() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.contains("uses: actions/download-artifact@") {
+            continue;
+        }
+        let indent = l.len() - l.trim_start().len();
+        let scoped = lines[i + 1..]
+            .iter()
+            .take_while(|n| n.trim().is_empty() || n.len() - n.trim_start().len() > indent)
+            .any(|n| {
+                let t = n.trim();
+                t.starts_with("name:") || t.starts_with("pattern:")
+            });
+        assert!(
+            scoped,
+            "release.yml line {}: a download with no name or pattern takes every artifact of the run",
+            i + 1
+        );
+    }
+    for name in ["artifact-scan", "publish"] {
+        assert!(
+            job(&jobs, name).body.contains("pattern: sigillr-*"),
+            "the {name} job must download by `pattern: sigillr-*`"
+        );
+    }
+    for (job_name, j) in &jobs {
+        let body_lines: Vec<&str> = j.body.lines().collect();
+        for (i, l) in body_lines.iter().enumerate() {
+            if !l.contains("uses: actions/upload-artifact@") {
+                continue;
+            }
+            let uploaded = body_lines[i + 1..]
+                .iter()
+                .map(|n| n.trim())
+                .take_while(|n| !n.starts_with("- "))
+                .find_map(|n| n.strip_prefix("name:"))
+                .map(str::trim)
+                .expect("an upload names its artifact");
+            if uploaded.starts_with("sigillr-") {
+                assert!(
+                    job_name == "build" || job_name == "sbom",
+                    "the {job_name} job uploads `{uploaded}`, which `pattern: sigillr-*` would take"
+                );
+            }
+        }
+    }
+}
