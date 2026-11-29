@@ -60,9 +60,13 @@ check_rollout() { # <tag>
 }
 
 # Whether the server sends a CertificateRequest for this SNI name (the handshake messages, TLS 1.3 included).
+# s_client's own exit status is not the answer (it fails when the server ends a handshake that
+# sent no certificate), and under pipefail it would hide a match: grep its output instead.
 asks_for_cert() { # <host>
-  openssl s_client -connect 127.0.0.1:8443 -servername "$1" -CAfile "$tmp/ca.crt" -msg \
-    </dev/null 2>/dev/null | grep -q 'CertificateRequest'
+  local out
+  out="$(openssl s_client -connect 127.0.0.1:8443 -servername "$1" -CAfile "$tmp/ca.crt" -msg \
+    </dev/null 2>/dev/null || true)"
+  grep -q 'CertificateRequest' <<<"$out"
 }
 
 check_names() {
