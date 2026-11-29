@@ -5,7 +5,7 @@ use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use axum::Router;
 use hyper::body::Incoming;
@@ -23,11 +23,13 @@ use rustls::sign::CertifiedKey;
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme,
 };
+use sha2::{Digest as _, Sha256};
 use sigillr_pki::{PresentedChain, crypto, provider};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
 use tower::ServiceExt;
+use zeroize::Zeroizing;
 
 use crate::conn::{ConnInfo, HostRole};
 use crate::host_guard::{ExpectedHost, host_guard};
@@ -179,38 +181,43 @@ impl ClientCertVerifier for OptionalClientCert {
     }
 }
 
-/// A server certificate that is reloaded when its files' modification times change.
+/// A server certificate that is reloaded when its files' content changes (DEF-013: a copy can
+/// keep the source's modification time, so times are not compared).
 pub struct ReloadingCert {
     paths: CertFiles,
     provider: Arc<CryptoProvider>,
     current: RwLock<Arc<CertifiedKey>>,
-    mtimes: Mutex<(Option<SystemTime>, Option<SystemTime>)>,
+    /// SHA-256 over the certificate file's bytes, a zero byte and the key file's bytes, as last
+    /// seen; `None` when either file could not be read.
+    seen: Mutex<Option<[u8; 32]>>,
 }
 
 impl ReloadingCert {
     /// Loads the certificate now; an error here stops the start.
     pub fn load(paths: CertFiles, provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
-        let mtimes = (mtime(&paths.cert_file), mtime(&paths.key_file));
-        let key = load_certified_key(&paths, &provider)?;
+        let files = read_files(&paths)?;
+        let key = certified_key_from(&paths, &files, &provider)?;
         Ok(Self {
             paths,
             provider,
             current: RwLock::new(Arc::new(key)),
-            mtimes: Mutex::new(mtimes),
+            seen: Mutex::new(Some(files.digest())),
         })
     }
 
-    /// Reloads when either file's modification time changed. `Ok(true)` when a new certificate
-    /// is in use. On an error the previous certificate stays in use.
+    /// Reloads when either file's content changed. `Ok(true)` when a new certificate is in use.
+    /// On an error the previous certificate stays in use, and the new content is recorded, so
+    /// a broken file is reported once and not on every tick.
     pub fn reload_if_changed(&self) -> Result<bool, TlsError> {
-        let now = (mtime(&self.paths.cert_file), mtime(&self.paths.key_file));
-        let mut seen = self.mtimes.lock().unwrap_or_else(|e| e.into_inner());
+        let files = read_files(&self.paths);
+        let now = files.as_ref().ok().map(CertFileBytes::digest);
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if *seen == now {
             return Ok(false);
         }
-        let key = load_certified_key(&self.paths, &self.provider)?;
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(key);
         *seen = now;
+        let key = certified_key_from(&self.paths, &files?, &self.provider)?;
+        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(key);
         Ok(true)
     }
 
@@ -237,22 +244,44 @@ impl ResolvesServerCert for ReloadingCert {
     }
 }
 
-fn mtime(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+/// The bytes of a certificate file and its key file; the key's are wiped when dropped.
+struct CertFileBytes {
+    cert: Vec<u8>,
+    key: Zeroizing<Vec<u8>>,
 }
 
-fn load_certified_key(
-    paths: &CertFiles,
-    provider: &CryptoProvider,
-) -> Result<CertifiedKey, TlsError> {
+impl CertFileBytes {
+    /// SHA-256 over the certificate's bytes, a zero byte and the key's bytes.
+    fn digest(&self) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(&self.cert);
+        h.update([0u8]);
+        h.update(self.key.as_slice());
+        h.finalize().into()
+    }
+}
+
+/// Reads both files of `paths`.
+fn read_files(paths: &CertFiles) -> Result<CertFileBytes, TlsError> {
     let read = |path: &Path| {
         std::fs::read(path).map_err(|source| TlsError::Read {
             path: path.to_owned(),
             source,
         })
     };
-    let cert_pem = read(&paths.cert_file)?;
-    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&cert_pem)
+    let cert = read(&paths.cert_file)?;
+    let key = Zeroizing::new(read(&paths.key_file)?);
+    Ok(CertFileBytes { cert, key })
+}
+
+/// The certified key parsed from the bytes `files` read from `paths`.
+fn certified_key_from(
+    paths: &CertFiles,
+    files: &CertFileBytes,
+    provider: &CryptoProvider,
+) -> Result<CertifiedKey, TlsError> {
+    let cert_pem = &files.cert;
+    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem)
         .collect::<Result<_, _>>()
         .map_err(|_| TlsError::Pem {
             path: paths.cert_file.clone(),
@@ -264,11 +293,10 @@ fn load_certified_key(
             what: "certificate",
         });
     }
-    let key =
-        PrivateKeyDer::from_pem_slice(&read(&paths.key_file)?).map_err(|_| TlsError::Pem {
-            path: paths.key_file.clone(),
-            what: "private key",
-        })?;
+    let key = PrivateKeyDer::from_pem_slice(files.key.as_slice()).map_err(|_| TlsError::Pem {
+        path: paths.key_file.clone(),
+        what: "private key",
+    })?;
     Ok(CertifiedKey::from_der(chain, key, provider)?)
 }
 
@@ -582,16 +610,48 @@ mod tests {
         assert!(!cert.reload_if_changed().unwrap());
         let before = cert.current().cert[0].clone();
 
-        std::thread::sleep(Duration::from_millis(20));
         std::fs::copy(fixture("server_login.chain.pem"), &p.cert_file).unwrap();
         std::fs::copy(fixture("server_login.test-key.pem"), &p.key_file).unwrap();
         assert!(cert.reload_if_changed().unwrap());
         assert_ne!(cert.current().cert[0], before);
 
-        // A broken file keeps the old certificate.
-        std::thread::sleep(Duration::from_millis(20));
+        // A broken file keeps the old certificate, and is reported once, not on every tick.
         std::fs::write(&p.key_file, b"not a key").unwrap();
         assert!(cert.reload_if_changed().is_err());
+        assert_ne!(cert.current().cert[0], before);
+        assert!(!cert.reload_if_changed().unwrap());
+        assert_ne!(cert.current().cert[0], before);
+    }
+
+    /// DEF-013 R-3: a copy that keeps the source's modification time (Windows' file copy,
+    /// `cp -p`) still brings the new certificate in.
+    #[test]
+    fn certificate_reloads_when_content_changes_and_time_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = CertFiles {
+            cert_file: dir.path().join("tls.crt"),
+            key_file: dir.path().join("tls.key"),
+        };
+        std::fs::copy(fixture("server_public.chain.pem"), &p.cert_file).unwrap();
+        std::fs::copy(fixture("server_public.test-key.pem"), &p.key_file).unwrap();
+        let modified = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let (cert_time, key_time) = (modified(&p.cert_file), modified(&p.key_file));
+        let cert = ReloadingCert::load(p.clone(), provider::provider()).unwrap();
+        let before = cert.current().cert[0].clone();
+
+        std::fs::copy(fixture("server_login.chain.pem"), &p.cert_file).unwrap();
+        std::fs::copy(fixture("server_login.test-key.pem"), &p.key_file).unwrap();
+        for (path, time) in [(&p.cert_file, cert_time), (&p.key_file, key_time)] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+        assert_eq!(modified(&p.cert_file), cert_time);
+        assert_eq!(modified(&p.key_file), key_time);
+        assert!(cert.reload_if_changed().unwrap());
         assert_ne!(cert.current().cert[0], before);
     }
 
