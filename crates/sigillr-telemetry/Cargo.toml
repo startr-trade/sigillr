@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-telemetry"
-description = "sigillr: metrics for registrations, revocations, lookups and index rebuilds, exported over OTLP"
+description = "Internal crate of Sigillr: metrics for registrations, revocations, lookups and index rebuilds, exported over OTLP. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = true
+readme = "README.md"
 
 [dependencies]
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }

@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-api"
-description = "sigillr: public lookup and verification"
+description = "Internal crate of Sigillr: the public lookup and verification API. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [features]
 # `testing::LookupServer`, for clients' tests (FTR-004); only dev-dependencies turn it on.

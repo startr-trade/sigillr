@@ -130,12 +130,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     (
         "sigillr-lockup-light.svg",
         "image/svg+xml",
-        include_bytes!("../../../assets/brand/sigillr-lockup-light.svg"),
+        include_bytes!("../assets/brand/sigillr-lockup-light.svg"),
     ),
     (
         "sigillr-favicon.svg",
         "image/svg+xml",
-        include_bytes!("../../../assets/brand/sigillr-favicon.svg"),
+        include_bytes!("../assets/brand/sigillr-favicon.svg"),
     ),
     // FTR-010: the passkey ceremonies, the site's one script (same origin; the CSP is unchanged).
     (

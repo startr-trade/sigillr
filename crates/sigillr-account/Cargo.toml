@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-account"
-description = "sigillr: the identity rules behind the screens (login check, registration, key tickets)"
+description = "Internal crate of Sigillr: the identity rules behind the screens (login check, registration, key tickets). No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 argon2.workspace = true

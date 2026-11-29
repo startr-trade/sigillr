@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The release now publishes to crates.io every internal crate the server needs, so `cargo install sigillr` keeps working. These crates are internal parts of Sigillr with no stability promise. Only `sigillr-client` has one (MNT-003).
+
 ## [0.1.1] - 2026-11-22
 
 ### Fixed

@@ -14,20 +14,20 @@ homepage = "https://github.com/startr-trade/sigillr"
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-sigillr-web = { path = "crates/sigillr-web", version = "0.1.0" }
-sigillr-api = { path = "crates/sigillr-api", version = "0.1.0" }
-sigillr-store = { path = "crates/sigillr-store", version = "0.1.0" }
-sigillr-index = { path = "crates/sigillr-index", version = "0.1.0" }
-sigillr-private = { path = "crates/sigillr-private", version = "0.1.0" }
-sigillr-archtest = { path = "crates/sigillr-archtest", version = "0.1.0" }
-sigillr-model = { path = "crates/sigillr-model", version = "0.1.0" }
-sigillr-testkit = { path = "crates/sigillr-testkit", version = "0.1.0" }
-sigillr-audit = { path = "crates/sigillr-audit", version = "0.1.0" }
-sigillr-pki = { path = "crates/sigillr-pki", version = "0.1.0" }
-sigillr-oidc = { path = "crates/sigillr-oidc", version = "0.1.0" }
-sigillr-account = { path = "crates/sigillr-account", version = "0.1.0" }
-sigillr-telemetry = { path = "crates/sigillr-telemetry", version = "0.1.0" }
-sigillr-client = { path = "crates/sigillr-client", version = "0.1.0" }
+sigillr-web = { path = "crates/sigillr-web", version = "=0.1.1" }
+sigillr-api = { path = "crates/sigillr-api", version = "=0.1.1" }
+sigillr-store = { path = "crates/sigillr-store", version = "=0.1.1" }
+sigillr-index = { path = "crates/sigillr-index", version = "=0.1.1" }
+sigillr-private = { path = "crates/sigillr-private", version = "=0.1.1" }
+sigillr-archtest = { path = "crates/sigillr-archtest" }
+sigillr-model = { path = "crates/sigillr-model", version = "=0.1.1" }
+sigillr-testkit = { path = "crates/sigillr-testkit" }
+sigillr-audit = { path = "crates/sigillr-audit", version = "=0.1.1" }
+sigillr-pki = { path = "crates/sigillr-pki", version = "=0.1.1" }
+sigillr-oidc = { path = "crates/sigillr-oidc", version = "=0.1.1" }
+sigillr-account = { path = "crates/sigillr-account", version = "=0.1.1" }
+sigillr-telemetry = { path = "crates/sigillr-telemetry", version = "=0.1.1" }
+sigillr-client = { path = "crates/sigillr-client", version = "=0.1.0" }
 toml = "0.9"
 clap = { version = "4.5", features = ["derive", "env"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12"] }

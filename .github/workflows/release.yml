@@ -1,6 +1,6 @@
 name: release
 
-# A tag vX.Y.Z publishes the crate and the binaries. A manual run (workflow_dispatch) does everything
+# A tag vX.Y.Z publishes the crates and the binaries. A manual run (workflow_dispatch) does everything
 # up to publishing and, with dry_run (the default), publishes nothing: run it once before the cut.
 on:
   push:
@@ -213,7 +213,8 @@ jobs:
   publish:
     needs: [build, sbom, artifact-scan]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # MNT-003: the first release of a new crate name can wait about 80 minutes on crates.io's limit.
+    timeout-minutes: 150
     permissions:
       contents: write
       id-token: write
@@ -221,6 +222,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # The one list of the crates published, in dependency order (release_publishes_every_crate_sigillr_needs).
+      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-account sigillr-api sigillr-web sigillr-oidc sigillr
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
@@ -235,22 +238,50 @@ jobs:
           sha256sum -c -- *.sha256
           test "$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
-      # FTR-004: the client library, published before the crates that depend on it, after a dry run.
-      - name: cargo publish --dry-run (sigillr-client)
-        run: cargo publish -p sigillr-client --locked --dry-run
-      - name: cargo publish (sigillr-client)
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish -p sigillr-client --locked
-      # B-015, B-016: the crate is published from the tag's commit, after a dry run.
+      # B-015, B-016, MNT-003: every crate the server needs is published from the tag's commit, after one
+      # dry run of the whole set (cargo packages unpublished workspace dependencies locally for it).
       - name: cargo publish --dry-run
-        run: cargo publish -p sigillr --locked --dry-run
+        run: cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run
+      # One crate at a time, in PUBLISH_ORDER. A crate whose exact version is already on crates.io is
+      # skipped, so a re-run resumes where a stopped run left off. crates.io allows 5 new crate names
+      # at once and then one every 10 minutes: on that refusal the step waits and retries. Any other
+      # failure stops the job.
       - name: cargo publish
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish -p sigillr --locked
+        run: |
+          meta="$(cargo metadata --no-deps --format-version 1 --locked)"
+          for crate in $PUBLISH_ORDER; do
+            version="$(jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version' <<<"$meta")"
+            test -n "$version" || { echo "$crate: not a workspace crate"; exit 1; }
+            if curl -fsS "https://index.crates.io/${crate:0:2}/${crate:2:2}/${crate}" 2>/dev/null \
+              | jq -e --arg v "$version" 'select(.vers == $v)' >/dev/null; then
+              echo "$crate $version: skipped, already on crates.io"
+              continue
+            fi
+            unindexed=0
+            while :; do
+              if cargo publish -p "$crate" --locked 2>&1 | tee publish.log; then
+                echo "$crate $version: published"
+                break
+              elif grep -q "already exists on crates.io index" publish.log; then
+                echo "$crate $version: skipped, already on crates.io"
+                break
+              elif grep -q "too many new crates" publish.log; then
+                echo "$crate $version: waited 10 minutes on crates.io's limit for new crate names"
+                sleep 600
+              elif grep -q -e "failed to select a version" -e "no matching package named" publish.log \
+                && [ "$unindexed" -lt 10 ]; then
+                unindexed=$((unindexed + 1))
+                echo "$crate $version: waited 1 minute for crates.io to index a dependency"
+                sleep 60
+              else
+                echo "$crate $version: failed; stopping here, a re-run resumes at this crate"
+                exit 1
+              fi
+            done
+          done
       # R-6: build provenance for every archive.
       - name: attest
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}

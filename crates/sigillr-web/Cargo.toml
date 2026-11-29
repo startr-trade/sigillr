@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-web"
-description = "sigillr: registration site behind mTLS"
+description = "Internal crate of Sigillr: the registration site behind mTLS. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 askama.workspace = true

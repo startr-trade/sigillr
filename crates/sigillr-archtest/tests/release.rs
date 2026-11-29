@@ -84,7 +84,7 @@ fn release_workflow_checks_ci_first() {
     let publish = jobs.get("publish").expect("no publish job");
     let mut publishing_steps = 0;
     for step in publish.body.split("\n      - ").skip(1) {
-        let publishes = step.contains("cargo publish -p sigillr --locked\n")
+        let publishes = step.contains("cargo publish -p \"$crate\" --locked ")
             || step.contains("gh release create");
         if publishes {
             publishing_steps += 1;
@@ -99,9 +99,7 @@ fn release_workflow_checks_ci_first() {
         "expected cargo publish and gh release create"
     );
     assert!(
-        publish
-            .body
-            .contains("cargo publish -p sigillr --locked --dry-run"),
+        publish.body.contains(&format!("run: {DRY_RUN}\n")),
         "publish does not run cargo publish --dry-run first"
     );
 }
@@ -213,23 +211,21 @@ fn release_notes_path_matches_kanbanr() {
     }
 }
 
-/// FTR-004 T6. `publish` dry-runs `sigillr-client`, then publishes it (skipped on dry_run), both
-/// before the server crate, which will depend on it.
+/// FTR-004 T6, MNT-003. `publish` dry-runs `sigillr-client` with the rest of the set (the dry run
+/// runs in a dry run too and excludes only crates outside the set), then publishes it in
+/// `PUBLISH_ORDER` before the server crate (skipped on dry_run).
 #[test]
 fn release_workflow_publishes_client() {
     let text = read(".github/workflows/release.yml");
     let jobs = jobs(&text);
     let publish = jobs.get("publish").expect("no publish job");
-    let steps: Vec<&str> = publish.body.split("\n      - ").skip(1).collect();
-    // A step is found by its exact `run:` line.
-    let find = |command: &str| {
-        steps
-            .iter()
-            .position(|s| s.lines().any(|l| l.trim() == format!("run: {command}")))
-            .unwrap_or_else(|| panic!("publish has no step running `{command}`"))
-    };
-    let dry = find("cargo publish -p sigillr-client --locked --dry-run");
-    let real = find("cargo publish -p sigillr-client --locked");
+    let steps = steps(&publish.body);
+    let dry = find_step(&steps, DRY_RUN);
+    let real = publish_loop_step(&steps);
+    assert!(
+        !DRY_RUN.contains("--exclude sigillr-client"),
+        "the dry run must cover the client"
+    );
     assert!(
         dry < real,
         "the client's dry run must come before its publish"
@@ -243,8 +239,304 @@ fn release_workflow_publishes_client() {
         !steps[dry].contains("if:"),
         "the client's dry run must run in a dry run too"
     );
+    let order = publish_order(&publish.body);
+    let at = |name: &str| {
+        order
+            .iter()
+            .position(|c| c == name)
+            .unwrap_or_else(|| panic!("PUBLISH_ORDER does not name {name}"))
+    };
     assert!(
-        real < find("cargo publish -p sigillr --locked --dry-run"),
+        at("sigillr-client") < at("sigillr"),
         "the client must be published before the server crate"
     );
+}
+
+/// The one dry run of the publish job: every published crate, before any is uploaded.
+const DRY_RUN: &str = "cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run";
+
+/// The steps of a job body, each from its `- ` line.
+fn steps(body: &str) -> Vec<&str> {
+    body.split("\n      - ").skip(1).collect()
+}
+
+/// The index of the step whose `run:` line is exactly `command`.
+fn find_step(steps: &[&str], command: &str) -> usize {
+    steps
+        .iter()
+        .position(|s| s.lines().any(|l| l.trim() == format!("run: {command}")))
+        .unwrap_or_else(|| panic!("publish has no step running `{command}`"))
+}
+
+/// The index of the step that publishes, one crate at a time, over `PUBLISH_ORDER`.
+fn publish_loop_step(steps: &[&str]) -> usize {
+    steps
+        .iter()
+        .position(|s| {
+            s.contains("for crate in $PUBLISH_ORDER; do")
+                && s.contains("cargo publish -p \"$crate\" --locked ")
+        })
+        .expect("publish has no step looping `cargo publish -p \"$crate\" --locked` over $PUBLISH_ORDER")
+}
+
+/// `PUBLISH_ORDER` from the publish job's `env`: the one list of the crates published, in order.
+fn publish_order(body: &str) -> Vec<String> {
+    body.lines()
+        .find_map(|l| l.trim().strip_prefix("PUBLISH_ORDER:"))
+        .expect("the publish job sets no PUBLISH_ORDER")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A workspace package as `cargo metadata --no-deps` gives it.
+struct Package {
+    version: String,
+    /// `None`: publishable anywhere; `Some([])`: `publish = false`.
+    publish: Option<Vec<String>>,
+    description: String,
+    readme: Option<String>,
+    dir: std::path::PathBuf,
+    /// Workspace dependencies that the published manifest keeps: normal and build ones, and dev
+    /// ones that carry a version (a path-only dev-dependency is dropped by `cargo publish`).
+    kept: Vec<String>,
+    /// Workspace normal dependencies only.
+    normal: Vec<String>,
+}
+
+fn workspace_packages() -> BTreeMap<String, Package> {
+    let out = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
+        .current_dir(sigillr_archtest::repo_root())
+        .output()
+        .expect("cannot run cargo metadata");
+    assert!(
+        out.status.success(),
+        "cargo metadata failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata JSON");
+    let list = meta["packages"].as_array().expect("packages");
+    let names: Vec<&str> = list
+        .iter()
+        .map(|p| p["name"].as_str().expect("name"))
+        .collect();
+    list.iter()
+        .map(|p| {
+            let name = p["name"].as_str().expect("name").to_owned();
+            let deps = p["dependencies"].as_array().expect("dependencies");
+            let workspace_dep = |d: &&serde_json::Value| {
+                let n = d["name"].as_str().expect("dep name");
+                names.contains(&n) && n != name
+            };
+            let pick = |keep: &dyn Fn(&serde_json::Value) -> bool| {
+                deps.iter()
+                    .filter(|d| workspace_dep(d))
+                    .filter(|d| keep(d))
+                    .map(|d| d["name"].as_str().expect("dep name").to_owned())
+                    .collect::<Vec<_>>()
+            };
+            let normal = pick(&|d| d["kind"].is_null());
+            let kept =
+                pick(&|d| d["kind"].as_str() != Some("dev") || d["req"].as_str() != Some("*"));
+            let manifest =
+                std::path::PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
+            let pkg = Package {
+                version: p["version"].as_str().expect("version").to_owned(),
+                publish: p["publish"].as_array().map(|a| {
+                    a.iter()
+                        .map(|r| r.as_str().expect("registry").to_owned())
+                        .collect()
+                }),
+                description: p["description"].as_str().unwrap_or_default().to_owned(),
+                readme: p["readme"].as_str().map(str::to_owned),
+                dir: manifest.parent().expect("crate dir").to_path_buf(),
+                kept,
+                normal,
+            };
+            (name, pkg)
+        })
+        .collect()
+}
+
+/// MNT-003 R-1. The set published is computed, not listed: every workspace crate in the normal
+/// dependency closure of `sigillr`, `sigillr` itself and `sigillr-client`. Each is publishable,
+/// pinned exactly on its `[workspace.dependencies]` entry, and (other than those two) marked
+/// internal with no stability promise in its description and README. Every other workspace crate
+/// stays `publish = false` and is named only without a version, so `cargo publish` drops it.
+/// `PUBLISH_ORDER` names exactly the set, each crate after the workspace crates it keeps; the one
+/// dry run comes first and excludes only crates outside the set, and the publish loop skips a
+/// crate only at its exact version and stops on any failure it does not wait out.
+#[test]
+fn release_publishes_every_crate_sigillr_needs() {
+    let packages = workspace_packages();
+    let mut set: Vec<String> = Vec::new();
+    let mut stack = vec!["sigillr".to_owned()];
+    while let Some(name) = stack.pop() {
+        if !set.contains(&name) {
+            stack.extend(packages[&name].normal.iter().cloned());
+            set.push(name);
+        }
+    }
+    if !set.iter().any(|n| n == "sigillr-client") {
+        set.push("sigillr-client".into());
+    }
+    set.sort();
+
+    let root: toml::Table = read("Cargo.toml").parse().expect("root Cargo.toml");
+    let ws_version = root["workspace"]["package"]["version"]
+        .as_str()
+        .expect("workspace version");
+    let ws_deps = root["workspace"]["dependencies"]
+        .as_table()
+        .expect("workspace.dependencies");
+    let mut problems = Vec::new();
+    for (name, pkg) in &packages {
+        let entry = ws_deps.get(name).and_then(|e| e.as_table());
+        let pinned = entry
+            .and_then(|e| e.get("version"))
+            .and_then(|v| v.as_str());
+        if set.contains(name) {
+            if pkg.publish.as_ref().is_some_and(Vec::is_empty) {
+                problems.push(format!("{name}: has publish = false, but sigillr needs it"));
+            }
+            if pinned != Some(format!("={}", pkg.version).as_str()) {
+                problems.push(format!(
+                    "{name}: its [workspace.dependencies] entry must carry version = \"={}\", has {pinned:?}",
+                    pkg.version
+                ));
+            }
+            if name == "sigillr" || name == "sigillr-client" {
+                continue;
+            }
+            if pkg.version != ws_version {
+                problems.push(format!("{name}: must take version.workspace = true"));
+            }
+            if !(pkg.description.starts_with("Internal crate of Sigillr:")
+                && pkg.description.ends_with("No stability promise."))
+            {
+                problems.push(format!(
+                    "{name}: description must begin `Internal crate of Sigillr:` and end `No stability promise.`"
+                ));
+            }
+            let readme = pkg.dir.join("README.md");
+            if pkg.readme.as_deref() != Some("README.md") {
+                problems.push(format!(
+                    "{name}: must name readme = \"README.md\" (has {:?})",
+                    pkg.readme
+                ));
+            }
+            match std::fs::read_to_string(&readme) {
+                Ok(text) => {
+                    for needle in [
+                        "internal part of",
+                        "no stability promise",
+                        "sigillr-client",
+                        "lookup API",
+                    ] {
+                        if !text.contains(needle) {
+                            problems.push(format!("{name}: README.md does not say `{needle}`"));
+                        }
+                    }
+                }
+                Err(e) => problems.push(format!("{name}: no README.md ({e})")),
+            }
+        } else {
+            if !pkg.publish.as_ref().is_some_and(Vec::is_empty) {
+                problems.push(format!(
+                    "{name}: not needed by sigillr, so it must keep publish = false (or the server must depend on it)"
+                ));
+            }
+            if pinned.is_some() {
+                problems.push(format!(
+                    "{name}: its [workspace.dependencies] entry must carry no version, so cargo publish drops it as a dev-dependency"
+                ));
+            }
+        }
+    }
+
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let order = publish_order(&publish.body);
+    let mut sorted = order.clone();
+    sorted.sort();
+    if sorted != set {
+        problems.push(format!(
+            "PUBLISH_ORDER {order:?} must name exactly the set {set:?}"
+        ));
+    }
+    for (i, name) in order.iter().enumerate() {
+        for dep in packages
+            .get(name)
+            .map(|p| p.kept.clone())
+            .unwrap_or_default()
+        {
+            if set.contains(&dep) && !order[..i].contains(&dep) {
+                problems.push(format!(
+                    "PUBLISH_ORDER: {name} comes before its dependency {dep}"
+                ));
+            }
+        }
+    }
+    let args: Vec<&str> = DRY_RUN.split_whitespace().collect();
+    for w in args.windows(2).filter(|w| w[0] == "--exclude") {
+        if set.iter().any(|s| s == w[1]) {
+            problems.push(format!("the dry run excludes {}, which is published", w[1]));
+        }
+    }
+    for name in packages.keys().filter(|n| !set.contains(n)) {
+        if !args.windows(2).any(|w| w == ["--exclude", name.as_str()]) {
+            problems.push(format!(
+                "the dry run must exclude {name}, which is not published"
+            ));
+        }
+    }
+    let steps = steps(&publish.body);
+    let dry = find_step(&steps, DRY_RUN);
+    let real = publish_loop_step(&steps);
+    let step = steps[real];
+    if dry > real {
+        problems.push("the dry run must come before the publish step".into());
+    }
+    if steps[dry].contains("if:") {
+        problems.push("the dry run must run in a dry-run release too".into());
+    }
+    for needle in [
+        "--locked",
+        "jq -e --arg v \"$version\" 'select(.vers == $v)'",
+        "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}",
+        ": published\"",
+        ": skipped, already on crates.io\"",
+        "too many new crates",
+        "sleep 600",
+        "exit 1",
+    ] {
+        if !step.contains(needle) {
+            problems.push(format!("the publish step does not contain `{needle}`"));
+        }
+    }
+    let timeout: u32 = publish
+        .body
+        .lines()
+        .find_map(|l| l.strip_prefix("    timeout-minutes:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("the publish job has a timeout");
+    if timeout < 150 {
+        problems.push(format!(
+            "the publish job's timeout ({timeout} min) must cover crates.io's limit on new crate names (150)"
+        ));
+    }
+
+    // sigillr-web embeds two brand files; the published crate carries copies of them.
+    for file in ["sigillr-lockup-light.svg", "sigillr-favicon.svg"] {
+        let original = read(&format!("assets/brand/{file}"));
+        let copy = read(&format!("crates/sigillr-web/assets/brand/{file}"));
+        if original != copy {
+            problems.push(format!(
+                "crates/sigillr-web/assets/brand/{file} differs from assets/brand/{file}: copy it again from assets/brand/"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

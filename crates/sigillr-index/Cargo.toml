@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-index"
-description = "sigillr: the disposable relational index"
+description = "Internal crate of Sigillr: the disposable relational index, rebuilt from the registry. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 secrecy.workspace = true

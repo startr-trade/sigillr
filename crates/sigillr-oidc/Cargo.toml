@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-oidc"
-description = "sigillr: the OpenID Connect provider (discovery, JWKS, signing keys, client registry)"
+description = "Internal crate of Sigillr: the OpenID Connect provider (discovery, JWKS, signing keys, client registry). No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 axum.workspace = true

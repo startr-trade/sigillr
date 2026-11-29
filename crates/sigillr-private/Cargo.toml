@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-private"
-description = "sigillr: the private store (grants, consents and refresh tokens), never in git"
+description = "Internal crate of Sigillr: the private store of grants, consents and refresh tokens, never in git. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 # Crate rule (FEAT-014): never a normal or build dependency on sigillr-store, so no private-store
 # code can reach the registry writer (archtest `private_store_never_depends_on_store`).

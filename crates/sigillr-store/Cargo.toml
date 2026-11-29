@@ -1,12 +1,12 @@
 [package]
 name = "sigillr-store"
-description = "sigillr: the only writer of the registry repository"
+description = "Internal crate of Sigillr: the only writer of the registry repository. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
 
 [dependencies]
 gix.workspace = true
