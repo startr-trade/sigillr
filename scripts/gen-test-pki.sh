@@ -1,8 +1,9 @@
 #!/bin/sh
 # Test PKI fixtures for FEAT-016, FEAT-017 and FEAT-020.
-# Usage: scripts/gen-test-pki.sh [--revocation-only | --s-short-only]
+# Usage: scripts/gen-test-pki.sh [--revocation-only | --s-short-only | --hold-only]
 # --revocation-only remakes only FEAT-017's OCSP responses and CRLs over the committed CA files.
 # --s-short-only makes only FEAT-020's s_short, leaving every other file as committed.
+# --hold-only makes only FTR-013's hold files (below) over the committed CA files.
 # Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/fixtures/pki/ is committed.
 # Every key here is a test-only key, named *.test-key.pem, and excluded from secret scanning by path.
 #
@@ -26,6 +27,16 @@
 #   int_delta.crl        a delta CRL (deltaCRLIndicator); int_indirect.crl: IDP indirectCRL
 #   revocation.epoch     the OCSP responses' thisUpdate (RFC 3339): the revocation tests' fixture
 #                        epoch; the responses' nextUpdate is 7 days after it
+# FTR-013 (a CA's certificateHold):
+#   ca_held              CA-issued client leaf, issued by int (serial 0x1301)
+#   ca_held_renewed      ca_held's key, issued by int (serial 0x1302): a newer certificate over a
+#                        held key; OCSP good
+#   ocsp_hold_ca_held.der (revoked, certificateHold), ocsp_good_ca_held.der (the hold lifted),
+#   ocsp_revoked_kc_ca_held.der (revoked, keyCompromise: the hold made final),
+#   ocsp_good_ca_held_renewed.der
+#   int_hold.crl         a full CRL of int listing ca_held with certificateHold (START to END)
+#   hold.epoch           the hold OCSP responses' thisUpdate (RFC 3339); revocation.epoch is kept.
+# The hold serials are fixed and not taken from the CA database, which stays as committed.
 # CA leaves carry AIA http://ocsp.sigillr-test.invalid/ and CDP http://crl.sigillr-test.invalid/int.crl
 # (served in-process by FEAT-017's fixture fetcher, never over the network) and a subject with a
 # made-up legal name and an email SAN, so tests can prove neither is ever kept.
@@ -47,6 +58,7 @@ S_SHORT_END=20260620000000Z
 MODE=all
 [ "${1:-}" = "--revocation-only" ] && MODE=revocation
 [ "${1:-}" = "--s-short-only" ] && MODE=s_short
+[ "${1:-}" = "--hold-only" ] && MODE=hold
 
 if [ "$MODE" = all ]; then
 rm -rf "$OUT"
@@ -187,6 +199,57 @@ selfsigned s_short p256 "$S_SHORT_END" "/CN=Sigillr Fixture Person Short" "$S_SH
 fi
 [ "$MODE" = s_short ] && exit 0
 
+# FTR-013: hold fixtures over the committed (or just made) CA files.
+hold() {
+  HELD="/C=XX/O=Example Test Holding/CN=Erika Testperson Held"
+  INT="$OUT/int.cert.pem"; INT_KEY="$OUT/int.test-key.pem"
+  p256 "$OUT/ca_held.test-key.pem"
+  # hold_leaf NAME SERIAL: a client leaf over ca_held's key, issued by int.
+  hold_leaf() {
+    openssl req -config "$CNF" -new -key "$OUT/ca_held.test-key.pem" -subj "$HELD" -out "$WORK/$1.csr"
+    openssl x509 -req -in "$WORK/$1.csr" -CA "$INT" -CAkey "$INT_KEY" -set_serial "$2" \
+      -not_before "$START" -not_after "$END" -extfile "$CNF" -extensions client_ext -sha256 \
+      -out "$OUT/$1.cert.pem" 2>/dev/null
+    cat "$OUT/$1.cert.pem" "$INT" > "$OUT/$1.chain.pem"
+  }
+  hold_leaf ca_held 0x1301
+  hold_leaf ca_held_renewed 0x1302
+  # hold_db NAME STATUS REVINFO: a database with ca_held as STATUS (and ca_held_renewed valid).
+  hold_db() {
+    mkdir -p "$WORK/$1.db"
+    printf '%s\t%s\t%s\t%s\tunknown\t%s\n' "$2" 360101000000Z "$3" 1301 "$HELD" > "$WORK/$1.db/index.txt"
+    printf 'V\t%s\t\t%s\tunknown\t%s\n' 360101000000Z 1302 "$HELD" >> "$WORK/$1.db/index.txt"
+    echo "unique_subject = no" > "$WORK/$1.db/index.txt.attr"
+    echo 1013 > "$WORK/$1.db/crlnumber"
+    sed "s|^dir *= .*|dir              = $WORK/$1.db|" "$CNF" > "$WORK/$1.cnf"
+  }
+  hold_db held R 260601000000Z,certificateHold,holdInstructionReject
+  hold_db good V ""
+  hold_db kc R 260601000000Z,keyCompromise
+  # hold_respond NAME LEAF DB: an OCSP response for LEAF from DB, signed by int.
+  hold_respond() {
+    openssl ocsp -issuer "$INT" -cert "$OUT/$2.cert.pem" -no_nonce -reqout "$WORK/$1.req" >/dev/null
+    openssl ocsp -index "$WORK/$3.db/index.txt" -CA "$INT" -rsigner "$INT" -rkey "$INT_KEY" \
+      -reqin "$WORK/$1.req" -ndays 7 -respout "$OUT/$1.der" >/dev/null
+  }
+  hold_respond ocsp_hold_ca_held ca_held held
+  hold_respond ocsp_good_ca_held ca_held good
+  hold_respond ocsp_revoked_kc_ca_held ca_held kc
+  hold_respond ocsp_good_ca_held_renewed ca_held_renewed good
+  openssl ca -config "$WORK/held.cnf" -gencrl -crl_lastupdate "$START" -crl_nextupdate "$END" \
+    -out "$WORK/int_hold.crl.pem" 2>/dev/null
+  openssl crl -in "$WORK/int_hold.crl.pem" -outform DER -out "$OUT/int_hold.crl"
+
+  H_UPDATE=$(openssl ocsp -respin "$OUT/ocsp_hold_ca_held.der" -resp_text -noverify 2>/dev/null \
+    | sed -n 's/^ *This Update: //p' | head -n 1)
+  date -u -d "$H_UPDATE" +%Y-%m-%dT%H:%M:%SZ > "$OUT/hold.epoch"
+}
+if [ "$MODE" = hold ]; then
+  hold
+  echo "hold fixtures written to $OUT"
+  exit 0
+fi
+
 if [ "$MODE" = all ]; then
 
 selfsigned s1 p256 "$END" "/CN=Sigillr Fixture Person One"
@@ -254,5 +317,7 @@ crl() {
 crl int_stale "$START" 20260201000000Z
 crl int_delta "$START" "$END" crl_delta
 crl int_indirect "$START" "$END" crl_indirect
+
+[ "$MODE" = all ] && hold
 
 echo "test PKI written to $OUT"
