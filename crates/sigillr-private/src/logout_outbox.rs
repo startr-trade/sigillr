@@ -14,12 +14,15 @@ use crate::PrivateError;
 use crate::grants::{Grant, RevokeReason};
 
 /// Whether a revocation for `why` tells the clients: not for `Superseded` (the user consented
-/// again to the same client), `Idle` (the client's own refresh already failed) or
-/// `ClientRevoked` (the client asked, so it already knows).
+/// again to the same client), `Idle` (the client's own refresh already failed), `ClientRevoked`
+/// or `RpLogout` (the client asked, so it already knows; FTR-009).
 fn notifies(why: RevokeReason) -> bool {
     !matches!(
         why,
-        RevokeReason::Superseded | RevokeReason::Idle | RevokeReason::ClientRevoked
+        RevokeReason::Superseded
+            | RevokeReason::Idle
+            | RevokeReason::ClientRevoked
+            | RevokeReason::RpLogout
     )
 }
 
@@ -291,6 +294,7 @@ mod tests {
             RevokeReason::Superseded,
             RevokeReason::Idle,
             RevokeReason::ClientRevoked,
+            RevokeReason::RpLogout,
         ] {
             let other = [grant("outbox-bob", "client-c", t)];
             assert_eq!(enqueue(&s, &other, why, t).await, 0, "{why} tells no one");

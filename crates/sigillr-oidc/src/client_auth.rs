@@ -12,6 +12,10 @@
 //! gets `invalid_request`. So confidential clients are bound by mTLS and public ones by DPoP
 //! (R-3) by construction.
 //!
+//! The pushed authorisation request endpoint (RFC 9126 §2, FTR-009) authenticates clients by the
+//! same rules, through [`authenticate_par`]: a confidential client only on the certificate host's
+//! alias, and a public client with a DPoP proof that is optional there (RFC 9449 §10.1).
+//!
 //! The Design names `ClientAuth` an extractor over the request parts; the client's id and
 //! assertion travel in the form body, which parts cannot read, so [`authenticate`] takes the
 //! parsed form with the connection and headers.
@@ -119,23 +123,7 @@ pub async fn authenticate(
     req: ClientRequest<'_>,
 ) -> Result<ClientAuth, ClientAuthError> {
     let assertion = req.form.get("client_assertion").map(String::as_str);
-    let client_id = match (req.form.get("client_id"), assertion) {
-        (Some(id), _) => id.clone(),
-        (None, Some(a)) => assertion_issuer(a).ok_or(ClientAuthError::InvalidClient(
-            "the client assertion names no client",
-        ))?,
-        (None, None) => return Err(ClientAuthError::InvalidClient("no client_id")),
-    };
-    let client = match p.clients.get(&ClientId(client_id)).await {
-        Ok(Some(c)) => c,
-        Ok(None) => return Err(ClientAuthError::InvalidClient("unknown client")),
-        Err(e) => {
-            tracing::warn!(error = %e, "client registry unavailable");
-            return Err(ClientAuthError::Unavailable);
-        }
-    };
-    let role = req.conn.map(|c| c.role);
-    let chain = req.conn.and_then(|c| c.chain.as_deref());
+    let client = lookup(p, req.form, assertion).await?;
     let now = p.account.clock.now();
 
     if client.client_type == ClientType::Public || client.auth_method == AuthMethod::None {
@@ -160,6 +148,96 @@ pub async fn authenticate(
         });
     }
 
+    let x5t_s256 = confidential(p, &client, req, now).await?;
+    Ok(ClientAuth {
+        client,
+        binding: Binding::Certificate { x5t_s256 },
+        dpop: None,
+    })
+}
+
+/// A pushed authorisation request's client (RFC 9126 §2) and the DPoP proof it sent, if any.
+#[derive(Debug, Clone)]
+pub struct ParClient {
+    /// The client.
+    pub client: Client,
+    /// A public client's DPoP proof, when one was sent (never for a confidential client).
+    pub dpop: Option<DpopProof>,
+}
+
+/// A PAR request's client: a public client with an optional DPoP proof (verified when sent,
+/// `htu` = the PAR URL of the host called), or a confidential client authenticated exactly as at
+/// the token endpoint (certificate host only).
+pub async fn authenticate_par(
+    p: &Provider,
+    req: ClientRequest<'_>,
+) -> Result<ParClient, ClientAuthError> {
+    let assertion = req.form.get("client_assertion").map(String::as_str);
+    let client = lookup(p, req.form, assertion).await?;
+    let now = p.account.clock.now();
+    if client.client_type == ClientType::Public || client.auth_method == AuthMethod::None {
+        if assertion.is_some() {
+            return Err(ClientAuthError::InvalidClient(
+                "a public client sends no assertion",
+            ));
+        }
+        let dpop = match single_header(req.headers).map_err(ClientAuthError::InvalidDpop)? {
+            None => None,
+            Some(h) => Some(
+                verify_proof(p, Some(h), req.method, req.endpoint, None)
+                    .await
+                    .map_err(|e| match e {
+                        DpopError::Unavailable => ClientAuthError::Unavailable,
+                        other => ClientAuthError::InvalidDpop(other),
+                    })?,
+            ),
+        };
+        return Ok(ParClient { client, dpop });
+    }
+    confidential(p, &client, req, now).await?;
+    if req.headers.contains_key(crate::dpop::DPOP_HEADER) {
+        return Err(ClientAuthError::InvalidRequest(
+            "a confidential client's tokens are bound to its certificate",
+        ));
+    }
+    Ok(ParClient { client, dpop: None })
+}
+
+/// The request's client: by `client_id`, or the assertion's unverified `iss`.
+async fn lookup(
+    p: &Provider,
+    form: &HashMap<String, String>,
+    assertion: Option<&str>,
+) -> Result<Client, ClientAuthError> {
+    let client_id = match (form.get("client_id"), assertion) {
+        (Some(id), _) => id.clone(),
+        (None, Some(a)) => assertion_issuer(a).ok_or(ClientAuthError::InvalidClient(
+            "the client assertion names no client",
+        ))?,
+        (None, None) => return Err(ClientAuthError::InvalidClient("no client_id")),
+    };
+    match p.clients.get(&ClientId(client_id)).await {
+        Ok(Some(c)) => Ok(c),
+        Ok(None) => Err(ClientAuthError::InvalidClient("unknown client")),
+        Err(e) => {
+            tracing::warn!(error = %e, "client registry unavailable");
+            Err(ClientAuthError::Unavailable)
+        }
+    }
+}
+
+/// A confidential client's authentication, shared by the token and PAR endpoints: only on the
+/// certificate host, by its registered method. Returns the SHA-256 of the TLS certificate (the
+/// tokens' `cnf.x5t#S256`).
+async fn confidential(
+    p: &Provider,
+    client: &Client,
+    req: ClientRequest<'_>,
+    now: OffsetDateTime,
+) -> Result<[u8; 32], ClientAuthError> {
+    let assertion = req.form.get("client_assertion").map(String::as_str);
+    let role = req.conn.map(|c| c.role);
+    let chain = req.conn.and_then(|c| c.chain.as_deref());
     if role != Some(HostRole::Certificate) {
         return Err(ClientAuthError::InvalidRequest(
             "confidential clients use the mTLS endpoint",
@@ -185,7 +263,7 @@ pub async fn authenticate(
             }
         }
         AuthMethod::TlsClientAuth => {
-            check_tls_client_auth(p, &client, chain, now)?;
+            check_tls_client_auth(p, client, chain, now)?;
         }
         AuthMethod::PrivateKeyJwt => {
             let a = assertion.ok_or(ClientAuthError::InvalidClient("no client assertion"))?;
@@ -194,17 +272,11 @@ pub async fn authenticate(
                     "unsupported client_assertion_type",
                 ));
             }
-            check_assertion(p, &client, a, now).await?;
+            check_assertion(p, client, a, now).await?;
         }
         AuthMethod::None => unreachable!("handled above"),
     }
-    Ok(ClientAuth {
-        client,
-        binding: Binding::Certificate {
-            x5t_s256: cert.cert_sha256,
-        },
-        dpop: None,
-    })
+    Ok(cert.cert_sha256)
 }
 
 /// RFC 8705 §2.1: the chain leads to an accepted issuer and the subject DN is the registered one.
@@ -238,8 +310,32 @@ fn assertion_issuer(a: &str) -> Option<String> {
     v.get("iss")?.as_str().map(str::to_owned)
 }
 
-/// RFC 7523 §3: signed with a key in `jwks`, `iss = sub = client_id`, `aud` the issuer or a
-/// token endpoint URL, `exp` in the future and at most the configured lifetime away, `jti`
+/// The audiences a client assertion may name: the issuer, the two token endpoint URLs and the two
+/// PAR endpoint URLs (RFC 7523 §3; RFC 9126 §2).
+fn assertion_audiences(cfg: &crate::OidcConfig) -> [String; 5] {
+    [
+        cfg.issuer_text(),
+        cfg.public_url("/oauth2/token"),
+        cfg.cert_url("/oauth2/token"),
+        cfg.public_url("/oauth2/par"),
+        cfg.cert_url("/oauth2/par"),
+    ]
+}
+
+/// Whether an assertion's `aud` (a string or an array) names one of `auds`.
+fn audience_ok(aud: Option<&serde_json::Value>, auds: &[String]) -> bool {
+    match aud {
+        Some(serde_json::Value::String(v)) => auds.contains(v),
+        Some(serde_json::Value::Array(vs)) => vs
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|v| auds.iter().any(|a| a == v)),
+        _ => false,
+    }
+}
+
+/// RFC 7523 §3: signed with a key in `jwks`, `iss = sub = client_id`, `aud` the issuer, a token
+/// endpoint URL or a PAR endpoint URL, `exp` in the future and at most the configured lifetime away, `jti`
 /// single use.
 async fn check_assertion(
     p: &Provider,
@@ -267,20 +363,7 @@ async fn check_assertion(
     if s("iss") != Some(id) || s("sub") != Some(id) {
         return Err(bad);
     }
-    let auds = [
-        p.cfg.issuer_text(),
-        p.cfg.public_url("/oauth2/token"),
-        p.cfg.cert_url("/oauth2/token"),
-    ];
-    let aud_ok = match claims.get("aud") {
-        Some(serde_json::Value::String(v)) => auds.contains(v),
-        Some(serde_json::Value::Array(vs)) => vs
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .any(|v| auds.iter().any(|a| a == v)),
-        _ => false,
-    };
-    if !aud_ok {
+    if !audience_ok(claims.get("aud"), &assertion_audiences(&p.cfg)) {
         return Err(bad);
     }
     let exp = claims
@@ -307,5 +390,49 @@ async fn check_assertion(
             tracing::warn!(error = %e, "assertion replay check unavailable");
             Err(ClientAuthError::Unavailable)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cfg() -> crate::OidcConfig {
+        crate::OidcConfig {
+            issuer: "https://sigillr.provr.dev".parse().unwrap(),
+            cert_origin: "https://login.sigillr.provr.dev".parse().unwrap(),
+            dcr_initial_token_hashes: vec![],
+            flow: crate::FlowConfig::default(),
+        }
+    }
+
+    /// FTR-009 R-1, R-2 support: an assertion may name either PAR URL (RFC 9126 §2), as well as
+    /// the issuer and the token URLs; anything else is refused.
+    #[test]
+    fn assertion_audience_accepts_par_urls() {
+        let auds = assertion_audiences(&cfg());
+        for ok in [
+            "https://sigillr.provr.dev",
+            "https://sigillr.provr.dev/oauth2/token",
+            "https://login.sigillr.provr.dev/oauth2/token",
+            "https://sigillr.provr.dev/oauth2/par",
+            "https://login.sigillr.provr.dev/oauth2/par",
+        ] {
+            assert!(audience_ok(Some(&json!(ok)), &auds), "{ok}");
+        }
+        assert!(audience_ok(
+            Some(&json!([
+                "https://x.example",
+                "https://login.sigillr.provr.dev/oauth2/par"
+            ])),
+            &auds
+        ));
+        assert!(!audience_ok(
+            Some(&json!("https://sigillr.provr.dev/oauth2/authorize")),
+            &auds
+        ));
+        assert!(!audience_ok(Some(&json!(1)), &auds));
+        assert!(!audience_ok(None, &auds));
     }
 }

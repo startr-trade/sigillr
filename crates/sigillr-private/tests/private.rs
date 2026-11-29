@@ -988,3 +988,31 @@ async fn delete_user_leaves_registry_head() {
     assert_eq!(r.head, c1);
     assert_eq!(r.pending, Some(HeadEvent::Adopted));
 }
+
+/// FTR-009 merge note on FEAT-028: a relying party's own logout queues no back-channel notice
+/// (the client asked, so it already knows).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rp_logout_queues_no_backchannel_notice() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let user = user_id(7);
+    s.grants()
+        .create(new_grant(&user, "client-a", key(), t), t)
+        .await
+        .expect("grant");
+    let ended = s
+        .grants()
+        .revoke_for_client(&user, "client-a", RevokeReason::RpLogout, t)
+        .await
+        .expect("revoke");
+    assert_eq!(ended.len(), 1);
+    let mut conn = raw(&db).await;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM logout_outbox WHERE user_id = $1")
+        .bind(user.as_str())
+        .fetch_one(&mut conn)
+        .await
+        .expect("count");
+    assert_eq!(n, 0, "rp_logout tells no one");
+}

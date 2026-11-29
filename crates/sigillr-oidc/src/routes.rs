@@ -1,14 +1,15 @@
 //! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
 //! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
 //! `Access-Control-Allow-Origin: *` (ADR-0023); `/oauth2/token` and `/oauth2/userinfo`
-//! (FEAT-019). On the certificate host: `/oauth2/authorize` with its decision, and the mTLS
-//! aliases of the token endpoint and userinfo.
+//! (FEAT-019); `/oauth2/par` (FTR-009). On the certificate host: `/oauth2/authorize` with its
+//! decision, `/oauth2/logout` with its decision (RP-Initiated Logout, FTR-009), and the mTLS
+//! aliases of the token, PAR and userinfo endpoints.
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::StatusCode;
@@ -17,6 +18,7 @@ use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, HeaderValue};
 use sigillr_web::{AppState, csrf};
 
 use crate::authorize::{self, CertState};
+use crate::end_session;
 use crate::{Discovery, Provider};
 
 /// How long discovery and the JWKS may be cached.
@@ -43,6 +45,7 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
             "/oauth2/userinfo",
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
+        .route("/oauth2/par", par_route())
         .with_state(Arc::clone(&p));
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
@@ -53,8 +56,10 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
 }
 
 /// The certificate host's routes: the authorisation endpoint (`GET` and `POST
-/// /oauth2/authorize`) and the consent decision (`POST /oauth2/authorize/decision`, behind the
-/// same-origin guard), with the security headers (`frame-ancestors 'none'`, `no-store`).
+/// /oauth2/authorize`) and the consent decision (`POST /oauth2/authorize/decision`), the
+/// end-session endpoint (`GET` and `POST /oauth2/logout`) and its decision (`POST
+/// /oauth2/logout/decision`), both decisions behind the same-origin guard, with the security
+/// headers (`frame-ancestors 'none'`, `no-store`).
 pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
     // The mTLS endpoint aliases (RFC 8705 §5).
     let aliases = Router::new()
@@ -63,20 +68,31 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
             "/oauth2/userinfo",
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
+        .route("/oauth2/par", par_route())
         .with_state(Arc::clone(&p));
     let state = CertState { app, provider: p };
     let decision = Router::new()
         .route("/oauth2/authorize/decision", post(authorize::decision))
+        .route("/oauth2/logout/decision", post(end_session::decision))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard));
     Router::new()
         .route(
             "/oauth2/authorize",
             get(authorize::authorize_get).post(authorize::authorize_post),
         )
+        .route(
+            "/oauth2/logout",
+            get(end_session::end_session_get).post(end_session::end_session_post),
+        )
         .merge(decision)
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)
         .merge(aliases)
+}
+
+/// `POST /oauth2/par`, with its 16 KiB body limit (`413` above it); other methods get `405`.
+fn par_route() -> axum::routing::MethodRouter<Arc<Provider>> {
+    post(crate::par::push).layer(DefaultBodyLimit::max(crate::par::PAR_BODY_LIMIT))
 }
 
 /// A cacheable answer any origin may read.

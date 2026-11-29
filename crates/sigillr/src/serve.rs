@@ -202,6 +202,8 @@ pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
             "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME",
             o.client_assertion_max_lifetime,
         )?,
+        par_lifetime: d("SIGILLR_PAR_LIFETIME", o.par_lifetime)?,
+        require_par: o.require_par,
     })
 }
 

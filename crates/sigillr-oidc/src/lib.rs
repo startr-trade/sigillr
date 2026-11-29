@@ -19,12 +19,14 @@ pub mod clients;
 pub mod dcr;
 pub mod discovery;
 pub mod dpop;
+pub mod end_session;
 pub mod gc;
 pub mod jwks;
 pub mod jws;
 pub mod keys;
 pub mod logout;
 pub mod logout_token;
+pub mod par;
 pub mod pkce;
 pub mod refresh;
 pub mod routes;
@@ -34,7 +36,9 @@ pub mod token;
 pub mod tokens;
 pub mod userinfo;
 
-pub use client_auth::{Binding, ClientAuth, ClientAuthError, ClientRequest, authenticate};
+pub use client_auth::{
+    Binding, ClientAuth, ClientAuthError, ClientRequest, ParClient, authenticate, authenticate_par,
+};
 pub use clients::{
     AuthMethod, Client, ClientFileError, ClientId, ClientMetadata, ClientRegistry, ClientSource,
     ClientType, DcrError, GrantType, MetadataError, redirect_matches, validate, validate_with,
@@ -59,6 +63,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         routes::jwks,
         dcr::register,
         token::token,
+        par::push,
         userinfo::userinfo_get,
         userinfo::userinfo_post
     ))]
@@ -67,13 +72,14 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 /// Every method and path [`openapi`] describes, as the routers mount them (all on the public host;
-/// token and userinfo again as the certificate host's mTLS aliases), for the contract test.
+/// token, PAR and userinfo again as the certificate host's mTLS aliases), for the contract test.
 pub fn route_table() -> Vec<(&'static str, &'static str)> {
     vec![
         ("GET", "/.well-known/openid-configuration"),
         ("GET", "/oauth2/jwks.json"),
         ("POST", "/oauth2/register"),
         ("POST", "/oauth2/token"),
+        ("POST", "/oauth2/par"),
         ("GET", "/oauth2/userinfo"),
         ("POST", "/oauth2/userinfo"),
     ]
@@ -112,10 +118,16 @@ pub struct FlowConfig {
     /// The longest a grant lives, before its login certificate's end
     /// (`SIGILLR_REFRESH_ABSOLUTE`, FEAT-020).
     pub refresh_absolute: time::Duration,
+    /// How long a pushed authorisation request is accepted (`SIGILLR_PAR_LIFETIME`, FTR-009).
+    pub par_lifetime: time::Duration,
+    /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
+    /// FTR-009); a client's own `require_pushed_authorization_requests` applies either way.
+    pub require_par: bool,
 }
 
 impl Default for FlowConfig {
-    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d.
+    /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d;
+    /// a 60 s pushed request lifetime, and pushing not required.
     fn default() -> Self {
         Self {
             lifetimes: TokenLifetimes::default(),
@@ -125,6 +137,8 @@ impl Default for FlowConfig {
             assertion_max_lifetime: time::Duration::minutes(5),
             refresh_idle: refresh::MAX_REFRESH_IDLE,
             refresh_absolute: refresh::MAX_REFRESH_ABSOLUTE,
+            par_lifetime: time::Duration::seconds(60),
+            require_par: false,
         }
     }
 }

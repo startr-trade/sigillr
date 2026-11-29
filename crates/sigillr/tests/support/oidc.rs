@@ -1,5 +1,6 @@
 //! OIDC test helpers (FEAT-019): an operator clients file, and a relying party that uses only
-//! the discovery document and standard parameters ([`OidcTestClient`]).
+//! the discovery document and standard parameters ([`OidcTestClient`]); FTR-009 adds pushed
+//! authorisation requests and RP-initiated logout.
 
 use std::path::PathBuf;
 
@@ -109,6 +110,10 @@ pub struct OidcAnswer {
     pub status: u16,
     /// The `WWW-Authenticate` header, if any.
     pub www_authenticate: Option<String>,
+    /// The `Cache-Control` header, if any.
+    pub cache_control: Option<String>,
+    /// The `Retry-After` header, if any.
+    pub retry_after: Option<String>,
     /// The body.
     pub body: String,
 }
@@ -291,16 +296,102 @@ impl OidcTestClient {
     async fn answer(req: reqwest::RequestBuilder) -> OidcAnswer {
         let res = req.send().await.expect("request");
         let status = res.status().as_u16();
-        let www_authenticate = res
-            .headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
+        let header = |n: &str| {
+            res.headers()
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let www_authenticate = header("www-authenticate");
+        let cache_control = header("cache-control");
+        let retry_after = header("retry-after");
         OidcAnswer {
             status,
             www_authenticate,
+            cache_control,
+            retry_after,
             body: res.text().await.expect("body"),
         }
+    }
+
+    /// The PAR endpoint this client uses (the certificate host's alias for a confidential
+    /// client), FTR-009.
+    pub fn par_endpoint(&self) -> String {
+        self.endpoint("pushed_authorization_request_endpoint")
+    }
+
+    /// POSTs `form` to `url` (a configured URL) with, if given, a `DPoP` header.
+    pub async fn push_to(
+        &self,
+        url: &str,
+        form: &[(String, String)],
+        dpop: Option<String>,
+    ) -> OidcAnswer {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(form)
+            .finish();
+        let mut req = self
+            .http
+            .post(self.reach(url))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body);
+        if let Some(p) = dpop {
+            req = req.header("DPoP", p);
+        }
+        Self::answer(req).await
+    }
+
+    /// The parameters of an authorisation request of this client (PKCE S256 of `verifier`,
+    /// `state=st`, `nonce=nn`, then `extra`: an empty value removes one), as a form.
+    pub fn request_form(&self, verifier: &str, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+        let path = authorize_path(self.client_id, verifier, extra);
+        let url = Url::parse(&format!("https://x.invalid{path}")).expect("url");
+        url.query_pairs().into_owned().collect()
+    }
+
+    /// Pushes an authorisation request (FTR-009) to this client's PAR endpoint; with `dpop`, a
+    /// public client sends a proof of its key made at `iat`.
+    pub async fn push(
+        &self,
+        verifier: &str,
+        extra: &[(&str, &str)],
+        dpop: bool,
+        iat: i64,
+    ) -> OidcAnswer {
+        let ep = self.par_endpoint();
+        let proof = dpop.then(|| self.proof("POST", &ep, None, None, iat));
+        self.push_to(&ep, &self.request_form(verifier, extra), proof)
+            .await
+    }
+
+    /// The path of the authorisation endpoint with `client_id`, `request_uri` and the `extra`
+    /// front-channel parameters (FTR-009).
+    pub fn reference_path(&self, request_uri: &str, extra: &[(&str, &str)]) -> String {
+        let mut params = vec![("client_id", self.client_id), ("request_uri", request_uri)];
+        params.extend_from_slice(extra);
+        let url =
+            Url::parse_with_params("https://x.invalid/oauth2/authorize", &params).expect("url");
+        format!("{}?{}", url.path(), url.query().unwrap_or_default())
+    }
+
+    /// Brings `request_uri` to the authorisation endpoint with `person`, approving the screen if
+    /// it is shown; returns the last answer (a `303` on success).
+    pub async fn authorize_with_reference(
+        &self,
+        person: &CertClient,
+        request_uri: &str,
+        extra: &[(&str, &str)],
+    ) -> super::client::Answer {
+        let res = person.get(&self.reference_path(request_uri, extra)).await;
+        if res.status == 200 && res.body.contains("name=\"txn\"") {
+            let txn = hidden(&res.body, "txn");
+            let csrf = hidden(&res.body, "csrf");
+            let form = format!("txn={txn}&csrf={csrf}&decision=approve");
+            return person
+                .post_form("/oauth2/authorize/decision", &form, false)
+                .await;
+        }
+        res
     }
 
     /// Exchanges `code` with `verifier`; a public client sends a DPoP proof made at `iat`.
@@ -419,4 +510,46 @@ pub fn hidden(html: &str, name: &str) -> String {
 pub fn jwt_claims(token: &str) -> serde_json::Value {
     let p = token.split('.').nth(1).expect("a JWT");
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p.as_bytes()).expect("base64url")).expect("JSON")
+}
+
+/// The ID token of a `200` code exchange (FTR-009).
+pub fn id_token_of(exchange: &OidcAnswer) -> String {
+    assert_eq!(exchange.status, 200, "{}", exchange.body);
+    exchange.json()["id_token"]
+        .as_str()
+        .expect("id_token")
+        .to_owned()
+}
+
+/// The path of the end-session endpoint with `id_token_hint`, and `post_logout_redirect_uri`
+/// and `state` when given (FTR-009).
+pub fn logout_path(hint: Option<&str>, redirect: Option<&str>, state: Option<&str>) -> String {
+    let mut params = Vec::new();
+    if let Some(h) = hint {
+        params.push(("id_token_hint", h));
+    }
+    if let Some(r) = redirect {
+        params.push(("post_logout_redirect_uri", r));
+    }
+    if let Some(s) = state {
+        params.push(("state", s));
+    }
+    let url = Url::parse_with_params("https://x.invalid/oauth2/logout", &params).expect("url");
+    match url.query() {
+        Some(q) if !q.is_empty() => format!("/oauth2/logout?{q}"),
+        _ => "/oauth2/logout".to_owned(),
+    }
+}
+
+/// `text` with the HTML escapes a template writes undone (a browser's reading of an attribute).
+pub fn unescape(text: &str) -> String {
+    text.replace("&#x2f;", "/")
+        .replace("&#47;", "/")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }

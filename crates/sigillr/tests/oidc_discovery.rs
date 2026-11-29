@@ -6,7 +6,8 @@ mod support;
 
 use serde_json::Value;
 use sigillr_testkit::TEST_ORIGIN;
-use support::TestServer;
+use support::oidc::{OidcTestClient, RpKind};
+use support::{Options, TestServer};
 
 /// Every string anywhere in `v`.
 fn strings(v: &Value, out: &mut Vec<String>) {
@@ -116,4 +117,63 @@ async fn discovery_advertises_code_flow_pkce_openid_only() {
             assert!(k.get(private).is_none(), "private member {private}: {k}");
         }
     }
+}
+
+/// FTR-009 R-4: discovery advertises PAR (public host, and its mTLS alias on the certificate
+/// host) and the end-session endpoint (certificate host), and each URL is served on its host.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn discovery_advertises_par_and_end_session() {
+    let s = TestServer::start().await;
+    let d = s
+        .public()
+        .get_json("/.well-known/openid-configuration")
+        .await
+        .json();
+    let par = d["pushed_authorization_request_endpoint"]
+        .as_str()
+        .expect("PAR endpoint");
+    assert_eq!(
+        par,
+        format!("{TEST_ORIGIN}/oauth2/par"),
+        "PAR on the public host"
+    );
+    let alias = d["mtls_endpoint_aliases"]["pushed_authorization_request_endpoint"]
+        .as_str()
+        .expect("PAR alias");
+    let cert_token = d["mtls_endpoint_aliases"]["token_endpoint"]
+        .as_str()
+        .expect("token alias");
+    assert_eq!(
+        alias,
+        cert_token.replace("/oauth2/token", "/oauth2/par"),
+        "the PAR alias is on the certificate host"
+    );
+    let end = d["end_session_endpoint"].as_str().expect("end session");
+    assert_eq!(
+        end,
+        cert_token.replace("/oauth2/token", "/oauth2/logout"),
+        "end session on the certificate host"
+    );
+    assert_eq!(d["require_pushed_authorization_requests"], false);
+
+    // Each advertised URL is served on its own host.
+    let rp = OidcTestClient::new(s.addr, RpKind::Public).await;
+    let res = rp.push_to(par, &[], None).await;
+    assert_eq!(res.status, 401, "public PAR without a client: {}", res.body);
+    let res = rp.push_to(alias, &[], None).await;
+    assert_eq!(res.status, 401, "PAR alias without a client: {}", res.body);
+    let path = url::Url::parse(end).expect("URL").path().to_owned();
+    let res = s.client(Some("s1")).get(&path).await;
+    assert_eq!(res.status, 400, "logout without a hint: {}", res.body);
+
+    drop(s);
+    let s =
+        TestServer::start_with_env(Options::default(), &[("SIGILLR_REQUIRE_PAR", "true")]).await;
+    let d = s
+        .public()
+        .get_json("/.well-known/openid-configuration")
+        .await
+        .json();
+    assert_eq!(d["require_pushed_authorization_requests"], true);
 }

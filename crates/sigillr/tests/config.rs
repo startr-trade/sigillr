@@ -306,6 +306,38 @@ fn lifetimes_may_only_be_shortened() {
     assert!(text.contains("SIGILLR_REFRESH_ABSOLUTE"), "{text}");
 }
 
+/// FTR-009 R-1 support: the pushed request lifetime may only be shortened, and not below 10 s.
+#[test]
+fn par_lifetime_may_only_be_shortened() {
+    let mut vars = required();
+    let c = Config::from_map(&vars).expect("the defaults");
+    assert_eq!(c.oidc.par_lifetime, Duration::from_secs(60));
+    assert!(!c.oidc.require_par);
+
+    vars.insert("SIGILLR_PAR_LIFETIME".into(), "30s".into());
+    vars.insert("SIGILLR_REQUIRE_PAR".into(), "true".into());
+    let c = Config::from_map(&vars).expect("shorter is accepted");
+    assert_eq!(c.oidc.par_lifetime, Duration::from_secs(30));
+    assert!(c.oidc.require_par);
+
+    vars.insert("SIGILLR_PAR_LIFETIME".into(), "61s".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(
+        text.contains("SIGILLR_PAR_LIFETIME")
+            && text.contains("may only be shortened, at most 60s"),
+        "{text}"
+    );
+
+    vars.insert("SIGILLR_PAR_LIFETIME".into(), "5s".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(
+        text.contains("SIGILLR_PAR_LIFETIME") && text.contains("must be at least 10s"),
+        "{text}"
+    );
+}
+
 /// An unknown `SIGILLR_*` variable is reported for a warning, and is not an error.
 #[test]
 fn unknown_sigillr_variable_warns() {

@@ -3,12 +3,19 @@
 //!
 //! 1. An unknown `client_id`, or a `redirect_uri` missing or not matching, is an error page
 //!    (`400`), never a redirect (Core §3.1.2.6).
-//! 2. Anything else wrong is redirected with `error`, `error_description`, `state` and `iss`
+//! 2. A `request_uri` (FTR-009, RFC 9126 §4) must be a pushed request's reference, unused,
+//!    unexpired and pushed by this client; it is consumed, and only its parameters are used
+//!    (every other front-channel parameter is ignored). Any other reference is an error page
+//!    (`400`, JSON `invalid_request_uri`), never a redirect. The pushed request is validated
+//!    again against the client as it is now. A request that was not pushed, from a client
+//!    with `require_pushed_authorization_requests` or under `SIGILLR_REQUIRE_PAR`, is
+//!    redirected with `invalid_request`.
+//! 3. Anything else wrong is redirected with `error`, `error_description`, `state` and `iss`
 //!    (RFC 9207); a request without PKCE S256 is `invalid_request` (R-2).
-//! 3. The certificate login on this request (R-5): a refusal writes no code; with
+//! 4. The certificate login on this request (R-5): a refusal writes no code; with
 //!    `prompt=none` it is redirected (`login_required`, `temporarily_unavailable`), otherwise
 //!    shown (`403`, or `503` for an unknown CA status) with a link back to the client.
-//! 4. `acr_values`, then [`decide`]: a code at once, the screen, or a refusal.
+//! 5. `acr_values`, then [`decide`]: a code at once, the screen, or a refusal.
 //!
 //! The screen's request is an `oidc_auth_txns` row bound to the certificate's fingerprint; the
 //! decision needs that certificate, the form token and an unused, unexpired row.
@@ -38,7 +45,7 @@ use sigillr_web::{AppState, CertSession, ConnInfo, csrf};
 use url::Url;
 
 use crate::Provider;
-use crate::clients::{Client, ClientId, GrantType, redirect_matches};
+use crate::clients::{Client, ClientId, ClientType, GrantType, redirect_matches};
 use crate::pkce::valid_challenge;
 use crate::tokens::{Acr, Amr, Scope, scope_text};
 
@@ -92,6 +99,19 @@ pub enum EarlyError {
     UnknownClient,
     /// `redirect_uri` missing or not registered.
     BadRedirectUri,
+    /// A `request_uri` that is not an unused, unexpired reference this client pushed (FTR-009).
+    BadRequestUri,
+}
+
+impl EarlyError {
+    /// A description for a JSON answer (the PAR endpoint's `error_description`).
+    pub fn description(self) -> &'static str {
+        match self {
+            EarlyError::UnknownClient => "unknown client",
+            EarlyError::BadRedirectUri => "redirect_uri is missing or not registered",
+            EarlyError::BadRequestUri => "request_uri is unknown, expired or already used",
+        }
+    }
 }
 
 /// An error redirected to the client with `state` and `iss`.
@@ -201,6 +221,24 @@ pub fn validate(params: &RawParams, client: &Client) -> Result<AuthorizeRequest,
         || !challenge.is_some_and(valid_challenge)
     {
         return Err(refuse("invalid_request", "PKCE with S256 is required"));
+    }
+    if let Some(jkt) = get("dpop_jkt") {
+        if jkt.len() != 43
+            || !jkt
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(refuse(
+                "invalid_request",
+                "dpop_jkt is not a key thumbprint",
+            ));
+        }
+        if client.client_type == ClientType::Confidential {
+            return Err(refuse(
+                "invalid_request",
+                "a confidential client's tokens are bound to its certificate",
+            ));
+        }
     }
     let mut scopes = BTreeSet::new();
     for name in get("scope")
@@ -547,7 +585,7 @@ fn count(result: &'static str) {
 
 /// The client's stapled OCSP response (`sigillr-ocsp-staple`, FEAT-017 R-4), decoded as the
 /// certificate host's own login extractor does.
-fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
+pub(crate) fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
     let text = headers
         .get(sigillr_web::auth::OCSP_STAPLE_HEADER)?
         .to_str()
@@ -557,7 +595,7 @@ fn staple(headers: &HeaderMap) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn wants_json(headers: &HeaderMap) -> bool {
+pub(crate) fn wants_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
@@ -574,8 +612,22 @@ fn unavailable_page() -> Response {
     )
 }
 
-fn early_page(e: EarlyError) -> Response {
-    count("invalid_request");
+fn early_page(e: EarlyError, json: bool) -> Response {
+    if e == EarlyError::BadRequestUri {
+        count("request_uri_refused");
+        if json {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({
+                    "error": "invalid_request_uri",
+                    "error_description": e.description(),
+                })),
+            )
+                .into_response();
+        }
+    } else {
+        count("invalid_request");
+    }
     let (title, reason) = match e {
         EarlyError::UnknownClient => (
             "Unknown application",
@@ -585,14 +637,17 @@ fn early_page(e: EarlyError) -> Response {
             "Invalid return address",
             "The application that sent you here gave a return address it has not registered.",
         ),
+        EarlyError::BadRequestUri => (
+            "Sign-in link expired",
+            "This sign-in link has expired or was already used.",
+        ),
     };
-    error_page(
-        StatusCode::BAD_REQUEST,
-        title,
-        reason,
-        "Tell the application's operator; nothing was sent back to it.",
-        None,
-    )
+    let next = if e == EarlyError::BadRequestUri {
+        "Go back to the service and start again."
+    } else {
+        "Tell the application's operator; nothing was sent back to it."
+    };
+    error_page(StatusCode::BAD_REQUEST, title, reason, next, None)
 }
 
 /// `GET /oauth2/authorize`.
@@ -622,20 +677,54 @@ async fn authorize(
     params: &RawParams,
 ) -> Response {
     let p = &s.provider;
+    let json = wants_json(headers);
     let Some(client_id) = params.get("client_id") else {
-        return early_page(EarlyError::UnknownClient);
+        return early_page(EarlyError::UnknownClient, json);
     };
     let client = match p.clients.get(&ClientId(client_id.clone())).await {
         Ok(Some(c)) => c,
-        Ok(None) => return early_page(EarlyError::UnknownClient),
+        Ok(None) => return early_page(EarlyError::UnknownClient, json),
         Err(e) => {
             tracing::warn!(error = %e, "client registry unavailable");
             return unavailable_page();
         }
     };
-    let req = match validate(params, &client) {
+    // A pushed request's reference (FTR-009): consumed here, and only its parameters count.
+    let pushed_params: RawParams;
+    let (effective, pushed) = match params.get("request_uri") {
+        None => (params, false),
+        Some(uri) => {
+            let Some(hash) = crate::par::reference_hash(uri) else {
+                return early_page(EarlyError::BadRequestUri, json);
+            };
+            let now = p.account.clock.now();
+            let row = match p
+                .account
+                .private
+                .pushed_requests()
+                .take(&hash, client.client_id.as_str(), now)
+                .await
+            {
+                Ok(Some(row)) => row,
+                Ok(None) => return early_page(EarlyError::BadRequestUri, json),
+                Err(e) => {
+                    tracing::warn!(error = %e, "pushed requests unavailable");
+                    return unavailable_page();
+                }
+            };
+            pushed_params = match serde_json::from_value(row.params) {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::error!(error = %e, "stored pushed request unreadable");
+                    return unavailable_page();
+                }
+            };
+            (&pushed_params, true)
+        }
+    };
+    let req = match validate(effective, &client) {
         Ok(r) => r,
-        Err(Invalid::Early(e)) => return early_page(e),
+        Err(Invalid::Early(e)) => return early_page(e, json),
         Err(Invalid::Redirect { to, state, error }) => {
             count(error.error);
             return see_other(&error_redirect(
@@ -647,6 +736,16 @@ async fn authorize(
             ));
         }
     };
+    if !pushed && (client.require_pushed_authorization_requests || p.cfg.flow.require_par) {
+        count("invalid_request");
+        return see_other(&error_redirect(
+            p,
+            &req.redirect_uri,
+            req.state.as_deref(),
+            "invalid_request",
+            "this client must push its authorisation requests",
+        ));
+    }
     let chain = conn.and_then(|c| c.chain.clone());
     let who = match s
         .app
@@ -655,7 +754,7 @@ async fn authorize(
         .await
     {
         Ok(who) => who,
-        Err(r) => return login_refused(p, &req, &r, wants_json(headers)),
+        Err(r) => return login_refused(p, &req, &r, json),
     };
     let redirect = |e: RedirectError| {
         count(e.error);
@@ -714,7 +813,7 @@ fn login_refused(p: &Provider, req: &AuthorizeRequest, r: &Refusal, json: bool) 
     login_refused_page(r, Some(back.as_str()), json)
 }
 
-fn session_of(who: &LoggedIn) -> CertSession {
+pub(crate) fn session_of(who: &LoggedIn) -> CertSession {
     CertSession {
         key_fingerprint: who.key_fingerprint,
         cert_der_sha256: who.cert_der_sha256,
@@ -961,6 +1060,8 @@ mod tests {
             allowed_resources: vec![],
             source: ClientSource::Operator,
             backchannel_logout_uri: None,
+            post_logout_redirect_uris: vec![],
+            require_pushed_authorization_requests: false,
         }
     }
 
@@ -988,6 +1089,50 @@ mod tests {
             }
         }
         p
+    }
+
+    fn refusal(r: Result<AuthorizeRequest, Invalid>) -> (&'static str, &'static str) {
+        match r {
+            Err(Invalid::Redirect { error, .. }) => (error.error, error.description),
+            other => panic!("expected a redirect error, got {other:?}"),
+        }
+    }
+
+    const JKT: &str = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I";
+
+    /// FTR-009 R-2 support: a confidential client cannot bind its code to a DPoP key.
+    #[test]
+    fn validate_refuses_confidential_dpop_jkt() {
+        let mut c = client();
+        assert!(validate(&params(&[("dpop_jkt", JKT)]), &c).is_ok());
+        c.client_type = ClientType::Confidential;
+        c.auth_method = AuthMethod::SelfSignedTlsClientAuth;
+        assert!(validate(&params(&[]), &c).is_ok());
+        assert_eq!(
+            refusal(validate(&params(&[("dpop_jkt", JKT)]), &c)),
+            (
+                "invalid_request",
+                "a confidential client's tokens are bound to its certificate"
+            )
+        );
+    }
+
+    /// FTR-009 R-2 support: `dpop_jkt` must be an RFC 7638 SHA-256 thumbprint.
+    #[test]
+    fn validate_refuses_malformed_dpop_jkt() {
+        let ok = validate(&params(&[("dpop_jkt", JKT)]), &client()).expect("a thumbprint");
+        assert_eq!(ok.dpop_jkt.as_deref(), Some(JKT));
+        let short = &JKT[..42];
+        let long = format!("{JKT}A");
+        let padded = format!("{short}=");
+        let plus = format!("{short}+");
+        for bad in [short, long.as_str(), padded.as_str(), plus.as_str()] {
+            assert_eq!(
+                refusal(validate(&params(&[("dpop_jkt", bad)]), &client())),
+                ("invalid_request", "dpop_jkt is not a key thumbprint"),
+                "{bad}"
+            );
+        }
     }
 
     fn redirect_error(r: Result<AuthorizeRequest, Invalid>) -> &'static str {

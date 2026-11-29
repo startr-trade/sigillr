@@ -63,6 +63,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | oldest DPoP proof accepted | `SIGILLR_DPOP_MAX_AGE` | `60s` | read |
 | DPoP clock skew | `SIGILLR_DPOP_SKEW` | `5s` | read |
 | client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
+| pushed request lifetime | `SIGILLR_PAR_LIFETIME` | `60s` | read |
+| every client must push its requests | `SIGILLR_REQUIRE_PAR` | `false` | read |
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
@@ -158,9 +160,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 
 ## Notes
 
-- The code, token and refresh lifetimes and the OCSP/CRL cache limit follow the OAuth 2.0
-  Security Best Current Practice (RFC 9700). They may only be shortened: a value above the
-  default is refused.
+- The code, token and refresh lifetimes, the pushed request lifetime and the OCSP/CRL cache
+  limit follow the OAuth 2.0 Security Best Current Practice (RFC 9700). They may only be
+  shortened: a value above the default is refused. The pushed request lifetime is at least
+  `10s`.
 - The refresh token is rotated on every use, and never outlives the login certificate. The CA
   revocation status is re-checked at every login and every token refresh; with no fresh OCSP or
   CRL answer, a login is refused.

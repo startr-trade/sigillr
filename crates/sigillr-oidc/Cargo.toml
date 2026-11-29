@@ -52,5 +52,9 @@ harness = false
 name = "logout_dispatch"
 harness = false
 
+[[bench]]
+name = "par"
+harness = false
+
 [lints]
 workspace = true

@@ -4,8 +4,8 @@
 use secrecy::SecretString;
 use sigillr_model::{Fingerprint, UserId};
 use sigillr_private::{
-    AuthTxn, NewAccessToken, NewCode, NewGrant, PrivateConfig, PrivateStore, ReplayKind,
-    RevokeReason,
+    AuthTxn, NewAccessToken, NewCode, NewGrant, PrivateConfig, PrivateStore, PushedRequest,
+    ReplayKind, RevokeReason,
 };
 use sigillr_testkit::fixtures::user_id;
 use sigillr_testkit::keys::{Alg, random_spki};
@@ -264,4 +264,177 @@ async fn replay_caught_and_gc_deletes_expired() {
     // The code and the three replay entries (the renewed one expired at +135 s).
     assert_eq!(n, 4);
     assert_eq!(s.oidc_gc(t + Duration::minutes(5)).await.unwrap(), 0);
+}
+
+fn pushed(hash: u8, client: &str, t: OffsetDateTime) -> PushedRequest {
+    PushedRequest {
+        ref_hash: [hash; 32],
+        client_id: client.into(),
+        params: serde_json::json!({"client_id": client, "scope": "openid"}),
+        created_at: t,
+        expires_at: t + Duration::seconds(60),
+        used_at: None,
+    }
+}
+
+/// FTR-009 R-1, R-2 at the store: a pushed request is taken once, only by the client that pushed
+/// it and only before it expires; another client's attempt does not consume it.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn pushed_request_take_is_single_use_and_client_bound() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let p = s.pushed_requests();
+    let a = pushed(1, "client-a", t);
+    p.insert(&a).await.expect("insert");
+    assert!(
+        matches!(
+            p.insert(&a).await,
+            Err(sigillr_private::PrivateError::Conflict(_))
+        ),
+        "a duplicate hash is a conflict"
+    );
+    assert_eq!(p.pending_for_client("client-a", t).await.expect("count"), 1);
+    assert_eq!(p.pending_for_client("client-b", t).await.expect("count"), 0);
+
+    assert!(
+        p.take(&a.ref_hash, "client-b", t)
+            .await
+            .expect("take")
+            .is_none(),
+        "another client's reference is refused"
+    );
+    assert!(
+        p.take(&[9; 32], "client-a", t)
+            .await
+            .expect("take")
+            .is_none()
+    );
+    let got = p
+        .take(&a.ref_hash, "client-a", t + Duration::seconds(1))
+        .await
+        .expect("take")
+        .expect("the owner takes it, after client-b's attempt");
+    assert_eq!(got.client_id, "client-a");
+    assert_eq!(got.params, a.params);
+    assert_eq!(got.used_at, Some(t + Duration::seconds(1)));
+    assert!(
+        p.take(&a.ref_hash, "client-a", t + Duration::seconds(2))
+            .await
+            .expect("take")
+            .is_none(),
+        "single use"
+    );
+    assert_eq!(p.pending_for_client("client-a", t).await.expect("count"), 0);
+
+    let late = pushed(2, "client-a", t);
+    p.insert(&late).await.expect("insert");
+    assert!(
+        p.take(&late.ref_hash, "client-a", t + Duration::seconds(60))
+            .await
+            .expect("take")
+            .is_none(),
+        "expired at expires_at"
+    );
+    assert!(
+        p.take(&late.ref_hash, "client-a", t + Duration::seconds(59))
+            .await
+            .expect("take")
+            .is_some(),
+        "still good just before"
+    );
+}
+
+/// FTR-009 R-3 at the store: `revoke_for_client` ends the person's grant at that client, as
+/// `rp_logout`, and leaves their grant at another client live.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn revoke_for_client_ends_only_that_client() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let user = user_id(7);
+    let fp = key();
+    let new = |client: &str| NewGrant {
+        user_id: user.clone(),
+        client_id: client.into(),
+        scopes: vec!["openid".into()],
+        login_key: fp,
+        expires_at: t + Duration::days(30),
+    };
+    let a = s.grants().create(new("client-a"), t).await.expect("a");
+    let b = s.grants().create(new("client-b"), t).await.expect("b");
+    s.refresh_tokens().issue(a.id, t).await.expect("issue a");
+
+    let later = t + Duration::seconds(5);
+    let ended = s
+        .grants()
+        .revoke_for_client(&user, "client-a", RevokeReason::RpLogout, later)
+        .await
+        .expect("revoke");
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].id, a.id);
+    let a = s.grants().get(a.id).await.expect("get").expect("a row");
+    assert_eq!(a.revoked, Some((later, RevokeReason::RpLogout)));
+    assert!(
+        s.grants()
+            .get(b.id)
+            .await
+            .expect("get")
+            .expect("b")
+            .is_live(later)
+    );
+
+    let again = s
+        .grants()
+        .revoke_for_client(&user, "client-a", RevokeReason::RpLogout, later)
+        .await
+        .expect("again");
+    assert!(again.is_empty(), "nothing left to end is not an error");
+    assert_eq!(
+        RevokeReason::parse("rp_logout"),
+        Some(RevokeReason::RpLogout)
+    );
+}
+
+/// FTR-009: `oidc_gc` deletes expired pushed requests, used or not, and keeps live ones.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn oidc_gc_deletes_expired_pushed_requests() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let p = s.pushed_requests();
+    let used = pushed(1, "rp", t);
+    let unused = pushed(2, "rp", t);
+    let live = pushed(3, "rp", t + Duration::seconds(120));
+    for r in [&used, &unused, &live] {
+        p.insert(r).await.expect("insert");
+    }
+    p.take(&used.ref_hash, "rp", t)
+        .await
+        .expect("take")
+        .expect("used");
+    s.oidc_gc(t + Duration::seconds(61)).await.expect("gc");
+    assert_eq!(
+        p.pending_for_client("rp", t + Duration::seconds(61))
+            .await
+            .expect("count"),
+        1,
+        "only the live row is left"
+    );
+    assert!(
+        p.take(&live.ref_hash, "rp", t + Duration::seconds(61))
+            .await
+            .expect("take")
+            .is_some()
+    );
+    assert!(
+        p.take(&unused.ref_hash, "rp", t)
+            .await
+            .expect("take")
+            .is_none(),
+        "deleted"
+    );
 }

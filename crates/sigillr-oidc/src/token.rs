@@ -87,7 +87,7 @@ fn unavailable() -> Response {
     )
 }
 
-fn client_auth_error(e: &ClientAuthError) -> Response {
+pub(crate) fn client_auth_error(e: &ClientAuthError) -> Response {
     let status = match e {
         ClientAuthError::InvalidClient(_) => StatusCode::UNAUTHORIZED,
         ClientAuthError::InvalidDpop(_) | ClientAuthError::InvalidRequest(_) => {
