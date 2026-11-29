@@ -1401,7 +1401,7 @@ pub(crate) mod tests {
         subject: &RevocationSubject,
         reason: Option<CrlReason>,
     ) -> (RevocationChecker, RevocationSubject) {
-        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let (c, clock) = checker_at(FixtureFetch::new(), Arc::new(NoSharedStatus));
         let now = clock.now();
         let parsed = crl::ParsedCrl::from_entries(
             [(
@@ -1440,7 +1440,7 @@ pub(crate) mod tests {
     /// reason stays final.
     #[tokio::test]
     async fn certificate_hold_is_held_not_revoked() {
-        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let (c, clock) = checker_at(FixtureFetch::new(), Arc::new(NoSharedStatus));
         let issuer = int_issuer();
         let (st, _) = c.status_of(
             ocsp_revoked(Some(CrlReason::CertificateHold)),
@@ -1507,7 +1507,7 @@ pub(crate) mod tests {
     /// FTR-013 R-2: removeFromCRL means the hold was lifted: `Good`, by OCSP or in a CRL.
     #[tokio::test]
     async fn remove_from_crl_is_good() {
-        let (c, clock) = checker_at(Arc::new(FixtureFetch::new()), Arc::new(NoSharedStatus));
+        let (c, clock) = checker_at(FixtureFetch::new(), Arc::new(NoSharedStatus));
         let (st, until) = c.status_of(
             ocsp_revoked(Some(CrlReason::RemoveFromCrl)),
             Source::Ocsp,
