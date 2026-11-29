@@ -245,7 +245,7 @@ mod tests {
 mod passkey_tests {
     #![allow(clippy::unwrap_used)]
 
-    use sigillr_model::UserId;
+    use sigillr_model::{Clock as _, UserId};
     use sigillr_testkit::webauthn::SoftAuthenticator;
 
     use super::{FactorInput, FactorMethod, prove_with};

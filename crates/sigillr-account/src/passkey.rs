@@ -678,7 +678,7 @@ pub(crate) mod rig {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use async_trait::async_trait;
-    use sigillr_model::{FixedClock, MemoryAuditSink, UserId};
+    use sigillr_model::{Clock as _, FixedClock, MemoryAuditSink, UserId};
     use sigillr_pki::{LocalSealer, SealError, SealPurpose, Sealed, Sealer, SealerKind};
     use sigillr_private::{
         AttemptState, ChallengePurpose, ChallengeRow, PasskeyRow, PasskeySummary, PrivateError,
