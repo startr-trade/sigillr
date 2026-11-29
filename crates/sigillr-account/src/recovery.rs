@@ -24,7 +24,7 @@ use time::{Duration, OffsetDateTime};
 pub use sigillr_index::RecoveryId;
 
 use crate::factor_policy::{
-    FactorMethod, Proof, authorise_replace_certificate, prove_second_factor,
+    FactorInput, FactorMethod, Proof, authorise_replace_certificate, prove_second_factor,
 };
 use crate::login::{CheckedCert, LoggedIn, Refusal, RevocationCheck};
 use crate::notice::{NoticeAck, NoticeRequired};
@@ -79,6 +79,8 @@ pub enum Factor {
     Totp(String),
     /// One of the ten recovery codes.
     RecoveryCode(String),
+    /// A passkey assertion, the JSON the page posts (FTR-010).
+    Passkey(String),
 }
 
 impl std::fmt::Debug for Factor {
@@ -87,6 +89,7 @@ impl std::fmt::Debug for Factor {
         f.write_str(match self {
             Factor::Totp(_) => "Totp(…)",
             Factor::RecoveryCode(_) => "RecoveryCode(…)",
+            Factor::Passkey(_) => "Passkey(…)",
         })
     }
 }
@@ -98,6 +101,8 @@ pub enum FactorKind {
     Totp,
     /// `recovery_code`
     RecoveryCode,
+    /// `passkey` (FTR-010)
+    Passkey,
 }
 
 impl FactorKind {
@@ -106,6 +111,7 @@ impl FactorKind {
         match self {
             FactorKind::Totp => "totp",
             FactorKind::RecoveryCode => "recovery_code",
+            FactorKind::Passkey => "passkey",
         }
     }
 
@@ -114,6 +120,7 @@ impl FactorKind {
         match s {
             "totp" => Some(FactorKind::Totp),
             "recovery_code" => Some(FactorKind::RecoveryCode),
+            "passkey" => Some(FactorKind::Passkey),
             _ => None,
         }
     }
@@ -131,6 +138,8 @@ pub struct RecoveryRequest {
     /// The permanence notice acknowledgement the form sent back, if the identity needs one
     /// (FEAT-037).
     pub notice: Option<NoticeAck>,
+    /// The presented certificate's session, which a passkey challenge is bound to (FTR-010).
+    pub session: String,
 }
 
 /// A pending recovery, as the index and the notices show it.
@@ -437,11 +446,15 @@ pub async fn request(
     }
 
     // The certificate is being replaced, so only the second factor may authorise it (FEAT-034).
-    let code = match factor {
-        Factor::Totp(c) | Factor::RecoveryCode(c) => c.as_str(),
+    let input = match factor {
+        Factor::Totp(c) | Factor::RecoveryCode(c) => FactorInput::Code(c.as_str()),
+        Factor::Passkey(r) => FactorInput::Passkey {
+            response: r.as_str(),
+            session: req.session.as_str(),
+        },
     };
     let proof = Proof::SecondFactor(
-        prove_second_factor(d, &user, AttemptScope::Recovery, code)
+        prove_second_factor(d, &user, AttemptScope::Recovery, input)
             .await
             .map_err(RecoveryError::Factor)?,
     );
@@ -449,6 +462,7 @@ pub async fn request(
     let kind = match proved.method() {
         FactorMethod::Totp => FactorKind::Totp,
         FactorMethod::RecoveryCode => FactorKind::RecoveryCode,
+        FactorMethod::Passkey => FactorKind::Passkey,
     };
     let spent: Option<RecoveryCodeUse> = proved.spent().cloned();
 

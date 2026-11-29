@@ -67,6 +67,7 @@ async fn second_factor_service_over_the_private_store() {
     let clock = FixedClock::new(t0);
     let audit = MemoryAuditSink::new();
     let slow = Arc::new(Semaphore::new(2));
+    let passkey_cfg = sigillr_account::passkey::PasskeyConfig::default();
     let sf = SecondFactor {
         sealer: &sealer,
         codes: &store,
@@ -75,6 +76,8 @@ async fn second_factor_service_over_the_private_store() {
         clock: clock.as_ref(),
         audit: &audit,
         slow_hash: &slow,
+        passkeys: &store,
+        checker: &passkey_cfg,
     };
     let u = UserId::from_registry("alice").unwrap();
 

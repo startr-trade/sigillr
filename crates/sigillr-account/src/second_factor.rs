@@ -22,7 +22,9 @@ use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 use crate::AccountDeps;
+use crate::passkey::{PasskeyStore, open_key};
 use crate::totp::{matching_step, otpauth_uri};
+use crate::webauthn::{AssertionChecker, CredentialRecord, ParsedAssertion};
 
 /// How many recovery codes an identity gets (Q-33).
 pub const RECOVERY_CODES: usize = 10;
@@ -269,6 +271,8 @@ pub struct FactorStatus {
     pub generation: i32,
     /// Unused recovery codes.
     pub codes_left: u32,
+    /// Passkeys kept beside the factor (FTR-010; display only: `enrolled()` stays TOTP's).
+    pub passkeys: u32,
 }
 
 impl FactorStatus {
@@ -478,6 +482,10 @@ pub struct SecondFactor<'a> {
     pub audit: &'a dyn AuditSink,
     /// Bounds the Argon2 work on the blocking pool (`SIGILLR_SLOW_HASH_CONCURRENCY`).
     pub slow_hash: &'a Arc<Semaphore>,
+    /// The passkey tables (FTR-010).
+    pub passkeys: &'a dyn PasskeyStore,
+    /// The passkey assertion checks: the relying party of `AccountConfig.passkey`.
+    pub checker: &'a dyn AssertionChecker,
 }
 
 /// Normalises typed recovery-code input: uppercase, spaces and hyphens dropped, `O`→`0`, `I` and
@@ -539,6 +547,8 @@ impl<'a> SecondFactor<'a> {
             clock: d.clock.as_ref(),
             audit: d.audit.as_ref(),
             slow_hash: &d.slow_hash,
+            passkeys: &d.private,
+            checker: &d.cfg.passkey,
         }
     }
 }
@@ -847,11 +857,109 @@ impl SecondFactor<'_> {
     /// Enrolled when, generation, codes left.
     pub async fn status(&self, user: &UserId) -> Result<FactorStatus, PrivateError> {
         let s = self.codes.summary(user).await?;
+        let passkeys = self.passkeys.count(user).await?;
         Ok(FactorStatus {
             enrolled_at: s.enrolled_at,
             generation: s.generation,
             codes_left: u32::try_from(s.codes_left).unwrap_or(0),
+            passkeys,
         })
+    }
+
+    /// Checks a passkey assertion as the second factor (FTR-010 §4), in exactly this order:
+    /// 1. the lockout guard (locked: nothing parsed, nothing counted);
+    /// 2. **shape**: [`ParsedAssertion::parse`], pure; a refusal is `WrongCode` without counting
+    ///    and without touching any store, so no challenge is consumed;
+    /// 3. only the `Recovery` scope takes a passkey (a `Signed` caller is a programming error:
+    ///    `WrongCode`, not counted);
+    /// 4. from here on, **every refusal counts**:
+    /// 5. the `recover` challenge for `session` is taken (deleted) — consumed by this first
+    ///    well-formed answer, right or wrong; missing, expired, used or another session's counts;
+    /// 6. the identity's credential with this id (unknown, or another identity's, counts);
+    /// 7. the sealed key opened, and the identity's user handle;
+    /// 8. the checker's §7.2 checks;
+    /// 9. the counter's compare-and-set (a lost race counts);
+    /// 10. the counter cleared.
+    ///
+    /// The KMS or the store failing is `Kms`/`Store`, not counted. Logs carry `kind` and
+    /// `result` only, never ids, keys or signatures.
+    pub async fn verify_passkey(
+        &self,
+        user: &UserId,
+        scope: AttemptScope,
+        response: &str,
+        session: &str,
+    ) -> Result<(), FactorError> {
+        let now = self.clock.now();
+        let subject = scope.subject(user);
+        self.guard(&subject, now).await?;
+        let Ok(parsed) = ParsedAssertion::parse(response.as_bytes()) else {
+            tracing::info!(
+                kind = "passkey",
+                result = "shape",
+                "second-factor check refused"
+            );
+            return Err(FactorError::WrongCode);
+        };
+        if scope != AttemptScope::Recovery {
+            return Err(FactorError::WrongCode);
+        }
+        let challenge_sha = sigillr_pki::crypto::sha256(parsed.challenge());
+        if self
+            .passkeys
+            .take_challenge(
+                &challenge_sha,
+                sigillr_private::ChallengePurpose::Recover,
+                session,
+                now,
+            )
+            .await?
+            .is_none()
+        {
+            return Err(self.passkey_fail(&subject, user, now).await);
+        }
+        let Some(row) = self
+            .passkeys
+            .by_credential(user, parsed.credential_id())
+            .await?
+        else {
+            return Err(self.passkey_fail(&subject, user, now).await);
+        };
+        let key = open_key(self.sealer, &row).await?;
+        let Some(handle) = self.passkeys.handle(user).await? else {
+            return Err(self.passkey_fail(&subject, user, now).await);
+        };
+        let record = CredentialRecord {
+            credential_id: row.credential_id.clone(),
+            key,
+            sign_count: row.sign_count,
+        };
+        let Ok(outcome) =
+            self.checker
+                .check_assertion(parsed.challenge(), &parsed, &record, &handle)
+        else {
+            return Err(self.passkey_fail(&subject, user, now).await);
+        };
+        if !self
+            .passkeys
+            .set_count(row.id, row.sign_count, outcome.new_sign_count)
+            .await?
+        {
+            return Err(self.passkey_fail(&subject, user, now).await);
+        }
+        self.attempts.clear(&subject).await?;
+        tracing::info!(kind = "passkey", result = "ok", "second-factor check");
+        Ok(())
+    }
+
+    /// A counted passkey refusal.
+    async fn passkey_fail(&self, subject: &str, user: &UserId, now: OffsetDateTime) -> FactorError {
+        tracing::info!(
+            kind = "passkey",
+            result = "checked",
+            "second-factor check refused"
+        );
+        self.fail(subject, user, now).await
     }
 
     /// Runs Argon2 work on the blocking pool, behind the slow-hash semaphore.
@@ -892,6 +1000,28 @@ struct MemoryCodes {
 impl MemoryCodeStore {
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryCodes> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// FEAT-034's renewal as the memory store sees it (tests): the live secret replaced in
+    /// place, its last step cleared, every recovery code replaced.
+    #[cfg(test)]
+    pub(crate) fn renew(
+        &self,
+        user: &UserId,
+        secret: SealedSecret,
+        codes: &[(i16, String)],
+    ) -> bool {
+        let mut m = self.lock();
+        let Some(live) = m.live.get_mut(user.as_str()) else {
+            return false;
+        };
+        *live = (secret, None, live.2);
+        m.codes.retain(|(u, _), _| u != user.as_str());
+        for (slot, phc) in codes {
+            m.codes
+                .insert((user.as_str().to_owned(), *slot), (phc.clone(), None));
+        }
+        true
     }
 }
 
@@ -1151,6 +1281,8 @@ mod tests {
         clock: Arc<FixedClock>,
         audit: MemoryAuditSink,
         slow: Arc<Semaphore>,
+        passkeys: crate::passkey::MemoryPasskeyStore,
+        passkey_cfg: crate::passkey::PasskeyConfig,
     }
 
     impl Rig {
@@ -1178,6 +1310,8 @@ mod tests {
                 clock: FixedClock::new(OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()),
                 audit: MemoryAuditSink::new(),
                 slow: Arc::new(Semaphore::new(DEFAULT_SLOW_HASH_CONCURRENCY)),
+                passkeys: crate::passkey::MemoryPasskeyStore::default(),
+                passkey_cfg: crate::passkey::PasskeyConfig::default(),
             }
         }
 
@@ -1190,6 +1324,8 @@ mod tests {
                 clock: self.clock.as_ref(),
                 audit: &self.audit,
                 slow_hash: &self.slow,
+                passkeys: &self.passkeys,
+                checker: &self.passkey_cfg,
             }
         }
 
@@ -1673,5 +1809,270 @@ mod tests {
             normalise_recovery_code("4K7Q-M2XZ-9TRP-WD3U").is_none(),
             "U is not Crockford"
         );
+    }
+
+    // ---- FTR-010: the shape/checked boundary of the passkey proof path ----
+
+    mod passkey_boundary {
+        use std::sync::atomic::Ordering;
+
+        use sigillr_model::UserId;
+        use sigillr_testkit::webauthn::SoftAuthenticator;
+        use time::Duration;
+
+        use crate::passkey::PasskeyStore as _;
+        use crate::passkey::rig::{Rig, SESSION, bend, bend_client_data};
+        use crate::second_factor::FactorError;
+
+        fn user(n: u32) -> UserId {
+            UserId::from_registry(&format!("pk-user-{n}")).unwrap()
+        }
+
+        /// A rig with `u` holding TOTP and the passkey `a`.
+        async fn rig(limit: u32, a: &SoftAuthenticator) -> (Rig, UserId) {
+            let r = Rig::new(true, limit);
+            let u = user(1);
+            r.totp(&u).await;
+            r.enrol(&u, a).await;
+            (r, u)
+        }
+
+        /// Unparseable answers, every one naming the page's challenge where it names one.
+        fn unparseable(good: &str) -> Vec<String> {
+            vec![
+                "{}".to_owned(),
+                "not json".to_owned(),
+                String::new(),
+                good.replace("\"signature\":\"", "\"signature\":\"!"),
+                good[..good.len() / 2].to_owned(),
+                format!("{good}{}", " ".repeat(16_384)),
+                bend(good, "userHandle", |b| b.resize(65, 0)),
+                bend(good, "authenticatorData", |b| b.truncate(10)),
+                bend(good, "authenticatorData", |b| b[32] |= 0x40),
+                bend(good, "authenticatorData", |b| {
+                    // ED set with an indefinite-length map.
+                    b[32] |= 0x80;
+                    b.extend_from_slice(&[0xbf, 0xff]);
+                }),
+                bend(good, "signature", |b| b.clear()),
+                bend_client_data(good, |c| c.replace("\"challenge\"", "\"challengf\"")),
+            ]
+        }
+
+        #[tokio::test]
+        async fn unparseable_answers_never_lock_or_look_up() {
+            let limit = 5;
+            let mut a = SoftAuthenticator::new_es256();
+            let (r, u) = rig(limit, &a).await;
+            let good = r.good(&u, &mut a, SESSION).await;
+            let corpus = unparseable(&good);
+            for i in 0..(10 * limit as usize) {
+                let bad = &corpus[i % corpus.len()];
+                assert!(
+                    matches!(
+                        r.answer(&u, bad, SESSION).await,
+                        Err(FactorError::WrongCode)
+                    ),
+                    "corpus item {}",
+                    i % corpus.len()
+                );
+            }
+            assert_eq!(r.failures(), 0, "record_failure never called");
+            assert_eq!(
+                r.store.calls(),
+                0,
+                "no challenge take, lookup or handle read"
+            );
+            assert_eq!(r.checks(), 0, "no check ran");
+            assert_eq!(
+                r.store.inner.challenges(),
+                1,
+                "the page's challenge is still there"
+            );
+            r.answer(&u, &good, SESSION)
+                .await
+                .expect("a correct answer afterwards succeeds");
+        }
+
+        #[tokio::test]
+        async fn well_formed_wrong_answers_each_count_and_lock() {
+            let limit = 25;
+            let mut a = SoftAuthenticator::new_es256();
+            let (r, u) = rig(limit, &a).await;
+            let v = user(2);
+            let mut b = SoftAuthenticator::new_es256();
+            r.totp(&v).await;
+            r.enrol(&v, &b).await;
+            let mut c = SoftAuthenticator::new_es256().with_counter(5);
+            let c_id = r.enrol(&u, &c).await;
+            r.store.inner.set_count(c_id, 5, 1_000).await.unwrap();
+            let handle = r.handle(&u).await;
+            const KINDS: usize = 19;
+            let mut last = String::new();
+            let mut answered = 0u32;
+            let mut kind = 0usize;
+            loop {
+                let opts = r.options(SESSION).await;
+                let resp = match kind % KINDS {
+                    0 => SoftAuthenticator::new_es256().get(&opts, &handle),
+                    1 => b.get(&opts, &handle),
+                    2 => {
+                        let never = data_encoding::BASE64URL_NOPAD
+                            .encode(&sigillr_pki::crypto::random_bytes::<32>());
+                        a.get(
+                            &format!(r#"{{"rpId":"example.org","challenge":"{never}"}}"#),
+                            &handle,
+                        )
+                    }
+                    3 => {
+                        let resp = a.get(&opts, &handle);
+                        r.clock.advance(Duration::minutes(6));
+                        resp
+                    }
+                    4 => last.clone(),
+                    5 => a.get(&r.options("session-b").await, &handle),
+                    6 => bend_client_data(&a.get(&opts, &handle), |c| {
+                        c.replace("webauthn.get", "webauthn.create")
+                    }),
+                    7 => {
+                        let resp = a.origin("https://evil.example").get(&opts, &handle);
+                        a.origin("https://example.org");
+                        resp
+                    }
+                    8 => bend_client_data(&a.get(&opts, &handle), |c| {
+                        c.replace("\"crossOrigin\":false", "\"crossOrigin\":true")
+                    }),
+                    9 => bend_client_data(&a.get(&opts, &handle), |c| {
+                        c.replace('}', ",\"topOrigin\":\"https://example.com\"}")
+                    }),
+                    10 => {
+                        let resp = a.rp_id("evil.example").get(&opts, &handle);
+                        a.rp_id("example.org");
+                        resp
+                    }
+                    11 => a.flags(false, true, false, false).get(&opts, &handle),
+                    12 => a.flags(true, false, false, false).get(&opts, &handle),
+                    13 => a.flags(true, true, false, true).get(&opts, &handle),
+                    14 => {
+                        a.flags(true, true, false, false);
+                        let resp = a.user_handle(None).get(&opts, &handle);
+                        a.user_handle(Some(handle.clone()));
+                        resp
+                    }
+                    15 => {
+                        let resp = a.user_handle(Some(vec![1; 32])).get(&opts, &handle);
+                        a.user_handle(Some(handle.clone()));
+                        resp
+                    }
+                    16 => a.tamper_signature().get(&opts, &handle),
+                    17 => c.get(&opts, &handle),
+                    _ => {
+                        r.store.lose_cas.store(true, Ordering::SeqCst);
+                        a.get(&opts, &handle)
+                    }
+                };
+                // The page's own challenge stays unanswered by the kinds that answer another.
+                let before = r.failures();
+                let out = r.answer(&u, &resp, SESSION).await;
+                r.store.lose_cas.store(false, Ordering::SeqCst);
+                assert_eq!(
+                    r.failures(),
+                    before + 1,
+                    "kind {} counts once",
+                    kind % KINDS
+                );
+                answered += 1;
+                if answered == limit {
+                    assert!(
+                        matches!(out, Err(FactorError::Locked { .. })),
+                        "the limit locks"
+                    );
+                    break;
+                }
+                assert!(
+                    matches!(out, Err(FactorError::WrongCode)),
+                    "kind {}: {out:?}",
+                    kind % KINDS
+                );
+                if kind % KINDS == 0 {
+                    last = resp;
+                }
+                kind += 1;
+            }
+            assert!(
+                r.audit
+                    .events()
+                    .iter()
+                    .any(|e| e.kind == "second_factor.locked")
+            );
+            let (calls, checks) = (r.store.calls(), r.checks());
+            let good = r.good(&u, &mut a, SESSION).await;
+            assert!(matches!(
+                r.answer(&u, &good, SESSION).await,
+                Err(FactorError::Locked { .. })
+            ));
+            assert_eq!(
+                (r.store.calls(), r.checks()),
+                (calls, checks),
+                "locked: no spy reached"
+            );
+        }
+
+        #[tokio::test]
+        async fn challenge_consumed_by_first_well_formed_answer() {
+            let mut a = SoftAuthenticator::new_es256();
+            let (r, u) = rig(20, &a).await;
+            let handle = r.handle(&u).await;
+            let opts = r.options(SESSION).await;
+            let wrong = a.tamper_signature().get(&opts, &handle);
+            assert!(matches!(
+                r.answer(&u, &wrong, SESSION).await,
+                Err(FactorError::WrongCode)
+            ));
+            assert_eq!(
+                (r.failures(), r.store.inner.challenges()),
+                (1, 0),
+                "counted and consumed"
+            );
+            let right = a.get(&opts, &handle);
+            assert!(matches!(
+                r.answer(&u, &right, SESSION).await,
+                Err(FactorError::WrongCode)
+            ));
+            assert_eq!(r.failures(), 2, "the used challenge counts");
+        }
+
+        #[tokio::test]
+        async fn unparseable_answer_leaves_challenge() {
+            let mut a = SoftAuthenticator::new_es256();
+            let (r, u) = rig(20, &a).await;
+            let good = r.good(&u, &mut a, SESSION).await;
+            let bad = bend(&good, "authenticatorData", |b| b.truncate(10));
+            assert!(matches!(
+                r.answer(&u, &bad, SESSION).await,
+                Err(FactorError::WrongCode)
+            ));
+            assert_eq!((r.failures(), r.store.inner.challenges()), (0, 1));
+            r.answer(&u, &good, SESSION)
+                .await
+                .expect("the challenge is still takeable");
+        }
+
+        #[tokio::test]
+        async fn other_session_answer_leaves_challenge() {
+            let mut a = SoftAuthenticator::new_es256();
+            let (r, u) = rig(20, &a).await;
+            let good = r.good(&u, &mut a, SESSION).await;
+            assert!(matches!(
+                r.answer(&u, &good, "session-b").await,
+                Err(FactorError::WrongCode)
+            ));
+            assert_eq!((r.failures(), r.store.inner.challenges()), (1, 1));
+            let proof = r
+                .answer(&u, &good, SESSION)
+                .await
+                .expect("its own session takes it");
+            assert_eq!(proof.method(), crate::FactorMethod::Passkey);
+        }
     }
 }

@@ -46,12 +46,14 @@ fn bend(json: &str, field: &str, f: impl FnOnce(&mut Vec<u8>)) -> String {
 fn bend_auth_data(json: &str, f: impl FnOnce(&mut Vec<u8>)) -> String {
     bend(json, "attestationObject", |att| {
         let mut v: Value = ciborium::de::from_reader(att.as_slice()).unwrap();
-        for (k, val) in v.as_map_mut().unwrap() {
-            if k.as_text() == Some("authData") {
-                let Value::Bytes(b) = val else { panic!() };
-                f(b);
-            }
-        }
+        let (_, val) = v
+            .as_map_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|(k, _)| k.as_text() == Some("authData"))
+            .unwrap();
+        let Value::Bytes(b) = val else { panic!() };
+        f(b);
         *att = cbor(&v);
     })
 }
