@@ -31,6 +31,7 @@ async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_claim_and_confirm_binds_new_key() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-1").await;
@@ -67,6 +68,7 @@ async fn ticket_claim_and_confirm_binds_new_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_fifth_wrong_code_voids_it() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-2").await;
@@ -93,6 +95,7 @@ async fn ticket_fifth_wrong_code_voids_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_unknown_id_and_wrong_code_refused_alike() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-3").await;
@@ -118,6 +121,7 @@ async fn ticket_unknown_id_and_wrong_code_refused_alike() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_confirm_by_other_identity_refused() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-4").await;
@@ -144,6 +148,7 @@ async fn ticket_confirm_by_other_identity_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_claim_with_bound_key_refused() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-5").await;
@@ -156,6 +161,7 @@ async fn ticket_claim_with_bound_key_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_expires() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-6").await;
@@ -168,6 +174,7 @@ async fn ticket_expires() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn ticket_rows_go_with_delete_user() {
     let env = Env::new().await;
     let a = signed_up(&env, "s1", "alice-7").await;

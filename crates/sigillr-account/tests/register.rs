@@ -29,6 +29,7 @@ fn all_files(env: &Env) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn register_binds_self_signed_key_without_subject() {
     let env = Env::new().await;
     let cert = env.checked("s1").await;
@@ -71,6 +72,7 @@ async fn register_binds_self_signed_key_without_subject() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn register_refuses_taken_user_id() {
     let env = Env::new().await;
     register(&env.deps, env.checked("s1").await, form("taken"))
@@ -85,6 +87,7 @@ async fn register_refuses_taken_user_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn register_refuses_bound_key() {
     let env = Env::new().await;
     register(&env.deps, env.checked("s1").await, form("first"))
@@ -102,6 +105,7 @@ async fn register_refuses_bound_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn register_refuses_email_like_user_id() {
     let env = Env::new().await;
     let head = env.deps.registry.head();
