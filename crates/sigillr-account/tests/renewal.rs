@@ -1,5 +1,7 @@
 //! FEAT-034: the op outbox flushed to a real registry (the account half of
 //! `op_outbox_flush_commits_in_order_and_retries`, R-1). Needs PostgreSQL (`make test-pg`).
+//! Unix only: the one test makes the registry's ref directory read-only with Unix permissions.
+#![cfg(unix)]
 
 mod support;
 
@@ -29,7 +31,6 @@ fn generations(ops: &[OpRecord]) -> Vec<u64> {
 }
 
 /// Makes the registry's ref directory read-only (or writable again): commits fail while it is.
-#[cfg(unix)]
 fn registry_writable(env: &Env, writable: bool) {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = env.tr.config().path.join("refs/heads");
@@ -37,7 +38,6 @@ fn registry_writable(env: &Env, writable: bool) {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn op_outbox_flush_commits_in_order_and_retries() {
