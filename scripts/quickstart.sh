@@ -251,7 +251,7 @@ fi
 # 5. Registry.
 say "registry"
 if [ ! -f "$dir/registry/HEAD" ]; then
-  # doc: registry init
+  # doc: registry init, and records its first head
   docker compose -p "$project" -f "$compose" run --rm sigillr registry init --if-absent
 fi
 

@@ -107,6 +107,7 @@ On Windows, `scripts\quickstart.ps1 -Down`. This removes the Compose project's c
 - **Port changed.** The registry records the origin, with its port, at the first run. Use the port the message names, or run `--down` and start over.
 - **Image not found.** The image is not published yet, or not pulled. Run `make image` and set `SIGILLR_QUICKSTART_IMAGE=sigillr:dev`.
 - **Health check timed out.** The script prints the service's last log lines. Fix the cause and run the script again, or raise `SIGILLR_QUICKSTART_TIMEOUT` on a slow machine.
+- **A quickstart folder from before this release.** `registry init` now records the registry's first head in the private store (the server refuses to start without that record), and a registry made before it has none: the script stops and names `sigillr registry adopt`. Run `--down` and start again, or adopt the registry once with `docker compose -p "$project" -f "$compose" run --rm sigillr registry adopt --head <head>`, the head the message prints.
 - **Anything else half-done.** Running the script again resumes a partial run. If the state is inconsistent (for example the registry folder was deleted but not the database volume), run `--down` and start over.
 
 ## Why this is not for production
@@ -163,8 +164,10 @@ openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/client/client.key" 
 
 ### The registry, the migrations and the service
 
+`registry init` creates the registry and records its root as the first verified head in the private store; it migrates the private store itself, so it runs before the migrations.
+
 ```sh
-# doc: registry init
+# doc: registry init, and records its first head
 docker compose -p "$project" -f "$compose" run --rm sigillr registry init --if-absent
 # doc: migrations
 docker compose -p "$project" -f "$compose" run --rm sigillr migrate
@@ -265,7 +268,7 @@ subjectKeyIdentifier = hash
 ### The registry, the migrations and the service
 
 ```powershell
-# doc: registry init
+# doc: registry init, and records its first head
 & docker compose -p $project -f $compose run --rm sigillr registry init --if-absent
 # doc: migrations
 & docker compose -p $project -f $compose run --rm sigillr migrate

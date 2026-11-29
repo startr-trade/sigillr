@@ -326,7 +326,7 @@ if (-not $running) {
 # 5. Registry.
 Say 'registry'
 if (-not (Test-Path -LiteralPath "$dir/registry/HEAD")) {
-  # doc: registry init
+  # doc: registry init, and records its first head
   & docker compose -p $project -f $compose run --rm sigillr registry init --if-absent
   Assert-Exit 'registry'
 }
