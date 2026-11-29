@@ -522,16 +522,12 @@ register 7c3f2a\n";
 
     #[test]
     fn signatures_are_unchanged_by_the_library_upgrade() {
-        // The key comes from a fixed seed: a throwaway test key that protects nothing.
+        // The key comes from a fixed seed: a throwaway test key that protects nothing. The
+        // fixtures were made with ssh-key 0.6.7 before the upgrade to 0.7 (DEF-015); Ed25519 is
+        // deterministic, so any later library must produce the same bytes.
         let s = signer();
         let commit = s.sign(COMMIT_NAMESPACE, FIXTURE_COMMIT).unwrap();
         let op = s.op(FIXTURE_OP).unwrap();
-        if let Some(dir) = std::env::var_os("SIGILLR_SSHSIG_FIXTURE_OUT") {
-            let dir = std::path::PathBuf::from(dir);
-            std::fs::write(dir.join("commit.sig"), &commit).unwrap();
-            std::fs::write(dir.join("op.sig"), &op).unwrap();
-            return;
-        }
         let want_commit = include_bytes!("../tests/fixtures/sshsig/commit.sig");
         let want_op = include_bytes!("../tests/fixtures/sshsig/op.sig");
         assert_eq!(commit.as_bytes(), want_commit, "commit signature changed");
