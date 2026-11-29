@@ -34,16 +34,20 @@
 #   ca_revoked_renewed   ca_revoked's key, issued by int; revoked (keyCompromise), OCSP revoked
 #   ca_good2             another CA-issued leaf (a second identity's key); OCSP good
 #   ca_good2_renewed     ca_good2's key, issued by int; OCSP good
+#   ca_good_ceased       ca_good's key, issued by int; revoked (cessationOfOperation), OCSP revoked:
+#                        another certificate over a bound key revoked for a reason that is not a
+#                        compromise (refused, nothing published)
 #   s1_remade            s1's key, self-signed again
 #   int2, untrusted_ca   the second intermediate, and a CA outside the trust anchors
 #   ocsp_good_ca_good_renewed.der, ocsp_good_ca_good_renewed_int2.der (signed by int2),
-#   ocsp_good_ca_good2.der, ocsp_good_ca_good2_renewed.der, ocsp_revoked_ca_revoked_renewed.der
+#   ocsp_good_ca_good2.der, ocsp_good_ca_good2_renewed.der, ocsp_revoked_ca_revoked_renewed.der,
+#   ocsp_revoked_ca_good_ceased.der
 #   int_renewal.crl, int2.crl  CRLs valid until 2045 (int's lists ca_revoked and ca_revoked_renewed),
 #                        for tests whose clock is past the first certificates' notAfter
 #   renewal.epoch        the renewal OCSP responses' thisUpdate (RFC 3339); revocation.epoch is kept.
 #                        A test using both sets starts its clock at the later epoch (each set is
 #                        valid for 7 days from its own).
-# The renewal serials are fixed (0x2011 to 0x2016) and not taken from the CA database, which stays
+# The renewal serials are fixed (0x2011 to 0x2018) and not taken from the CA database, which stays
 # as committed.
 # CA leaves carry AIA http://ocsp.sigillr-test.invalid/ and CDP http://crl.sigillr-test.invalid/int.crl
 # (served in-process by FEAT-017's fixture fetcher, never over the network) and a subject with a
@@ -268,6 +272,7 @@ renewal() {
   leaf ca_revoked_renewed ca_revoked "$REVOKED" "$INT" "$INT_KEY" 0x2014 "$RENEWED_START" "$RENEWED_END"
   leaf ca_good2 ca_good2 "$GOOD2" "$INT" "$INT_KEY" 0x2015 "$START" "$END"
   leaf ca_good2_renewed ca_good2 "$GOOD2" "$INT" "$INT_KEY" 0x2016 "$RENEWED_START" "$RENEWED_END"
+  leaf ca_good_ceased ca_good "$GOOD" "$INT" "$INT_KEY" 0x2018 "$RENEWED_START" "$RENEWED_END"
 
   # s1_remade: s1's key, self-signed again with a later end.
   openssl req -config "$CNF" -new -x509 -key "$OUT/s1.test-key.pem" -subj "/CN=Sigillr Fixture Person One" \
@@ -280,6 +285,7 @@ renewal() {
   entry "$WORK/int_r.txt" R 2014 260601000000Z,keyCompromise "$REVOKED"
   entry "$WORK/int_r.txt" V 2015 "" "$GOOD2"
   entry "$WORK/int_r.txt" V 2016 "" "$GOOD2"
+  entry "$WORK/int_r.txt" R 2018 260601000000Z,cessationOfOperation "$GOOD"
   : > "$WORK/int2_r.txt"
   entry "$WORK/int2_r.txt" V 2012 "" "$GOOD"
   # A key renewed under one subject has two lines with it.
@@ -292,6 +298,7 @@ renewal() {
   respond_r ocsp_good_ca_good2 ca_good2 "$INT" "$INT_KEY" "$WORK/int_r.txt"
   respond_r ocsp_good_ca_good2_renewed ca_good2_renewed "$INT" "$INT_KEY" "$WORK/int_r.txt"
   respond_r ocsp_revoked_ca_revoked_renewed ca_revoked_renewed "$INT" "$INT_KEY" "$WORK/int_r.txt"
+  respond_r ocsp_revoked_ca_good_ceased ca_good_ceased "$INT" "$INT_KEY" "$WORK/int_r.txt"
   crl_r int_renewal "$INT" "$INT_KEY" "$WORK/int_r.txt"
   crl_r int2 "$OUT/int2.cert.pem" "$OUT/int2.test-key.pem" "$WORK/int2_r.txt"
 

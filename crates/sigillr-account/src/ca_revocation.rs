@@ -17,7 +17,9 @@ use sigillr_model::{
     Actor, AuditEvent, By, CommitId, Fingerprint, KeyStatus, Mapping, OpKind, Revocation, Subject,
     UserId, format::rfc3339,
 };
-use sigillr_pki::revocation::{CaStatus, RevocationChecker, RevocationInputs, RevocationSubject};
+use sigillr_pki::revocation::{
+    CaStatus, CrlReason, RevocationChecker, RevocationInputs, RevocationSubject,
+};
 use sigillr_pki::{ClientCert, VerifiedIssuer};
 use sigillr_private::{PrivateError, RevokeReason};
 use sigillr_store::StoreError;
@@ -338,6 +340,41 @@ impl CaChecks {
     }
 }
 
+impl CaChecks {
+    /// Whether `cert` is the key's recorded certificate: the serial and issuer of its stored
+    /// revocation inputs. With no inputs row, or the private store unreadable, it cannot be
+    /// told apart and counts as recorded (the behaviour before FTR-011).
+    async fn is_recorded(&self, cert: &ClientCert, issuer: &VerifiedIssuer) -> bool {
+        match self
+            .deps
+            .private
+            .revocation_inputs()
+            .get(&cert.fingerprint)
+            .await
+        {
+            Ok(Some(row)) => row.serial == cert.serial && row.issuer_der == issuer.issuer_der,
+            Ok(None) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "revocation inputs unavailable: taken as recorded");
+                true
+            }
+        }
+    }
+}
+
+/// Whether a CA's revoked answer for a presented certificate is published as its key's
+/// revocation (FTR-011, the person, 2026-11-29). For the recorded certificate it always is
+/// (FTR-013 makes `superseded` and `certificateHold` a hold). For another certificate over the
+/// same key only a compromise (`keyCompromise`, `cACompromise`, `aACompromise`) is: the key
+/// cannot be trusted. Any other reason, or none, only refuses that certificate.
+fn publishes_revocation(recorded: bool, reason: Option<&CrlReason>) -> bool {
+    recorded
+        || matches!(
+            reason,
+            Some(CrlReason::KeyCompromise | CrlReason::CaCompromise | CrlReason::AaCompromise)
+        )
+}
+
 fn unknown() -> CaStatus {
     CaStatus::Unknown { tried: Vec::new() }
 }
@@ -356,11 +393,18 @@ impl RevocationCheck for CaChecks {
         let status = checker
             .check(&RevocationSubject::from_presented(cert, issuer), staple)
             .await;
-        if matches!(status, CaStatus::Revoked { .. })
+        if let CaStatus::Revoked { reason, .. } = &status
             && let Ok((Some(answer), _)) = self.deps.index.key(&cert.fingerprint).await
         {
-            let user = answer.identity.record.user_id.clone();
-            self.publish(&user, &cert.fingerprint, &status).await;
+            // FTR-011 (the person, 2026-11-29): a revoked answer for a certificate over the
+            // key that is not the recorded one is published as the key's revocation only for a
+            // reason that makes the key itself untrustworthy; otherwise the certificate is
+            // refused and nothing changes.
+            let recorded = self.is_recorded(cert, issuer).await;
+            if publishes_revocation(recorded, reason.as_ref()) {
+                let user = answer.identity.record.user_id.clone();
+                self.publish(&user, &cert.fingerprint, &status).await;
+            }
         }
         status
     }
@@ -385,5 +429,36 @@ impl RevocationCheck for CaChecks {
             self.publish(&row.user_id, fp, &status).await;
         }
         status
+    }
+}
+
+#[cfg(test)]
+mod reason_tests {
+    use super::*;
+
+    #[test]
+    fn revocation_of_another_certificate_publishes_only_compromise() {
+        use CrlReason::*;
+        // The recorded certificate: every reason, and none, is published as today.
+        for r in [KeyCompromise, Superseded, CessationOfOperation, Unspecified] {
+            assert!(publishes_revocation(true, Some(&r)), "{r:?}");
+        }
+        assert!(publishes_revocation(true, None));
+        // Another certificate over the key: only a compromise.
+        for r in [KeyCompromise, CaCompromise, AaCompromise] {
+            assert!(publishes_revocation(false, Some(&r)), "{r:?}");
+        }
+        for r in [
+            Unspecified,
+            AffiliationChanged,
+            Superseded,
+            CessationOfOperation,
+            CertificateHold,
+            RemoveFromCrl,
+            PrivilegeWithdrawn,
+        ] {
+            assert!(!publishes_revocation(false, Some(&r)), "{r:?}");
+        }
+        assert!(!publishes_revocation(false, None), "no reason given");
     }
 }

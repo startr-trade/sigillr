@@ -6,7 +6,8 @@
 //! `ca_good_renewed` (int), `ca_good_renewed_int2` (a second intermediate `int2` under the
 //! root), `ca_good_renewed_untrusted` (issuer `untrusted_ca`, not accepted),
 //! `ca_revoked_renewed` (revoked), `ca_good2` and `ca_good2_renewed` (a second identity's key),
-//! `s1_remade` (s1's key, self-signed again), their OCSP responses (`ocsp_good_<leaf>.der`,
+//! `ca_good_ceased` (ca_good's key, revoked for cessationOfOperation), `s1_remade` (s1's key,
+//! self-signed again), their OCSP responses (`ocsp_good_<leaf>.der`,
 //! `ocsp_revoked_ca_revoked_renewed.der`, thisUpdate in `renewal.epoch`) and the CRLs
 //! `int_renewal.crl` and `int2.crl`, valid until 2045.
 
@@ -118,6 +119,29 @@ impl TestCa {
     pub fn epoch() -> OffsetDateTime {
         let text = std::fs::read_to_string(Self::path("revocation.epoch")).expect("epoch");
         sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses")
+    }
+
+    /// FTR-011: the renewal fixtures' epoch (their OCSP responses' thisUpdate). Both sets of
+    /// responses are valid one minute after the later of the two epochs.
+    pub fn renewal_epoch() -> OffsetDateTime {
+        let text = std::fs::read_to_string(Self::path("renewal.epoch")).expect("renewal epoch");
+        let renewal = sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses");
+        renewal.max(Self::epoch())
+    }
+
+    /// FTR-011: [`Self::serve_all`] plus the renewed leaves' own OCSP responses.
+    pub fn serve_renewals(fetch: &FixtureFetch) {
+        Self::serve_all(fetch);
+        for (leaf, file) in [
+            ("ca_good_renewed", "ocsp_good_ca_good_renewed.der"),
+            ("ca_good_renewed_int2", "ocsp_good_ca_good_renewed_int2.der"),
+            ("ca_good2", "ocsp_good_ca_good2.der"),
+            ("ca_good2_renewed", "ocsp_good_ca_good2_renewed.der"),
+            ("ca_revoked_renewed", "ocsp_revoked_ca_revoked_renewed.der"),
+            ("ca_good_ceased", "ocsp_revoked_ca_good_ceased.der"),
+        ] {
+            Self::serve_ocsp(fetch, leaf, file);
+        }
     }
 
     /// The bytes of fixture file `file`.
