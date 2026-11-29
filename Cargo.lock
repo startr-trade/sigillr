@@ -4408,6 +4408,7 @@ dependencies = [
  "tracing",
  "utoipa",
  "utoipa-axum",
+ "zeroize",
 ]
 
 [[package]]

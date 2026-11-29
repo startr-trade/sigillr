@@ -144,6 +144,7 @@ fn csrf_of(html: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn signup_form_registers_and_me_lists_the_key() {
     let site = Site::new().await;
     // an unbound certificate is sent to sign-up
@@ -212,6 +213,7 @@ fn ack_json(user_id: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn signup_json_registers() {
     let site = Site::new().await;
     let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
@@ -233,6 +235,7 @@ async fn signup_json_registers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn signup_without_certificate_or_token_refused() {
     let site = Site::new().await;
     let head = site.registry.head();
@@ -262,6 +265,7 @@ async fn signup_without_certificate_or_token_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
 async fn signup_form_shows_name_refusal() {
     let site = Site::new().await;
     let token = csrf_of(&text(site.get(Some("s1"), "/signup").await).await);

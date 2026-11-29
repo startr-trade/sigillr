@@ -142,6 +142,9 @@ fn big_object(tr: &TempRegistry, n: usize) -> (String, std::path::PathBuf, Vec<u
     (format!("/registry.git/objects/{a}/{b}"), file, data)
 }
 
+/// The process's open handles to `file`, read from `/proc/self/fd`, which only Linux has: the
+/// handle checks below run on Linux only, the rest of each test everywhere (DEF-013).
+#[cfg(target_os = "linux")]
 fn open_fds_to(file: &std::path::Path) -> usize {
     let want = std::fs::canonicalize(file).unwrap();
     std::fs::read_dir("/proc/self/fd")
@@ -152,6 +155,7 @@ fn open_fds_to(file: &std::path::Path) -> usize {
 }
 
 #[tokio::test]
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 async fn registry_git_streams_a_file_larger_than_the_buffer() {
     let tr = TempRegistry::new();
     let app = registry_git::router(tr.registry().reader().clone());
@@ -179,10 +183,12 @@ async fn registry_git_streams_a_file_larger_than_the_buffer() {
         "frame {max_frame}"
     );
     drop(body);
+    #[cfg(target_os = "linux")]
     assert_eq!(open_fds_to(&file), 0);
 }
 
 #[tokio::test]
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 async fn registry_git_head_gives_the_length_and_no_body() {
     let tr = TempRegistry::new();
     let app = registry_git::router(tr.registry().reader().clone());
@@ -195,9 +201,11 @@ async fn registry_git_head_gives_the_length_and_no_body() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()["content-length"], data.len().to_string());
     assert!(r.into_body().collect().await.unwrap().to_bytes().is_empty());
+    #[cfg(target_os = "linux")]
     assert_eq!(open_fds_to(&file), 0);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn registry_git_holds_no_file_handle_after_an_aborted_request() {
     let tr = TempRegistry::new();
