@@ -6,8 +6,8 @@ certificate logs you in. Sigillr never sees your private key.
 
 ## Making a certificate
 
-Any certificate with an elliptic-curve or RSA key works. For a try-out, make a self-signed one
-with `openssl`:
+For a try-out, make a self-signed certificate
+with `openssl`, as the quickstart does:
 
 ```sh
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out client.key
