@@ -116,7 +116,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RenewDone"
+                  "$ref": "#/components/schemas/KeyRenewDone"
                 }
               }
             }
@@ -1677,6 +1677,31 @@
           "user_id": {
             "type": "string",
             "description": "The user_id the key is bound to."
+          }
+        }
+      },
+      "KeyRenewDone": {
+        "type": "object",
+        "description": "The `200` body of a JSON renewal.",
+        "required": [
+          "fingerprint",
+          "not_after"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The renew commit; `null` when the record was already current."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The key renewed."
+          },
+          "not_after": {
+            "type": "string",
+            "description": "The key record's end of validity now (RFC 3339)."
           }
         }
       },
