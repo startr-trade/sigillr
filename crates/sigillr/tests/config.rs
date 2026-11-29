@@ -572,10 +572,16 @@ async fn service_with(
         reg.signing_key_path().to_str().expect("utf8").into(),
     );
     vars.insert("SIGILLR_INDEX_DATABASE_URL".into(), db.url().into());
-    vars.insert(
-        "SIGILLR_PRIVATE_DATABASE_URL".into(),
-        "postgres://u:p@127.0.0.1:1/private".into(),
-    );
+    // DEF-008 made the private store required at start: it is the index's TestDb, migrated.
+    sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
+        secrecy::SecretString::from(db.url().to_owned()),
+    ))
+    .await
+    .expect("connect the private store")
+    .migrate()
+    .await
+    .expect("migrate the private store");
+    vars.insert("SIGILLR_PRIVATE_DATABASE_URL".into(), db.url().into());
     vars.insert("SIGILLR_PUBLIC_ORIGIN".into(), reg.config().origin.clone());
     for (k, v) in extra {
         vars.insert((*k).into(), (*v).into());
