@@ -34,3 +34,24 @@ Five wrong codes within 15 minutes lock two-factor checks for the identity for 1
 counter covers app codes and recovery codes together. While locked, every check is refused,
 even with the right code, and the answer says when the lock ends. A code that is not six digits
 does not count. Certificate login without a code is not affected.
+
+## Passkeys for recovery
+
+A passkey can stand in for a code when you recover your identity (see
+[Recovering an identity](recovery.md)). It resists phishing: it works only on this instance's
+certificate host, so a look-alike site cannot use it.
+
+- **Only beside an authenticator app.** Set up the app first; `/me/passkeys` then offers
+  **Add a passkey**. Up to 10 passkeys per identity, each removed one by one on the same page.
+- **For recovery only.** A passkey is not asked for at logins to other services; the app's code
+  stays the second factor there.
+- **Renewing keeps them.** Replacing your authenticator app and recovery codes on `/me/2fa` keeps
+  every passkey. The app cannot be dropped while passkeys exist: remove them first.
+- **What is kept, and where.** Only this instance's private store keeps a passkey: its
+  credential id, its public key (encrypted by the key service, like the TOTP secret), its
+  signature counter, when it was added, and a random handle for your identity. No device name,
+  no attestation, nothing personal. Nothing of it is published: removing a passkey, or
+  disabling your identity, deletes it.
+- **JavaScript.** Adding and using a passkey needs JavaScript in the browser (the site's one
+  script, `/assets/passkey.js`). Codes work without it.
+- **A key service is required**, as for the authenticator app.
