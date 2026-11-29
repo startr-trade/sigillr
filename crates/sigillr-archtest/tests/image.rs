@@ -471,6 +471,100 @@ fn k8s_manifests_meet_baseline() {
         "expected the Deployment, the Job and the dev PostgreSQL"
     );
 
+    // MNT-006 T12: PostgreSQL admits only Sigillr's pods. One NetworkPolicy, in
+    // deploy/k8s/networkpolicy.yaml, selects the development PostgreSQL's pods and admits, on
+    // 5432 only, the server, migrate and registry-init pods by the labels their manifests carry;
+    // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
+    let policies: Vec<&(String, String)> = docs
+        .iter()
+        .filter(|(_, d)| kind_of(d) == Some("NetworkPolicy"))
+        .collect();
+    assert_eq!(
+        policies.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        ["deploy/k8s/networkpolicy.yaml"],
+        "one NetworkPolicy, in deploy/k8s/networkpolicy.yaml"
+    );
+    let policy = &policies[0].1;
+    let collapsed: String = policy
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        collapsed.contains(
+            "podSelector: matchLabels: app.kubernetes.io/name: postgres policyTypes: [\"Ingress\"]"
+        ),
+        "the policy selects the development PostgreSQL's pods, for ingress: {collapsed}"
+    );
+    assert!(
+        collapsed.contains("ports: - { protocol: TCP, port: 5432 }"),
+        "the policy admits 5432 only: {collapsed}"
+    );
+    let admitted: Vec<&str> = collapsed
+        .split("app.kubernetes.io/component: ")
+        .skip(1)
+        .filter_map(|r| r.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        admitted,
+        ["server", "migrate", "registry-init"],
+        "the policy admits exactly the server, migrate and registry-init pods"
+    );
+    assert_eq!(
+        collapsed.matches("app.kubernetes.io/name: sigillr").count(),
+        4,
+        "the policy's own label and each admitted selector name sigillr: {collapsed}"
+    );
+    for component in admitted {
+        let label = format!(
+            "labels: app.kubernetes.io/name: sigillr app.kubernetes.io/component: {component}"
+        );
+        assert!(
+            docs.iter().any(|(_, d)| {
+                matches!(kind_of(d), Some("Deployment" | "Job"))
+                    && d.lines()
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .contains(&label)
+            }),
+            "no workload's pods carry the labels the policy admits for {component}"
+        );
+    }
+    let dev_pg = docs
+        .iter()
+        .find(|(p, d)| p == "deploy/k8s/dev/postgres.yaml" && kind_of(d) == Some("Deployment"))
+        .map(|(_, d)| d)
+        .expect("the development PostgreSQL");
+    assert!(
+        dev_pg.contains("app.kubernetes.io/name: postgres"),
+        "the development PostgreSQL's pods carry the label the policy selects"
+    );
+    for needle in [
+        "password_encryption=scram-sha-256",
+        "{ name: POSTGRES_HOST_AUTH_METHOD, value: scram-sha-256 }",
+    ] {
+        assert!(
+            dev_pg.contains(needle),
+            "the development PostgreSQL lacks `{needle}`"
+        );
+    }
+    let module = read("deploy/tofu/modules/sigillr/main.tf");
+    assert!(
+        module.contains("networkpolicy.yaml")
+            && module.contains("resource \"kubernetes_manifest\" \"networkpolicy\""),
+        "the module applies deploy/k8s/networkpolicy.yaml"
+    );
+    assert!(
+        tf_variable(
+            &read("deploy/tofu/modules/sigillr/variables.tf"),
+            "database_pod_labels"
+        )
+        .is_some(),
+        "the module takes database_pod_labels for an operator's own database pods"
+    );
+
     // FEAT-023 T15: the registry-init Job is development only, and the module applies it only
     // under the development switch.
     let inits: Vec<&String> = docs
@@ -963,5 +1057,75 @@ fn required_settings_have_a_deploy_source() {
         gaps.is_empty(),
         "required settings without a source:\n{}",
         gaps.join("\n")
+    );
+}
+
+/// FTR-001 T6 (supporting R-1, MNT-006 T8): the audit sink's deployment is read from the
+/// manifests, with no object store needed: the Deployment takes every `SIGILLR_AUDIT_S3_*` entry
+/// from Secret `sigillr-audit` and mounts that Secret's secret key, the example Secret has each
+/// key, and the spool directory of the ConfigMap is on the registry volume (the writer's volume).
+#[test]
+fn audit_sink_manifests_name_secret_settings_and_spool() {
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let configmap = read("deploy/k8s/configmap.yaml");
+    let secrets = read("deploy/k8s/secrets.example.yaml");
+    let keys = [
+        "SIGILLR_AUDIT_S3_ENDPOINT",
+        "SIGILLR_AUDIT_S3_BUCKET",
+        "SIGILLR_AUDIT_S3_REGION",
+        "SIGILLR_AUDIT_S3_ACCESS_KEY_ID",
+        "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE",
+    ];
+    for key in keys {
+        assert!(
+            deployment.contains(&format!("- name: {key}"))
+                && deployment.contains(&format!("name: sigillr-audit, key: {key}")),
+            "the Deployment takes {key} from Secret sigillr-audit"
+        );
+        assert!(
+            secrets.contains(&format!("  {key}: ")),
+            "secrets.example.yaml has {key}"
+        );
+    }
+    assert!(
+        !configmap.contains("SIGILLR_AUDIT_S3_"),
+        "the audit store's settings are in the Secret, not the ConfigMap"
+    );
+    let audit_secret = secrets
+        .split("\n---")
+        .find(|d| d.contains("name: sigillr-audit"))
+        .expect("Secret sigillr-audit in secrets.example.yaml");
+    assert!(audit_secret.contains("kind: Secret"), "{audit_secret}");
+    assert!(
+        audit_secret.contains("secret-access-key: "),
+        "the secret key is a key of its own, mounted as a file"
+    );
+    assert!(
+        deployment.contains("mountPath: /run/secrets/sigillr-audit")
+            && deployment.contains("secretName: sigillr-audit"),
+        "the Deployment mounts Secret sigillr-audit"
+    );
+
+    let spool = configmap
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("SIGILLR_AUDIT_SPOOL_DIR:"))
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .expect("SIGILLR_AUDIT_SPOOL_DIR in the ConfigMap");
+    let registry_mount = deployment
+        .lines()
+        .find_map(|l| {
+            let l = l.trim();
+            let rest = l.strip_prefix("- { name: registry, mountPath: ")?;
+            Some(
+                rest.trim_end_matches('}')
+                    .trim()
+                    .trim_end_matches(',')
+                    .to_owned(),
+            )
+        })
+        .expect("the registry volume's mount");
+    assert!(
+        spool.starts_with(&format!("{registry_mount}/")),
+        "the spool {spool} is on the registry volume {registry_mount}"
     );
 }

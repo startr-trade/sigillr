@@ -1,0 +1,37 @@
+# MNT-006 (FEAT-012, FEAT-014): until the connection to PostgreSQL is encrypted (MNT-004), this
+# policy and password authentication (SCRAM-SHA-256) protect it. PostgreSQL in this namespace
+# accepts connections on 5432 only from the Sigillr server pods and the migrate and registry-init
+# Jobs, selected by the labels their manifests carry. The OpenTofu module applies it with the
+# development PostgreSQL, or with `database_pod_labels` naming an operator's own database pods in
+# this namespace; `podSelector` below is the development PostgreSQL's label. A database outside
+# the namespace is restricted by the operator's own means (docs/guide/running.md).
+# An ingress controller or a metrics scraper that talked to PostgreSQL would need an allowance of
+# its own here; neither should.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sigillr-postgres
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: server
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: migrate
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: registry-init
+      ports:
+        - { protocol: TCP, port: 5432 }

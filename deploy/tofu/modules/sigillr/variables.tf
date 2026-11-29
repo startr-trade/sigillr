@@ -25,6 +25,12 @@ variable "dev_postgres" {
   default     = false
 }
 
+variable "database_pod_labels" {
+  description = "Labels of the operator's own PostgreSQL pods, when they run in this namespace: the NetworkPolicy deploy/k8s/networkpolicy.yaml then admits only Sigillr's pods to them. Empty: with dev_postgres the development PostgreSQL's label, otherwise no policy (a database outside the namespace is restricted by the operator's own means)."
+  type        = map(string)
+  default     = {}
+}
+
 variable "public_origin" {
   description = "The instance's public origin, https://host[:port] (SIGILLR_PUBLIC_ORIGIN, the OIDC issuer). No default: an operator always says which instance it runs."
   type        = string

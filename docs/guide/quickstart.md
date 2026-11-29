@@ -13,7 +13,7 @@ The quickstart is a development aid for trying Sigillr out. It is not a deployme
 - `ssh-keygen` (OpenSSH).
 - `curl` 7.68 or later.
 
-macOS and Linux run the bash script, `scripts/quickstart.sh`. Windows runs `scripts/quickstart.ps1` (Windows PowerShell 5.1 or PowerShell 7.2 and later) with Docker Desktop and Git for Windows, which provides `openssl` and a `curl` built with OpenSSL. Windows' own `curl.exe` cannot present a PEM client key. The bash script also works in WSL 2.
+The quickstart is a bash script, `scripts/quickstart.sh`, for macOS and Linux. On Windows, run it in WSL 2. A PowerShell version is planned for a later release.
 
 ## Run it
 
@@ -21,20 +21,14 @@ macOS and Linux run the bash script, `scripts/quickstart.sh`. Windows runs `scri
 git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
 ```
 
-On Windows:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quickstart.ps1
-```
-
-The scripts run the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. Until the first image is published, build it yourself and point the script at it:
+The script runs the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. Until the first image is published, build it yourself and point the script at it:
 
 ```sh
 make image
 SIGILLR_QUICKSTART_IMAGE=sigillr:dev scripts/quickstart.sh
 ```
 
-The script prints the permanence notice and asks before it registers anything. Pass `--yes` (`-Yes` in PowerShell) to acknowledge it without a prompt; without a terminal, `--yes` is required.
+The script prints the permanence notice and asks before it registers anything. Pass `--yes` to acknowledge it without a prompt; without a terminal, `--yes` is required.
 
 The first run pulls the PostgreSQL image and the Sigillr image through your container runtime. After that the quickstart works offline. Running it again reuses everything it made, and only starts, checks and looks up.
 
@@ -68,7 +62,7 @@ Stop and remove everything: scripts/quickstart.sh --down
 - **Fingerprint** is the SHA-256 of the certificate's public key (its SubjectPublicKeyInfo), the name the lookup uses.
 - **The lookup answer** is the JSON the public host serves for your key: its status (`active`), its validity, the `user_id` and the registry commit that bound it.
 
-Paths are shown relative to the folder you ran the script from. The port is the one you chose. On Windows the curl lines start with `curl.exe`.
+Paths are shown relative to the folder you ran the script from. The port is the one you chose.
 
 ## Look it up yourself
 
@@ -76,12 +70,12 @@ The two `curl` commands in the summary ask the public host by fingerprint and by
 
 ## Options
 
-| Option | PowerShell | Meaning |
-|---|---|---|
-| `--user-id ID` | `-UserId ID` | The user_id to register on the first run. A rerun must use the same one |
-| `--yes` | `-Yes` | Acknowledge the permanence notice without a prompt |
-| `--down` | `-Down` | Remove the quickstart's containers, networks, volume and state folder |
-| `--help` | `-Help` | Usage and the environment variables |
+| Option | Meaning |
+|---|---|
+| `--user-id ID` | The user_id to register on the first run. A rerun must use the same one |
+| `--yes` | Acknowledge the permanence notice without a prompt |
+| `--down` | Remove the quickstart's containers, networks, volume and state folder |
+| `--help` | Usage and the environment variables |
 
 | Environment | Default | Meaning |
 |---|---|---|
@@ -99,7 +93,7 @@ The exit codes are 0 when done, 1 when a step failed, 2 for a usage error, a ref
 scripts/quickstart.sh --down
 ```
 
-On Windows, `scripts\quickstart.ps1 -Down`. This removes the Compose project's containers, its networks and its database volume, and the state folder with every certificate, key and secret in it. Nothing else is touched. `make quickstart` and `make quickstart-down` run the same two commands.
+This removes the Compose project's containers, its networks and its database volume, and the state folder with every certificate, key and secret in it. Nothing else is touched. `make quickstart` and `make quickstart-down` run the same two commands.
 
 ## Troubleshooting
 
@@ -113,7 +107,7 @@ On Windows, `scripts\quickstart.ps1 -Down`. This removes the Compose project's c
 ## Why this is not for production
 
 - The server certificates and the client certificate are self-signed, and there is no certificate authority.
-- The script generates the registry signing key and the database, form-token and sealing secrets into a folder on your machine (mode 0700, private files 0600; on Windows, an owner-only ACL).
+- The script generates the registry signing key and the database, form-token and sealing secrets into a folder on your machine (mode 0700, private files 0600).
 - There is no object store: audit events go only to the service's log, a fallback the service marks as development only.
 - The service is published on 127.0.0.1 only, and PostgreSQL has no published port.
 - The database password is passed to the PostgreSQL container as an environment variable, which local Docker users can read. It is random and removed with `--down`.
@@ -232,75 +226,4 @@ basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
 extendedKeyUsage = clientAuth
 subjectKeyIdentifier = hash
-```
-
-## What the PowerShell script runs
-
-`scripts/quickstart.ps1` runs the same steps, with the same values. `$openssl`, `$sshkeygen` and `$curl` are the tools it found; on Windows, those of Git for Windows when they are not on `PATH`. Each native command is followed by an exit-code check.
-
-### The certificates, keys and secrets, each made only when missing
-
-```powershell
-# doc: public key
-& $openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/tls/public.key"
-# doc: public certificate
-& $openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/tls/public.key" -subj "/CN=sigillr.localhost" -extensions server_public -days 30 -sha256 -out "$dir/tls/public.crt"
-# doc: login key
-& $openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/tls/login.key"
-# doc: login certificate
-& $openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/tls/login.key" -subj "/CN=login.sigillr.localhost" -extensions server_login -days 30 -sha256 -out "$dir/tls/login.crt"
-# doc: registry signing key
-& $sshkeygen -q -t ed25519 -N $noPass -C sigillr-quickstart -f "$dir/secrets/registry-signing-key"
-# doc: database password
-[IO.File]::WriteAllText("$dir/secrets/db-password", (& $openssl rand -hex 24).Trim())
-# doc: database URL
-[IO.File]::WriteAllText("$dir/secrets/database-url", ('postgres://sigillr:{0}@postgres:5432/sigillr' -f [IO.File]::ReadAllText("$dir/secrets/db-password")))
-# doc: form token key
-[IO.File]::WriteAllText("$dir/secrets/csrf-key", (& $openssl rand -base64 32).Trim())
-# doc: sealing key
-[IO.File]::WriteAllText("$dir/secrets/seal-key", (& $openssl rand -base64 32).Trim())
-# doc: client key
-& $openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/client/client.key"
-# doc: client certificate
-& $openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/client/client.key" -subj "/CN=sigillr quickstart - local development only" -extensions client -days 30 -sha256 -out "$dir/client/client.crt"
-```
-
-### The registry, the migrations and the service
-
-```powershell
-# doc: registry init, and records its first head
-& docker compose -p $project -f $compose run --rm sigillr registry init --if-absent
-# doc: migrations
-& docker compose -p $project -f $compose run --rm sigillr migrate
-# doc: start
-& docker compose -p $project -f $compose up -d --wait --wait-timeout $timeout sigillr
-```
-
-### The permanence notice and the sign-up
-
-```powershell
-# doc: notice
-& $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" --cert "$dir/client/client.crt" --key "$dir/client/client.key" -H 'Accept: application/json' -o "$dir/client/notice.json" "https://${login}:${port}/notice/permanence"
-# doc: sign-up
-$code = & $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" --cert "$dir/client/client.crt" --key "$dir/client/client.key" -H 'Content-Type: application/json' -H 'Accept: application/json' --data "@$dir/client/signup-request.json" -o "$dir/client/signup.json" -w '%{http_code}' "https://${login}:${port}/signup"
-```
-
-### The fingerprint and the lookup
-
-```powershell
-# doc: client public key
-& $openssl x509 -in "$dir/client/client.crt" -pubkey -noout -out "$dir/client/client.pub.pem"
-# doc: client key DER
-& $openssl pkey -pubin -in "$dir/client/client.pub.pem" -outform DER -out "$dir/client/client.spki.der"
-# doc: fingerprint
-$fp = (Get-FileHash -Algorithm SHA256 "$dir/client/client.spki.der").Hash.ToLowerInvariant()
-# doc: lookup
-$code = & $curl -sS --noproxy '*' --resolve "${public}:${port}:127.0.0.1" --cacert "$dir/tls/public.crt" -o "$dir/client/lookup.json" -w '%{http_code}' "https://${public}:${port}/v1/keys/sha256-$fp"
-```
-
-### The teardown (`-Down`)
-
-```powershell
-# doc: teardown
-& docker compose -p $project -f $compose down -v --remove-orphans
 ```

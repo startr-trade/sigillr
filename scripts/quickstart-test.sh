@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2012 # the checks compare ls -l mode strings (the test plan)
 # The quickstart's container checks (FTR-003): quickstart_registers_and_looks_up (R-1) and
-# quickstart_stays_local (R-2), run against scripts/quickstart.sh and, under pwsh, against
-# scripts/quickstart.ps1. Each variant gets its own state folder, Compose project and port.
+# quickstart_stays_local (R-2), run against scripts/quickstart.sh with its own state folder,
+# Compose project and port.
 #
 #   scripts/quickstart-test.sh <image>          e.g. scripts/quickstart-test.sh sigillr:ci
 #
-# Needs docker with Compose v2, openssl, curl, jq and git; pwsh for the PowerShell variant.
-# Env: QUICKSTART_TEST_REQUIRE_PWSH=1 makes a missing pwsh a failure (the release job sets it).
+# Needs docker with Compose v2, openssl, curl, jq and git.
 set -euo pipefail
 image="${1:?usage: quickstart-test.sh <image>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,25 +46,12 @@ git_state() { git -C "$root" status --porcelain --ignored --untracked-files=all;
 run_quickstart() {
   local variant="$1" dir="$2" port="$3" project="$4"
   shift 4
-  local cmd
-  if [ "$variant" = sh ]; then
-    cmd=(scripts/quickstart.sh)
-  else
-    cmd=(pwsh -NoProfile -File scripts/quickstart.ps1)
-  fi
+  local cmd=(scripts/quickstart.sh)
   env SIGILLR_QUICKSTART_DIR="$dir" SIGILLR_QUICKSTART_PORT="$port" \
     SIGILLR_QUICKSTART_PROJECT="$project" SIGILLR_QUICKSTART_IMAGE="$image" \
     HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
     http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 \
     "${cmd[@]}" "$@" </dev/null
-}
-
-# The summary of a first run with the per-run values replaced by placeholders.
-normalised_summary() { # <stdout file> <dir> <port> <user_id> <fingerprint>
-  sed -n '/^Sigillr quickstart is running/,$p' "$1" | awk '
-    /^The lookup answer for your key:$/ { print; print "<lookup answer>"; skip = 1; next }
-    skip && /^$/ { skip = 0 }
-    !skip { print }' | sed -e "s#$5#<fingerprint>#g" -e "s#$4#<user_id>#g" -e "s#$2#<dir>#g" -e "s#$3#<port>#g"
 }
 
 # The state folder's entries and their mode strings, the registry repository as one entry.
@@ -108,18 +94,9 @@ drwx------ tls
 EOF
 }
 
-summaries=()
-for variant in sh ps1; do
-  if [ "$variant" = ps1 ] && ! command -v pwsh >/dev/null 2>&1; then
-    for check in quickstart_registers_and_looks_up quickstart_stays_local; do
-      if [ "${QUICKSTART_TEST_REQUIRE_PWSH:-}" = 1 ]; then
-        fail "$check ps1: pwsh not installed (QUICKSTART_TEST_REQUIRE_PWSH=1)"
-      fi
-      echo "skip $check ps1: pwsh not installed"
-    done
-    continue
-  fi
-  if [ "$variant" = sh ]; then port=18443; down_arg=--down; yes_arg=--yes; else port=18444; down_arg=-Down; yes_arg=-Yes; fi
+variant="sh"
+{
+  port=18443; down_arg=--down; yes_arg=--yes
   base="$(mktemp -d)"
   tmp_dirs+=("$base")
   dir="$base/state"
@@ -159,7 +136,6 @@ for variant in sh ps1; do
   echo "quickstart-test: $variant rerun ${second_secs}s (target 20s, asserted 60s)"
   [ "$second_secs" -le 60 ] || fail "quickstart_registers_and_looks_up $variant: the rerun took ${second_secs}s"
   grep -q 'already registered' "$base/second.out" || fail "quickstart_registers_and_looks_up $variant: the rerun did not print already registered"
-  summaries+=("$(normalised_summary "$out" "$dir" "$port" "$user_id" "$fp")")
   echo "ok quickstart_registers_and_looks_up $variant"
 
   # R-2: quickstart_stays_local — exactly the documented files, with their modes.
@@ -204,14 +180,6 @@ for variant in sh ps1; do
     fail "quickstart_stays_local $variant: a volume of $project is left"
   [ ! -e "$dir" ] || fail "quickstart_stays_local $variant: the state folder is left"
   echo "ok quickstart_stays_local $variant"
-done
+}
 
-# R-1: the two scripts print the same summary, once the per-run values are placeholders.
-if [ "${#summaries[@]}" -eq 2 ]; then
-  if [ "${summaries[0]}" != "${summaries[1]}" ]; then
-    diff <(printf '%s\n' "${summaries[0]}") <(printf '%s\n' "${summaries[1]}") >&2 || true
-    fail "quickstart_registers_and_looks_up: the two scripts' summaries differ"
-  fi
-  echo "ok quickstart_registers_and_looks_up same output"
-fi
 echo "quickstart-test: passed"

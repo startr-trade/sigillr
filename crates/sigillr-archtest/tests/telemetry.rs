@@ -13,6 +13,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "kind",
     "source",
     "operation",
+    "event",
 ];
 
 /// Types that could carry free text into a metric.

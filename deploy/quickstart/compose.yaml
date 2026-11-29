@@ -1,4 +1,4 @@
-# local development aid for scripts/quickstart.sh and scripts/quickstart.ps1 (FTR-003); not a deployment; binds 127.0.0.1 only
+# local development aid for scripts/quickstart.sh (FTR-003); not a deployment; binds 127.0.0.1 only
 services:
   postgres:
     image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b

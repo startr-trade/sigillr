@@ -51,8 +51,6 @@ Start a local Sigillr and register an identity you can look up, with one command
 git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
 ```
 
-On Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\quickstart.ps1`.
-
 It makes a self-signed certificate, signs up with it over mutual TLS and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
 
 ## How Sigillr differs

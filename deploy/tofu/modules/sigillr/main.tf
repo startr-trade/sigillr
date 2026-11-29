@@ -54,6 +54,18 @@ locals {
     }, var.migrate_copy_storage_class == "" ? {} : { storageClassName = var.migrate_copy_storage_class })
   })
 
+  # MNT-006: PostgreSQL admits only Sigillr's pods. Applied with the development PostgreSQL (its
+  # own label), or for an operator's database pods in the namespace named by
+  # var.database_pod_labels; empty and without dev_postgres, the database is outside the
+  # namespace and the operator restricts it (docs/guide/running.md).
+  database_pod_labels = (length(var.database_pod_labels) > 0 ? var.database_pod_labels :
+  var.dev_postgres ? { "app.kubernetes.io/name" = "postgres" } : {})
+  networkpolicy_doc = yamldecode(replace(file("${local.dir}/networkpolicy.yaml"),
+  "namespace: sigillr\n", "namespace: ${var.namespace}\n"))
+  networkpolicy = [for l in [local.database_pod_labels] : merge(local.networkpolicy_doc, {
+    spec = merge(local.networkpolicy_doc.spec, { podSelector = { matchLabels = l } })
+  }) if length(l) > 0]
+
   # The condition picks between two lists of strings: two tuples of different length do not unify.
   dev_postgres = [
     for d in(var.dev_postgres ? split("\n---\n", replace(file("${local.dir}/dev/postgres.yaml"),
@@ -100,6 +112,13 @@ resource "kubernetes_manifest" "dev_postgres" {
       rollout = true
     }
   }
+}
+
+# MNT-006: the NetworkPolicy in front of PostgreSQL, when the database's pods are in the namespace.
+resource "kubernetes_manifest" "networkpolicy" {
+  count      = length(local.networkpolicy)
+  manifest   = local.networkpolicy[count.index]
+  depends_on = [kubernetes_manifest.namespace]
 }
 
 # Development only: creates the registry on the registry volume when none is there, before the

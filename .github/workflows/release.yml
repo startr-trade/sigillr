@@ -436,8 +436,6 @@ jobs:
       - name: load the image
         run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
       - name: quickstart test
-        env:
-          QUICKSTART_TEST_REQUIRE_PWSH: "1"
         run: scripts/quickstart-test.sh sigillr:ci
 
   # FEAT-023 R-1: the scanned bytes are pushed, so the published digest is the scanned one; provenance is

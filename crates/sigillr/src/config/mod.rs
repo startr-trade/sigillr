@@ -689,15 +689,9 @@ impl Config {
             _ => Err("must be local".into()),
         });
         let seal_key = match raw.text("SIGILLR_SEAL_KEY") {
-            None => {
-                // Required with the local sealer.
-                if sealer == Some(SealerChoice::Local) {
-                    raw.err
-                        .missing
-                        .push(setting("SIGILLR_SEAL_KEY").expect("in SETTINGS"));
-                }
-                Some(None)
-            }
+            // Required while the only sealer is `local`: the settings table marks it so, and step
+            // 2 has reported it missing.
+            None => Some(None),
             Some(_) => raw.parse("SIGILLR_SEAL_KEY", |t| {
                 sigillr_pki::seal::LocalSealer::from_base64(t)
                     .map(|_| Some(SecretString::from(t.to_owned())))

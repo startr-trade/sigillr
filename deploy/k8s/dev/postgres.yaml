@@ -1,5 +1,7 @@
 # A single-pod PostgreSQL for kind only (deploy/tofu/envs/kind, dev_postgres = true). Never used by
 # a real instance: there the database is the operator's. No persistence: data goes with the pod.
+# Password authentication is SCRAM-SHA-256 (the stored hashes and pg_hba's method), and the
+# NetworkPolicy of deploy/k8s/networkpolicy.yaml admits only Sigillr's pods (MNT-006).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,10 +33,13 @@ spec:
       containers:
         - name: postgres
           image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
+          args: ["-c", "password_encryption=scram-sha-256"]
           env:
             - { name: POSTGRES_USER, value: sigillr }
             - { name: POSTGRES_PASSWORD, value: sample-db-password-not-real }
             - { name: POSTGRES_DB, value: sigillr }
+            # pg_hba: every TCP connection authenticates with SCRAM-SHA-256.
+            - { name: POSTGRES_HOST_AUTH_METHOD, value: scram-sha-256 }
             - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
           ports:
             - { name: postgres, containerPort: 5432 }

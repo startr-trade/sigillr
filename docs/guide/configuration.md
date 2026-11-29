@@ -80,7 +80,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | OIDC operator clients file | `SIGILLR_CLIENTS_FILE` | unset | read |
 | client registration initial token hashes (*secret*) | `SIGILLR_DCR_INITIAL_TOKEN_HASHES` | unset | read |
 | sealer | `SIGILLR_SEALER` | `local` | read |
-| sealing key (*secret*) | `SIGILLR_SEAL_KEY` | unset | read |
+| sealing key (*secret*) | `SIGILLR_SEAL_KEY` | required | read |
 | OIDC signing key lifetime | `SIGILLR_OIDC_KEY_LIFETIME` | `90d` | read |
 | OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
 | OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
