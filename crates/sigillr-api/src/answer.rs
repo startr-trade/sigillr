@@ -187,6 +187,8 @@ pub enum RecoveryFactor {
     Totp,
     /// One of the identity's recovery codes.
     RecoveryCode,
+    /// A passkey (FTR-010). The record never names the passkey itself.
+    Passkey,
 }
 
 /// A recovery waiting for its deadline: the key it will bind, the second factor that
@@ -594,5 +596,36 @@ impl IdentityLookup {
             cache_max_age,
             instance: instance.to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecoveryFactor;
+
+    #[test]
+    fn recovery_factor_passkey_serialises() {
+        assert_eq!(
+            serde_json::to_value(RecoveryFactor::Passkey).unwrap(),
+            serde_json::json!("passkey")
+        );
+        let back: RecoveryFactor = serde_json::from_value(serde_json::json!("passkey")).unwrap();
+        assert_eq!(back, RecoveryFactor::Passkey);
+        for (f, w) in [
+            (RecoveryFactor::Totp, "totp"),
+            (RecoveryFactor::RecoveryCode, "recovery_code"),
+        ] {
+            assert_eq!(serde_json::to_value(f).unwrap(), serde_json::json!(w));
+        }
+        // An index record with the word reads as a pending recovery.
+        let p = super::PendingRecovery::from_index(&serde_json::json!({
+            "recovery_id": "0123456789ABCDEFGHJKMNPQRS",
+            "new_key": "sha256:00",
+            "authorised_by": "passkey",
+            "requested_at": "2026-11-29T00:00:00Z",
+            "effective_after": "2026-12-01T00:00:00Z",
+        }))
+        .expect("reads");
+        assert_eq!(p.authorised_by, RecoveryFactor::Passkey);
     }
 }

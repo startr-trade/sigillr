@@ -2,7 +2,8 @@
 //! `recovery` operations. The last `state: pending` op whose `recovery_id` no later
 //! `state: effective` or `state: cancelled` op names is the pending recovery; its JSON is
 //! `{recovery_id, new_key, authorised_by, requested_at, effective_after}`, with `new_key` the
-//! new key's fingerprint and the times in RFC 3339.
+//! new key's fingerprint and the times in RFC 3339. `authorised_by` is copied as written:
+//! `totp`, `recovery_code` or `passkey` (FTR-010), which the contract's `RecoveryFactor` reads.
 
 use sigillr_model::format::{Mapping, Value};
 use sigillr_model::{OpKind, OpRecord, UserId};

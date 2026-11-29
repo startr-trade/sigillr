@@ -31,6 +31,9 @@ use crate::webauthn::{
     ParsedRegistration, RelyingParty, ShapeError,
 };
 
+/// A passkey's row id, as `/me/passkeys/{id}/remove` names it.
+pub use uuid::Uuid as PasskeyId;
+
 /// Passkeys per identity.
 pub const MAX_PASSKEYS: usize = 10;
 /// How long a ceremony challenge can be answered.
