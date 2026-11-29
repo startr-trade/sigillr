@@ -4,7 +4,7 @@
 
 Sigillr is a public identity registry. People and organisations register the public keys of their certificates under a pseudonymous `user_id`, log in with the certificate they belong to (mutual TLS), and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the `user_id`. It holds no personal data.
 
-The released version only claims the name and answers `--version` and `--help`. The registry is on the [roadmap](roadmap.md). The parts of this page that say what Sigillr does describe its design, as the other guide pages do.
+The released version does this for people; organisations as identities of their own are still to come. You can register a key by logging in with its certificate, look up a key or a `user_id` and get its status, and sign in to other sites with OpenID Connect. Every binding is a signed commit in a git repository that you can read and verify yourself. Some parts are still to come, and the [roadmap](roadmap.md) lists them.
 
 ## At a glance
 
@@ -36,7 +36,7 @@ These products belong to a different market. They issue and verify credentials b
 
 ## Where Sigillr is different
 
-These are properties of Sigillr's design, as the other guide pages describe it. Which of them a release provides is on the [roadmap](roadmap.md).
+The released version has each of these properties. The other guide pages show how.
 
 - You log in with the very certificate whose key you register, so login itself proves you hold the key.
 - Every binding and rotation is a commit in a git repository that anyone can read and mirror. History is never rewritten.
@@ -44,7 +44,7 @@ These are properties of Sigillr's design, as the other guide pages describe it. 
 - It is an OpenID Connect provider whose ID tokens carry only the issuer and the `user_id`.
 - It issues no certificates and never stores private keys.
 
-A directory with user-chosen tags, rotation with a recovery factor, and use as the identity behind code signing in a git server are planned. See the [roadmap](roadmap.md).
+A directory with user-chosen tags, organisations, SSH and GPG signing keys, and use as the identity behind code signing in a git server are planned. See the [roadmap](roadmap.md).
 
 ## Which should I use
 

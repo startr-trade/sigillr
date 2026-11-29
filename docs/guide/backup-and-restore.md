@@ -159,5 +159,5 @@ When you rehearse or perform a restore of the registry volume, handle the spool 
 
 ## Schedule and retention
 
-Not yet decided: the schedule and how long dumps are kept are open question Q-25. Until it is
-settled, take a dump before each upgrade and at least once a day.
+The schedule and how long dumps are kept are yours to set. This guide does not prescribe them
+yet. Until it does, take a dump before each upgrade and at least once a day.
