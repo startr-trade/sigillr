@@ -47,6 +47,8 @@ struct MePage {
     second_factor_missing: bool,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+    /// The renewal notice (FTR-011): the presented certificate's new end of validity.
+    renewal: Option<String>,
     /// The full permanence notice in each confirm form, while this identity has not
     /// acknowledged the current version (FEAT-037).
     notice: Option<NoticeView>,
@@ -139,6 +141,10 @@ pub(crate) async fn render(
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
             second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
             recovery: crate::pages::recover::notice(st, who),
+            renewal: who.notices.iter().find_map(|n| match n {
+                LoginNotice::RenewalAvailable(o) => Some(day(o.presented_not_after)),
+                _ => None,
+            }),
             notice: shown,
             permanence_line: notice::line(),
         },

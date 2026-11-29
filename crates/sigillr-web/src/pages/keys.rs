@@ -7,6 +7,8 @@
 //!   does not reveal which ids exist.
 //! - `POST /me/keys/tickets/{id}/confirm` and `/reject` (A again): one commit binds B, or the
 //!   ticket is rejected. Another identity gets `403 wrong_identity` and nothing is committed.
+//! - `GET/POST /keys/renew` (FTR-011): a renewed certificate over a bound key records its new
+//!   validity in one `renew` op, when the person confirms it. Nothing is written on a GET.
 
 use askama::Template;
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
@@ -15,8 +17,10 @@ use axum::{Form, Json};
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use sigillr_account::{
-    CheckedCert, LoggedIn, Refusal, TicketError, TicketId, claim, confirm, open_ticket, reject,
+    CheckedCert, LoggedIn, Refusal, RenewError, RenewRequest, RenewalCandidate, TicketError,
+    TicketId, claim, confirm, open_ticket, reject, renew,
 };
+use sigillr_model::{Fingerprint, Issuer};
 use sigillr_pki::fingerprint::short;
 use time::macros::format_description;
 use utoipa::ToSchema;
@@ -441,5 +445,255 @@ fn ticket_error(e: TicketError, json: bool) -> Response {
         (status, Json(serde_json::json!({ "error": code }))).into_response()
     } else {
         message(status, title, reason, next)
+    }
+}
+
+// ---- FTR-011: renewing a key's validity ----
+
+/// The renew form.
+const FORM_RENEW: &str = "key_renew";
+
+#[derive(Template)]
+#[template(path = "key_renew.html")]
+struct RenewPage {
+    fingerprint: String,
+    fingerprint_full: String,
+    recorded_not_after: String,
+    presented_not_after: String,
+    /// `(from, to)` when the issuer changes.
+    issuer_change: Option<(String, String)>,
+    csrf: String,
+    /// The full permanence notice and its checkbox, while the identity has not acknowledged
+    /// the current version (FEAT-037).
+    notice: Option<notice::NoticeView>,
+    permanence_line: &'static str,
+}
+
+/// The renew form's fields.
+#[derive(Debug, Deserialize)]
+struct RenewForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    fingerprint: String,
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
+}
+
+/// The JSON body of a renewal.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RenewJson {
+    /// The key to renew: the presented certificate's fingerprint (`sha256:…`).
+    fingerprint: String,
+    /// The version of the permanence notice acknowledged (`GET /notice/permanence`), when the
+    /// identity has not acknowledged the current one; with `notice_sha256`.
+    #[serde(default)]
+    notice_version: Option<u32>,
+    /// The `sha256` of the acknowledged notice's text.
+    #[serde(default)]
+    notice_sha256: Option<String>,
+}
+
+/// The `200` body of a JSON renewal.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RenewDone {
+    /// The key renewed.
+    fingerprint: String,
+    /// The key record's end of validity now (RFC 3339).
+    not_after: String,
+    /// The renew commit; `null` when the record was already current.
+    commit: Option<String>,
+}
+
+fn issuer_text(i: &Issuer) -> String {
+    match i {
+        Issuer::SelfSigned => "self-signed".to_owned(),
+        Issuer::Ca { dn } => dn.clone(),
+    }
+}
+
+fn day(t: time::OffsetDateTime) -> String {
+    t.format(format_description!("[year]-[month]-[day]"))
+        .unwrap_or_default()
+}
+
+/// What the renew pages share: the CSRF session and the renewal the certificate offers.
+async fn renewer(
+    st: &AppState,
+    parts: &mut http::request::Parts,
+    json: bool,
+) -> Result<(CertSession, RenewalCandidate), Box<Response>> {
+    let session = CertSession::from_request_parts(parts, st)
+        .await
+        .map_err(|mut r| {
+            r.json |= json;
+            Box::new(r.into_response())
+        })?;
+    let cand = st
+        .login
+        .renewal(presented(parts).as_deref(), ocsp_staple(parts).as_deref())
+        .await
+        .map_err(|r| Box::new(refusal_response(&r, json)))?;
+    Ok((session, cand))
+}
+
+async fn renew_page(
+    st: &AppState,
+    session: &CertSession,
+    cand: &RenewalCandidate,
+    status: StatusCode,
+    highlight: bool,
+) -> Response {
+    let o = &cand.offer;
+    let shown = if highlight || notice::needed(st, &cand.user_id).await {
+        Some(notice::NoticeView::current(highlight))
+    } else {
+        None
+    };
+    page(
+        status,
+        &RenewPage {
+            fingerprint: short(&o.fingerprint),
+            fingerprint_full: o.fingerprint.to_string(),
+            recorded_not_after: day(o.recorded_not_after),
+            presented_not_after: day(o.presented_not_after),
+            issuer_change: (o.recorded_issuer != o.presented_issuer).then(|| {
+                (
+                    issuer_text(&o.recorded_issuer),
+                    issuer_text(&o.presented_issuer),
+                )
+            }),
+            csrf: csrf::issue(&st.csrf, session, FORM_RENEW, st.clock.now()),
+            notice: shown,
+            permanence_line: notice::line(),
+        },
+    )
+}
+
+/// `GET /keys/renew`: what a renewal of the presented certificate's key would publish, and the
+/// button that does it. Writes nothing.
+pub async fn renew_form(State(st): State<AppState>, req: Request) -> Response {
+    let (mut parts, _) = req.into_parts();
+    let (session, cand) = match renewer(&st, &mut parts, false).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    renew_page(&st, &session, &cand, StatusCode::OK, false).await
+}
+
+/// `POST /keys/renew`: records the presented certificate's later validity (and its issuer) on
+/// its bound key, in one signed `renew` op. The certificate must be over the key the body
+/// names, pass the sign-up checks, and end later than the record. The form answers `303` to
+/// `/me`; a JSON body (`{"fingerprint": …}`, with the notice acknowledgement while the identity
+/// has not acknowledged the current version) answers `200`, with `commit: null` when the record
+/// was already current.
+#[utoipa::path(
+    post,
+    path = "/keys/renew",
+    tag = "registration",
+    operation_id = "renew_key",
+    request_body(content = RenewJson, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Renewed (or already current): the key record's new end of validity", body = RenewDone),
+        (status = 403, description = "The certificate is not acceptable, its key is not bound or is revoked, or it does not extend the record (`not_renewable`)", body = ErrorBody),
+        (status = 409, description = "`renewal_mismatch`: the body names another key than the presented certificate's", body = ErrorBody),
+        (status = 422, description = "`notice_required`: the current permanence notice must be acknowledged first", body = ErrorBody),
+        (status = 503, description = "The registry, index, private store or audit sink is unavailable", body = ErrorBody)
+    )
+)]
+pub async fn renew_submit(State(st): State<AppState>, req: Request) -> Response {
+    let (mut parts, body) = req.into_parts();
+    let json = sends_json(&parts);
+    let (session, cand) = match renewer(&st, &mut parts, json).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let req = Request::from_parts(parts, body);
+    let (fingerprint, ack) = if json {
+        let b = match Json::<RenewJson>::from_request(req, &st).await {
+            Ok(Json(b)) => b,
+            Err(e) => return e.into_response(),
+        };
+        let ack = match (b.notice_version, b.notice_sha256) {
+            (Some(version), Some(sha256)) => Some(sigillr_account::NoticeAck { version, sha256 }),
+            _ => None,
+        };
+        (b.fingerprint, ack)
+    } else {
+        let f = match Form::<RenewForm>::from_request(req, &st).await {
+            Ok(Form(f)) => f,
+            Err(e) => return e.into_response(),
+        };
+        if csrf::verify(&st.csrf, &session, FORM_RENEW, &f.csrf, st.clock.now()).is_err() {
+            return form_expired();
+        }
+        let ack = notice::form_ack(
+            f.notice_ack.as_deref(),
+            f.notice_version,
+            f.notice_sha256.as_deref(),
+        );
+        (f.fingerprint, ack)
+    };
+    // A fingerprint that does not parse names no key of this certificate.
+    let Ok(fingerprint) = fingerprint.trim().parse::<Fingerprint>() else {
+        return renew_error(RenewError::Mismatch, json);
+    };
+    let page_cand = cand.clone();
+    match renew(
+        &st.account,
+        cand,
+        RenewRequest {
+            fingerprint,
+            notice: ack,
+        },
+    )
+    .await
+    {
+        Ok(done) if json => Json(RenewDone {
+            fingerprint: fingerprint.to_string(),
+            not_after: sigillr_model::format::rfc3339(done.not_after).unwrap_or_default(),
+            commit: done.commit.map(|c| c.to_string()),
+        })
+        .into_response(),
+        Ok(_) => see_other("/me"),
+        Err(RenewError::NoticeRequired(_)) if json => notice::required_json(),
+        Err(RenewError::NoticeRequired(_)) => {
+            renew_page(
+                &st,
+                &session,
+                &page_cand,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                true,
+            )
+            .await
+        }
+        Err(e) => renew_error(e, json),
+    }
+}
+
+/// The answer for a renewal refused for any reason but the notice.
+fn renew_error(e: RenewError, json: bool) -> Response {
+    match e {
+        RenewError::Refused(r) => refusal_response(&r, json),
+        RenewError::NoticeRequired(_) => notice::required_json(),
+        RenewError::Store(err) => {
+            tracing::warn!(error = %err, "registry write failed: key not renewed");
+            refusal_response(&Refusal::Unavailable, json)
+        }
+        RenewError::Mismatch if json => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "renewal_mismatch" })),
+        )
+            .into_response(),
+        RenewError::Mismatch => message(
+            StatusCode::CONFLICT,
+            "Another key",
+            "The form names another key than the certificate your browser presented. Nothing was changed.",
+            "Reload the renewal page with the certificate you want to renew.",
+        ),
     }
 }

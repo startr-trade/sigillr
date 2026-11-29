@@ -21,7 +21,9 @@ use sigillr_model::{
     Actor, AuditEvent, By, CommitId, Fingerprint, KeyStatus, Mapping, OpKind, Revocation, Subject,
     UserId, format::rfc3339,
 };
-use sigillr_pki::revocation::{CaStatus, RevocationChecker, RevocationInputs, RevocationSubject};
+use sigillr_pki::revocation::{
+    CaStatus, CrlReason, RevocationChecker, RevocationInputs, RevocationSubject, Source,
+};
 use sigillr_pki::{ClientCert, VerifiedIssuer};
 use sigillr_private::{CaHold, HoldReason, PrivateError, RevokeReason};
 use sigillr_store::StoreError;
@@ -101,9 +103,12 @@ pub enum CaOutcome {
 ///   its first sighting the audit event `key.held_by_ca` and the metric `held`. Nothing is
 ///   published. `Held` for another serial stores nothing; the caller refuses that certificate.
 /// - `Good` for the recorded serial: a hold, if any, is lifted (`key.hold_lifted`, `lifted`).
-/// - `Revoked` (final, any serial over the key): the revoke op is published with the CA's
+/// - `Revoked` (final): by the reason rule ([`revoked_rule`], FTR-011). A compromise, or any
+///   reason but `superseded` for the recorded serial: the revoke op is published with the CA's
 ///   reason, the key's grants ended and `key.revoked_by_ca` emitted; then the hold, if any, is
 ///   removed (metric `final`, no lifted event). A failed publication keeps the hold.
+///   `superseded` for the recorded serial: a hold with reason `superseded`, nothing published.
+///   Any other reason for another serial: nothing (the caller refuses that certificate).
 /// - `Unknown`: nothing (a hold stays: a responder being down never restores a key).
 ///
 /// A private store failure while recording or lifting a hold is logged and changes nothing; the
@@ -142,7 +147,24 @@ async fn apply_locked(
     let holds = deps.private.ca_holds();
     match status {
         CaStatus::Unknown { .. } => Ok(CaOutcome::Unchanged),
-        CaStatus::Revoked { .. } => {
+        CaStatus::Revoked { source, reason, .. } => {
+            let recorded = is_recorded(deps, fp, checked_serial).await;
+            match revoked_rule(recorded, reason.as_ref()) {
+                RevokedRule::RefuseOnly => return Ok(CaOutcome::Unchanged),
+                RevokedRule::HoldSuperseded => {
+                    record_hold(
+                        deps,
+                        user,
+                        fp,
+                        checked_serial,
+                        HoldReason::Superseded,
+                        source,
+                    )
+                    .await;
+                    return Ok(CaOutcome::Held);
+                }
+                RevokedRule::Publish => {}
+            }
             let outcome = match revoke_locked(deps, user, fp, status).await? {
                 Some(commit) => CaOutcome::Published(commit),
                 None => CaOutcome::AlreadyRevoked,
@@ -158,20 +180,15 @@ async fn apply_locked(
             if !is_recorded(deps, fp, checked_serial).await {
                 return Ok(CaOutcome::Unchanged);
             }
-            let now = deps.clock.now();
-            match holds
-                .put_held(fp, checked_serial, HoldReason::CertificateHold, source, now)
-                .await
-            {
-                Ok(true) => {
-                    deps.metrics.hold_event(HoldEvent::Held);
-                    emit_hold(deps, "key.held_by_ca", user, fp);
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, "CA hold not recorded; the login is refused anyway");
-                }
-            }
+            record_hold(
+                deps,
+                user,
+                fp,
+                checked_serial,
+                HoldReason::CertificateHold,
+                source,
+            )
+            .await;
             Ok(CaOutcome::Held)
         }
         CaStatus::Good { .. } => {
@@ -190,6 +207,64 @@ async fn apply_locked(
                     Ok(CaOutcome::Unchanged)
                 }
             }
+        }
+    }
+}
+
+/// What a CA's final revocation of a certificate over a bound key does (one place for the
+/// reason rule; FTR-011, decided by the person on 2026-11-29, and FTR-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RevokedRule {
+    /// The key's revocation is published (`by: ca`, the CA's reason).
+    Publish,
+    /// The key is suspended by a `superseded` hold; nothing is published. A renewal lifts it.
+    HoldSuperseded,
+    /// Only that certificate is refused; nothing is published or changed.
+    RefuseOnly,
+}
+
+/// The rule for a revoked answer about the recorded certificate (`recorded`) or another one over
+/// the same key, with the CA's `reason`. A compromise (`keyCompromise`, `cACompromise`,
+/// `aACompromise`) revokes the key whichever certificate it names: the key cannot be trusted.
+/// For the recorded certificate `superseded` suspends (the CA renewed it; the person records the
+/// renewal) and every other reason revokes. For another certificate any other reason, or none,
+/// refuses that certificate only.
+fn revoked_rule(recorded: bool, reason: Option<&CrlReason>) -> RevokedRule {
+    match reason {
+        Some(CrlReason::KeyCompromise | CrlReason::CaCompromise | CrlReason::AaCompromise) => {
+            RevokedRule::Publish
+        }
+        Some(CrlReason::Superseded) if recorded => RevokedRule::HoldSuperseded,
+        _ if recorded => RevokedRule::Publish,
+        _ => RevokedRule::RefuseOnly,
+    }
+}
+
+/// Records the hold of `fp`'s recorded certificate `serial` for `reason` (FTR-013): on its first
+/// sighting the metric `held` and the audit event `key.held_by_ca`. A store failure is logged;
+/// the caller refuses the certificate anyway.
+async fn record_hold(
+    deps: &AccountDeps,
+    user: &UserId,
+    fp: &Fingerprint,
+    serial: &[u8],
+    reason: HoldReason,
+    source: &Source,
+) {
+    let now = deps.clock.now();
+    match deps
+        .private
+        .ca_holds()
+        .put_held(fp, serial, reason, source, now)
+        .await
+    {
+        Ok(true) => {
+            deps.metrics.hold_event(HoldEvent::Held);
+            emit_hold(deps, "key.held_by_ca", user, fp);
+        }
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "CA hold not recorded; the login is refused anyway");
         }
     }
 }
@@ -529,5 +604,53 @@ impl RevocationCheck for CaChecks {
                 Err(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reason_tests {
+    use super::*;
+
+    #[test]
+    fn revocation_of_another_certificate_publishes_only_compromise() {
+        use CrlReason::*;
+        // A compromise revokes the key, whichever certificate over it the CA names.
+        for r in [KeyCompromise, CaCompromise, AaCompromise] {
+            assert_eq!(revoked_rule(true, Some(&r)), RevokedRule::Publish, "{r:?}");
+            assert_eq!(revoked_rule(false, Some(&r)), RevokedRule::Publish, "{r:?}");
+        }
+        // The recorded certificate: superseded suspends, every other reason (and none) revokes.
+        assert_eq!(
+            revoked_rule(true, Some(&Superseded)),
+            RevokedRule::HoldSuperseded
+        );
+        for r in [
+            Unspecified,
+            AffiliationChanged,
+            CessationOfOperation,
+            PrivilegeWithdrawn,
+        ] {
+            assert_eq!(revoked_rule(true, Some(&r)), RevokedRule::Publish, "{r:?}");
+        }
+        assert_eq!(revoked_rule(true, None), RevokedRule::Publish);
+        // Another certificate: anything but a compromise refuses that certificate only.
+        for r in [
+            Unspecified,
+            AffiliationChanged,
+            Superseded,
+            CessationOfOperation,
+            PrivilegeWithdrawn,
+        ] {
+            assert_eq!(
+                revoked_rule(false, Some(&r)),
+                RevokedRule::RefuseOnly,
+                "{r:?}"
+            );
+        }
+        assert_eq!(
+            revoked_rule(false, None),
+            RevokedRule::RefuseOnly,
+            "no reason"
+        );
     }
 }

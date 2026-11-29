@@ -24,6 +24,7 @@ pub mod notice;
 pub mod publish;
 pub mod recovery;
 pub mod register;
+pub mod renew;
 pub mod renewal;
 pub mod second_factor;
 pub mod totp;
@@ -39,7 +40,7 @@ pub use jobs::{Job, JobError, Scheduler};
 pub use key_ticket::{TicketCode, TicketError, TicketId, claim, confirm, open_ticket, reject};
 pub use login::{
     CheckedCert, KeyStatus, LoggedIn, LoginCheck, LoginNotice, NoCaChecks, Refusal,
-    RevocationCheck, login_notices,
+    RenewalCandidate, RenewalOffer, RevocationCheck, login_notices,
 };
 pub use notice::{NoticeAck, NoticeRequired};
 pub use publish::{PublishError, PublishTarget, publish, publish_new};
@@ -48,6 +49,7 @@ pub use recovery::{
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use renew::{RenewError, RenewRequest, Renewed, renew};
 pub use renewal::{NewFactors, RenewalConfig, RenewalError};
 pub use second_factor::SecondFactorConfig;
 

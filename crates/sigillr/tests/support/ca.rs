@@ -8,6 +8,15 @@
 //! its key), `ocsp_hold_ca_held.der` (certificateHold), `ocsp_good_ca_held.der` (lifted),
 //! `ocsp_revoked_kc_ca_held.der` (keyCompromise), `ocsp_good_ca_held_renewed.der`, and
 //! `int_hold.crl` listing `ca_held` on hold; their epoch is [`TestCa::hold_epoch`].
+//! FTR-011 adds renewals (a new certificate over the same key, a new serial, a later end):
+//! `ca_good_renewed` (int), `ca_good_renewed_int2` (a second intermediate `int2` under the
+//! root), `ca_good_renewed_untrusted` (issuer `untrusted_ca`, not accepted),
+//! `ca_revoked_renewed` (revoked), `ca_good2` and `ca_good2_renewed` (a second identity's key),
+//! `ca_good_ceased` and `ca_good_superseded` (ca_good's key, revoked for cessationOfOperation
+//! and superseded), `ocsp_superseded_ca_good.der` (ca_good itself revoked as superseded), `s1_remade` (s1's key,
+//! self-signed again), their OCSP responses (`ocsp_good_<leaf>.der`,
+//! `ocsp_revoked_ca_revoked_renewed.der`, thisUpdate in `renewal.epoch`) and the CRLs
+//! `int_renewal.crl` and `int2.crl`, valid until 2045.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -67,7 +76,24 @@ impl TestCa {
 
     /// `name`'s private key (test-only).
     pub fn key(name: &str) -> PrivateKeyDer<'static> {
-        PrivateKeyDer::from_pem_file(Self::path(&format!("{name}.test-key.pem"))).expect("key")
+        let owner = Self::key_owner(name);
+        PrivateKeyDer::from_pem_file(Self::path(&format!("{owner}.test-key.pem"))).expect("key")
+    }
+
+    /// The fixture whose key file `name` uses: FTR-011's renewed certificates reuse the key of
+    /// the certificate they renew, and have no key file of their own.
+    fn key_owner(name: &str) -> &str {
+        match name {
+            "ca_good_renewed"
+            | "ca_good_renewed_int2"
+            | "ca_good_renewed_untrusted"
+            | "ca_good_ceased"
+            | "ca_good_superseded" => "ca_good",
+            "ca_revoked_renewed" => "ca_revoked",
+            "ca_good2_renewed" => "ca_good2",
+            "s1_remade" => "s1",
+            other => other,
+        }
     }
 
     /// `name`'s key fingerprint, as the registry names it.
@@ -124,6 +150,30 @@ impl TestCa {
     pub fn hold_epoch() -> OffsetDateTime {
         let text = std::fs::read_to_string(Self::path("hold.epoch")).expect("hold epoch");
         sigillr_model::format::parse_rfc3339(text.trim()).expect("hold epoch parses")
+    }
+
+    /// FTR-011: the renewal fixtures' epoch (their OCSP responses' thisUpdate). Both sets of
+    /// responses are valid one minute after the later of the two epochs.
+    pub fn renewal_epoch() -> OffsetDateTime {
+        let text = std::fs::read_to_string(Self::path("renewal.epoch")).expect("renewal epoch");
+        let renewal = sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses");
+        renewal.max(Self::epoch())
+    }
+
+    /// FTR-011: [`Self::serve_all`] plus the renewed leaves' own OCSP responses.
+    pub fn serve_renewals(fetch: &FixtureFetch) {
+        Self::serve_all(fetch);
+        for (leaf, file) in [
+            ("ca_good_renewed", "ocsp_good_ca_good_renewed.der"),
+            ("ca_good_renewed_int2", "ocsp_good_ca_good_renewed_int2.der"),
+            ("ca_good2", "ocsp_good_ca_good2.der"),
+            ("ca_good2_renewed", "ocsp_good_ca_good2_renewed.der"),
+            ("ca_revoked_renewed", "ocsp_revoked_ca_revoked_renewed.der"),
+            ("ca_good_ceased", "ocsp_revoked_ca_good_ceased.der"),
+            ("ca_good_superseded", "ocsp_revoked_ca_good_superseded.der"),
+        ] {
+            Self::serve_ocsp(fetch, leaf, file);
+        }
     }
 
     /// The bytes of fixture file `file`.

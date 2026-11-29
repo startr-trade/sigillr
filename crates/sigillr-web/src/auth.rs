@@ -201,6 +201,18 @@ pub(crate) fn wording(
             "Try again in a minute.",
             None,
         ),
+        Refusal::RenewalNeeded { .. } => (
+            "Certificate renewed",
+            "Your certificate authority renewed this certificate, but its key's recorded validity has ended.",
+            "Record the new validity to keep using this key.",
+            Some(("/keys/renew", "Record the new validity")),
+        ),
+        Refusal::NotRenewable => (
+            "Nothing to renew",
+            "This certificate does not extend its key's recorded validity.",
+            "Use the certificate as it is, or log in with another one.",
+            None,
+        ),
     }
 }
 

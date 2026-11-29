@@ -10,7 +10,8 @@ use async_trait::async_trait;
 use http::StatusCode;
 use sigillr_index::{Index, IndexError, KeyAnswer};
 use sigillr_model::{
-    Clock, Fingerprint, IdentityStatus, Issuer, KeyStatus as RecordStatus, Proofing, UserId,
+    Clock, Fingerprint, IdentityStatus, Issuer, KeyStatus as RecordStatus, KeyType, Proofing,
+    UserId,
 };
 use sigillr_pki::revocation::CaStatus;
 use sigillr_pki::{
@@ -63,6 +64,15 @@ pub enum Refusal {
     HeldByCa,
     /// The index cannot be reached: login fails closed, never treating an unknown key as bound.
     Unavailable,
+    /// The key record has expired, and the presented certificate renews it (FTR-011).
+    RenewalNeeded {
+        /// The key record's end of validity.
+        recorded_not_after: OffsetDateTime,
+        /// The presented certificate's end of validity.
+        presented_not_after: OffsetDateTime,
+    },
+    /// The presented certificate does not extend its key's recorded validity (FTR-011).
+    NotRenewable,
 }
 
 /// The key status a refusal reports (`key_status` in the JSON body).
@@ -106,13 +116,17 @@ impl Refusal {
             Refusal::RevocationUnknown => "certificate_status_unknown",
             Refusal::HeldByCa => "certificate_on_hold",
             Refusal::Unavailable => "service_unavailable",
+            Refusal::RenewalNeeded { .. } => "renewal_required",
+            Refusal::NotRenewable => "not_renewable",
         }
     }
 
     /// The `key_status` of the JSON body, where the refusal has one.
     pub fn key_status(&self) -> Option<KeyStatus> {
         match self {
-            Refusal::Expired { .. } | Refusal::KeyExpired { .. } => Some(KeyStatus::Expired),
+            Refusal::Expired { .. }
+            | Refusal::KeyExpired { .. }
+            | Refusal::RenewalNeeded { .. } => Some(KeyStatus::Expired),
             Refusal::KeyRevoked | Refusal::RevokedByCa => Some(KeyStatus::Revoked),
             Refusal::RevocationUnknown => Some(KeyStatus::Unknown),
             Refusal::HeldByCa => Some(KeyStatus::Suspended),
@@ -146,6 +160,36 @@ pub enum LoginNotice {
     SecondFactorMissing,
     /// A recovery is pending: every logged-in page shows it with a Cancel button (FEAT-033).
     PendingRecovery(crate::recovery::PendingRecovery),
+    /// The presented certificate renews its key's recorded validity: `/me` offers
+    /// `/keys/renew` (FTR-011). Nothing is published until the person confirms it there.
+    RenewalAvailable(RenewalOffer),
+}
+
+/// A presented certificate over a bound key that would extend the key record's validity
+/// (FTR-011): the same SubjectPublicKeyInfo, a later end, from any accepted issuer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenewalOffer {
+    /// The key.
+    pub fingerprint: Fingerprint,
+    /// The key record's end of validity.
+    pub recorded_not_after: OffsetDateTime,
+    /// The presented certificate's end of validity, the record's after the renewal.
+    pub presented_not_after: OffsetDateTime,
+    /// The key record's issuer.
+    pub recorded_issuer: Issuer,
+    /// The presented certificate's issuer, the record's after the renewal.
+    pub presented_issuer: Issuer,
+}
+
+/// A certificate that may renew its key (from [`LoginCheck::renewal`]), for `/keys/renew`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenewalCandidate {
+    /// The identity the key is bound to.
+    pub user_id: UserId,
+    /// What the renewal changes.
+    pub offer: RenewalOffer,
+    /// The presented certificate, checked.
+    pub checked: CheckedCert,
 }
 
 /// The notices for a login of `user`: [`LoginNotice::SecondFactorMissing`] while no second
@@ -330,13 +374,24 @@ impl LoginCheck {
         let fp = checked.cert.fingerprint;
         let answer = self.bound(&fp).await?;
         let now = self.clock.now();
-        key_and_identity_usable(&answer, now)?;
+        let offer = renewable(&checked, &answer);
+        match key_and_identity_usable(&answer, now) {
+            Ok(()) => {}
+            // FTR-011: an expired record that this certificate renews is a renewal, not a dead end.
+            Err(Refusal::KeyExpired { not_after }) if offer.is_some() => {
+                return Err(Refusal::RenewalNeeded {
+                    recorded_not_after: not_after,
+                    presented_not_after: checked.cert.not_after,
+                });
+            }
+            Err(r) => return Err(r),
+        }
         // FTR-013: a hold suspends the key as a whole, so another certificate over it (a newer
         // one, say) is refused too.
         self.not_suspended(&answer).await?;
         // FEAT-033: a `LoggedIn` exists only for a bound, valid, unrevoked key, so every login
         // that sees the pending recovery can cancel it.
-        let notices = answer
+        let mut notices: Vec<LoginNotice> = answer
             .identity
             .pending_recovery
             .as_ref()
@@ -344,6 +399,9 @@ impl LoginCheck {
             .map(LoginNotice::PendingRecovery)
             .into_iter()
             .collect();
+        if let Some(offer) = offer {
+            notices.push(LoginNotice::RenewalAvailable(offer));
+        }
         Ok(LoggedIn {
             user_id: answer.identity.record.user_id.clone(),
             key_fingerprint: fp,
@@ -352,6 +410,35 @@ impl LoginCheck {
             proofing: answer.identity.record.proofing,
             auth_time: now,
             notices,
+        })
+    }
+
+    /// For `/keys/renew` only (FTR-011): [`Self::certificate`], then the binding, then the
+    /// renewal rule. The key record may have expired. Refusals: those of `certificate()`,
+    /// `NotBound`, `KeyRevoked`, `IdentityNotActive`, `Unavailable`, and `NotRenewable` when
+    /// the certificate does not extend the record (or is not over the recorded key).
+    pub async fn renewal(
+        &self,
+        chain: Option<&PresentedChain>,
+        staple: Option<&[u8]>,
+    ) -> Result<RenewalCandidate, Refusal> {
+        let checked = self.certificate(chain, staple).await?;
+        let answer = self.bound(&checked.cert.fingerprint).await?;
+        let key = &answer.key;
+        if key.status == RecordStatus::Revoked || key.revoked.is_some() {
+            return Err(Refusal::KeyRevoked);
+        }
+        if !matches!(
+            answer.identity.record.status,
+            IdentityStatus::Active | IdentityStatus::Disabling
+        ) {
+            return Err(Refusal::IdentityNotActive);
+        }
+        let offer = renewable(&checked, &answer).ok_or(Refusal::NotRenewable)?;
+        Ok(RenewalCandidate {
+            user_id: answer.identity.record.user_id.clone(),
+            offer,
+            checked,
         })
     }
 
@@ -394,6 +481,38 @@ impl LoginCheck {
     }
 }
 
+/// The renewal rule (FTR-011): `checked` passed [`LoginCheck::certificate`]; its key is the one
+/// `answer` binds (same fingerprint and the same stored public key PEM, a byte check behind the
+/// fingerprint); the record is an unrevoked X.509 key of an Active or Disabling identity; and the
+/// certificate ends later than the record. Any accepted issuer renews; an end at or before the
+/// record's never changes it (no shortening).
+pub(crate) fn renewable(checked: &CheckedCert, answer: &KeyAnswer) -> Option<RenewalOffer> {
+    let key = &answer.key;
+    let cert = &checked.cert;
+    let recorded_not_after = key.not_after?;
+    let same_key = key.fingerprint == cert.fingerprint
+        && key.public_key == sigillr_model::format::spki_to_pem(&cert.spki_der);
+    let usable = key.key_type == KeyType::X509
+        && key.status != RecordStatus::Revoked
+        && key.revoked.is_none()
+        && matches!(
+            answer.identity.record.status,
+            IdentityStatus::Active | IdentityStatus::Disabling
+        );
+    if !same_key || !usable || cert.not_after <= recorded_not_after {
+        return None;
+    }
+    // FTR-012 adds to `CheckedCert` whether the issuer is the operator's or a public root; the
+    // published issuer is the DN (or `self-signed`) as at sign-up, from the data it has today.
+    Some(RenewalOffer {
+        fingerprint: key.fingerprint,
+        recorded_not_after,
+        presented_not_after: cert.not_after,
+        recorded_issuer: key.issuer.clone(),
+        presented_issuer: crate::register::new_key(cert).issuer,
+    })
+}
+
 fn ca_status(status: CaStatus) -> Result<(), Refusal> {
     match status {
         CaStatus::Good { .. } => Ok(()),
@@ -428,7 +547,7 @@ mod tests {
     use rustls::pki_types::pem::PemObject;
     use sigillr_index::IdentityView;
     use sigillr_model::{
-        Bound, By, CommitId, FixedClock, IdentityRecord, KeyRecord, KeyType, KeyUsage, Kind, OpSeq,
+        Bound, By, CommitId, FixedClock, IdentityRecord, KeyRecord, KeyUsage, Kind, OpSeq,
         Pseudonym, Revocation,
     };
     use sigillr_pki::revocation::Source;
@@ -920,5 +1039,133 @@ mod tests {
             c.recheck_key(&user, &fp("ca_good")).await,
             Err(Refusal::RevocationUnknown)
         );
+    }
+
+    /// `answer(name)` with the stored public key PEM the certificate's (as at sign-up).
+    fn bound_answer(name: &str) -> KeyAnswer {
+        let mut a = answer(name);
+        let cert = sigillr_pki::parse_client_cert(&chain(name)).unwrap();
+        a.key.public_key = sigillr_model::format::spki_to_pem(&cert.spki_der);
+        a
+    }
+
+    fn checked(name: &str) -> CheckedCert {
+        CheckedCert {
+            cert: sigillr_pki::parse_client_cert(&chain(name)).unwrap(),
+            issuer: None,
+        }
+    }
+
+    #[test]
+    fn renewable_needs_same_spki_and_later_end() {
+        // s1's certificate ends 2036-01-01.
+        let c = checked("s1");
+        let mut a = bound_answer("s1");
+
+        // Later end: renews, from the record's issuer to the certificate's.
+        a.key.not_after = Some(datetime!(2030-01-01 00:00 UTC));
+        let offer = renewable(&c, &a).expect("a later end renews");
+        assert_eq!(offer.fingerprint, fp("s1"));
+        assert_eq!(offer.recorded_not_after, datetime!(2030-01-01 00:00 UTC));
+        assert_eq!(offer.presented_not_after, datetime!(2036-01-01 00:00 UTC));
+        assert_eq!(offer.presented_issuer, Issuer::SelfSigned);
+
+        // Equal and earlier ends: no shortening, no renewal.
+        a.key.not_after = Some(datetime!(2036-01-01 00:00 UTC));
+        assert_eq!(renewable(&c, &a), None, "equal end");
+        a.key.not_after = Some(datetime!(2040-01-01 00:00 UTC));
+        assert_eq!(renewable(&c, &a), None, "earlier end");
+
+        // An issuer change is accepted: a CA-recorded key renewed by a self-signed certificate.
+        a.key.not_after = Some(datetime!(2030-01-01 00:00 UTC));
+        a.key.issuer = Issuer::Ca {
+            dn: "CN=Old CA,O=Example".into(),
+        };
+        let offer = renewable(&c, &a).expect("an issuer change renews");
+        assert_eq!(
+            offer.recorded_issuer,
+            Issuer::Ca {
+                dn: "CN=Old CA,O=Example".into()
+            }
+        );
+        assert_eq!(offer.presented_issuer, Issuer::SelfSigned);
+
+        // A different SPKI: another certificate's key, or a stored PEM that is not this key's.
+        assert_eq!(renewable(&checked("s2"), &a), None, "another key");
+        let mut other_pem = a.clone();
+        other_pem.key.public_key = bound_answer("s2").key.public_key;
+        assert_eq!(renewable(&c, &other_pem), None, "stored PEM differs");
+
+        // A revoked record or an identity that is not usable never renews.
+        let mut revoked = a.clone();
+        revoked.key.status = RecordStatus::Revoked;
+        assert_eq!(renewable(&c, &revoked), None);
+        let mut gone = a.clone();
+        gone.identity.record.status = IdentityStatus::Disabled;
+        assert_eq!(renewable(&c, &gone), None);
+    }
+
+    #[tokio::test]
+    async fn expired_record_with_renewing_certificate_is_renewal_needed() {
+        let mut a = bound_answer("s1");
+        a.key.not_after = Some(datetime!(2026-02-01 00:00 UTC));
+        let c = check(FakeIndex::Has(Box::new(a.clone())), INSIDE);
+        let r = c.login(Some(&chain("s1")), None).await.unwrap_err();
+        assert_eq!(
+            r,
+            Refusal::RenewalNeeded {
+                recorded_not_after: datetime!(2026-02-01 00:00 UTC),
+                presented_not_after: datetime!(2036-01-01 00:00 UTC),
+            }
+        );
+        assert_eq!(r.code(), "renewal_required");
+        assert_eq!(r.key_status(), Some(KeyStatus::Expired));
+        assert_eq!(r.http_status(), StatusCode::FORBIDDEN);
+
+        // Only /keys/renew accepts it.
+        let cand = c.renewal(Some(&chain("s1")), None).await.unwrap();
+        assert_eq!(cand.user_id, a.identity.record.user_id);
+        assert_eq!(
+            cand.offer.presented_not_after,
+            datetime!(2036-01-01 00:00 UTC)
+        );
+
+        // Inside the record's validity: login is accepted with the notice.
+        let mut valid = a.clone();
+        valid.key.not_after = Some(datetime!(2030-01-01 00:00 UTC));
+        let who = check(FakeIndex::Has(Box::new(valid)), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await
+            .unwrap();
+        assert!(
+            who.notices
+                .iter()
+                .any(|n| matches!(n, LoginNotice::RenewalAvailable(_)))
+        );
+
+        // A record that the certificate does not extend: expired stays expired, and the renew
+        // page refuses it.
+        let mut later = a.clone();
+        later.key.not_after = Some(datetime!(2040-01-01 00:00 UTC));
+        let c = check(FakeIndex::Has(Box::new(later)), INSIDE);
+        assert!(matches!(
+            c.renewal(Some(&chain("s1")), None).await,
+            Err(Refusal::NotRenewable)
+        ));
+        assert_eq!(Refusal::NotRenewable.code(), "not_renewable");
+        assert_eq!(Refusal::NotRenewable.key_status(), None);
+
+        // A revoked record: KeyRevoked, not a renewal.
+        let mut revoked = a;
+        revoked.key.status = RecordStatus::Revoked;
+        let c = check(FakeIndex::Has(Box::new(revoked)), INSIDE);
+        assert_eq!(
+            c.login(Some(&chain("s1")), None).await,
+            Err(Refusal::KeyRevoked)
+        );
+        assert!(matches!(
+            c.renewal(Some(&chain("s1")), None).await,
+            Err(Refusal::KeyRevoked)
+        ));
     }
 }

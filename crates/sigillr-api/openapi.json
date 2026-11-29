@@ -93,6 +93,77 @@
         }
       }
     },
+    "/keys/renew": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "`POST /keys/renew`: records the presented certificate's later validity (and its issuer) on\nits bound key, in one signed `renew` op. The certificate must be over the key the body\nnames, pass the sign-up checks, and end later than the record. The form answers `303` to\n`/me`; a JSON body (`{\"fingerprint\": …}`, with the notice acknowledgement while the identity\nhas not acknowledged the current version) answers `200`, with `commit: null` when the record\nwas already current.",
+        "operationId": "renew_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewJson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed (or already current): the key record's new end of validity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The certificate is not acceptable, its key is not bound or is revoked, or it does not extend the record (`not_renewable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`renewal_mismatch`: the body names another key than the presented certificate's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: the current permanence notice must be acknowledged first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry, index, private store or audit sink is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/notice/permanence": {
       "get": {
         "tags": [
@@ -1815,6 +1886,35 @@
           "op_committed": {
             "type": "boolean",
             "description": "Whether the public `renew-2fa` operation is committed already; `false`: it is queued\nand committed shortly."
+          }
+        }
+      },
+      "RenewJson": {
+        "type": "object",
+        "description": "The JSON body of a renewal.",
+        "required": [
+          "fingerprint"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "The key to renew: the presented certificate's fingerprint (`sha256:…`)."
+          },
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
           }
         }
       },

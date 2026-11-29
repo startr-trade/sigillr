@@ -10,6 +10,46 @@ Recover when you can no longer log in with any certificate bound to your identit
 your certificates still works, add the new one from `/me` instead ("Add a key"): it takes effect
 at once.
 
+## When your certificate authority renews your certificate
+
+A renewal over the same key needs no recovery. When your certificate authority issues you a new
+certificate for the key you registered, the registry still shows the old certificate's end of
+validity. Record the new one:
+
+1. Log in with the new certificate. While the recorded validity has not ended, `/me` says "Your
+   certificate was renewed; record its new validity". Once it has ended, the login answers
+   "Certificate renewed" (`403 renewal_required`) instead.
+2. Open `/keys/renew` with the new certificate. The page shows the recorded and the new end of
+   validity and, if the issuer changed, both issuers.
+3. Choose "Record the new validity".
+
+The same checks as at sign-up apply to the new certificate: it must be valid now, from an
+accepted issuer (any accepted issuer, a different one too, or self-signed), and not revoked by
+its CA. Its key must be the one already bound to your identity, and its validity must end later
+than the recorded one. A renewal never shortens the recorded validity: to stop using a key
+sooner, revoke it. Nothing is recorded at login; only your confirmation records it.
+
+What is published, permanently, is a `renew` operation in your identity's ledger with the new
+`not_after`, the previous one, the new certificate's `notBefore` and its issuer (the CA's
+distinguished name, or `self-signed`), and the previous issuer when it changed. The key record's
+`not_after` and `issuer` change with it. The serial number, the subject and the CA's URLs are
+never published. Lookups show the new validity at once.
+
+From a script, with the new certificate and its key:
+
+```sh
+curl --cert new.cert.pem --key new.key.pem \
+  -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"fingerprint": "sha256:…"}' \
+  https://<certificate host>/keys/renew
+```
+
+The answer is `200 {"fingerprint": …, "not_after": …, "commit": …}`, with `commit` `null` when the
+record was already current. `409 renewal_mismatch` means the body names another key than the
+certificate's. `403 not_renewable` means the certificate does not extend the recorded validity.
+If your identity has not acknowledged the current permanence notice, the answer is
+`422 notice_required`: add `notice_version` and `notice_sha256` from `GET /notice/permanence`.
+
 ## Requesting a recovery
 
 1. Open `/recover` with the new certificate. It must be valid and not registered yet.
