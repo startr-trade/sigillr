@@ -4,7 +4,7 @@
 
 Sigillr is a public identity registry. People and organisations register the public keys of their certificates under a pseudonymous `user_id`, log in with the certificate they belong to (mutual TLS), and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the `user_id`. It holds no personal data.
 
-The released version does all of this. You can register a key by logging in with its certificate, look up a key or a `user_id` and get its status, and sign in to other sites with OpenID Connect. Every binding is a signed commit in a git repository that you can read and verify yourself. Some parts are still to come, and the [roadmap](roadmap.md) lists them.
+The released version does this for people; organisations as identities of their own are still to come. You can register a key by logging in with its certificate, look up a key or a `user_id` and get its status, and sign in to other sites with OpenID Connect. Every binding is a signed commit in a git repository that you can read and verify yourself. Some parts are still to come, and the [roadmap](roadmap.md) lists them.
 
 ## At a glance
 
