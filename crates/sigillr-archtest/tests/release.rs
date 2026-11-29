@@ -212,3 +212,39 @@ fn release_notes_path_matches_kanbanr() {
         }
     }
 }
+
+/// FTR-004 T6. `publish` dry-runs `sigillr-client`, then publishes it (skipped on dry_run), both
+/// before the server crate, which will depend on it.
+#[test]
+fn release_workflow_publishes_client() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let steps: Vec<&str> = publish.body.split("\n      - ").skip(1).collect();
+    // A step is found by its exact `run:` line.
+    let find = |command: &str| {
+        steps
+            .iter()
+            .position(|s| s.lines().any(|l| l.trim() == format!("run: {command}")))
+            .unwrap_or_else(|| panic!("publish has no step running `{command}`"))
+    };
+    let dry = find("cargo publish -p sigillr-client --locked --dry-run");
+    let real = find("cargo publish -p sigillr-client --locked");
+    assert!(
+        dry < real,
+        "the client's dry run must come before its publish"
+    );
+    assert!(
+        steps[real].contains("if:") && steps[real].contains("inputs.dry_run"),
+        "the client's publish step is not skipped on dry_run:\n{}",
+        steps[real]
+    );
+    assert!(
+        !steps[dry].contains("if:"),
+        "the client's dry run must run in a dry run too"
+    );
+    assert!(
+        real < find("cargo publish -p sigillr --locked --dry-run"),
+        "the client must be published before the server crate"
+    );
+}

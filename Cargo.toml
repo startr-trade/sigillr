@@ -27,6 +27,7 @@ sigillr-pki = { path = "crates/sigillr-pki", version = "0.1.0" }
 sigillr-oidc = { path = "crates/sigillr-oidc", version = "0.1.0" }
 sigillr-account = { path = "crates/sigillr-account", version = "0.1.0" }
 sigillr-telemetry = { path = "crates/sigillr-telemetry", version = "0.1.0" }
+sigillr-client = { path = "crates/sigillr-client", version = "0.1.0" }
 toml = "0.9"
 clap = { version = "4.5", features = ["derive", "env"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12"] }
@@ -91,3 +92,8 @@ moka = { version = "0.12", default-features = false, features = ["future"] }
 x509-ocsp = { version = "0.2", default-features = false }
 humantime = "2.3"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "json"] }
+# FTR-004: the verifier client.
+percent-encoding = "2"
+# Held to the minor it was built on: pinning uses ureq::unversioned, which ureq may change in a minor release.
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls-pki-types = "1"
