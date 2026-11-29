@@ -55,8 +55,6 @@ mod tests {
     use super::*;
     use crate::webauthn::cbor_strict::cbor_strict;
     use crate::webauthn::test_support::*;
-    #[allow(unused_imports)]
-    use crate::webauthn::test_support::{att_object, cbor, ec2_key, reg_auth_data};
     use crate::webauthn::{ParsedAssertion, ParsedRegistration};
 
     fn shape(r: Result<ParsedAssertion, ShapeError>) -> ShapeError {
