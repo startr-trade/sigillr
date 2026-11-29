@@ -50,9 +50,9 @@ pub const AUDIT_OLDEST_UNUPLOADED_AGE: &str = "sigillr.audit.oldest_unuploaded_a
 pub const REGISTRY_VERIFIED: &str = "sigillr.registry.verified";
 /// `sigillr.registry.rehash.duration` (`sigillr_registry_rehash_duration_seconds`), DEF-007.
 pub const REGISTRY_REHASH_DURATION: &str = "sigillr.registry.rehash.duration";
-/// `sigillr.registry.rehash.last_success`
+/// `sigillr.registry.rehash.last_success_timestamp`
 /// (`sigillr_registry_rehash_last_success_timestamp_seconds`, unix seconds), DEF-007.
-pub const REGISTRY_REHASH_LAST_SUCCESS: &str = "sigillr.registry.rehash.last_success";
+pub const REGISTRY_REHASH_LAST_SUCCESS: &str = "sigillr.registry.rehash.last_success_timestamp";
 
 struct Instruments {
     registrations: Counter<u64>,
