@@ -46,6 +46,7 @@ fn new_grant(user: &UserId, client: &str, login_key: Fingerprint, now: OffsetDat
         scopes: vec!["openid".to_owned()],
         login_key,
         expires_at: now + Duration::days(30),
+        resource: None,
     }
 }
 

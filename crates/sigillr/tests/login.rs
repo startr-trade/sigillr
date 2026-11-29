@@ -225,3 +225,34 @@ async fn claim_json_by_ticket_and_code() {
     assert_eq!(ok.status, 200, "{}", ok.body);
     assert_eq!(ok.json(), json!({"claimed": true}));
 }
+
+/// FEAT-016 B-037 (supporting): both host names share the one port, and a request on the
+/// certificate host's connection that names the public host is answered `421 Misdirected
+/// Request` by the host guard; the same request naming its own host is not.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn host_guard_answers_421_on_wrong_host() {
+    let server = TestServer::start().await;
+    let s1 = server.client(Some("s1"));
+    sign_up(&s1, "host-guard").await;
+    let own = s1.get("/me").await;
+    assert_eq!(own.status, 200, "{}", own.body);
+
+    let port = server.addr.port();
+    for host in [
+        support::client::PUBLIC_HOST.to_owned(),
+        format!("{}:{port}", support::client::PUBLIC_HOST),
+        "elsewhere.example".to_owned(),
+    ] {
+        let res = s1.get_json_with("/me", "host", &host).await;
+        assert_eq!(res.status, 421, "Host {host}: {}", res.body);
+    }
+    let named = s1
+        .get_json_with(
+            "/me",
+            "host",
+            &format!("{}:{port}", support::client::CERT_HOST),
+        )
+        .await;
+    assert_ne!(named.status, 421, "{}", named.body);
+}

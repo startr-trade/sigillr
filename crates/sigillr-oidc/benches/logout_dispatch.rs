@@ -62,6 +62,7 @@ fn grant(user: &UserId, now: time::OffsetDateTime) -> NewGrant {
             sigillr_testkit::keys::Alg::P256,
         )),
         expires_at: now + time::Duration::days(30),
+        resource: None,
     }
 }
 

@@ -58,3 +58,31 @@ fn cert_host_routes_in_contract() {
         "openapi.json is stale; refresh it with `cargo run -q -p sigillr -- openapi > crates/sigillr-api/openapi.json`"
     );
 }
+
+/// MNT-006 T13: no two schemas of the documents the contract merges share a name with different
+/// shapes (a merge keeps one, so the contract would describe a route with another's body).
+#[test]
+fn contract_schema_names_are_unique() {
+    let mut seen: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
+    let mut clashes = Vec::new();
+    for part in sigillr::contract::parts() {
+        let Some(components) = part.components else {
+            continue;
+        };
+        for (name, schema) in components.schemas {
+            let shape = serde_json::to_value(&schema).expect("serialise");
+            match seen.get(&name) {
+                Some(earlier) if *earlier != shape => clashes.push(name.clone()),
+                Some(_) => {}
+                None => {
+                    seen.insert(name, shape);
+                }
+            }
+        }
+    }
+    assert!(
+        clashes.is_empty(),
+        "schemas named alike with different shapes (rename one): {clashes:?}"
+    );
+    assert!(seen.contains_key("KeyRenewDone"), "{:?}", seen.keys());
+}

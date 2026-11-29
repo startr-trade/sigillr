@@ -135,6 +135,7 @@ async fn grant(s: &TestServer, who: &UserId, client: &str, login_key: &Fingerpri
                 scopes: vec!["openid".to_owned()],
                 login_key: *login_key,
                 expires_at: now + Duration::days(30),
+                resource: None,
             },
             now,
         )

@@ -17,7 +17,7 @@ use crate::PrivateError;
 
 /// The columns of a grant row, in the order [`grant_from_row`] reads them.
 pub(crate) const GRANT_COLUMNS: &str = "id, user_id, client_id, scopes, login_key, consented_at, \
-     last_used_at, expires_at, revoked_at, revoked_reason, dpop_jkt";
+     last_used_at, expires_at, revoked_at, revoked_reason, dpop_jkt, resource";
 
 /// A grant's id (a random UUID; it is never published).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -130,6 +130,9 @@ pub struct NewGrant {
     pub login_key: Fingerprint,
     /// Set by the caller: min(created + absolute limit, certificate not_after).
     pub expires_at: OffsetDateTime,
+    /// The resource (RFC 8707) the authorisation request named; `None`: the client's first
+    /// allowed resource (MNT-006).
+    pub resource: Option<String>,
 }
 
 /// A stored grant.
@@ -155,6 +158,9 @@ pub struct Grant {
     pub revoked: Option<(OffsetDateTime, RevokeReason)>,
     /// A public client's DPoP key thumbprint (FEAT-020); `None` for a confidential client.
     pub dpop_jkt: Option<String>,
+    /// The resource the authorisation request named, the audience of every access token of
+    /// the grant; `None`: the client's first allowed resource (MNT-006).
+    pub resource: Option<String>,
 }
 
 impl Grant {
@@ -196,6 +202,7 @@ pub(crate) fn grant_from_row(row: &PgRow) -> Result<Grant, PrivateError> {
         expires_at: row.try_get("expires_at")?,
         revoked,
         dpop_jkt: row.try_get("dpop_jkt")?,
+        resource: row.try_get("resource")?,
     })
 }
 
@@ -268,7 +275,7 @@ pub(crate) async fn create_grant(
     end_grants(&mut *tx, &earlier, RevokeReason::Superseded, now).await?;
     let sql = format!(
         "INSERT INTO grants (id, user_id, client_id, scopes, login_key, consented_at, \
-         last_used_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7) \
+         last_used_at, expires_at, resource) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8) \
          RETURNING {GRANT_COLUMNS}"
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -279,6 +286,7 @@ pub(crate) async fn create_grant(
         .bind(g.login_key.to_string())
         .bind(now)
         .bind(g.expires_at)
+        .bind(&g.resource)
         .fetch_one(&mut *tx)
         .await?;
     grant_from_row(&row)

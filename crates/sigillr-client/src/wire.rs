@@ -44,6 +44,13 @@ pub struct KeyLookup {
     /// before FTR-005 T1).
     #[serde(default)]
     pub public_key: Option<String>,
+    /// The issuing CA's last answer for a CA-issued key (FTR-013); `None` when the server sends
+    /// none (a self-signed key, or a server without CA checks).
+    #[serde(default)]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub ca_checked_at: Option<OffsetDateTime>,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -94,6 +101,13 @@ pub struct KeyEntry {
     /// The public key itself; `None` from a server that does not send it.
     #[serde(default)]
     pub public_key: Option<String>,
+    /// The issuing CA's last answer for a CA-issued key (FTR-013); `None` when the server sends
+    /// none (a self-signed key, or a server without CA checks).
+    #[serde(default)]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub ca_checked_at: Option<OffsetDateTime>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -317,7 +331,28 @@ pub enum KeyStatus {
     Revoked,
     /// The registry cannot tell (FEAT-017).
     Unknown,
+    /// The issuing CA has put the certificate on hold (FTR-013): not valid while it lasts.
+    Suspended,
     /// A status this client does not know: not valid.
+    #[serde(other)]
+    Other,
+}
+
+/// The issuing CA's answer for a CA-issued key (FTR-013). Only `Good` leaves the key usable;
+/// `Held`, `Revoked`, `Unknown` and any value this client does not know (`Other`) do not.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaStatus {
+    /// Not revoked, by an answer that is still fresh.
+    Good,
+    /// Revoked by the CA.
+    Revoked,
+    /// No fresh answer from the CA: not valid.
+    Unknown,
+    /// The CA has put the certificate on hold: not valid.
+    Held,
+    /// A value this client does not know: not valid.
     #[serde(other)]
     Other,
 }

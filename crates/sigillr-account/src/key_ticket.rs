@@ -28,6 +28,7 @@ use time::OffsetDateTime;
 pub use sigillr_private::TicketId;
 
 use crate::AccountDeps;
+use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, LoggedIn, Refusal};
 use crate::notice::{NoticeAck, NoticeRequired};
 use crate::publish::{PublishError, PublishTarget, publish};
@@ -239,6 +240,20 @@ pub async fn claim(
         tracing::error!(error = %e, "key record not serialisable");
         TicketError::Refused(Refusal::Unavailable)
     })?;
+    // A CA-issued key: its revocation inputs are stored as sign-up stores them (FEAT-016,
+    // FEAT-017), before the claim, so the key the confirmation binds is covered by the periodic
+    // CA check. If the write fails the claim is refused with nothing claimed. A row left for a
+    // key that is then not bound is harmless: it holds no public data, the sweep reads only bound
+    // keys, and `PrivateStore::delete_user` removes it with the ticket identity's private data.
+    if let Some(issuer) = &cert.issuer {
+        let Some(open) = deps.private.key_tickets().get(ticket).await? else {
+            return Err(TicketError::NotFound);
+        };
+        if let Err(e) = record_revocation_inputs(deps, &open.user_id, &cert.cert, issuer).await {
+            tracing::error!(error = %e, "revocation inputs not stored: key claim refused");
+            return Err(TicketError::Refused(Refusal::Unavailable));
+        }
+    }
     let outcome = deps
         .private
         .key_tickets()

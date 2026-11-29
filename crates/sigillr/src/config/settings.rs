@@ -149,7 +149,7 @@ pub static SETTINGS: &[Setting] = &[
     s("OIDC operator clients file", "SIGILLR_CLIENTS_FILE", Kind::Path, Unset, false, "FEAT-018"),
     s("client registration initial token hashes", "SIGILLR_DCR_INITIAL_TOKEN_HASHES", Kind::Text, Unset, true, "FEAT-018"),
     s("sealer", "SIGILLR_SEALER", Kind::Text, Value("local"), false, "FEAT-018"),
-    s("sealing key", "SIGILLR_SEAL_KEY", Kind::Text, Unset, true, "FEAT-018"),
+    s("sealing key", "SIGILLR_SEAL_KEY", Kind::Text, Required, true, "FEAT-018"), // required while the only sealer is `local`
     s("OIDC signing key lifetime", "SIGILLR_OIDC_KEY_LIFETIME", Kind::Duration, Value("90d"), false, "FEAT-018"),
     s("OIDC signing key pre-publication", "SIGILLR_OIDC_KEY_PREPUBLISH", Kind::Duration, Value("7d"), false, "FEAT-018"),
     s("OIDC signing key overlap", "SIGILLR_OIDC_KEY_OVERLAP", Kind::Duration, Value("14d"), false, "FEAT-018"),

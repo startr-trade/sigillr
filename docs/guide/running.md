@@ -248,6 +248,32 @@ kubectl -n sigillr create secret generic sigillr \
 Keep the seal key apart from the private store's backups ([Configuration](configuration.md)).
 The kind environment generates its own for each cluster.
 
+### Protecting the database connection
+
+The connection from Sigillr to PostgreSQL is not encrypted in this release (TLS to the database
+comes in the next one). Until then, two things protect it: password authentication with
+SCRAM-SHA-256, and a network policy that lets only Sigillr's own pods reach the database.
+
+- Use SCRAM-SHA-256 on your PostgreSQL: `password_encryption = scram-sha-256` and the
+  `scram-sha-256` method in `pg_hba.conf` for Sigillr's connections. The development PostgreSQL
+  of the kind environment is set up this way.
+- `deploy/k8s/networkpolicy.yaml` is a NetworkPolicy, `sigillr-postgres`. It selects the database
+  pods and admits connections on port 5432 only from pods labelled
+  `app.kubernetes.io/name: sigillr` with `app.kubernetes.io/component` set to `server`,
+  `migrate` or `registry-init`: the server, the migration Job and the development registry-init
+  Job. The OpenTofu module applies it with the development PostgreSQL. If your own PostgreSQL
+  runs in the same namespace, set the module's `database_pod_labels` to the labels of its pods,
+  and the module applies the policy to them.
+- If your database is outside the namespace (another namespace, a managed database, or a host
+  outside the cluster), this policy does not reach it. Restrict it by your own means, so that
+  only Sigillr's pods can connect: for example the database's own firewall or allowed networks,
+  or a NetworkPolicy in the database's namespace.
+- An ingress controller or a metrics scraper never needs to talk to PostgreSQL. If yours does,
+  it needs its own allowance in the policy.
+
+A NetworkPolicy only takes effect where the cluster's network plugin enforces it. kind's default
+plugin may not, so on kind the policy is applied but not necessarily enforced.
+
 ### Try it on kind
 
 With docker, [kind](https://kind.sigs.k8s.io/), kubectl and OpenTofu installed, from a checkout:

@@ -155,6 +155,12 @@ impl Scheduler {
         })
     }
 
+    /// The names of the jobs added, in the order they were added (`sigillr jobs run` lists
+    /// them for an unknown name).
+    pub fn names(&self) -> Vec<&'static str> {
+        self.jobs.iter().map(|j| j.name).collect()
+    }
+
     /// Runs the job `name` once now, under its lock (for tests and `sigillr jobs run <name>`).
     /// `Ok` also when another replica holds the lock and this run was skipped.
     pub async fn run_once(&self, name: &str) -> Result<(), JobError> {

@@ -5,7 +5,9 @@
 //! brings the index up to it so the next page sees the new identity.
 
 use sigillr_model::names::{self, Refusal as NameError};
-use sigillr_model::{CommitId, Issuer, KeyType, KeyUsage, Kind, UserId, format};
+use sigillr_model::{
+    Actor, AuditEvent, CommitId, Issuer, KeyType, KeyUsage, Kind, Subject, UserId, format,
+};
 use sigillr_pki::{CertKind, ClientCert, KeyAlg};
 use sigillr_store::{NewKey, Register, StoreError};
 
@@ -83,6 +85,14 @@ pub fn new_key(cert: &ClientCert) -> NewKey {
     }
 }
 
+/// The issuer's kind as an audit event names it: `self-signed` or `ca` (never the DN).
+fn issuer_kind(issuer: &Issuer) -> &'static str {
+    match issuer {
+        Issuer::SelfSigned => "self-signed",
+        Issuer::Ca { .. } => "ca",
+    }
+}
+
 /// The key record's `algorithm`: `ecdsa-p256`, `ecdsa-p384`, `rsa-<bits>`.
 fn algorithm_name(alg: KeyAlg) -> String {
     match alg {
@@ -111,6 +121,8 @@ pub async fn register(
         _ => None,
     };
     let key = new_key(&cert.cert);
+    let fingerprint = key.fingerprint;
+    let issuer_kind = issuer_kind(&key.issuer);
     match deps.index.key(&key.fingerprint).await {
         Ok((Some(answer), _)) => {
             return Err(SignUpError::AlreadyBound {
@@ -157,6 +169,32 @@ pub async fn register(
             PublishError::Store(StoreError::NameRefused(r)) => SignUpError::Name(r),
             PublishError::Store(other) => SignUpError::Store(other),
         })?;
+    // The audit gate refused the sign-up before this point if the sink did not accept (FTR-001).
+    // The events carry the user_id, the fingerprint, the issuer's kind and the commit, and
+    // nothing of the certificate's subject or alternative names (B-078).
+    let at = deps.clock.now();
+    deps.audit.emit(AuditEvent {
+        kind: "identity.registered",
+        at,
+        actor: Actor::User(user_id.clone()),
+        subjects: vec![
+            Subject::User(user_id.clone()),
+            Subject::Commit(committed.commit),
+        ],
+        correlation_id: None,
+    });
+    deps.audit.emit(AuditEvent {
+        kind: "key.bound",
+        at,
+        actor: Actor::User(user_id.clone()),
+        subjects: vec![
+            Subject::User(user_id.clone()),
+            Subject::Key(fingerprint),
+            Subject::Other("issuer", issuer_kind.to_owned()),
+            Subject::Commit(committed.commit),
+        ],
+        correlation_id: None,
+    });
     Ok(RegisteredIdentity {
         user_id,
         commit: committed.commit,

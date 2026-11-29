@@ -26,6 +26,10 @@
 //! or `null` decodes as `None` where the type is an `Option`. An enum value the client does
 //! not know decodes as `Other`, and every `Other` status counts as not valid.
 //!
+//! A key is valid (`is_valid`) when its status is `active`, its identity is `active` or
+//! `disabling`, and its CA status (`ca_status`, sent for CA-issued keys) is absent or `good`:
+//! a CA status of `held`, `unknown` or `revoked` is not valid.
+//!
 //! # Example
 //!
 //! Pin the instance you trust and read from a mirror of it. Here the `testing` fakes stand in
@@ -86,8 +90,8 @@ pub use clock::{Clock, SystemClock};
 pub use error::Error;
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
-    Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus, KeyType,
-    KeyUsage, MatchedVia, MirrorFreshness, Problem, Proofing, Revoked, RevokedBy,
+    CaStatus, Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus,
+    KeyType, KeyUsage, MatchedVia, MirrorFreshness, Problem, Proofing, Revoked, RevokedBy,
 };
 
 /// A lookup client pinned to one instance. Cheap to clone; clones share one cache.

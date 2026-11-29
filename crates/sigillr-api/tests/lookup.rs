@@ -767,3 +767,68 @@ async fn lookups_move_lookup_counter() {
     assert_eq!(n(LookupKey::UserId, LookupResult::Found), 1);
     assert_eq!(n(LookupKey::UserId, LookupResult::NotFound), 2);
 }
+
+/// MNT-006 R-5: an identity the registry holds under an id the sign-up rules refuse (here `_`,
+/// which the grammar of a stored id allows; as an id admitted on appeal would be) answers 200.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_accepts_registered_id_outside_signup_rules() {
+    const ID: &str = "bob_appeal";
+    assert!(
+        sigillr_model::names::check_user_id(ID).is_err(),
+        "the sign-up rules refuse {ID}"
+    );
+    let e = env().await;
+    let key = new_key(Alg::P256, now());
+    let fp = key.fingerprint;
+    let t = now();
+    let c = e
+        .reg()
+        .commit(&uid(ID), t, move |ed| {
+            let mut record = sigillr_model::IdentityRecord::new(
+                uid(ID),
+                Kind::Person,
+                Pseudonym::from_registry("Bob").expect("pseudonym"),
+                Vec::new(),
+                t,
+            );
+            record.pseudonym = None;
+            ed.put_identity(record)?;
+            let seq = ed.push_op(
+                OpKind::BIND,
+                By::User,
+                Some(key.fingerprint),
+                Mapping::new(),
+            )?;
+            ed.put_key(KeyRecord {
+                fingerprint: key.fingerprint,
+                key_type: key.key_type,
+                usage: key.usage,
+                algorithm: key.algorithm,
+                public_key: key.public_key,
+                not_before: key.not_before,
+                not_after: key.not_after,
+                issuer: key.issuer,
+                status: KeyStatus::Active,
+                bound: Bound { at: t, op: seq },
+                revoked: None,
+                subkeys: key.subkeys,
+            })
+        })
+        .expect("committed");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    for path in [
+        format!("/v1/identities/{ID}"),
+        "/v1/identities/BOB_APPEAL".to_owned(),
+    ] {
+        let (st, _, body) = get(&e.app, &path).await;
+        assert_eq!(st, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["identity"]["user_id"], ID);
+        assert_eq!(body["keys"][0]["fingerprint"], fp.to_string(), "{body}");
+    }
+    // An id no stored user_id can have is still 400.
+    let (st, _, body) = get(&e.app, "/v1/identities/bob%20appeal").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_user_id");
+}

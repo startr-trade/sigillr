@@ -94,11 +94,11 @@ HEAVY_PG :=
 endif
 endif
 
-test-pg: ## The PostgreSQL tests (the #[ignore]d ones; needs Docker or SIGILLR_TEST_DATABASE_URL).
+test-pg: ## The PostgreSQL tests (the #[ignore]d ones, with sigillr/test-hooks for the restore test's crash step; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY_PG) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'
+	$(HEAVY_PG) cargo nextest run --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'
 else
-	$(HEAVY_PG) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer \
+	$(HEAVY_PG) cargo test --workspace --locked --features sigillr/test-hooks -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer \
 	  --skip dashboards_show_data_from_running_instance --skip alert_rules_read_only_emitted_metrics \
 	  --skip observability_check_runs_against_given_grafana --skip check_given_grafana_from_env
 endif
@@ -174,7 +174,7 @@ quickstart: ## Start a local Sigillr and register an identity (FTR-003; needs Do
 quickstart-down:
 	scripts/quickstart.sh --down
 
-quickstart-test: ## The quickstart's container checks, both scripts (the PowerShell one when pwsh is installed), against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
+quickstart-test: ## The quickstart's container checks against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
 	$(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
 
 # The local Sigstore test (FEAT-025): cosign signs through a local Fulcio and Rekor that trust a

@@ -452,6 +452,10 @@ async fn sweep(deps: &AccountDeps) -> Result<(), JobError> {
 
     let count = |o: Outcome| results.iter().filter(|r| **r == o).count();
     let failed = count(Outcome::PublishFailed);
+    // Keys with no fresh answer, those without stored inputs included (FEAT-017's
+    // `CaStatusUnknown` alert reads it); set, not added, at the end of each sweep.
+    deps.metrics
+        .ca_status_unknown_keys((count(Outcome::Unknown) + missing) as u64);
     match deps.private.ca_holds().count().await {
         Ok(n) => deps.metrics.ca_held_keys(n),
         Err(e) => tracing::warn!(error = %e, "keys on hold not counted"),
@@ -492,6 +496,7 @@ async fn sweep_one(
         return Outcome::Unknown;
     };
     let status = checker.check(&subject, None).await;
+    record_check(deps, &status);
     let applied = apply_ca_status(deps, user, &row.fingerprint, &row.serial, &status).await;
     match (&status, applied) {
         (CaStatus::Unknown { .. }, _) => Outcome::Unknown,
@@ -548,6 +553,24 @@ impl CaChecks {
     }
 }
 
+/// Counts one finished CA revocation check in `sigillr_revocation_checks_total{source,result}`
+/// (FEAT-017): the answer's source, or `none` when no source gave a fresh answer.
+fn record_check(deps: &AccountDeps, status: &CaStatus) {
+    use sigillr_telemetry::{CheckResult, CheckSource};
+    let source = |s: &Source| match s {
+        Source::Staple => CheckSource::Staple,
+        Source::Ocsp => CheckSource::Ocsp,
+        Source::Crl => CheckSource::Crl,
+    };
+    let (source, result) = match status {
+        CaStatus::Good { source: s, .. } => (source(s), CheckResult::Good),
+        CaStatus::Revoked { source: s, .. } => (source(s), CheckResult::Revoked),
+        CaStatus::Held { source: s, .. } => (source(s), CheckResult::Held),
+        CaStatus::Unknown { .. } => (CheckSource::None, CheckResult::Unknown),
+    };
+    deps.metrics.revocation_check(source, result);
+}
+
 fn unknown() -> CaStatus {
     CaStatus::Unknown { tried: Vec::new() }
 }
@@ -566,6 +589,7 @@ impl RevocationCheck for CaChecks {
         let status = checker
             .check(&RevocationSubject::from_presented(cert, issuer), staple)
             .await;
+        record_check(&self.deps, &status);
         if !matches!(status, CaStatus::Unknown { .. })
             && let Ok((Some(answer), _)) = self.deps.index.key(&cert.fingerprint).await
         {
@@ -592,6 +616,7 @@ impl RevocationCheck for CaChecks {
             return unknown();
         };
         let status = checker.check(&subject, None).await;
+        record_check(&self.deps, &status);
         self.apply(&row.user_id, fp, &row.serial, &status).await;
         status
     }

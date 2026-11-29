@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
-use sigillr_model::{CommitId, Fingerprint, names};
+use sigillr_model::{CommitId, Fingerprint, UserId};
 use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
@@ -130,12 +130,14 @@ pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32
     }
 }
 
-/// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime.
+/// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime. The id
+/// is checked only against the grammar every stored user_id has ([`UserId::from_registry`]), not
+/// the sign-up rules, so an id admitted on appeal answers too (FEAT-021, MNT-006).
 pub(crate) async fn lookup_identity(
     s: &ApiState,
     id: &str,
 ) -> Result<(IdentityLookup, u32), Problem> {
-    let id = names::check_user_id(id).map_err(|_| Problem::invalid_user_id())?;
+    let id = UserId::from_registry(&id.to_lowercase()).map_err(|_| Problem::invalid_user_id())?;
     fresh(s).await?;
     let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;
     let now = OffsetDateTime::now_utc();

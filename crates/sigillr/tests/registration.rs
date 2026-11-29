@@ -238,3 +238,66 @@ async fn signup_again_json_conflict_form_redirects() {
     assert_eq!(get.status, 303, "{}", get.body);
     assert_eq!(get.location.as_deref(), Some("/me"));
 }
+
+/// MNT-006 R-1 (B-078): a sign-up writes `identity.registered` and `key.bound` to the audit sink,
+/// with the user_id, the key's fingerprint, the issuer's kind and the commit, and nothing of the
+/// certificate's subject or alternative names. A self-signed and a CA-issued sign-up.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn signup_writes_audit_events() {
+    use std::sync::Arc;
+
+    use sigillr_model::{Actor, MemoryAuditSink, Subject};
+
+    let audit = Arc::new(MemoryAuditSink::new());
+    let server = TestServer::start_with(Options {
+        accepted_issuers: Some(TestCa::root_path()),
+        audit: Some(audit.clone()),
+        ..Options::default()
+    })
+    .await;
+    TestCa::serve_all(&server.fetch);
+
+    for (fixture, id, kind, subject) in [
+        ("s1", "audit-self", "self-signed", S1_SUBJECT),
+        ("ca_good", "audit-ca", "ca", "Erika Testperson Good"),
+    ] {
+        let res = server
+            .client(Some(fixture))
+            .post_json("/signup", support::with_ack(json!({"user_id": id})))
+            .await;
+        assert_eq!(res.status, 201, "{}", res.body);
+        let commit = server.head();
+        let user = UserId::from_registry(id).expect("user id");
+        let fp = TestCa::fingerprint(fixture);
+        let events = audit.events();
+        let registered = events
+            .iter()
+            .find(|e| {
+                e.kind == "identity.registered" && e.subjects.contains(&Subject::User(user.clone()))
+            })
+            .unwrap_or_else(|| panic!("identity.registered for {id}: {events:?}"));
+        assert_eq!(registered.actor, Actor::User(user.clone()));
+        assert!(
+            registered.subjects.contains(&Subject::Commit(commit)),
+            "{registered:?}"
+        );
+        let bound = events
+            .iter()
+            .find(|e| e.kind == "key.bound" && e.subjects.contains(&Subject::Key(fp)))
+            .unwrap_or_else(|| panic!("key.bound for {id}: {events:?}"));
+        assert_eq!(bound.actor, Actor::User(user.clone()));
+        for s in [
+            Subject::User(user.clone()),
+            Subject::Other("issuer", kind.to_owned()),
+            Subject::Commit(commit),
+        ] {
+            assert!(bound.subjects.contains(&s), "{s:?} in {bound:?}");
+        }
+        for e in [registered, bound] {
+            let line = String::from_utf8_lossy(&e.to_json_line()).to_lowercase();
+            assert!(!line.contains(&subject.to_lowercase()), "{line}");
+            assert!(!line.contains("example.invalid"), "{line}");
+        }
+    }
+}

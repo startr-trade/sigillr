@@ -3,7 +3,7 @@
 # One command starts a local Sigillr with its database (deploy/quickstart/compose.yaml), makes a
 # self-signed client certificate, registers a user_id with it over mTLS and looks its key up.
 # Every certificate, key and secret it makes stays in the state folder; it contacts no host but the
-# local instance. The PowerShell twin is scripts/quickstart.ps1: same steps, options and output.
+# local instance.
 #
 #   scripts/quickstart.sh [--user-id ID] [--yes] [--down] [--help]
 #
