@@ -11,18 +11,21 @@
 
 Sigillr is a public identity registry. People and organisations register the public keys of their certificates under a pseudonymous user_id, log in with the certificate they belong to, and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the user_id. It holds no personally identifiable data.
 
-Documentation: <https://startr-trade.github.io/sigillr/> (the user guide sources are in [docs/guide/](docs/guide/)). To contribute, see [CONTRIBUTING](CONTRIBUTING.md); to report a vulnerability, see [SECURITY](SECURITY.md).
+Documentation: <https://sigillr.startr.trade> (the user guide sources are in [docs/guide/](docs/guide/)). To contribute, see [CONTRIBUTING](CONTRIBUTING.md); to report a vulnerability, see [SECURITY](SECURITY.md).
 
 ## Status
 
 Released version: 0.1.1
 
-- Install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
-- Run `sigillr --version` and `sigillr --help`.
+- Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
+- Look up a key, a certificate or a user_id and get the bound identity and its status.
+- Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id.
+- Recover an identity with a second factor (an authenticator code, recovery codes or a passkey), and verify the registry's git history.
+- Run it from the container image or with the quickstart, and install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
 - Read the [user guide](docs/guide/).
 - Each release carries checksums, an SBOM and a build-provenance attestation.
 
-The registry itself does not run yet.
+The public instance is run by provr at sigillr.provr.dev.
 
 Everything else is planned: see [the roadmap](docs/guide/roadmap.md).
 
@@ -41,7 +44,7 @@ cargo build --release --locked
 ./target/release/sigillr --help
 ```
 
-See [Running an instance](docs/guide/running.md) for what the current build does.
+See [Running an instance](docs/guide/running.md) for how to run it.
 
 ## Quick start
 

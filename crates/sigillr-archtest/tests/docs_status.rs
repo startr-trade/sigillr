@@ -366,3 +366,83 @@ fn community_templates_present() {
         "blank issues are off"
     );
 }
+
+/// DOC-003 R-1: the README and the introduction say what the release does.
+#[test]
+fn readme_and_introduction_describe_working_release() {
+    let readme = read("README.md");
+    assert!(
+        readme.contains("https://sigillr.startr.trade"),
+        "README links the guide at sigillr.startr.trade"
+    );
+    assert!(
+        !readme.contains("github.io"),
+        "README names the old github.io address"
+    );
+    let status = section(&readme, "Status").to_lowercase();
+    let intro = read("docs/guide/introduction.md").to_lowercase();
+    for (name, text) in [("README Status", &status), ("introduction", &intro)] {
+        for phrase in [
+            "does not run yet",
+            "project is at its start",
+            "is at its start",
+        ] {
+            assert!(!text.contains(phrase), "{name} says `{phrase}`");
+        }
+    }
+    for word in ["register", "look up", "openid connect"] {
+        assert!(status.contains(word), "Status names `{word}`");
+    }
+    assert!(
+        readme.contains("The public instance is run by provr at sigillr.provr.dev."),
+        "README has the public-instance sentence"
+    );
+}
+
+/// DOC-003 R-2: the changelog's newest section names each released item a user or operator can see.
+#[test]
+fn changelog_names_each_released_item() {
+    let log = read("CHANGELOG.md");
+    let start = log.find("\n## [").expect("a changelog section") + 1;
+    let body = &log[start..];
+    let end = body[4..].find("\n## [").map_or(body.len(), |i| i + 4);
+    let newest = &body[..end];
+    let items: Vec<String> = serde_json::from_str(&read(
+        "crates/sigillr-archtest/tests/fixtures/release-items.json",
+    ))
+    .expect("release-items.json is a JSON list of item codes");
+    assert!(!items.is_empty(), "the fixture lists items");
+    for code in items {
+        assert!(
+            newest.contains(&format!("({code})")) || newest.contains(&format!("{code})")),
+            "the newest changelog section names {code}"
+        );
+    }
+}
+
+/// DOC-003 R-3: the guide has a page on registering, logging in, adding a key and renewing a key.
+#[test]
+fn guide_has_registering_page() {
+    let page = read("docs/guide/registering.md");
+    let summary = read("docs/guide/SUMMARY.md");
+    assert!(
+        summary.contains("(registering.md)"),
+        "SUMMARY.md links registering.md"
+    );
+    let headings: Vec<String> = page
+        .lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .map(str::to_lowercase)
+        .collect();
+    for want in [
+        "registering",
+        "logging in",
+        "adding a key",
+        "renewing a key",
+    ] {
+        assert!(
+            headings.iter().any(|h| h.contains(want)),
+            "registering.md has a heading for `{want}`"
+        );
+    }
+}

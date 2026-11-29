@@ -36,5 +36,7 @@ acknowledge it, before anything is published.
 Sigillr is open-source software (MIT OR Apache-2.0) that anyone can run. The public instance is run
 by provr at `sigillr.provr.dev`.
 
-> Status: the project is at its start. This guide describes what Sigillr is and will do;
-> [Running an instance](running.md) says what the current build does.
+> Status: this release works. You can register a key with a certificate, log in with it, look up
+> keys and identities, use Sigillr as an OpenID Connect provider, add a second factor and recovery,
+> and verify the registry. [Running an instance](running.md) says how to run it, and the
+> [roadmap](roadmap.md) lists what is still to come.
