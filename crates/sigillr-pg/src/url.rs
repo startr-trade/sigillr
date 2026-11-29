@@ -66,7 +66,7 @@ pub(crate) fn config(
 
     // 4. tokio-postgres's own parser; its messages name the option, never the value
     let mut config = tokio_postgres::Config::from_str(parsed.as_str())
-        .map_err(|e| DbConfigError::Url(e.to_string()))?;
+        .map_err(|e| DbConfigError::Url(crate::error::chain_text(&e)))?;
 
     // 5. a Unix socket only without TLS (same node)
     if mode == DbTlsMode::VerifyFull && has_unix_socket(&config) {

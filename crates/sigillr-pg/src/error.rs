@@ -2,23 +2,28 @@
 //! carries the database URL.
 
 use std::error::Error as StdError;
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
 /// Why a database call failed. Its Display is the server's or library's message, never a URL.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
+#[derive(Debug)]
 pub struct DbError(Inner);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 enum Inner {
-    #[error("{0}")]
-    Pg(#[source] tokio_postgres::Error),
-    #[error("{0}")]
-    Pool(#[source] deadpool_postgres::PoolError),
+    Pg(tokio_postgres::Error),
+    Pool(deadpool_postgres::PoolError),
 }
 
 impl DbError {
+    fn inner(&self) -> &(dyn StdError + 'static) {
+        match &self.0 {
+            Inner::Pg(e) => e,
+            Inner::Pool(e) => e,
+        }
+    }
+
     fn pg(&self) -> Option<&tokio_postgres::Error> {
         match &self.0 {
             Inner::Pg(e) => Some(e),
@@ -49,8 +54,38 @@ impl DbError {
     /// True when TLS was refused: the certificate did not verify (a `rustls::Error` in the
     /// source chain), or the server does not offer TLS. Such a failure is not retried.
     pub fn is_tls_refusal(&self) -> bool {
-        chain_is_tls_refusal(self)
+        chain_is_tls_refusal(self.inner())
     }
+}
+
+/// tokio-postgres's own Display is only the kind ("db error", "error performing TLS
+/// handshake"); the reason is in its source chain. This is the chain, joined with ": ", each
+/// level once.
+impl fmt::Display for DbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&chain_text(self.inner()))
+    }
+}
+
+impl StdError for DbError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(self.inner())
+    }
+}
+
+/// `e` and its sources as one line, skipping a level whose text the line already holds.
+pub(crate) fn chain_text(e: &(dyn StdError + 'static)) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(err) = cur {
+        let text = err.to_string();
+        if !text.is_empty() && !out.contains(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        cur = err.source();
+    }
+    out
 }
 
 /// The text tokio-postgres raises, as a boxed string with no kind, when the server answers `N`
