@@ -3,6 +3,10 @@
 //! key revoked, then the audit event), the hourly sweep, and [`CaChecks`], the
 //! [`RevocationCheck`] that [`crate::LoginCheck`] asks.
 //!
+//! A CA's hold (certificateHold, FTR-013) is private state: it is recorded in `ca_holds`, it
+//! suspends the key (logins refused, lookups `suspended`), and nothing is published. Only a final
+//! revocation is published; a lifted hold restores the key.
+//!
 //! The issuing CA's distinguished name is the only part of the CA's answer besides its time,
 //! reason and source that is published; the serial and the responder URLs stay in the private
 //! `revocation_inputs` table (Q-4).
@@ -19,8 +23,9 @@ use sigillr_model::{
 };
 use sigillr_pki::revocation::{CaStatus, RevocationChecker, RevocationInputs, RevocationSubject};
 use sigillr_pki::{ClientCert, VerifiedIssuer};
-use sigillr_private::{PrivateError, RevokeReason};
+use sigillr_private::{CaHold, HoldReason, PrivateError, RevokeReason};
 use sigillr_store::StoreError;
+use sigillr_telemetry::HoldEvent;
 use tokio::sync::Semaphore;
 
 use crate::AccountDeps;
@@ -74,27 +79,143 @@ pub async fn record_revocation_inputs(
     deps.private.revocation_inputs().put(&row).await
 }
 
-/// Publishes a CA's revocation of `user`'s key `fp`. Only a `Revoked` status does anything: under
-/// the lock `revoke:<fp>`, if the index already shows the key revoked nothing is done; otherwise
-/// one commit with the revoke op naming the CA, then every grant made with the key revoked, then
-/// the audit event `key.revoked_by_ca`. Returns the commit, or `None` when nothing was committed.
+/// What [`apply_ca_status`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaOutcome {
+    /// A final revocation was published in this commit.
+    Published(CommitId),
+    /// A final revocation, but the key was already revoked: nothing committed.
+    AlreadyRevoked,
+    /// The recorded certificate is on hold: the hold is recorded (nothing is published).
+    Held,
+    /// The hold on the recorded certificate was lifted.
+    Lifted,
+    /// Nothing changed (good with no hold, unknown, or an answer about another certificate).
+    Unchanged,
+}
+
+/// Applies a CA answer `status` for `user`'s key `fp` (FTR-013). `checked_serial` is the serial
+/// of the certificate the answer is about; the key's recorded serial is the one in
+/// `revocation_inputs`. Under the lock `revoke:<fp>`:
+/// - `Held` for the recorded serial: the hold is recorded (`ca_holds`, keeping `held_since`); on
+///   its first sighting the audit event `key.held_by_ca` and the metric `held`. Nothing is
+///   published. `Held` for another serial stores nothing; the caller refuses that certificate.
+/// - `Good` for the recorded serial: a hold, if any, is lifted (`key.hold_lifted`, `lifted`).
+/// - `Revoked` (final, any serial over the key): the revoke op is published with the CA's
+///   reason, the key's grants ended and `key.revoked_by_ca` emitted; then the hold, if any, is
+///   removed (metric `final`, no lifted event). A failed publication keeps the hold.
+/// - `Unknown`: nothing (a hold stays: a responder being down never restores a key).
 ///
-/// A failed grant revocation is logged and does not undo the commit (the refresh re-check refuses
-/// a revoked key). If the lock cannot be had nothing is written and the next sweep retries.
-pub async fn apply_ca_revocation(
+/// A private store failure while recording or lifting a hold is logged and changes nothing; the
+/// caller still refuses a held answer, and the sweep retries.
+pub async fn apply_ca_status(
     deps: &AccountDeps,
     user: &UserId,
     fp: &Fingerprint,
+    checked_serial: &[u8],
     status: &CaStatus,
-) -> Result<Option<CommitId>, StoreError> {
-    let CaStatus::Revoked { .. } = status else {
-        return Ok(None);
-    };
+) -> Result<CaOutcome, StoreError> {
+    if matches!(status, CaStatus::Unknown { .. }) {
+        return Ok(CaOutcome::Unchanged);
+    }
     let lock = format!("revoke:{fp}");
     deps.private
-        .with_advisory_lock(&lock, || revoke_locked(deps, user, fp, status))
+        .with_advisory_lock(&lock, || {
+            apply_locked(deps, user, fp, checked_serial, status)
+        })
         .await
         .map_err(|e| StoreError::Io(std::io::Error::other(format!("lock {lock}: {e}"))))?
+}
+
+/// The hold on `fp`, if its CA has put its recorded certificate on hold.
+pub async fn hold_of(deps: &AccountDeps, fp: &Fingerprint) -> Result<Option<CaHold>, PrivateError> {
+    deps.private.ca_holds().get(fp).await
+}
+
+async fn apply_locked(
+    deps: &AccountDeps,
+    user: &UserId,
+    fp: &Fingerprint,
+    checked_serial: &[u8],
+    status: &CaStatus,
+) -> Result<CaOutcome, StoreError> {
+    let holds = deps.private.ca_holds();
+    match status {
+        CaStatus::Unknown { .. } => Ok(CaOutcome::Unchanged),
+        CaStatus::Revoked { .. } => {
+            let outcome = match revoke_locked(deps, user, fp, status).await? {
+                Some(commit) => CaOutcome::Published(commit),
+                None => CaOutcome::AlreadyRevoked,
+            };
+            match holds.lift(fp).await {
+                Ok(true) => deps.metrics.hold_event(HoldEvent::Final),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = %e, "hold of a CA-revoked key not removed"),
+            }
+            Ok(outcome)
+        }
+        CaStatus::Held { source, .. } => {
+            if !is_recorded(deps, fp, checked_serial).await {
+                return Ok(CaOutcome::Unchanged);
+            }
+            let now = deps.clock.now();
+            match holds
+                .put_held(fp, checked_serial, HoldReason::CertificateHold, source, now)
+                .await
+            {
+                Ok(true) => {
+                    deps.metrics.hold_event(HoldEvent::Held);
+                    emit_hold(deps, "key.held_by_ca", user, fp);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, "CA hold not recorded; the login is refused anyway");
+                }
+            }
+            Ok(CaOutcome::Held)
+        }
+        CaStatus::Good { .. } => {
+            if !is_recorded(deps, fp, checked_serial).await {
+                return Ok(CaOutcome::Unchanged);
+            }
+            match holds.lift(fp).await {
+                Ok(true) => {
+                    deps.metrics.hold_event(HoldEvent::Lifted);
+                    emit_hold(deps, "key.hold_lifted", user, fp);
+                    Ok(CaOutcome::Lifted)
+                }
+                Ok(false) => Ok(CaOutcome::Unchanged),
+                Err(e) => {
+                    tracing::warn!(error = %e, "CA hold not lifted; the next check retries");
+                    Ok(CaOutcome::Unchanged)
+                }
+            }
+        }
+    }
+}
+
+/// Whether `serial` is the recorded certificate of `fp` (its `revocation_inputs` row). An
+/// unreadable store answers no, which changes nothing.
+async fn is_recorded(deps: &AccountDeps, fp: &Fingerprint, serial: &[u8]) -> bool {
+    match deps.private.revocation_inputs().get(fp).await {
+        Ok(Some(row)) => row.serial == serial,
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!(error = %e, "revocation inputs unavailable; hold unchanged");
+            false
+        }
+    }
+}
+
+/// The private audit event of a hold's start or end (never public).
+fn emit_hold(deps: &AccountDeps, kind: &'static str, user: &UserId, fp: &Fingerprint) {
+    deps.audit.emit(AuditEvent {
+        kind,
+        at: deps.clock.now(),
+        actor: Actor::Ca,
+        subjects: vec![Subject::User(user.clone()), Subject::Key(*fp)],
+        correlation_id: None,
+    });
 }
 
 async fn revoke_locked(
@@ -256,8 +377,13 @@ async fn sweep(deps: &AccountDeps) -> Result<(), JobError> {
 
     let count = |o: Outcome| results.iter().filter(|r| **r == o).count();
     let failed = count(Outcome::PublishFailed);
+    match deps.private.ca_holds().count().await {
+        Ok(n) => deps.metrics.ca_held_keys(n),
+        Err(e) => tracing::warn!(error = %e, "keys on hold not counted"),
+    }
     tracing::info!(
         good = count(Outcome::Good),
+        held = count(Outcome::Held),
         revoked = count(Outcome::Revoked),
         unknown = count(Outcome::Unknown) + missing,
         publish_failed = failed,
@@ -274,6 +400,7 @@ async fn sweep(deps: &AccountDeps) -> Result<(), JobError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Good,
+    Held,
     Revoked,
     Unknown,
     PublishFailed,
@@ -290,17 +417,25 @@ async fn sweep_one(
         return Outcome::Unknown;
     };
     let status = checker.check(&subject, None).await;
-    match &status {
-        CaStatus::Good { .. } => Outcome::Good,
-        CaStatus::Unknown { .. } | CaStatus::Held { .. } => Outcome::Unknown,
-        CaStatus::Revoked { .. } => {
-            match apply_ca_revocation(deps, user, &row.fingerprint, &status).await {
-                Ok(_) => Outcome::Revoked,
-                Err(e) => {
-                    tracing::warn!(error = %e, "CA revocation not published");
-                    Outcome::PublishFailed
-                }
+    let applied = apply_ca_status(deps, user, &row.fingerprint, &row.serial, &status).await;
+    match (&status, applied) {
+        (CaStatus::Unknown { .. }, _) => Outcome::Unknown,
+        (CaStatus::Revoked { .. }, Err(e)) => {
+            tracing::warn!(error = %e, "CA revocation not published");
+            Outcome::PublishFailed
+        }
+        (CaStatus::Revoked { .. }, Ok(_)) => Outcome::Revoked,
+        (CaStatus::Held { .. }, applied) => {
+            if let Err(e) = applied {
+                tracing::warn!(error = %e, "CA hold not recorded; retried next tick");
             }
+            Outcome::Held
+        }
+        (CaStatus::Good { .. }, applied) => {
+            if let Err(e) = applied {
+                tracing::warn!(error = %e, "CA hold not lifted; retried next tick");
+            }
+            Outcome::Good
         }
     }
 }
@@ -316,9 +451,9 @@ fn host_of(row: &RevocationInputs) -> String {
 }
 
 /// The CA revocation source [`crate::LoginCheck`] asks: the account's [`RevocationChecker`] for a
-/// presented certificate, and for a bound key the same checker over its stored inputs. A
-/// `Revoked` answer for a bound key is published ([`apply_ca_revocation`]) before it is
-/// returned, so a revocation first seen at login is also public. With no checker configured, or
+/// presented certificate, and for a bound key the same checker over its stored inputs. Every
+/// answer for a bound key is applied ([`apply_ca_status`]) before it is returned, so a
+/// revocation first seen at login is also public, and a hold first seen there is recorded. With no checker configured, or
 /// no stored inputs, the status is unknown and the login is refused.
 #[derive(Debug, Clone)]
 pub struct CaChecks {
@@ -331,9 +466,9 @@ impl CaChecks {
         CaChecks { deps }
     }
 
-    async fn publish(&self, user: &UserId, fp: &Fingerprint, status: &CaStatus) {
-        if let Err(e) = apply_ca_revocation(&self.deps, user, fp, status).await {
-            tracing::warn!(error = %e, "CA revocation seen at login not published; the sweep retries");
+    async fn apply(&self, user: &UserId, fp: &Fingerprint, serial: &[u8], status: &CaStatus) {
+        if let Err(e) = apply_ca_status(&self.deps, user, fp, serial, status).await {
+            tracing::warn!(error = %e, "CA answer seen at login not applied; the sweep retries");
         }
     }
 }
@@ -356,11 +491,12 @@ impl RevocationCheck for CaChecks {
         let status = checker
             .check(&RevocationSubject::from_presented(cert, issuer), staple)
             .await;
-        if matches!(status, CaStatus::Revoked { .. })
+        if !matches!(status, CaStatus::Unknown { .. })
             && let Ok((Some(answer), _)) = self.deps.index.key(&cert.fingerprint).await
         {
             let user = answer.identity.record.user_id.clone();
-            self.publish(&user, &cert.fingerprint, &status).await;
+            self.apply(&user, &cert.fingerprint, &cert.serial, &status)
+                .await;
         }
         status
     }
@@ -381,9 +517,17 @@ impl RevocationCheck for CaChecks {
             return unknown();
         };
         let status = checker.check(&subject, None).await;
-        if matches!(status, CaStatus::Revoked { .. }) {
-            self.publish(&row.user_id, fp, &status).await;
-        }
+        self.apply(&row.user_id, fp, &row.serial, &status).await;
         status
+    }
+
+    async fn suspended(&self, fp: &Fingerprint) -> Result<bool, ()> {
+        match hold_of(&self.deps, fp).await {
+            Ok(hold) => Ok(hold.is_some()),
+            Err(e) => {
+                tracing::warn!(error = %e, "ca_holds unreadable: CA-issued login refused");
+                Err(())
+            }
+        }
     }
 }
