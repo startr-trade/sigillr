@@ -1,6 +1,10 @@
 # Summary
 
 - [Introduction](introduction.md)
+- [How Sigillr compares](comparison.md)
+- [Threat model](threat-model.md)
+- [Roadmap](roadmap.md)
+- [Taking part](contributing.md)
 - [Running an instance](running.md)
 - [Configuration](configuration.md)
 - [Choosing a user_id and pseudonym](choosing-a-user-id.md)

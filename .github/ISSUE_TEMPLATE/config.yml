@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Planned work is tracked on the public board
+    url: https://github.com/startr-trade/sigillr-board
+    about: See what is planned, in progress and released before you open an issue.
+  - name: Report a vulnerability privately
+    url: https://github.com/startr-trade/sigillr/security/advisories/new
+    about: Security problems go here, never in an issue. See SECURITY.md.
