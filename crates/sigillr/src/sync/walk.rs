@@ -355,15 +355,35 @@ async fn walk_and_verify(
 
     // 4. the signatures, before any tree or blob is downloaded
     block_in_place(|| fetcher.incoming.set_head(remote)).map_err(refused)?;
-    let n = block_in_place(|| {
+    let chain = block_in_place(|| {
         fetcher
             .incoming
             .reader(&opts.trusted)?
             .verify_chain(local, remote)
-    })
-    .map_err(refused)?;
-    let _ = met;
-    let pending_restore: Option<(CommitId, CommitId, CommitId)> = None;
+    });
+    // a head that does not descend from the copy's may follow a restore (DEF-008): every
+    // fetched commit is still verified, from the commit the copy has
+    let (n, pending_restore) = match (chain, local, commits.last(), met) {
+        (Ok(n), _, _, _) => (n, None),
+        (Err(StoreError::NotFastForward { .. }), Some(h), Some(oldest), Some(t)) => {
+            let n = block_in_place(|| {
+                fetcher
+                    .incoming
+                    .reader(&opts.trusted)?
+                    .verify_chain(Some(t), remote)
+            })
+            .map_err(refused)?;
+            (n, Some((h, CommitId::new(*oldest), t)))
+        }
+        // the upstream went back to a commit the copy has, with nothing after it
+        (Err(StoreError::NotFastForward { .. }), Some(h), None, Some(t)) => {
+            return Err(SyncError::Refused(format!(
+                "the upstream head {remote} does not descend from the copy's head {h}, and there \
+                 is no restore notice after {t}"
+            )));
+        }
+        (Err(e), _, _, _) => return Err(refused(e)),
+    };
 
     // 5. the content walk, breadth first, `parallel` objects in flight
     let mut known: HashMap<ObjectId, VerifiedObject> = HashMap::new();
