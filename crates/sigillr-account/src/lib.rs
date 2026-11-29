@@ -27,6 +27,7 @@ pub mod register;
 pub mod renewal;
 pub mod second_factor;
 pub mod totp;
+pub mod webauthn;
 
 pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
 pub use factor_policy::{

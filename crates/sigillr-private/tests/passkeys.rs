@@ -311,11 +311,10 @@ async fn take_challenge_is_single_use_across_connections() {
             .unwrap(),
         None
     );
+    let (pa, pb) = (a.passkeys(), b.passkeys());
     let (x, y) = tokio::join!(
-        a.passkeys()
-            .take_challenge(&[3; 32], ChallengePurpose::Register, "session-a", t),
-        b.passkeys()
-            .take_challenge(&[3; 32], ChallengePurpose::Register, "session-a", t),
+        pa.take_challenge(&[3; 32], ChallengePurpose::Register, "session-a", t),
+        pb.take_challenge(&[3; 32], ChallengePurpose::Register, "session-a", t),
     );
     let taken: Vec<_> = [x.unwrap(), y.unwrap()].into_iter().flatten().collect();
     assert_eq!(taken, vec![Some(u.clone())], "exactly one taker");
