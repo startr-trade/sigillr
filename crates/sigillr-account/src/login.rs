@@ -58,6 +58,9 @@ pub enum Refusal {
     RevocationUnknown,
     /// The issuing CA revoked the certificate (FEAT-017).
     RevokedByCa,
+    /// The issuing CA put the certificate, or the key's recorded certificate, on hold: the key
+    /// is suspended while the hold lasts (FTR-013). Nothing is published.
+    HeldByCa,
     /// The index cannot be reached: login fails closed, never treating an unknown key as bound.
     Unavailable,
 }
@@ -71,6 +74,8 @@ pub enum KeyStatus {
     Revoked,
     /// The revocation status is not known.
     Unknown,
+    /// The key is suspended by its CA's hold (FTR-013).
+    Suspended,
 }
 
 impl KeyStatus {
@@ -80,6 +85,7 @@ impl KeyStatus {
             KeyStatus::Expired => "expired",
             KeyStatus::Revoked => "revoked",
             KeyStatus::Unknown => "unknown",
+            KeyStatus::Suspended => "suspended",
         }
     }
 }
@@ -98,6 +104,7 @@ impl Refusal {
             Refusal::KeyRevoked | Refusal::RevokedByCa => "key_revoked",
             Refusal::IdentityNotActive => "identity_not_active",
             Refusal::RevocationUnknown => "certificate_status_unknown",
+            Refusal::HeldByCa => "certificate_on_hold",
             Refusal::Unavailable => "service_unavailable",
         }
     }
@@ -108,6 +115,7 @@ impl Refusal {
             Refusal::Expired { .. } | Refusal::KeyExpired { .. } => Some(KeyStatus::Expired),
             Refusal::KeyRevoked | Refusal::RevokedByCa => Some(KeyStatus::Revoked),
             Refusal::RevocationUnknown => Some(KeyStatus::Unknown),
+            Refusal::HeldByCa => Some(KeyStatus::Suspended),
             _ => None,
         }
     }
@@ -186,6 +194,10 @@ pub trait RevocationCheck: Send + Sync {
     ) -> CaStatus;
     /// The status of a bound CA-issued key, from its stored revocation inputs.
     async fn check_bound(&self, fp: &Fingerprint) -> CaStatus;
+    /// Whether the bound CA-issued key `fp` is suspended by a hold (a `ca_holds` row, FTR-013).
+    /// An unreadable private store is an error, and the login refuses (fail closed, CA-issued
+    /// keys only).
+    async fn suspended(&self, fp: &Fingerprint) -> Result<bool, ()>;
 }
 
 /// No CA revocation source: every CA-issued certificate's status is unknown, so CA-issued
@@ -206,6 +218,10 @@ impl RevocationCheck for NoCaChecks {
 
     async fn check_bound(&self, _: &Fingerprint) -> CaStatus {
         CaStatus::Unknown { tried: vec![] }
+    }
+
+    async fn suspended(&self, _: &Fingerprint) -> Result<bool, ()> {
+        Ok(false)
     }
 }
 
@@ -315,6 +331,9 @@ impl LoginCheck {
         let answer = self.bound(&fp).await?;
         let now = self.clock.now();
         key_and_identity_usable(&answer, now)?;
+        // FTR-013: a hold suspends the key as a whole, so another certificate over it (a newer
+        // one, say) is refused too.
+        self.not_suspended(&answer).await?;
         // FEAT-033: a `LoggedIn` exists only for a bound, valid, unrevoked key, so every login
         // that sees the pending recovery can cancel it.
         let notices = answer
@@ -347,7 +366,20 @@ impl LoginCheck {
         if matches!(answer.key.issuer, Issuer::Ca { .. }) {
             ca_status(self.revocation.check_bound(fp).await)?;
         }
-        Ok(())
+        self.not_suspended(&answer).await
+    }
+
+    /// `HeldByCa` if the bound CA-issued key is suspended by a hold; `Unavailable` if that
+    /// cannot be read. Self-signed keys are never asked.
+    async fn not_suspended(&self, answer: &KeyAnswer) -> Result<(), Refusal> {
+        if !matches!(answer.key.issuer, Issuer::Ca { .. }) {
+            return Ok(());
+        }
+        match self.revocation.suspended(&answer.key.fingerprint).await {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Refusal::HeldByCa),
+            Err(()) => Err(Refusal::Unavailable),
+        }
     }
 
     async fn bound(&self, fp: &Fingerprint) -> Result<KeyAnswer, Refusal> {
@@ -367,6 +399,7 @@ fn ca_status(status: CaStatus) -> Result<(), Refusal> {
         CaStatus::Good { .. } => Ok(()),
         CaStatus::Revoked { .. } => Err(Refusal::RevokedByCa),
         CaStatus::Unknown { .. } => Err(Refusal::RevocationUnknown),
+        CaStatus::Held { .. } => Err(Refusal::HeldByCa),
     }
 }
 
@@ -502,6 +535,144 @@ mod tests {
         async fn check_bound(&self, _: &Fingerprint) -> CaStatus {
             self.0.clone()
         }
+        async fn suspended(&self, _: &Fingerprint) -> Result<bool, ()> {
+            Ok(false)
+        }
+    }
+
+    /// Answers `status` for every certificate, and says whether the key is suspended
+    /// (`Err` for an unreadable store), FTR-013.
+    struct Holding(CaStatus, Result<bool, ()>);
+
+    #[async_trait]
+    impl RevocationCheck for Holding {
+        async fn check_presented(
+            &self,
+            _: &ClientCert,
+            _: &VerifiedIssuer,
+            _: Option<&[u8]>,
+        ) -> CaStatus {
+            self.0.clone()
+        }
+        async fn check_bound(&self, _: &Fingerprint) -> CaStatus {
+            self.0.clone()
+        }
+        async fn suspended(&self, _: &Fingerprint) -> Result<bool, ()> {
+            self.1
+        }
+    }
+
+    fn good() -> CaStatus {
+        CaStatus::Good {
+            source: Source::Ocsp,
+            fresh_until: None,
+        }
+    }
+
+    fn held() -> CaStatus {
+        CaStatus::Held {
+            source: Source::Ocsp,
+            held_at: datetime!(2026-05-01 00:00 UTC),
+            fresh_until: None,
+            issuer_dn: "CN=Sigillr Test Intermediate CA,O=Sigillr Test".into(),
+        }
+    }
+
+    /// The CA-issued key `ca_good` bound to alice.
+    fn ca_answer() -> KeyAnswer {
+        let mut a = answer("ca_good");
+        a.key.issuer = Issuer::Ca {
+            dn: "CN=Sigillr Test Intermediate CA,O=Sigillr Test".into(),
+        };
+        a
+    }
+
+    /// FTR-013 R-1: a held certificate is refused at login, sign-up and refresh with
+    /// `certificate_on_hold` and key status `suspended`, 403.
+    #[tokio::test]
+    async fn held_answer_refuses_login() {
+        let a = ca_answer();
+        let user = a.identity.record.user_id.clone();
+        let (c, _) = check_with(
+            FakeIndex::Has(Box::new(a)),
+            root(),
+            Arc::new(Holding(held(), Ok(true))),
+            INSIDE,
+        );
+        assert_eq!(
+            c.login(Some(&chain("ca_good")), None).await,
+            Err(Refusal::HeldByCa)
+        );
+        assert_eq!(
+            c.certificate(Some(&chain("ca_good")), None).await,
+            Err(Refusal::HeldByCa),
+            "sign-up, claim and recovery refuse a held certificate"
+        );
+        assert_eq!(
+            c.recheck_key(&user, &fp("ca_good")).await,
+            Err(Refusal::HeldByCa)
+        );
+        let r = Refusal::HeldByCa;
+        assert_eq!(r.code(), "certificate_on_hold");
+        assert_eq!(r.key_status(), Some(KeyStatus::Suspended));
+        assert_eq!(KeyStatus::Suspended.as_str(), "suspended");
+        assert_eq!(r.http_status(), StatusCode::FORBIDDEN);
+    }
+
+    /// FTR-013 R-1: a certificate the CA calls good over a suspended key is refused, because the
+    /// hold suspends the key as a whole; an unreadable hold store fails closed; a self-signed
+    /// key is never asked.
+    #[tokio::test]
+    async fn suspended_key_refuses_other_certificate() {
+        let a = ca_answer();
+        let user = a.identity.record.user_id.clone();
+        let (c, _) = check_with(
+            FakeIndex::Has(Box::new(a.clone())),
+            root(),
+            Arc::new(Holding(good(), Ok(true))),
+            INSIDE,
+        );
+        assert_eq!(
+            c.login(Some(&chain("ca_good")), None).await,
+            Err(Refusal::HeldByCa)
+        );
+        assert_eq!(
+            c.recheck_key(&user, &fp("ca_good")).await,
+            Err(Refusal::HeldByCa)
+        );
+        let (c, _) = check_with(
+            FakeIndex::Has(Box::new(a)),
+            root(),
+            Arc::new(Holding(good(), Err(()))),
+            INSIDE,
+        );
+        assert_eq!(
+            c.login(Some(&chain("ca_good")), None).await,
+            Err(Refusal::Unavailable)
+        );
+        let (c, _) = check_with(
+            FakeIndex::Has(Box::new(answer("s1"))),
+            TrustAnchors::empty(),
+            Arc::new(Holding(good(), Err(()))),
+            INSIDE,
+        );
+        assert!(c.login(Some(&chain("s1")), None).await.is_ok());
+    }
+
+    /// FTR-013 R-2: once the CA answers good and the hold is gone, the key logs in again.
+    #[tokio::test]
+    async fn good_after_hold_lifts() {
+        let a = ca_answer();
+        let user = a.identity.record.user_id.clone();
+        let (c, _) = check_with(
+            FakeIndex::Has(Box::new(a)),
+            root(),
+            Arc::new(Holding(good(), Ok(false))),
+            INSIDE,
+        );
+        let who = c.login(Some(&chain("ca_good")), None).await.unwrap();
+        assert_eq!(who.user_id, user);
+        assert_eq!(c.recheck_key(&user, &fp("ca_good")).await, Ok(()));
     }
 
     fn check_with(

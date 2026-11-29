@@ -28,6 +28,20 @@ groups:
             A CA responder is unreachable: check the responder host from the pod; users of that
             CA cannot log in until it answers. `sigillr jobs run ca-revocation-sweep` re-checks
             every key once the responder answers.
+      - alert: CaHoldsSurge # FTR-013
+        # A CA put many bound keys' certificates on hold within an hour. One hold does not
+        # alert: it is the CA's decision about one person, and the operator has nothing to do.
+        expr: increase(sigillr_ca_hold_events_total{event="held"}[1h]) > 20
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} certificates were put on hold by their CA within an hour"
+          runbook: >-
+            A CA put many certificates on hold within an hour (a CA incident or a mass
+            suspension). Nothing is published; holders cannot log in. Check the CA's status
+            page and tell affected users. The holds lift by themselves at the next check after
+            the CA's answers change. `sigillr jobs run ca-revocation-sweep` re-checks at once.
   - name: sigillr-audit # FTR-001
     rules:
       - alert: SigillrAuditBacklog

@@ -4,6 +4,10 @@
 //! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name; and FTR-012's
 //! fixture "public" PKI (`pub_root`, `pub_int`, `pub_server_int`, the `pub_*` leaves) and the
 //! operator-CA dual-use leaf `ca_dual`.
+//! FTR-013's hold fixtures: the leaf `ca_held` and `ca_held_renewed` (a newer certificate over
+//! its key), `ocsp_hold_ca_held.der` (certificateHold), `ocsp_good_ca_held.der` (lifted),
+//! `ocsp_revoked_kc_ca_held.der` (keyCompromise), `ocsp_good_ca_held_renewed.der`, and
+//! `int_hold.crl` listing `ca_held` on hold; their epoch is [`TestCa::hold_epoch`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -113,6 +117,13 @@ impl TestCa {
     pub fn epoch() -> OffsetDateTime {
         let text = std::fs::read_to_string(Self::path("revocation.epoch")).expect("epoch");
         sigillr_model::format::parse_rfc3339(text.trim()).expect("epoch parses")
+    }
+
+    /// The hold fixtures' epoch (FTR-013): the hold OCSP responses' thisUpdate (their nextUpdate
+    /// is 7 days later). A test using them starts its clock here.
+    pub fn hold_epoch() -> OffsetDateTime {
+        let text = std::fs::read_to_string(Self::path("hold.epoch")).expect("hold epoch");
+        sigillr_model::format::parse_rfc3339(text.trim()).expect("hold epoch parses")
     }
 
     /// The bytes of fixture file `file`.

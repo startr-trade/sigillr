@@ -28,7 +28,9 @@ pub mod renewal;
 pub mod second_factor;
 pub mod totp;
 
-pub use ca_revocation::{CaChecks, apply_ca_revocation, record_revocation_inputs, sweep_job};
+pub use ca_revocation::{
+    CaChecks, CaOutcome, apply_ca_status, hold_of, record_revocation_inputs, sweep_job,
+};
 pub use factor_policy::{
     FactorMethod, PolicyError, Proof, SecondFactorProof, authorise_renew_2fa,
     authorise_replace_certificate, prove_second_factor,

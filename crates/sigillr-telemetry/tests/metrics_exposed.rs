@@ -14,12 +14,13 @@ use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
-    AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_STATUS_UNKNOWN_KEYS, CheckResult,
-    CheckSource, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS,
-    KmsOperation, LOGOUT_DELIVERIES, LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics,
-    RECOVERIES, REGISTRATIONS, REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS,
-    REGISTRY_VERIFIED, REVOCATION_CHECKS, REVOCATIONS, RecoveryResult, RegistrationOutcome,
-    RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
+    AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
+    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, HoldEvent, INDEX_REBUILD_DURATION,
+    INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation, LOGOUT_DELIVERIES,
+    LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES, REGISTRATIONS,
+    REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED, REVOCATION_CHECKS,
+    REVOCATIONS, RecoveryResult, RegistrationOutcome, RevokedBy, SECOND_FACTOR_RENEWALS,
+    TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
 
@@ -150,6 +151,8 @@ async fn metrics_exposed() {
     m.second_factor_renewal();
     m.revocation_check(CheckSource::None, CheckResult::Unknown);
     m.ca_status_unknown_keys(3);
+    m.ca_held_keys(1);
+    m.hold_event(HoldEvent::Held);
     m.kms_error(KmsOperation::Seal);
     m.recovery(RecoveryResult::Lapsed);
     telemetry.shutdown().await;
@@ -207,6 +210,9 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "gauge",
         ),
+        // FTR-013
+        (CA_HELD_KEYS.to_owned(), "{key}".to_owned(), "gauge"),
+        (CA_HOLD_EVENTS.to_owned(), "{event}".to_owned(), "sum"),
         (KMS_ERRORS.to_owned(), "{error}".to_owned(), "sum"),
         (RECOVERIES.to_owned(), "{recovery}".to_owned(), "sum"),
         (AUDIT_SPOOL_BYTES.to_owned(), "By".to_owned(), "gauge"),
@@ -249,6 +255,7 @@ async fn metrics_exposed() {
     );
     assert!(sum_points(last, KMS_ERRORS).contains(&(pairs(&[("operation", "seal")]), 1)));
     assert!(sum_points(last, RECOVERIES).contains(&(pairs(&[("result", "lapsed")]), 1)));
+    assert!(sum_points(last, CA_HOLD_EVENTS).contains(&(pairs(&[("event", "held")]), 1)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -292,11 +299,14 @@ async fn metrics_start_at_zero() {
         vec![(Vec::new(), 0)]
     );
     let checks = sum_points(&first, REVOCATION_CHECKS);
-    assert_eq!(checks.len(), 12, "{checks:?}");
+    assert_eq!(checks.len(), 16, "{checks:?}");
     assert!(checks.iter().all(|(_, v)| *v == 0));
     let kms = sum_points(&first, KMS_ERRORS);
     assert_eq!(kms.len(), 2, "{kms:?}");
     assert!(kms.iter().all(|(_, v)| *v == 0));
+    let holds = sum_points(&first, CA_HOLD_EVENTS);
+    assert_eq!(holds.len(), 3, "{holds:?}");
+    assert!(holds.iter().all(|(_, v)| *v == 0));
     let rec = sum_points(&first, RECOVERIES);
     assert_eq!(rec.len(), 4, "{rec:?}");
     assert!(rec.iter().all(|(_, v)| *v == 0));
@@ -322,6 +332,8 @@ fn telemetry_off_without_endpoint() {
     m.second_factor_renewal();
     m.revocation_check(CheckSource::Crl, CheckResult::Good);
     m.ca_status_unknown_keys(0);
+    m.ca_held_keys(0);
+    m.hold_event(HoldEvent::Final);
     m.kms_error(KmsOperation::Open);
     m.recovery(RecoveryResult::Requested);
     tokio::runtime::Runtime::new()

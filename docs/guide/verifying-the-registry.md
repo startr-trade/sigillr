@@ -2,6 +2,12 @@
 
 Every record sigillr holds lives in a git repository that only the service writes to, and anyone can read. Each commit is signed by the service's key, so you can check for yourself that nothing in it was written by anyone else, and that history was never rewritten.
 
+The registry holds the records and their operations, not a CA's view of a certificate. A CA's
+revocation status, holds included, is only in the lookup API (`status` and `ca_status`): while a
+certificate's CA has it on hold the lookup shows the key `suspended`, and the registry still
+shows it `active`, because nothing about a hold is published. Only a final revocation is
+written to the registry.
+
 ## Clone and check with git
 
 Clone the repository, then verify commits with the allowed-signers file the repository carries:

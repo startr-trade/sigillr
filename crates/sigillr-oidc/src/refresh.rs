@@ -169,6 +169,37 @@ async fn end_for_key(p: &Provider, grant: &Grant, why: RevokeReason) -> RefreshO
     refused("invalid_grant", ENDED)
 }
 
+/// What a refused login-key re-check does to the refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyRefused {
+    /// End the grant with this reason, then `invalid_grant`.
+    End(RevokeReason),
+    /// The key's certificate is on hold (FTR-013): `invalid_grant`, the grant kept.
+    Held,
+    /// No fresh answer, or the store is down: `503`, nothing changes.
+    Defer,
+}
+
+fn key_refused(why: &Refusal) -> KeyRefused {
+    match why {
+        Refusal::NotBound | Refusal::KeyRevoked | Refusal::KeyExpired { .. } => {
+            KeyRefused::End(RevokeReason::KeyRevoked)
+        }
+        Refusal::IdentityNotActive => KeyRefused::End(RevokeReason::IdentityDisabled),
+        // `CaChecks::check_bound` has already published the CA's revocation.
+        Refusal::RevokedByCa => KeyRefused::End(RevokeReason::CaRevoked),
+        Refusal::HeldByCa => KeyRefused::Held,
+        // RevocationUnknown or Unavailable (the others are about a presented certificate and
+        // are not answered here): unknown is never good, and nothing changes.
+        _ => KeyRefused::Defer,
+    }
+}
+
+/// The answer to a refresh while the login key's certificate is on hold (FTR-013).
+fn held_refusal() -> RefreshOutcome {
+    refused("invalid_grant", "the login key's certificate is on hold")
+}
+
 /// The refresh grant (`grant_type=refresh_token`) for an authenticated client.
 ///
 /// 1. the client is authenticated by the caller ([`crate::authenticate`]);
@@ -226,23 +257,21 @@ pub async fn refresh(
     );
     match check.recheck_key(&grant.user_id, &grant.login_key).await {
         Ok(()) => {}
-        Err(Refusal::NotBound | Refusal::KeyRevoked | Refusal::KeyExpired { .. }) => {
-            return end_for_key(p, &grant, RevokeReason::KeyRevoked).await;
-        }
-        Err(Refusal::IdentityNotActive) => {
-            return end_for_key(p, &grant, RevokeReason::IdentityDisabled).await;
-        }
-        // `CaChecks::check_bound` has already published the CA's revocation.
-        Err(Refusal::RevokedByCa) => {
-            return end_for_key(p, &grant, RevokeReason::CaRevoked).await;
-        }
-        Err(why) => {
-            // RevocationUnknown or Unavailable (the others are about a presented certificate
-            // and are not answered here): unknown is never good, and nothing changes.
-            counted("unknown");
-            tracing::info!(grant_id = %grant.id, refusal = ?why, "refresh deferred: no fresh answer");
-            return unavailable();
-        }
+        Err(why) => match key_refused(&why) {
+            KeyRefused::End(reason) => return end_for_key(p, &grant, reason).await,
+            KeyRefused::Held => {
+                // FTR-013: the grant is kept and no logout notice is sent; the same refresh
+                // token works again once the CA lifts the hold.
+                counted("held");
+                tracing::info!(grant_id = %grant.id, "refresh refused: login key on hold");
+                return held_refusal();
+            }
+            KeyRefused::Defer => {
+                counted("unknown");
+                tracing::info!(grant_id = %grant.id, refusal = ?why, "refresh deferred: no fresh answer");
+                return unavailable();
+            }
+        },
     }
 
     // 4. The scopes of the new access token: those asked for, a subset of the grant's.
@@ -370,5 +399,30 @@ pub async fn refresh(
             counted("ended");
             refused("invalid_grant", ENDED)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FTR-013 R-1: a hold refuses the refresh with `invalid_grant` and keeps the grant (it is
+    /// not ended, unlike a final revocation), so renewal works again once the hold is lifted.
+    #[test]
+    fn refresh_refused_during_hold_keeps_grant() {
+        assert_eq!(key_refused(&Refusal::HeldByCa), KeyRefused::Held);
+        assert_eq!(
+            key_refused(&Refusal::RevokedByCa),
+            KeyRefused::End(RevokeReason::CaRevoked)
+        );
+        assert_eq!(key_refused(&Refusal::RevocationUnknown), KeyRefused::Defer);
+        let RefreshOutcome::Refused(e) = held_refusal() else {
+            panic!("a hold is a refusal, not a 503");
+        };
+        assert_eq!(e.error, "invalid_grant");
+        assert_eq!(
+            e.error_description,
+            "the login key's certificate is on hold"
+        );
     }
 }

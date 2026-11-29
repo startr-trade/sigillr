@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 
 use crate::ApiState;
 use crate::answer::{CaStatus, IdentityLookup, KeyLookup, Problem};
-use crate::ca::CaVerdict;
+use crate::ca::CaState;
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
 
@@ -89,13 +89,13 @@ fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
 
 /// The CA status of a CA-issued key (`None` for any other): from the configured source, else
 /// unknown.
-async fn ca_verdict(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaVerdict> {
+async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
     if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
         return None;
     }
     Some(match &s.ca_status {
-        Some(source) => source.status(&k.fingerprint).await,
-        None => CaVerdict::Unknown,
+        Some(source) => source.state(&k.fingerprint).await,
+        None => CaState::UNKNOWN,
     })
 }
 
@@ -121,8 +121,9 @@ pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::Found);
             let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
-            if let Some(v) = ca_verdict(s, &a.key).await {
-                (answer.ca_status, answer.ca_checked_at) = CaStatus::fields(v);
+            if let Some(st) = ca_state(s, &a.key).await {
+                (answer.status, answer.ca_status, answer.ca_checked_at) =
+                    CaStatus::apply(answer.status, st);
             }
             Ok((answer, n))
         }
@@ -153,8 +154,9 @@ pub(crate) async fn lookup_identity(
             s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
             let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
             for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
-                if let Some(v) = ca_verdict(s, record).await {
-                    (wire.ca_status, wire.ca_checked_at) = CaStatus::fields(v);
+                if let Some(st) = ca_state(s, record).await {
+                    (wire.status, wire.ca_status, wire.ca_checked_at) =
+                        CaStatus::apply(wire.status, st);
                 }
             }
             Ok((answer, n))

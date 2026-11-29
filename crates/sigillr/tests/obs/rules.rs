@@ -85,7 +85,10 @@ mod tests {
             [
                 ("sigillr-second-factor", "KmsErrors"),
                 ("sigillr-revocation", "CaStatusUnknown"),
+                ("sigillr-revocation", "CaHoldsSurge"),
                 ("sigillr-audit", "SigillrAuditBacklog"),
+                ("sigillr-registry", "RegistryNotVerified"),
+                ("sigillr-registry", "RegistryRehashStale"),
             ]
         );
         assert_eq!(r[1].expr, "sigillr_ca_status_unknown_keys > 0");

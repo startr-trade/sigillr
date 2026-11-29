@@ -20,6 +20,7 @@ use time::{Duration, OffsetDateTime};
 
 mod access_tokens;
 mod auth_txns;
+mod ca_holds;
 mod ca_status;
 mod codes;
 mod grants;
@@ -40,7 +41,8 @@ pub use codes::{CodeRow, Codes, NewCode, Redemption};
 mod revocation_inputs;
 mod second_factor;
 
-pub use ca_status::CaStatusTable;
+pub use ca_holds::{CaHold, CaHolds, HoldReason};
+pub use ca_status::{CaKeyState, CaStatusTable};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
@@ -383,6 +385,12 @@ impl PrivateStore {
     /// `SharedStatus` a `RevocationChecker` is built with.
     pub fn ca_status(&self) -> CaStatusTable {
         CaStatusTable::new(self.pool.clone())
+    }
+
+    /// The keys their CA has put on hold (FTR-013); private, never published. `delete_user`
+    /// covers it by its `user_id` column.
+    pub fn ca_holds(&self) -> CaHolds<'_> {
+        CaHolds::new(&self.pool)
     }
 }
 

@@ -766,7 +766,8 @@
         "enum": [
           "good",
           "revoked",
-          "unknown"
+          "unknown",
+          "held"
         ]
       },
       "ClaimDone": {
@@ -1333,7 +1334,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CaStatus",
-                "description": "CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last\ncheck; `good` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+                "description": "CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at\nthe last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
               },
               {
                 "type": "null"
@@ -1418,7 +1419,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CaStatus",
-                "description": "CA-issued keys only: `good`, `revoked` or `unknown`, the issuing CA's answer at the last\ncheck; `good` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
+                "description": "CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at\nthe last check; `good` and `held` only while that answer is fresh. Absent for self-signed keys. Clients must\ntreat any value but `good` as not valid."
               },
               {
                 "type": "null"
@@ -1500,12 +1501,13 @@
       },
       "KeyStatus": {
         "type": "string",
-        "description": "The key's status at `checked_at`: revoked wins over expired, which wins over not yet valid.\nClients must treat any value they do not know as not valid.",
+        "description": "The key's status at `checked_at`: revoked wins over expired, which wins over suspended, which\nwins over not yet valid. Clients must treat any value they do not know as not valid.",
         "enum": [
           "active",
           "not_yet_valid",
           "expired",
-          "revoked"
+          "revoked",
+          "suspended"
         ]
       },
       "KeyType": {

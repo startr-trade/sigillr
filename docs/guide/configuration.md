@@ -258,9 +258,13 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 Every label value is from a closed list; no metric carries a user id, key or certificate detail.
 
 - `sigillr.revocation.checks` (`sigillr_revocation_checks_total`, `{check}`): labels `source`
-  (`staple`, `ocsp`, `crl`, `none`) and `result` (`good`, `revoked`, `unknown`).
+  (`staple`, `ocsp`, `crl`, `none`) and `result` (`good`, `revoked`, `unknown`, `held`).
 - `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`, gauge, `{key}`): CA-issued
   keys with no fresh revocation answer, set at the end of each CA sweep.
+- `sigillr.ca.held_keys` (`sigillr_ca_held_keys`, gauge, `{key}`): bound keys whose certificate
+  their CA has put on hold, set at the end of each CA sweep (FTR-013).
+- `sigillr.ca.hold_events` (`sigillr_ca_hold_events_total`, `{event}`): label `event` (`held`,
+  `lifted`, `final`), each change in a CA's hold on a bound key (FTR-013).
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).

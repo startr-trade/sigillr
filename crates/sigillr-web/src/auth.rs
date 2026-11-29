@@ -177,6 +177,12 @@ pub(crate) fn wording(
             "Log in with another certificate bound to your identity.",
             None,
         ),
+        Refusal::HeldByCa => (
+            "Certificate on hold",
+            "The certificate authority that issued your certificate has put it on hold. You cannot log in with it, or with another certificate over the same key, while the hold lasts. Nothing has been published: your identity and key are kept.",
+            "Ask your certificate authority why. When it lifts the hold, logging in works again by itself. You can log in now with another key bound to your identity.",
+            None,
+        ),
         Refusal::IdentityNotActive => (
             "Identity not active",
             "The identity this certificate is bound to is no longer active.",
@@ -287,6 +293,35 @@ mod tests {
         let res = refusal_response(&Refusal::RevocationUnknown, false);
         assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(res.headers()[header::RETRY_AFTER], "60");
+    }
+
+    /// FTR-013 R-1: the hold's page names the CA and says nothing was published; JSON is
+    /// `certificate_on_hold` with key status `suspended`, 403 with no Retry-After.
+    #[tokio::test]
+    async fn hold_refusal_page_names_the_ca() {
+        let res = refusal_response(&Refusal::HeldByCa, false);
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(res.headers().get(header::RETRY_AFTER).is_none());
+        let html = body(res).await;
+        assert!(html.contains("Certificate on hold"), "{html}");
+        assert!(
+            html.contains(
+                "The certificate authority that issued your certificate has put it on hold"
+            )
+        );
+        assert!(html.contains("Nothing has been published"));
+        assert!(html.contains("Ask your certificate authority why"));
+        assert!(!html.contains("href=\"/signup\""), "no action link");
+        let (_, _, _, link) = wording(&Refusal::HeldByCa);
+        assert_eq!(link, None);
+
+        let res = refusal_response(&Refusal::HeldByCa, true);
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let v: serde_json::Value = serde_json::from_str(&body(res).await).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"error": "certificate_on_hold", "key_status": "suspended"})
+        );
     }
 
     #[tokio::test]

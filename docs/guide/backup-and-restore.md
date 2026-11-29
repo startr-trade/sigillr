@@ -43,6 +43,23 @@ sigillr registry adopt --head <head>
 The head is the 40-digit commit the refusal names. `adopt` reads the same settings as the
 service, takes the registry's lock, and verifies the whole chain before it records anything.
 
+Holds by a certificate's CA (certificateHold) are private state, never published, and the CA is
+their source of truth, so a restore cannot make a public record wrong. A restored store can
+still lack a hold that began after the backup, or keep one lifted since. Every restored CA
+answer is past its freshness, so nothing cached is reused: logins ask the CA again at once, and
+the next sweep re-checks every key. Until then a lookup can show a key that went on hold after
+the backup as `active` with `ca_status: unknown`, and a key whose hold was lifted as
+`suspended`. To close that window, re-check every key once the service is up:
+
+```sh
+sigillr jobs run ca-revocation-sweep
+```
+
+**Rolling back to the previous release** after this one has recorded holds: the previous release
+treats a CA's hold as a final revocation and publishes a revoke for every held key at its next
+check, and a published revocation is permanent. Its migrations are compatible (it never reads
+the `ca_holds` table), so the rollback itself works; lift or wait out the holds first if you can.
+
 ## Restore the registry
 
 The registry is restored from a copy or clone of it, never created anew. Check what you restored

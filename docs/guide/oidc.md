@@ -253,6 +253,11 @@ token and a **new** refresh token, and no ID token:
   it, or when the identity is disabled: every refresh checks these again. You then get `400 invalid_grant`
   ("the authorisation has ended; log in again"); send the person through the authorisation
   endpoint again.
+- **While the certificate's CA has it on hold**, a refresh answers `400 invalid_grant` ("the
+  login key's certificate is on hold"), but the authorisation is **not** ended and no logout
+  notice is sent. Keep the refresh token: once the CA lifts the hold, the same token refreshes
+  again with no new consent. Access tokens already issued run out within 10 minutes. If the CA
+  makes the hold a final revocation, the authorisation ends as above.
 - **`503 temporarily_unavailable`** with `Retry-After` means sigillr could not get a fresh answer
   from the certificate's CA, or a backing service is down. Nothing was used up: retry after the
   given seconds with **the same** refresh token.

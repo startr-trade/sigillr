@@ -622,7 +622,8 @@ fn decide(
     match ca {
         None | Some(CaStatus::Good { .. }) => Decision::Effective,
         Some(CaStatus::Revoked { .. }) => Decision::Lapsed,
-        Some(CaStatus::Unknown { .. }) => Decision::Wait,
+        // A hold is not final (FTR-013): wait for the CA to lift it or revoke.
+        Some(CaStatus::Unknown { .. } | CaStatus::Held { .. }) => Decision::Wait,
     }
 }
 
