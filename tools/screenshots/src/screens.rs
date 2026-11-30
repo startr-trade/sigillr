@@ -47,7 +47,8 @@ pub struct Screen {
     pub width: u32,
     /// A CSS selector scrolled to the top of the viewport.
     pub scroll_to: Option<&'static str>,
-    /// Needs `SHOTS_FORMS=on`.
+    /// Needs `SHOTS_FORMS=on` (read by the tests and by anyone filtering the table).
+    #[allow(dead_code)]
     pub forms: bool,
     pub action: Action,
     /// What the page title must start with; `{user_id}` stands for the quickstart's user id. A page

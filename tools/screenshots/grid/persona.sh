@@ -12,9 +12,9 @@ case "$name" in
   *) echo "persona.sh: unknown persona '$name' (registered, newcomer or none)" >&2; exit 2 ;;
 esac
 
-# Delete every certificate: the listing is a header, a blank line, then "<nickname>  <trust flags>".
-certutil -d "$db" -L | tail -n +4 | sed 's/[[:space:]][[:space:]]*[A-Za-z,]*$//' | while IFS= read -r nick; do
-  [ -n "$nick" ] && certutil -d "$db" -D -n "$nick"
+# Delete every certificate: the listing has one "<nickname>  <trust flags>" line per certificate.
+certutil -d "$db" -L | sed -n 's/[[:space:]][[:space:]]*[A-Za-z]*,[A-Za-z]*,[A-Za-z]*$//p' | while IFS= read -r nick; do
+  if [ -n "$nick" ]; then certutil -d "$db" -D -n "$nick"; fi
 done
 
 if [ "$name" != none ]; then

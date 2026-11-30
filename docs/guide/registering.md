@@ -10,6 +10,12 @@ certificate logs you in. Sigillr never sees your private key.
 </figure>
 
 
+If your browser presents a certificate that is not registered yet, the site says so and offers to register it. If it presents none, it says that too.
+
+![The page for a certificate that is not registered, with a link to register it](images/screens/not-registered-1280.png)
+
+![The page shown when the browser presents no certificate](images/screens/no-certificate-1280.png)
+
 ## Making a certificate
 
 For a try-out, make a self-signed certificate
