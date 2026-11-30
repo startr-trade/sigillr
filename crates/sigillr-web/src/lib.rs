@@ -268,7 +268,7 @@ pub(crate) mod tests {
         let mut rest = value;
         while let Some(i) = rest.find('{') {
             out.push_str(&rest[..i]);
-            let close = match rest[i..].as_bytes().get(1) {
+            let close = match rest.as_bytes().get(i + 1) {
                 Some(b'{') => "}}",
                 Some(b'%') => "%}",
                 _ => "}",
