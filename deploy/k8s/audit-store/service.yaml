@@ -1,0 +1,19 @@
+# FTR-026: the audit store inside the namespace only (ClusterIP, never a LoadBalancer). The
+# server reaches the S3 API at http://sigillr-audit-store.<namespace>.svc.cluster.local:7070 (the
+# module's output `audit_store_endpoint`); the admin API on 7080 serves only the set-up Job.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sigillr-audit-store
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-store
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-store
+  ports:
+    - { name: s3, port: 7070, targetPort: s3, protocol: TCP }
+    - { name: admin, port: 7080, targetPort: admin, protocol: TCP }

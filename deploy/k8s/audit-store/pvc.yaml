@@ -1,0 +1,20 @@
+# FTR-026: the audit store's own volume (versitygw's objects, versions and users). 50Gi is the
+# smallest `oci-bv` volume; the public instance uses 200Gi so its inodes outlast seven years of
+# retention (docs/guide/sizing.md). The OpenTofu module merges `audit_store_volume_size` and,
+# when given, `audit_store_storage_class`, and refuses a plan that would delete this claim
+# (`prevent_destroy`). Set the bound PersistentVolume's reclaim policy to Retain
+# (docs/guide/running.md, "The audit store in the namespace").
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sigillr-audit-store
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-store
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi

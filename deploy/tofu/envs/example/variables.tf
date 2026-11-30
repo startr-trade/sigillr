@@ -128,3 +128,15 @@ variable "transit_ca_configmap" {
   type        = string
   default     = ""
 }
+
+variable "audit_store" {
+  description = "Run the audit store (versitygw with object lock) in the namespace instead of an outside bucket; needs Secret sigillr-audit-store (README)."
+  type        = bool
+  default     = false
+}
+
+variable "audit_store_storage_class" {
+  description = "With audit_store: the storage class of the store's volume (for example oci-bv); empty means the cluster's default."
+  type        = string
+  default     = ""
+}

@@ -90,6 +90,15 @@ module "sigillr" {
   transit_addr         = var.transit_addr
   transit_secret_name  = var.transit_secret_name
   transit_ca_configmap = var.transit_ca_configmap
+
+  # FTR-026: the audit store in the namespace (README; Secret sigillr-audit-store first).
+  audit_store               = var.audit_store
+  audit_store_storage_class = var.audit_store_storage_class
+}
+
+output "audit_store_endpoint" {
+  description = "With audit_store: SIGILLR_AUDIT_S3_ENDPOINT for Secret sigillr-audit; null when off."
+  value       = module.sigillr.audit_store_endpoint
 }
 
 output "two_factor_available" {

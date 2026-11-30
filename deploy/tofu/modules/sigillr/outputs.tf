@@ -30,3 +30,8 @@ output "two_factor_available" {
   description = "DEF-027: whether a Transit engine is configured (transit_addr, openbao or dev_transit), so two-factor, recovery codes and passkeys can work."
   value       = local.transit_addr != ""
 }
+
+output "audit_store_endpoint" {
+  description = "FTR-026: with audit_store, the store's S3 endpoint inside the cluster, for SIGILLR_AUDIT_S3_ENDPOINT in Secret sigillr-audit; null when off."
+  value       = var.audit_store ? "http://sigillr-audit-store.${var.namespace}.svc.cluster.local:7070" : null
+}
