@@ -87,7 +87,7 @@ async fn submit(c: &CertClient, i: &Issued, public_key: &str, signature: &str) -
         .append_pair("signature", signature)
         .finish();
     let r = c.post_form("/me/signing-keys", &form, false).await;
-    (r.status, r.body)
+    (r.status.as_u16(), r.body)
 }
 
 /// R-1: a logged-in person asks for a challenge, signs it with an Ed25519 key in namespace
