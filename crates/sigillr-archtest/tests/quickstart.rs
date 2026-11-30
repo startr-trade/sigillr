@@ -1,7 +1,7 @@
-//! The quickstart (FTR-003): the guide shows the same commands the bash script runs (R-3); every
-//! request it makes is pinned to the local instance (R-2, supporting); the Compose file's images
-//! are pinned and the script's default image follows the workspace version; and the state folder
-//! is ignored by git. The PowerShell quickstart left this release (MNT-006 T10; FTR-014).
+//! The quickstart (FTR-003, FTR-014): the guide shows the same commands the bash and the PowerShell
+//! scripts run (R-3); every request they make is pinned to the local instance (R-2, supporting);
+//! the Compose file's images are pinned and the script's default image follows the workspace
+//! version; and the state folder is ignored by git.
 
 mod archtest {
 
@@ -146,6 +146,60 @@ mod archtest {
             &read("README.md"),
         );
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// Where the guide's PowerShell block differs from the PowerShell script's `# doc:` pairs (the
+    /// continuation character is the backtick), or too few pairs.
+    pub(super) fn ps_doc_problems(ps: &str, guide: &str) -> Vec<String> {
+        let script = doc_steps(ps, '`');
+        let shown = section(guide, "## What the script runs")
+            .map(|s| doc_steps(&fenced(s, "powershell"), '`'))
+            .unwrap_or_default();
+        pairs_problem("scripts/quickstart.ps1", &script, &shown)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn quickstart_doc_matches_powershell_script() {
+        let ps = read("scripts/quickstart.ps1");
+        let guide = read("docs/guide/quickstart.md");
+        let problems = ps_doc_problems(&ps, &guide);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        let readme = read("README.md");
+        let quick = section(&readme, "## Quick start").expect("README.md has a Quick start");
+        assert!(
+            quick.contains("scripts\\quickstart.ps1"),
+            "README.md's Quick start does not name scripts\\quickstart.ps1"
+        );
+        // The bash and the PowerShell scripts show the same steps, in the same order.
+        let sh_names: Vec<String> = doc_steps(&read("scripts/quickstart.sh"), '\\')
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        let ps_names: Vec<String> = doc_steps(&ps, '`').into_iter().map(|(n, _)| n).collect();
+        assert_eq!(sh_names, ps_names, "the two scripts' `# doc:` names differ");
+    }
+
+    #[test]
+    fn quickstart_doc_matches_powershell_script_catches_a_change() {
+        let ps = "# doc: one\n& tool one `\n  -x\n# doc: two\n& tool two\n".repeat(1);
+        let steps = |n: usize| {
+            (1..=n)
+                .map(|i| format!("# doc: step {i}\n& tool{i} run `\n  --flag\n"))
+                .collect::<String>()
+        };
+        let guide = |body: &str| format!("## What the script runs\n\n```powershell\n{body}```\n");
+        let script = steps(MIN_PAIRS);
+        let shown: String = (1..=MIN_PAIRS)
+            .map(|i| format!("# doc: step {i}\n& tool{i} run --flag\n"))
+            .collect();
+        assert!(ps_doc_problems(&script, &guide(&shown)).is_empty());
+        assert!(
+            !ps_doc_problems(&script, &guide(&shown.replace("tool3 run", "tool3 walk"))).is_empty()
+        );
+        assert!(!ps_doc_problems(&script, "## What the script runs\n").is_empty());
+        assert!(!ps_doc_problems(&ps, &guide("")).is_empty());
     }
 
     /// A script, its guide section and a README that agree, built from `steps`.
@@ -330,6 +384,69 @@ mod archtest {
         );
         let problems = sh_curl_problems(&sh);
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// Every request in the PowerShell script that is not pinned to the local instance: the
+    /// `& $curl …` calls, and any cmdlet or tool that reaches a host.
+    pub(super) fn ps_curl_problems(ps: &str) -> Vec<String> {
+        let mut problems: Vec<String> = commands_with(ps, "& $curl ", '`')
+            .into_iter()
+            .filter(|c| !c.starts_with("Out-Line "))
+            .filter_map(|c| curl_problem(&c))
+            .map(|p| format!("scripts/quickstart.ps1: {p}"))
+            .collect();
+        problems.extend(network_problems("scripts/quickstart.ps1", ps));
+        for line in ps.lines() {
+            let t = line.trim();
+            if t.starts_with('#') {
+                continue;
+            }
+            for cmdlet in [
+                "Invoke-WebRequest",
+                "Invoke-RestMethod",
+                "Test-NetConnection",
+                "Start-BitsTransfer",
+                "System.Net.WebClient",
+                "iwr ",
+                "irm ",
+            ] {
+                if t.contains(cmdlet) {
+                    problems.push(format!(
+                        "scripts/quickstart.ps1: network command `{cmdlet}`: {t}"
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
+    #[test]
+    fn quickstart_powershell_curls_stay_local() {
+        let ps = read("scripts/quickstart.ps1");
+        assert!(
+            commands_with(&ps, "& $curl ", '`').len() >= 3,
+            "scripts/quickstart.ps1: fewer curl commands than the three requests"
+        );
+        let problems = ps_curl_problems(&ps);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn quickstart_powershell_curls_stay_local_catches_an_outside_request() {
+        let good = "$code = & $curl -sS --noproxy '*' --resolve \"${public}:${port}:127.0.0.1\" `\n  \
+                    --cacert x \"https://${public}:${port}/v1/keys/x\"\n";
+        assert!(
+            ps_curl_problems(good).is_empty(),
+            "{:?}",
+            ps_curl_problems(good)
+        );
+        assert!(!ps_curl_problems(&good.replace("--noproxy '*' ", "")).is_empty());
+        assert!(
+            !ps_curl_problems(&good.replace("https://${public}:", "https://example.org:"))
+                .is_empty()
+        );
+        assert!(!ps_curl_problems(&good.replace("127.0.0.1", "192.0.2.1")).is_empty());
+        assert!(!ps_curl_problems("Invoke-WebRequest https://example.org\n").is_empty());
     }
 
     #[test]
