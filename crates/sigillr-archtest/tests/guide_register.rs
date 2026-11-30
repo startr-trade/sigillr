@@ -80,9 +80,6 @@ fn register_page_has_no_email_address_or_private_key() {
     ] {
         assert!(!page.contains(s), "the page holds `{s}`");
     }
-    for allowed in ["qs-3f9a1c2e", "demo-seal", "shot-seal"] {
-        let _ = allowed; // user_ids the page may show
-    }
     let known = ["qs-3f9a1c2e", "demo-seal", "shot-seal"];
     for word in page.split(|c: char| !(c.is_alphanumeric() || c == '-')) {
         let looks_like_id = (word.starts_with("qs-") || word.ends_with("-seal")) && word.len() > 3;
