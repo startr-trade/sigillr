@@ -177,7 +177,8 @@ async fn revoke_csrf(person: &CertClient, client: &str) -> String {
 }
 
 /// R-1: a user with two live grants sees both, with consent time, scopes in words and last
-/// use; another user's grants are absent; no certificate gives 401.
+/// use; another user's grants are absent; no certificate is refused (`403 no_certificate`, as
+/// every certificate-host route answers it).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn site_lists_authorisations() {
@@ -232,8 +233,10 @@ async fn site_lists_authorisations() {
     );
 
     let nobody = s.client(None);
-    assert_eq!(nobody.get(LIST).await.status, 401);
-    assert_eq!(nobody.get_json("/v1/me/authorisations").await.status, 401);
+    assert_eq!(nobody.get(LIST).await.status, 403);
+    let res = nobody.get_json("/v1/me/authorisations").await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "no_certificate");
 }
 
 /// R-2 support: `authorisations::revoke` ends the grant once; a second call ends nothing and
@@ -440,7 +443,9 @@ async fn rest_revoke_returns_204_then_404() {
             .is_live(s.clock.now())
     );
 
-    assert_eq!(s.client(None).delete_with(&path, &[]).await.status, 401);
+    let res = s.client(None).delete_with(&path, &[]).await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(res.error(), "no_certificate");
 
     let res = alice.delete_with(&path, &[]).await;
     assert_eq!(res.status, 204, "{}", res.body);

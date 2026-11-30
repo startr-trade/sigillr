@@ -363,8 +363,7 @@ const REVOKED_QUERY: &str = "revoked=1";
                    certificate on the certificate host.",
     responses(
         (status = 200, description = "The authorisations.", body = AuthorisationList),
-        (status = 401, description = "No certificate, or one bound to no identity."),
-        (status = 403, description = "The certificate is not valid (expired, revoked, or its key is revoked)."),
+        (status = 403, description = "No certificate, or one that is not valid or bound to no identity (`error` says which)."),
         (status = 503, description = "The private store cannot be reached."),
     )
 )]
@@ -417,8 +416,7 @@ pub async fn api_list(
     params(("client_id" = String, Path, description = "The client's id.")),
     responses(
         (status = 204, description = "Revoked."),
-        (status = 401, description = "No certificate, or one bound to no identity."),
-        (status = 403, description = "The certificate is not valid, or the request is cross-origin."),
+        (status = 403, description = "No certificate, or one that is not valid or bound to no identity (`error` says which), or a cross-origin request (`cross_origin`)."),
         (status = 404, description = "`not_found`: no live authorisation of that client."),
         (status = 503, description = "The private store or the audit sink cannot be reached."),
     )
