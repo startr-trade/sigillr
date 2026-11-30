@@ -22,18 +22,22 @@ pub mod discovery;
 pub mod dpop;
 pub mod end_session;
 pub mod gc;
+pub mod introspect;
 pub mod jwks;
 pub mod jws;
 pub mod keys;
+pub mod limiter;
 pub mod logout;
 pub mod logout_token;
 pub mod par;
 pub mod pkce;
 pub mod refresh;
+pub mod revoke;
 pub mod routes;
 pub mod rs;
 pub mod ssrf;
 pub mod token;
+pub mod token_lookup;
 pub mod tokens;
 pub mod userinfo;
 
@@ -51,12 +55,14 @@ pub use gc::{GC_JOB, gc_job};
 pub use jwks::{Jwk, JwkError, JwkParams, JwkSet};
 pub use jws::{Alg, Header, JwsError, peek_header, sign_compact, verify_compact, verify_with_jwk};
 pub use keys::{KeyError, KeyPolicy, ROTATION_LOCK, RotationReport, SigningKeys, rotation_job};
+pub use limiter::ClientLimiter;
 pub use routes::{cert_host_routes, public_routes};
 pub use tokens::{Acr, Amr, LifetimeError, Scope, TokenLifetimes};
 
 /// The OpenAPI description of the provider's JSON endpoints that the contract carries:
 /// discovery, the JWKS and client registration (FEAT-018 T4), and the token endpoint and
-/// userinfo (B-035, B-057), from the real handlers' annotations.
+/// userinfo (B-035, B-057), token revocation and introspection (FEAT-029), from the real
+/// handlers' annotations.
 pub fn openapi() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(paths(
@@ -68,14 +74,17 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         userinfo::userinfo_get,
         userinfo::userinfo_post,
         authorisations::api_list,
-        authorisations::api_revoke
+        authorisations::api_revoke,
+        revoke::revoke,
+        introspect::introspect
     ))]
     struct Doc;
     <Doc as utoipa::OpenApi>::openapi()
 }
 
 /// Every method and path [`openapi`] describes, as the routers mount them (all on the public host;
-/// token, PAR and userinfo again as the certificate host's mTLS aliases), for the contract test.
+/// token, PAR, userinfo, revocation and introspection again as the certificate host's mTLS
+/// aliases), for the contract test.
 pub fn route_table() -> Vec<(&'static str, &'static str)> {
     vec![
         ("GET", "/.well-known/openid-configuration"),
@@ -87,6 +96,8 @@ pub fn route_table() -> Vec<(&'static str, &'static str)> {
         ("POST", "/oauth2/userinfo"),
         ("GET", "/v1/me/authorisations"),
         ("DELETE", "/v1/me/authorisations/{client_id}"),
+        ("POST", "/oauth2/revoke"),
+        ("POST", "/oauth2/introspect"),
     ]
 }
 
@@ -128,11 +139,18 @@ pub struct FlowConfig {
     /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
     /// FTR-009); a client's own `require_pushed_authorization_requests` applies either way.
     pub require_par: bool,
+    /// The longest token the revocation and introspection endpoints parse
+    /// (`SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES`, FEAT-029); a longer one is not recognised.
+    pub introspection_max_token_bytes: usize,
+    /// The requests a second each client may make to revocation and introspection
+    /// (`SIGILLR_OIDC_CLIENT_RPS`, FEAT-029), per replica.
+    pub client_rps: u32,
 }
 
 impl Default for FlowConfig {
     /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d;
-    /// a 60 s pushed request lifetime, and pushing not required.
+    /// a 60 s pushed request lifetime, and pushing not required; tokens up to 8 192 bytes
+    /// introspected, 50 requests a second per client.
     fn default() -> Self {
         Self {
             lifetimes: TokenLifetimes::default(),
@@ -144,6 +162,8 @@ impl Default for FlowConfig {
             refresh_absolute: refresh::MAX_REFRESH_ABSOLUTE,
             par_lifetime: time::Duration::seconds(60),
             require_par: false,
+            introspection_max_token_bytes: 8192,
+            client_rps: 50,
         }
     }
 }
@@ -182,6 +202,8 @@ pub struct Provider {
     pub client_trust: Arc<TrustAnchors>,
     /// The login trust set (operator and public roots), for the refresh re-check.
     pub person_trust: Arc<TrustAnchors>,
+    /// The per-client request limit of revocation and introspection (FEAT-029).
+    pub limiter: Arc<ClientLimiter>,
 }
 
 impl std::fmt::Debug for Provider {

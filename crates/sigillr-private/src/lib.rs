@@ -40,6 +40,7 @@ mod refresh;
 mod registry_head;
 mod replay;
 mod signing_keys;
+mod token_state;
 
 pub use access_tokens::{AccessTokenRow, AccessTokens, NewAccessToken};
 pub use auth_txns::{AuthTxn, AuthTxns};
@@ -79,6 +80,7 @@ pub use second_factor::{
     SealedSecret, SecondFactorStore,
 };
 pub use signing_keys::{SigningKeyRow, SigningKeyStore};
+pub use token_state::{TokenState, TokenStates};
 
 /// The schema every private table lives in.
 pub const SCHEMA: &str = "sigillr_private";
@@ -415,6 +417,11 @@ impl PrivateStore {
     /// `user_id` column, so `delete_user` leaves them to their own retention.
     pub fn moderation(&self) -> Moderation<'_> {
         Moderation::new(&self.pool)
+    }
+
+    /// The state of one presented token, and the single-token revoke (FEAT-029).
+    pub fn token_state(&self) -> TokenStates<'_> {
+        TokenStates::new(&self.pool)
     }
 
     /// The refresh tokens, stored only as hashes.

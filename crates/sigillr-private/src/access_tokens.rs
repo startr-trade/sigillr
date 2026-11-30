@@ -33,6 +33,9 @@ pub struct AccessTokenRow {
     pub grant_id: GrantId,
     /// Whether that grant is revoked.
     pub grant_revoked: bool,
+    /// Whether the token itself is revoked (on its own by its client, FEAT-029, or with its
+    /// grant, FEAT-027).
+    pub token_revoked: bool,
 }
 
 /// Inserts the row in the caller's transaction.
@@ -86,7 +89,8 @@ impl<'a> AccessTokens<'a> {
         let st = conn
             .prepare_cached(
                 "SELECT a.jti, a.grant_id, a.client_id, a.kid, a.issued_at, a.expires_at, \
-                 (g.revoked_at IS NOT NULL) AS grant_revoked \
+                 (g.revoked_at IS NOT NULL) AS grant_revoked, \
+                 (a.revoked_at IS NOT NULL) AS token_revoked \
                  FROM access_tokens a JOIN grants g ON g.id = a.grant_id WHERE a.jti = $1",
             )
             .await?;
@@ -107,5 +111,6 @@ fn from_row(r: &Row) -> Result<AccessTokenRow, PrivateError> {
         },
         grant_id: GrantId::from(grant),
         grant_revoked: col(r, "grant_revoked")?,
+        token_revoked: col(r, "token_revoked")?,
     })
 }

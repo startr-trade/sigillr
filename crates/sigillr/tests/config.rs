@@ -338,6 +338,29 @@ fn par_lifetime_may_only_be_shortened() {
     );
 }
 
+/// FEAT-029 support: the introspection token cap and the per-client rate are read, with their
+/// defaults 8192 and 50, and must be whole numbers of at least 1.
+#[test]
+fn token_endpoint_settings_are_read() {
+    let mut vars = required();
+    let c = Config::from_map(&vars).expect("the defaults");
+    assert_eq!(c.oidc.introspection_max_token_bytes, 8192);
+    assert_eq!(c.oidc.client_rps, 50);
+
+    vars.insert(
+        "SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES".into(),
+        "4096".into(),
+    );
+    vars.insert("SIGILLR_OIDC_CLIENT_RPS".into(), "200".into());
+    let c = Config::from_map(&vars).expect("set");
+    assert_eq!(c.oidc.introspection_max_token_bytes, 4096);
+    assert_eq!(c.oidc.client_rps, 200);
+
+    vars.insert("SIGILLR_OIDC_CLIENT_RPS".into(), "0".into());
+    let text = Config::from_map(&vars).unwrap_err().to_string();
+    assert!(text.contains("SIGILLR_OIDC_CLIENT_RPS"), "{text}");
+}
+
 /// An unknown `SIGILLR_*` variable is reported for a warning, and is not an error.
 #[test]
 fn unknown_sigillr_variable_warns() {

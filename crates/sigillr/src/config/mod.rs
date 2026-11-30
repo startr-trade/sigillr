@@ -160,6 +160,12 @@ pub struct OidcSettings {
     /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
     /// false; FTR-009).
     pub require_par: bool,
+    /// The longest token the revocation and introspection endpoints parse
+    /// (`SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES`, 8192; FEAT-029).
+    pub introspection_max_token_bytes: u32,
+    /// Revocation and introspection requests each client may make a second, per replica
+    /// (`SIGILLR_OIDC_CLIENT_RPS`, 50; FEAT-029).
+    pub client_rps: u32,
 }
 
 /// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
@@ -950,6 +956,9 @@ impl Config {
             }
         });
         let require_par = raw.parse("SIGILLR_REQUIRE_PAR", parse::boolean);
+        let introspection_max_token_bytes =
+            raw.parse("SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", parse::count);
+        let client_rps = raw.parse("SIGILLR_OIDC_CLIENT_RPS", parse::count);
         let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
             let n = parse::count(t)?;
             if n < 2048 {
@@ -1064,6 +1073,8 @@ impl Config {
                 client_assertion_max_lifetime: assertion_max?,
                 par_lifetime: par_lifetime?,
                 require_par: require_par?,
+                introspection_max_token_bytes: introspection_max_token_bytes?,
+                client_rps: client_rps?,
             },
             second_factor: second_factor?,
             revocation: RevocationSettings {
