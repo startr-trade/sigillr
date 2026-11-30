@@ -14,8 +14,8 @@ use support::{CertClient, Options, TestServer};
 
 /// A second local client (the whole of 127.0.0.0/8 is local on Linux).
 const OTHER: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
-/// A user_id the rules refuse as an email address written out.
-const REFUSED: &str = "jane-at-example-dot-com";
+/// A user_id the rules refuse for one rule only: a mail domain after "at".
+const REFUSED: &str = "johnatgmail";
 /// A pseudonym the rules refuse as a phone number.
 const REFUSED_PSEUDONYM: &str = "call me on +44 20 7946 0958";
 
@@ -426,7 +426,7 @@ async fn refusal_appeal_recorded() {
         .unwrap()
         .expect("the appeal row");
     assert_eq!(row.value, REFUSED);
-    assert_eq!(row.refusal_code, "email_spelled_out");
+    assert_eq!(row.refusal_code, "mail_domain");
     // A wrong token reads nothing.
     let res = status("0".repeat(64)).await;
     assert_eq!(res.status, 404, "{}", res.body);

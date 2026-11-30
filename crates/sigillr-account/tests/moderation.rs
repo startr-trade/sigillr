@@ -14,8 +14,8 @@ use sigillr_private::AppealStatus;
 use support::Env;
 use uuid::Uuid;
 
-/// A user_id the rules refuse as an email address written out.
-const REFUSED: &str = "jane-at-example-dot-com";
+/// A user_id the rules refuse for one rule only: a mail domain after "at".
+const REFUSED: &str = "johnatgmail";
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
