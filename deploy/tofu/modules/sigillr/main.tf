@@ -315,6 +315,14 @@ locals {
       replace(text, local.audit_store_resources_anchor,
     "          resources:\n            requests:\n              cpu: ${var.audit_store_resources.requests.cpu}\n              memory: ${var.audit_store_resources.requests.memory}\n            limits:\n              memory: ${var.audit_store_resources.limits.memory}\n"))
   }
+  # The store's Deployment and set-up Job go where var.node_selector places the server (FTR-023's
+  # local.placed pattern), so on a cluster with several node pools the store runs beside the server.
+  audit_store_placed_docs = ["deployment", "init-job"]
+  audit_store_placed = { for name, d in local.audit_store_doc : name => yamldecode(
+    length(var.node_selector) == 0 || !contains(local.audit_store_placed_docs, name) ? yamlencode(d) :
+    yamlencode(merge(d, { spec = merge(d.spec, { template = merge(d.spec.template, {
+    spec = merge(d.spec.template.spec, { nodeSelector = var.node_selector }) }) }) }))
+  ) }
   audit_store_pvc = [for d in [lookup(local.audit_store_doc, "pvc", null)] : merge(d, {
     spec = merge(d.spec, {
       resources = { requests = { storage = var.audit_store_volume_size } }
@@ -339,7 +347,7 @@ resource "kubernetes_manifest" "audit_store_pvc" {
 
 resource "kubernetes_manifest" "audit_store_deployment" {
   count      = var.audit_store ? 1 : 0
-  manifest   = local.audit_store_doc["deployment"]
+  manifest   = local.audit_store_placed["deployment"]
   depends_on = [kubernetes_manifest.audit_store_pvc]
 
   wait {
@@ -362,7 +370,7 @@ resource "kubernetes_manifest" "audit_store_networkpolicy" {
 # The store's users and the object-locked bucket, at every release, before the server starts.
 resource "kubernetes_manifest" "audit_store_init" {
   count    = var.audit_store ? 1 : 0
-  manifest = local.audit_store_doc["init-job"]
+  manifest = local.audit_store_placed["init-job"]
   # The Job controller adds its own labels and selector.
   computed_fields = ["metadata.labels", "metadata.annotations", "spec.selector", "spec.template.metadata.labels"]
 

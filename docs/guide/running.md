@@ -571,7 +571,8 @@ module can run one in Sigillr's namespace: set `audit_store = true`.
 to the version Sigillr's audit tests use, on its own block volume (claim `sigillr-audit-store`,
 `audit_store_volume_size`, default 50Gi; `audit_store_storage_class`), with a ClusterIP Service on
 port 7070 (S3) and 7080 (its admin API), and a NetworkPolicy. The manifests are in
-`deploy/k8s/audit-store/`. Before the server starts, at every release, the module runs the set-up
+`deploy/k8s/audit-store/`. The store and its set-up Job run on the nodes `node_selector` picks
+for the server. Before the server starts, at every release, the module runs the set-up
 Job `sigillr-audit-store-init-<release>`. It creates the writer and the audit role in the store
 (or sets their secrets, when they exist), then runs `sigillr audit init-bucket`, which creates the
 bucket with object lock (or finds it), sets a compliance-mode default retention at least as long

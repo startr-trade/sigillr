@@ -343,6 +343,25 @@ fn tofu_module_applies_audit_store() {
             "{name} is counted on audit_store"
         );
     }
+    // The store's Deployment and set-up Job are placed by node_selector, as the server is.
+    assert!(
+        main.contains("audit_store_placed_docs = [\"deployment\", \"init-job\"]")
+            && main.contains(
+                "length(var.node_selector) == 0 || !contains(local.audit_store_placed_docs, name)"
+            ),
+        "the store's Deployment and set-up Job take node_selector"
+    );
+    for name in ["audit_store_deployment", "audit_store_init"] {
+        let doc = if name == "audit_store_init" {
+            "init-job"
+        } else {
+            "deployment"
+        };
+        assert!(
+            resource(&main, name).contains(&format!("local.audit_store_placed[\"{doc}\"]")),
+            "{name} reads local.audit_store_placed"
+        );
+    }
     let claim = resource(&main, "audit_store_pvc");
     assert!(
         claim.contains("lifecycle {\n    prevent_destroy = true\n  }"),
