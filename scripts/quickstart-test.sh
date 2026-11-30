@@ -83,7 +83,7 @@ run_quickstart() {
     SIGILLR_QUICKSTART_PROJECT="$project" SIGILLR_QUICKSTART_IMAGE="$image" \
     HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
     http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 \
-    "${cmd[@]}" "$@" </dev/null
+    "${cmd[@]}" </dev/null
 }
 
 # The state folder's entries and their mode strings, the registry repository as one entry.

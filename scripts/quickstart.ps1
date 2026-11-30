@@ -79,7 +79,7 @@ function Invoke-Quiet([scriptblock]$Block) {
 function Show-Failure {
   $ErrorActionPreference = 'Continue'
   Err-Line "quickstart: FAILED at $script:step"
-  & docker compose -p $project -f $compose logs --tail 50 sigillr 2>&1 | ForEach-Object { Err-Line "$_" }
+  & docker compose -p $project -f $compose logs --tail 50 sigillr 2>$null | ForEach-Object { Err-Line "$_" }
   if (@('registry', 'migrations', 'start') -contains $script:step) {
     if ((Invoke-Quiet { & docker image inspect $image }) -ne 0) {
       Err-Line "quickstart: the image $image is not here; set SIGILLR_QUICKSTART_IMAGE, for example make image and SIGILLR_QUICKSTART_IMAGE=sigillr:dev"
