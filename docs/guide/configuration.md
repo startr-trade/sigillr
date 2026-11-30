@@ -53,6 +53,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
 | certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
 | certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| public host next TLS certificate | `SIGILLR_TLS_NEXT_CERT_FILE` | unset | read |
+| certificate host next TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` | unset | read |
 | form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
 | key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
 | signing-key challenge lifetime | `SIGILLR_KEY_CHALLENGE_TTL` | `10m` | read |
@@ -248,6 +250,11 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
   certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
   without a restart.
+- `SIGILLR_TLS_NEXT_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` name the certificate
+  each host will change to next. They are read only for its pin, which the instance document
+  lists beside the one in use so clients can pin it before the change; the listener never serves
+  them. The second is valid only with `SIGILLR_CERT_ORIGIN` set. A file that is not a
+  certificate makes the instance document unavailable until it is fixed.
 - `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
   signs the form tokens.
 - `SIGILLR_SEALER` is `local`, the only sealer so far: the OIDC signing keys are sealed at rest

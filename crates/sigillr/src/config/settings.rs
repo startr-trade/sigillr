@@ -122,6 +122,8 @@ pub static SETTINGS: &[Setting] = &[
     s("public host TLS key", "SIGILLR_TLS_KEY_FILE", Kind::Path, Required, false, "FEAT-016"),
     s("certificate host TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", Kind::Path, Unset, false, "FEAT-016"),
     s("certificate host TLS key", "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", Kind::Path, Unset, false, "FEAT-016"),
+    s("public host next TLS certificate", "SIGILLR_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
+    s("certificate host next TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
     s("form token key", "SIGILLR_CSRF_KEY", Kind::Text, Required, true, "FEAT-016"),
     s("key ticket lifetime", "SIGILLR_KEY_TICKET_TTL", Kind::Duration, Value("10m"), false, "FEAT-016"),
     s("signing-key challenge lifetime", "SIGILLR_KEY_CHALLENGE_TTL", Kind::Duration, Value("10m"), false, "FEAT-041"),

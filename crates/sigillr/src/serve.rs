@@ -470,6 +470,9 @@ pub fn api_state(service: &Service) -> sigillr_api::ApiState {
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
         limiter: service.limiter.clone(),
+        instance: Arc::new(crate::instance::FileInstanceSource::new(
+            service.config.clone(),
+        )),
     }
 }
 
