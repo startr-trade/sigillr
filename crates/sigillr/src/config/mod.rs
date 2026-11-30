@@ -555,9 +555,13 @@ fn database_tls(raw: &mut Raw, db: Database) -> Option<sigillr_pg::DbTls> {
     let ca = setting(ca_env).expect("a setting in SETTINGS");
     match (mode, raw.text(ca_env).is_some()) {
         (DbTlsMode::VerifyFull, false) => {
-            raw.err
-                .missing_while
-                .push((ca, format!("required while {tls_env} is verify-full")));
+            raw.err.missing_while.push((
+                ca,
+                format!(
+                    "required while {tls_env} is verify-full; give the CA file, or set {tls_env} \
+                     to off for a connection without TLS"
+                ),
+            ));
             None
         }
         (DbTlsMode::VerifyFull, true) => raw.parse(ca_env, |t| {

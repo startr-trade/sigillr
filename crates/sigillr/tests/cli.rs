@@ -258,7 +258,8 @@ fn migrate_without_ca_file_exits_config() {
     assert!(
         said.contains(
             "missing setting SIGILLR_PRIVATE_DATABASE_CA_FILE \
-             (required while SIGILLR_PRIVATE_DATABASE_TLS is verify-full)"
+             (required while SIGILLR_PRIVATE_DATABASE_TLS is verify-full; give the CA file, \
+             or set SIGILLR_PRIVATE_DATABASE_TLS to off for a connection without TLS)"
         ),
         "{said}"
     );

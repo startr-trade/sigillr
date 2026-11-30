@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- PostgreSQL connections verify the server's certificate by default; an upgraded instance needs a CA file or the TLS mode set to off for each database (MNT-004).
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

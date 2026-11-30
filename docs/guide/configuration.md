@@ -290,6 +290,18 @@ name the certificate names, never an IP address it does not list.
 - A provider whose certificate does not carry the connection host name cannot pass verification.
   Use its DNS-name certificate mode or its proxy.
 
+**Upgrading from 0.2.0.** 0.2.0 reached PostgreSQL without TLS, and the TLS settings now
+default to `verify-full`, so an instance started with its 0.2.0 environment is refused, printing
+for each database `missing setting SIGILLR_INDEX_DATABASE_CA_FILE (required while
+SIGILLR_INDEX_DATABASE_TLS is verify-full; give the CA file, or set SIGILLR_INDEX_DATABASE_TLS to
+off for a connection without TLS)` (and the same for `SIGILLR_PRIVATE_DATABASE_…`). For each
+database add one of:
+
+- `SIGILLR_…_DATABASE_CA_FILE`, the path of the database's CA certificate, to keep the default
+  `verify-full`; or
+- `SIGILLR_…_DATABASE_TLS=off`, for a database on the same node or a network you alone control,
+  as described above.
+
 Sigillr has no unverified mode. A URL may say `sslmode=verify-full` with TLS on, or
 `sslmode=disable` with TLS off, so one URL can serve `pg_dump`. Any other `sslmode`, and any other
 `ssl…` parameter in the URL (`sslrootcert`, `sslcert`, …), is refused at start. Each process logs

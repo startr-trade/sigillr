@@ -788,7 +788,8 @@ fn database_ca_file_required_when_tls_on() {
     ] {
         assert!(
             text.contains(&format!(
-                "missing setting {ca} (required while {tls} is verify-full)"
+                "missing setting {ca} (required while {tls} is verify-full; give the CA file, \
+                 or set {tls} to off for a connection without TLS)"
             )),
             "{text}"
         );
