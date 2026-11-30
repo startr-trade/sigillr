@@ -5,7 +5,9 @@
 # Service is cluster-internal only: OTLP on 4317 is admitted from Sigillr's server pods alone,
 # and Grafana on 3000 from pods of the namespace (reach it with `kubectl port-forward`). Grafana
 # describes the image as for development and testing; its data is on a 50Gi claim of the default
-# class. Its memory is part of the guide's sizing (docs/guide/sizing.md).
+# class. Its memory is part of the guide's sizing (docs/guide/sizing.md). It runs as uid 10001 on
+# a read-only root: /data, /tmp and /var/tempo are its only writable paths (checked with the
+# pinned image: ready in 5 s).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -80,11 +82,16 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: tmp, mountPath: /tmp }
+            # Tempo's shutdown marker; the root filesystem is read-only.
+            - { name: tempo, mountPath: /var/tempo }
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: otel-lgtm
         - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tempo
           emptyDir:
             sizeLimit: 1Gi
 ---
