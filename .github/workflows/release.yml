@@ -78,8 +78,11 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # MNT-007: the Linux binary is built once, in the image the Dockerfile's builder uses
+          # (the digest of its `chef` stage), and shared by the archive and the container image.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
+            container: rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
           - target: x86_64-apple-darwin
             os: macos-15
           - target: aarch64-apple-darwin
@@ -98,7 +101,8 @@ jobs:
       # Reads main's cache only: a release run never writes one.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: release-${{ matrix.target }}
+          # The Linux binary is built on Debian, so its cache is never read by a build on another system.
+          key: release-${{ matrix.target }}${{ matrix.container && '-debian12' || '' }}
           save-if: false
       - name: add target
         shell: bash
@@ -114,8 +118,32 @@ jobs:
           fi
           echo "VERSION=${version}" >> "$GITHUB_ENV"
       - name: build
+        if: ${{ !matrix.container }}
         shell: bash
         run: cargo build --release --locked -p sigillr --target "$TARGET"
+      # A bind-mounted run, not a `container:` job, so the job's actions (checkout, cache, upload) run
+      # on the runner. It runs as the runner's user so the files it writes stay removable. The run
+      # also copies libgcc_s.so.1 and its package record out of the builder, for the image.
+      - name: build (Debian builder)
+        if: ${{ matrix.container }}
+        shell: bash
+        env:
+          BUILDER: ${{ matrix.container }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
+            -e HOME=/tmp -e CARGO_HOME=/tmp/cargo-home -e CARGO_INCREMENTAL=0 \
+            -e RUSTUP_TOOLCHAIN=1.99.0 -e CARGO_TERM_COLOR=always \
+            "$BUILDER" sh -c 'cargo build --release --locked -p sigillr --target x86_64-unknown-linux-gnu \
+              && mkdir -p target/image-bin \
+              && cp /lib/x86_64-linux-gnu/libgcc_s.so.1 target/image-bin/ \
+              && dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status'
+      # The archive and the image hold the same stripped file.
+      - name: strip
+        if: ${{ matrix.container }}
+        shell: bash
+        run: |
+          strip "target/${TARGET}/release/sigillr"
+          cp "target/${TARGET}/release/sigillr" target/image-bin/sigillr
       - name: package (unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -147,6 +175,13 @@ jobs:
         with:
           name: sigillr-${{ matrix.target }}
           path: dist/*
+          if-no-files-found: error
+      # Named so that no `sigillr-*` pattern takes it: artifact-scan and publish never see it (DEF-020).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.container }}
+        with:
+          name: image-binary
+          path: target/image-bin/*
           if-no-files-found: error
 
   # B-027: the CycloneDX SBOM is attached to every release.

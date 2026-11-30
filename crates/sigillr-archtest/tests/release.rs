@@ -599,3 +599,98 @@ fn release_runs_use_pipefail() {
         );
     }
 }
+
+/// The `sha256:` digest of the Dockerfile's `chef` stage image.
+fn chef_digest() -> String {
+    let dockerfile = read("Dockerfile");
+    let from = dockerfile
+        .lines()
+        .find(|l| l.starts_with("FROM ") && l.trim_end().ends_with(" AS chef"))
+        .expect("the Dockerfile has a `chef` stage");
+    from.split_once("@sha256:")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .expect("the chef stage is pinned by digest")
+        .to_string()
+}
+
+/// MNT-007 R-3 (build half). The Linux binary is built once: the `build` job's Linux entry runs the
+/// build with `docker run` of the image whose digest is the Dockerfile's `chef` stage digest, strips
+/// the binary before the archive is packaged, and uploads `image-binary`; no other job uploads it,
+/// and no `sigillr-*` pattern matches that name.
+#[test]
+fn release_linux_binary_is_built_once_in_the_builder_image() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let digest = chef_digest();
+    let container = build
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("container:"))
+        .map(str::trim)
+        .expect("the Linux matrix entry names a `container`");
+    assert!(
+        container.starts_with("rust:1.99.0-bookworm@sha256:")
+            && container.ends_with(digest.as_str()),
+        "the build container {container} is not the Dockerfile's chef image (digest {digest})"
+    );
+    assert!(
+        build.contains("docker run --rm") && build.contains("\"$BUILDER\""),
+        "the Linux build runs `docker run` of the matrix container"
+    );
+    assert!(
+        build.contains("-e RUSTUP_TOOLCHAIN=1.99.0"),
+        "the container build names the toolchain the image has"
+    );
+    let pos = |needle: &str| {
+        build
+            .find(needle)
+            .unwrap_or_else(|| panic!("the build job has no `{needle}`"))
+    };
+    let (builder, strip, package) = (
+        pos("name: build (Debian builder)"),
+        pos("name: strip"),
+        pos("name: package (unix)"),
+    );
+    assert!(
+        builder < strip && strip < package,
+        "the binary is built, then stripped, then packaged"
+    );
+    assert!(build.contains("strip \"target/${TARGET}/release/sigillr\""));
+    assert!(build.contains("target/image-bin/sigillr"));
+    assert!(build.contains("libgcc_s.so.1") && build.contains("dpkg-query -s libgcc-s1"));
+    let host_build = build
+        .lines()
+        .position(|l| {
+            l.contains("run: cargo build --release --locked -p sigillr --target \"$TARGET\"")
+        })
+        .expect("the other systems build on the runner");
+    assert!(
+        build
+            .lines()
+            .take(host_build)
+            .rev()
+            .take(3)
+            .any(|l| l.contains("if: ${{ !matrix.container }}")),
+        "the runner build is skipped for the entry with a container"
+    );
+    for (name, job) in &jobs {
+        let uploads = job.body.contains("name: image-binary");
+        assert_eq!(
+            uploads,
+            name == "build",
+            "only the `build` job uploads image-binary (checked job: {name})"
+        );
+    }
+    // `pattern: sigillr-*` is a glob over artifact names: image-binary must not match it.
+    for l in text.lines().filter(|l| l.trim().starts_with("pattern:")) {
+        let prefix = l
+            .trim()
+            .trim_start_matches("pattern:")
+            .trim()
+            .trim_end_matches('*');
+        assert!(
+            !"image-binary".starts_with(prefix),
+            "`{l}` would take image-binary"
+        );
+    }
+}
