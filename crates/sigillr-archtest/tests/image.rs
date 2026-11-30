@@ -1323,3 +1323,177 @@ fn release_downloads_name_what_they_take() {
         }
     }
 }
+
+/// The body of `resource "<kind>" "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
+fn tf_resource<'a>(text: &'a str, kind: &str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("resource \"{kind}\" \"{name}\" {{"))?;
+    let body = &text[start..];
+    let end = body.find("\n}").map_or(body.len(), |e| e + 2);
+    Some(&body[..end])
+}
+
+/// FTR-016 R-1. The form-token key is made by the module only when `generate_secrets` is on (off
+/// by default), and the example Secret still lists the key for an operator who brings it.
+#[test]
+fn module_generates_form_token_key_only_when_asked() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let body = tf_variable(&vars, "generate_secrets").expect("variable generate_secrets");
+    assert!(
+        body.contains("default     = false"),
+        "generate_secrets must default to false"
+    );
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    let res = tf_resource(&secrets, "random_bytes", "csrf_key").expect("random_bytes csrf_key");
+    assert!(
+        res.contains("count  = var.generate_secrets ? 1 : 0"),
+        "random_bytes.csrf_key is not counted on generate_secrets"
+    );
+    assert!(res.contains("length = 32"));
+    let example = read("deploy/k8s/secrets.example.yaml");
+    assert!(
+        example.contains("\n  SIGILLR_CSRF_KEY: \"\""),
+        "secrets.example.yaml no longer lists SIGILLR_CSRF_KEY"
+    );
+}
+
+/// FTR-016 R-2 (supporting). The two high-value keys and the encryption assertion default to
+/// false, and each key's resource refuses to plan without the assertion.
+#[test]
+fn high_value_keys_have_preconditions_and_default_off() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    for name in [
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("variable {name}"));
+        assert!(body.contains("type        = bool"), "{name} is not a bool");
+        assert!(
+            body.contains("default     = false"),
+            "{name} must default to false"
+        );
+    }
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    for (kind, name, switch) in [
+        ("random_bytes", "seal_key", "generate_seal_key"),
+        (
+            "tls_private_key",
+            "registry_signing",
+            "generate_registry_signing_key",
+        ),
+    ] {
+        let res = tf_resource(&secrets, kind, name).unwrap_or_else(|| panic!("{kind}.{name}"));
+        assert!(
+            res.contains(&format!("count     = var.{switch} ? 1 : 0"))
+                || res.contains(&format!("count  = var.{switch} ? 1 : 0"))
+        );
+        assert!(
+            res.contains("precondition {"),
+            "{kind}.{name} has no precondition"
+        );
+        assert!(
+            res.contains("condition     = var.state_encryption_configured"),
+            "{kind}.{name}: the precondition does not test var.state_encryption_configured"
+        );
+        assert!(
+            res.contains("state encryption"),
+            "{kind}.{name}: the message must name state encryption"
+        );
+    }
+    let seal = tf_resource(&secrets, "random_bytes", "seal_key").expect("seal_key");
+    assert!(
+        seal.contains("prevent_destroy = true"),
+        "the sealing key must not be replaceable by a plan (no re-seal command)"
+    );
+    let refuse = tf_resource(&secrets, "terraform_data", "refuse_unusable_combinations")
+        .expect("refuse_unusable_combinations");
+    assert!(
+        refuse.contains("local.signers != \"\"") && refuse.contains("registry_allowed_signers")
+    );
+}
+
+/// FTR-016 R-3. The module makes no certificate, no audit credential and no database address; its
+/// only `tls_private_key` is the registry signing key.
+#[test]
+fn module_generates_no_certificates_or_audit_credentials() {
+    for file in ["secrets.tf", "main.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        for bad in [
+            "tls_self_signed_cert",
+            "tls_locally_signed_cert",
+            "tls_cert_request",
+            "SIGILLR_AUDIT_S3",
+            "_DATABASE_URL",
+        ] {
+            assert!(!text.contains(bad), "{file} contains {bad}");
+        }
+    }
+    let mut keys = vec![];
+    for file in ["secrets.tf", "main.tf", "outputs.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        keys.extend(
+            text.lines()
+                .filter(|l| l.starts_with("resource \"tls_private_key\""))
+                .map(str::to_owned),
+        );
+    }
+    assert_eq!(
+        keys,
+        ["resource \"tls_private_key\" \"registry_signing\" {"],
+        "the module's only tls_private_key is registry_signing"
+    );
+}
+
+/// FTR-016 R-4 (supporting). Every text anchor the module replaces is present exactly once in the
+/// manifest it edits, and the module names the same anchor.
+#[test]
+fn generated_secret_wiring_anchors_exist() {
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let init = read("deploy/k8s/dev/registry-init.yaml");
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    // (manifest text, the anchor in it, the anchor as the module writes it).
+    let mut anchors: Vec<(&str, String, String)> = vec![];
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        let a = format!("              - {{ key: {k}, path: {k} }}\n");
+        anchors.push((&deployment, a.clone(), a));
+    }
+    for a in [
+        "        - name: audit\n          secret:\n",
+        "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
+    ] {
+        anchors.push((&deployment, a.to_owned(), a.to_owned()));
+    }
+    anchors.push((
+        &init,
+        "        - name: signing-key\n          secret:\n            secretName: sigillr\n".to_owned(),
+        "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n".to_owned(),
+    ));
+    for (text, in_yaml, in_module) in anchors {
+        assert_eq!(
+            text.matches(&in_yaml).count(),
+            1,
+            "manifest anchor is not present exactly once: {in_yaml:?}"
+        );
+        let escaped = in_module.replace('\n', "\\n");
+        assert!(
+            main.contains(&escaped),
+            "main.tf does not name the anchor {escaped:?}"
+        );
+    }
+    // The three keys the module can generate are keys of the example Secret.
+    let example = read("deploy/k8s/secrets.example.yaml");
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        assert!(
+            example.contains(&format!("\n  {k}: \"\"")),
+            "secrets.example.yaml lacks {k}"
+        );
+    }
+}

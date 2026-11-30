@@ -40,7 +40,28 @@ locals {
     SIGILLR_INDEX_DATABASE_TLS   = "off"
     SIGILLR_PRIVATE_DATABASE_TLS = "off"
   }
-  doc = { for name, text in local.raw : name => yamldecode(text) }
+
+  # FTR-016: text edits that move each generated key from Secret secret_name to Secret
+  # generated_secret_name. Each applies only when its key is generated; each anchor is an exact
+  # line of the manifest (the archtest generated_secret_wiring_anchors_exist fails when one is
+  # missing or repeated, so a reformatted manifest cannot silently skip the wiring).
+  generated_items = join("\n", [for k in local.generated_keys : "              - { key: ${k}, path: ${k} }"])
+  deployment_1    = var.generate_secrets ? replace(local.raw["deployment"], "              - { key: SIGILLR_CSRF_KEY, path: SIGILLR_CSRF_KEY }\n", "") : local.raw["deployment"]
+  deployment_2    = var.generate_seal_key ? replace(local.deployment_1, "              - { key: SIGILLR_SEAL_KEY, path: SIGILLR_SEAL_KEY }\n", "") : local.deployment_1
+  deployment_3    = var.generate_registry_signing_key ? replace(local.deployment_2, "              - { key: registry-signing-key, path: registry-signing-key }\n", "") : local.deployment_2
+  deployment_4 = !local.generate_any ? local.deployment_3 : replace(local.deployment_3,
+    "        - name: audit\n          secret:\n",
+  "        - name: generated\n          secret:\n            secretName: ${var.generated_secret_name}\n            items:\n${local.generated_items}\n        - name: audit\n          secret:\n")
+  deployment = !local.generate_any ? local.deployment_4 : replace(local.deployment_4,
+    "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
+  "            - { name: generated, mountPath: /run/secrets/sigillr-generated, readOnly: true }\n            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n")
+  # The development registry-init Job reads the signing key from the generated Secret.
+  registry_init_text = !var.generate_registry_signing_key || !var.dev_postgres ? "" : replace(local.raw["dev/registry-init"],
+    "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n",
+  "        - name: signing-key\n          secret:\n            secretName: ${var.generated_secret_name}\n")
+  adapted = merge(local.raw, { deployment = local.deployment },
+  var.generate_registry_signing_key && var.dev_postgres ? { "dev/registry-init" = local.registry_init_text } : {})
+  doc = { for name, text in local.adapted : name => yamldecode(text) }
 
   # Development only: empty unless dev_postgres is on.
   registry_init = [for n in local.dev_files : local.doc[n]]
@@ -49,7 +70,7 @@ locals {
     data = merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows)
+    }, local.database_tls_rows, local.generated_file_rows)
   })
 
   # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the
@@ -59,7 +80,7 @@ locals {
       SIGILLR_SYNC_UPSTREAM   = "${var.public_origin}/registry.git"
       SIGILLR_SYNC_INSTANCE   = var.public_origin
       SIGILLR_SYNC_CONNECT_TO = "sigillr.${var.namespace}.svc.cluster.local:443"
-      allowed_signers         = var.registry_allowed_signers
+      allowed_signers         = local.signers
       "ca.pem"                = var.sync_ca_pem
     })
   })
