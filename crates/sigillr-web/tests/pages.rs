@@ -91,6 +91,7 @@ impl Site {
             csrf: Arc::new(CsrfKey::new([7; 32])),
             clock,
             metrics: sigillr_telemetry::Metrics::noop(),
+            limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
             origins: Origins {
                 public: PUBLIC_ORIGIN.to_owned(),
                 cert: "https://cert.sigillr.test".to_owned(),

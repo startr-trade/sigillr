@@ -98,6 +98,7 @@ async fn lookup_resolves_ssh_keys() {
         metrics: Metrics::noop(),
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
     });
 
     let c = reg

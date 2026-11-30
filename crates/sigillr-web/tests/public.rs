@@ -67,6 +67,7 @@ impl Env {
             metrics: Metrics::noop(),
             readiness: Arc::new(Ready),
             ca_status: None,
+            limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
         };
         let pages = public_page_routes(PublicState {
             api: state.clone(),

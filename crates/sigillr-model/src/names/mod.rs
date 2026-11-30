@@ -184,6 +184,13 @@ pub fn screen_text(input: &str) -> Result<(), Reason> {
     screen(input, &n, None)
 }
 
+/// The fold an upheld appeal's allowance is keyed on (FEAT-048): NFKC, whitespace runs collapsed
+/// and the ends trimmed, then lowercase. The same value folds the same way at the appeal's
+/// decision and at the later sign-up.
+pub fn fold(input: &str) -> String {
+    normalise::stored_form(input).to_lowercase()
+}
+
 /// [`check_user_id`] with every step except the one rule (`allowed`) an upheld appeal overrode.
 /// `HiddenCharacters` and `Syntax` are never skipped.
 pub fn check_user_id_allowing(input: &str, allowed: &Reason) -> Result<UserId, Refusal> {
@@ -328,5 +335,21 @@ impl<'a> Gate<'a> {
             Some(a) if a.is_allowable() && discriminant(a) == discriminant(&reason) => Ok(()),
             _ => Err(reason),
         }
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::fold;
+
+    #[test]
+    fn fold_is_nfkc_then_lowercase() {
+        // Fullwidth letters fold to ASCII under NFKC, then lowercase.
+        assert_eq!(fold("ＡＬＩＣＥ"), "alice");
+        assert_eq!(fold("Alice-At-Example"), "alice-at-example");
+        // Whitespace runs collapse and the ends are trimmed, as in the stored form.
+        assert_eq!(fold("  Jane   Doe "), "jane doe");
+        // The same value typed two ways folds the same.
+        assert_eq!(fold("ﬁne"), fold("FINE"));
     }
 }

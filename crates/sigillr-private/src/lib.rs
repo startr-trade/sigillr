@@ -30,6 +30,7 @@ mod lock;
 mod logout_outbox;
 #[doc(hidden)]
 pub mod migrate;
+mod moderation;
 mod oidc_clients;
 mod op_outbox;
 mod passkeys;
@@ -55,6 +56,10 @@ pub use key_tickets::{
 };
 pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
+pub use moderation::{
+    AppealRow, AppealStatus, DecisionKind, Moderation, NewAppeal, NewReport, PurgeCount,
+    ReportReason, ReportRow, ReportStatus, field_as_str, parse_field,
+};
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
 pub use passkeys::{
@@ -404,6 +409,12 @@ impl PrivateStore {
     /// The signing-key challenges (FEAT-041); `delete_user` covers them by their `user_id`.
     pub fn key_challenges(&self) -> KeyChallenges<'_> {
         KeyChallenges::new(&self.pool)
+    }
+
+    /// Impersonation reports, name-refusal appeals and allowances (FEAT-048). No table has a
+    /// `user_id` column, so `delete_user` leaves them to their own retention.
+    pub fn moderation(&self) -> Moderation<'_> {
+        Moderation::new(&self.pool)
     }
 
     /// The refresh tokens, stored only as hashes.

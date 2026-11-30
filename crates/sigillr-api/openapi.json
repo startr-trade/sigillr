@@ -537,6 +537,158 @@
         }
       }
     },
+    "/v1/appeals": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`POST /v1/appeals`: appeals the refusal of a user_id or pseudonym. The value is typed\nagain; the answer holds a token, shown once, that reads the decision.",
+        "operationId": "file_appeal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameAppealRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded; the token is shown only now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameAppealFiled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_kind`, `too_long` or `note_rejected`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_refused`: the value is accepted; nothing to appeal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_appealable`, with `reason`: `rule_never_overridden` (hidden characters or the user_id grammar), `refused_by_several_rules` (an appeal allows one rule only) or `user_id_never_reused` (the user_id belongs to an identity)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many appeals from this network; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was recorded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/appeals/{appeal_id}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`GET /v1/appeals/{appeal_id}`: the appeal's status, for the holder of its token\n(`Authorization: Bearer <token>`).",
+        "operationId": "appeal_status",
+        "parameters": [
+          {
+            "name": "appeal_id",
+            "in": "path",
+            "description": "The appeal's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`Bearer <token>`: the token the appeal's receipt showed",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The appeal's status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameAppealState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no appeal with this id and token (or it was purged)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -955,10 +1107,120 @@
           }
         }
       }
+    },
+    "/v1/reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`POST /v1/reports`: reports a registered identity for impersonation. Nothing about the\nreporter is kept; the report is dated by day only.",
+        "operationId": "file_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbuseReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded for the maintainers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportFiled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_reason`, or `note_rejected`: the note is too long or holds contact details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no identity has this user_id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many reports from this network; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was recorded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AbuseReportFiled": {
+        "type": "object",
+        "description": "The `201` body of `POST /v1/reports`.",
+        "required": [
+          "report_id"
+        ],
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The report's id."
+          }
+        }
+      },
+      "AbuseReportRequest": {
+        "type": "object",
+        "description": "The body of `POST /v1/reports`.",
+        "required": [
+          "target",
+          "reason"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the maintainers should know, at most 500 characters, with no contact details."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why: `impersonation`."
+          },
+          "target": {
+            "type": "string",
+            "description": "The reported identity's user_id."
+          }
+        }
+      },
       "AuthorisationJson": {
         "type": "object",
         "description": "One authorisation in the JSON answer.",
@@ -1891,6 +2153,75 @@
           }
         }
       },
+      "NameAppealFiled": {
+        "type": "object",
+        "description": "The `201` body of `POST /v1/appeals`: the token is shown once.",
+        "required": [
+          "appeal_id",
+          "token",
+          "notice"
+        ],
+        "properties": {
+          "appeal_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The appeal's id."
+          },
+          "notice": {
+            "type": "string",
+            "description": "What to do with the token."
+          },
+          "token": {
+            "type": "string",
+            "description": "The secret that reads the appeal's status; shown only now, so keep it."
+          }
+        }
+      },
+      "NameAppealRequest": {
+        "type": "object",
+        "description": "The body of `POST /v1/appeals`.",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Which value was refused: `user_id` or `pseudonym`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it should be allowed, at most 500 characters, with no contact details."
+          },
+          "value": {
+            "type": "string",
+            "description": "The refused value, typed again."
+          }
+        }
+      },
+      "NameAppealState": {
+        "type": "object",
+        "description": "The `200` body of `GET /v1/appeals/{appeal_id}`.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "decision_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The maintainers' note, once decided."
+          },
+          "status": {
+            "type": "string",
+            "description": "`open`, `upheld` or `rejected`."
+          }
+        }
+      },
       "NoticeBody": {
         "type": "object",
         "description": "The notice as `GET /notice/permanence` returns it.",
@@ -2156,6 +2487,13 @@
           "detail": {
             "type": "string",
             "description": "What went wrong, for people."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, more precisely than `code`, where a code has several causes (FEAT-048:\n`not_appealable` with `rule_never_overridden`, `refused_by_several_rules` or\n`user_id_never_reused`)."
           },
           "registry_commit": {
             "type": [

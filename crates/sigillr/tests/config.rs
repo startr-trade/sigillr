@@ -889,3 +889,74 @@ fn database_url_sslmode_conflict_refused() {
     );
     Config::from_map(&v).expect("sslmode=verify-full with TLS verify-full");
 }
+
+/// FEAT-048 R-1 support: the rate limits are read as `<max>/<seconds>`, with their documented
+/// defaults, and a malformed limit or prefix is refused by name.
+#[test]
+fn limit_spec_parses() {
+    use sigillr_api::ratelimit::{Class, Limit, parse_limit};
+
+    assert_eq!(
+        parse_limit("5/3600"),
+        Ok(Limit {
+            max: 5,
+            window: Duration::from_secs(3600)
+        })
+    );
+    assert_eq!(
+        parse_limit(" 120 / 60 ").map(|l| (l.max, l.window.as_secs())),
+        Ok((120, 60))
+    );
+    for bad in [
+        "", "5", "5/", "/60", "0/60", "5/0", "-1/60", "5/1h", "a/b", "5/60/1",
+    ] {
+        assert!(parse_limit(bad).is_err(), "{bad:?} accepted");
+    }
+
+    let c = Config::from_map(&required()).expect("defaults");
+    let l = &c.limits;
+    let at = |class| {
+        l.limits
+            .get(&class)
+            .map(|l: &Limit| (l.max, l.window.as_secs()))
+    };
+    assert_eq!(at(Class::Signup), Some((5, 3600)));
+    assert_eq!(at(Class::Report), Some((10, 86_400)));
+    assert_eq!(at(Class::Appeal), Some((3, 86_400)));
+    assert_eq!(at(Class::Directory), Some((120, 60)));
+    assert_eq!(at(Class::Invite), Some((50, 86_400)));
+    assert_eq!((l.v4_prefix, l.v6_prefix, l.max_entries), (32, 64, 100_000));
+    let m = &c.moderation;
+    assert_eq!(
+        (
+            m.report_retention_days,
+            m.appeal_retention_days,
+            m.allowance_days
+        ),
+        (90, 30, 30)
+    );
+
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP".into(), "2/60".into());
+    vars.insert("SIGILLR_LIMIT_V6_PREFIX".into(), "48".into());
+    let c = Config::from_map(&vars).expect("valid limits");
+    assert_eq!(
+        c.limits
+            .limits
+            .get(&Class::Signup)
+            .map(|l| (l.max, l.window.as_secs())),
+        Some((2, 60))
+    );
+    assert_eq!(c.limits.v6_prefix, 48);
+
+    vars.insert("SIGILLR_LIMIT_SIGNUP".into(), "five an hour".into());
+    vars.insert("SIGILLR_LIMIT_V4_PREFIX".into(), "33".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert_eq!(e.invalid.len(), 2, "{text}");
+    assert!(text.contains("SIGILLR_LIMIT_SIGNUP"), "{text}");
+    assert!(
+        text.contains("SIGILLR_LIMIT_V4_PREFIX") && text.contains("at most 32"),
+        "{text}"
+    );
+}
