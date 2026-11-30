@@ -1497,3 +1497,79 @@ fn generated_secret_wiring_anchors_exist() {
         );
     }
 }
+
+/// FTR-016 R-5 (supporting). The example environment ties the module's encryption assertion to a
+/// real block: the `encryption` block (commented, ready to uncomment) enforces encryption of state
+/// and plan with a passphrase of at least 16 characters; the assertion is passed through from a
+/// variable that defaults to false and is never a literal `true` in `main.tf`; every generation
+/// switch defaults to false and is shown false in the tfvars example.
+#[test]
+fn example_env_ties_state_encryption_to_the_module_assertion() {
+    let main = read("deploy/tofu/envs/example/main.tf");
+    let vars = read("deploy/tofu/envs/example/variables.tf");
+    let tfvars = read("deploy/tofu/envs/example/terraform.tfvars.example");
+    // The block with its leading comment marks removed, as an operator would uncomment it.
+    let uncommented: String = main
+        .lines()
+        .map(|l| l.trim_start().strip_prefix("# ").unwrap_or(l.trim_start()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in [
+        "encryption {",
+        "key_provider \"pbkdf2\" \"state\" {",
+        "passphrase = var.state_passphrase",
+        "method \"aes_gcm\" \"state\" {",
+        "variable \"state_passphrase\" {",
+        "sensitive   = true",
+        "length(var.state_passphrase) >= 16",
+    ] {
+        assert!(
+            uncommented.contains(needle),
+            "envs/example/main.tf lacks `{needle}`"
+        );
+    }
+    for block in ["state {", "plan {"] {
+        let at = uncommented
+            .find(&format!("\n    {block}"))
+            .unwrap_or_else(|| panic!("the encryption block has no `{block}`"));
+        let body = &uncommented[at..];
+        let body = &body[..body.find('}').unwrap_or(body.len())];
+        assert!(
+            body.contains("enforced = true"),
+            "`{block}` of the encryption block is not enforced"
+        );
+    }
+    assert!(
+        main.contains("KMS") || main.contains("kms"),
+        "the block's comment names no KMS provider"
+    );
+    assert!(
+        main.contains("state_encryption_configured   = var.state_encryption_configured"),
+        "the assertion must be passed through from a variable"
+    );
+    for l in main.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        assert!(
+            !(l.contains("state_encryption_configured") && l.contains("= true")),
+            "envs/example/main.tf sets the encryption assertion to a literal true: {l}"
+        );
+    }
+    for name in [
+        "generate_secrets",
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("envs/example lacks {name}"));
+        assert!(
+            body.contains("default     = false"),
+            "envs/example: {name} must default to false"
+        );
+        assert!(
+            tfvars.contains(&format!("{name}"))
+                && tfvars
+                    .lines()
+                    .any(|l| l.starts_with(name) && l.trim_end().ends_with("= false")),
+            "terraform.tfvars.example does not show {name} = false"
+        );
+    }
+}
