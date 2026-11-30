@@ -1,5 +1,6 @@
 # Non-secret settings (FEAT-022 names). Secrets are in Secret sigillr (secrets.example.yaml).
-# The OpenTofu module writes SIGILLR_PUBLIC_ORIGIN and SIGILLR_CERT_ORIGIN from its inputs.
+# The OpenTofu module writes SIGILLR_PUBLIC_ORIGIN and SIGILLR_CERT_ORIGIN from its inputs; applying this
+# file by hand, add both rows (https://host[:port]).
 apiVersion: v1
 kind: ConfigMap
 metadata:

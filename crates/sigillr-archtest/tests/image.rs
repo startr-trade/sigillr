@@ -1811,3 +1811,117 @@ fn module_refuses_high_value_keys_without_state_encryption() {
     );
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// The `metadata.name` of a manifest document (its first `  name: ` line).
+fn doc_name(doc: &str) -> &str {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("  name: "))
+        .unwrap_or("?")
+        .trim()
+}
+
+/// DEF-027 R-1. Every workload document under `deploy/k8s` switches service links off once, so a
+/// Service named `sigillr` injects no `SIGILLR_*` variables into its pods.
+#[test]
+fn k8s_pods_disable_service_links() {
+    let mut workloads = 0;
+    for (path, doc) in k8s_docs() {
+        let Some(kind) = kind_of(&doc) else { continue };
+        if !matches!(
+            kind,
+            "Deployment" | "Job" | "StatefulSet" | "DaemonSet" | "Pod"
+        ) {
+            continue;
+        }
+        workloads += 1;
+        let n = doc
+            .lines()
+            .filter(|l| *l == "      enableServiceLinks: false")
+            .count();
+        assert_eq!(
+            n,
+            1,
+            "{path}: {kind} {} must set `enableServiceLinks: false` once in its pod spec",
+            doc_name(&doc)
+        );
+    }
+    assert!(
+        workloads >= 4,
+        "found only {workloads} workloads under deploy/k8s"
+    );
+}
+
+/// The `(name, key, optional)` of every flow-style `configMapKeyRef: { … }` in a document.
+fn configmap_key_refs(doc: &str) -> Vec<(String, String, bool)> {
+    let mut out = vec![];
+    for line in doc.lines() {
+        let Some(rest) = line.split("configMapKeyRef:").nth(1) else {
+            continue;
+        };
+        let body = rest
+            .trim()
+            .trim_start_matches('{')
+            .split('}')
+            .next()
+            .unwrap_or("");
+        let mut name = String::new();
+        let mut key = String::new();
+        let mut optional = false;
+        for field in body.split(',') {
+            let Some((k, v)) = field.split_once(':') else {
+                continue;
+            };
+            let v = v.trim().trim_matches('"').to_string();
+            match k.trim() {
+                "name" => name = v,
+                "key" => key = v,
+                "optional" => optional = v == "true",
+                _ => {}
+            }
+        }
+        assert!(
+            !name.is_empty() && !key.is_empty(),
+            "a configMapKeyRef is not in the one-line form this test reads: `{}`",
+            line.trim()
+        );
+        out.push((name, key, optional));
+    }
+    out
+}
+
+/// DEF-027 R-4. Every reference to a key of ConfigMap `sigillr` names a key that the shipped
+/// `configmap.yaml` holds, or is optional: a missing required key stops the kubelet before the
+/// container starts, with nothing in its log.
+#[test]
+fn configmap_key_refs_resolve_or_are_optional() {
+    let cm = read("deploy/k8s/configmap.yaml");
+    let data = cm
+        .split("\ndata:\n")
+        .nth(1)
+        .expect("configmap.yaml has data");
+    let keys: Vec<&str> = data
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.trim().split_once(':').map(|(k, _)| k.trim()))
+        .collect();
+    assert!(
+        keys.contains(&"SIGILLR_LISTEN"),
+        "read no keys from configmap.yaml"
+    );
+    let mut refs = 0;
+    for (path, doc) in k8s_docs() {
+        for (name, key, optional) in configmap_key_refs(&doc) {
+            if name != "sigillr" {
+                continue;
+            }
+            refs += 1;
+            assert!(
+                optional || keys.contains(&key.as_str()),
+                "{path}: {} reads key {key} of ConfigMap sigillr, which configmap.yaml does not hold; \
+                 add the row or mark the reference `optional: true`",
+                doc_name(&doc)
+            );
+        }
+    }
+    assert!(refs > 0, "found no configMapKeyRef to ConfigMap sigillr");
+}

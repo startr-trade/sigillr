@@ -184,6 +184,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - **The registry signing key** is the path of an OpenSSH Ed25519 private key file. Its content is
   never printed.
 - **The log format** is `json` or `text`.
+- **The log filter** (`SIGILLR_LOG`): a successful run of a scheduled job whose interval is under
+  five minutes, and that took under a second, is logged at DEBUG (logout delivery, the operation
+  outbox, the recovery finaliser); `SIGILLR_LOG=info,sigillr_account::jobs=debug` brings those lines
+  back.
 
 ## Notes
 
@@ -352,3 +356,5 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   bind by challenge (FEAT-041).
 - `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
   signing-key challenge issued (FEAT-041).
+- `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
+  label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

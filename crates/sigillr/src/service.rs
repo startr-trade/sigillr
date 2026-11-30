@@ -372,6 +372,19 @@ impl Service {
                 tracing::error!(error = %e, "the TOTP key service cannot be used; two-factor is unavailable");
                 None
             });
+        // DEF-027: say once at start which way two-factor went (the engine's host only, never the
+        // token or its file's contents).
+        match (&transit, &sf.transit) {
+            (Some(_), Some(tc)) => tracing::info!(
+                host = tc.addr.host_str().unwrap_or(""),
+                mount = %tc.mount,
+                key = %tc.key,
+                "two-factor available: TOTP secrets and passkeys are sealed by the Transit engine"
+            ),
+            _ => tracing::warn!(
+                "two-factor, recovery codes and passkeys are unavailable: no Transit engine (set SIGILLR_TRANSIT_ADDR)"
+            ),
+        }
         let (sealer, key_ref): (Arc<dyn sigillr_pki::Sealer>, String) = match transit {
             Some(transit) => {
                 let key_ref = transit.key_ref().to_owned();

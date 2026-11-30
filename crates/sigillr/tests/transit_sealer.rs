@@ -5,7 +5,9 @@ mod support;
 
 use base64::Engine as _;
 use sigillr_pki::{SealError, SealPurpose, Sealer, SealerKind, TRANSIT_SCHEME};
+use std::sync::{Arc, Mutex, OnceLock};
 use support::transit::FakeTransit;
+use support::{Options, TestServer};
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -125,5 +127,86 @@ async fn transit_sealer_refuses_an_unknown_server_certificate() {
     assert_eq!(
         sealer.seal(SealPurpose::TotpSecret, b"u", b"x").await,
         Err(SealError::Unavailable)
+    );
+}
+
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every log line any test of this binary writes, captured at `trace`.
+fn captured_logs() -> Arc<Mutex<Vec<u8>>> {
+    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&buf);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || Capture(Arc::clone(&sink)))
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("one subscriber");
+        buf
+    })
+    .clone()
+}
+
+fn log_text(logs: &Arc<Mutex<Vec<u8>>>) -> String {
+    String::from_utf8_lossy(&logs.lock().unwrap()).into_owned()
+}
+
+const UNAVAILABLE: &str = "two-factor, recovery codes and passkeys are unavailable: no Transit engine (set SIGILLR_TRANSIT_ADDR)";
+const AVAILABLE: &str =
+    "two-factor available: TOTP secrets and passkeys are sealed by the Transit engine";
+
+/// DEF-027 R-3: a start without `SIGILLR_TRANSIT_ADDR` says once, at WARN, that two-factor is
+/// unavailable and names the setting; a start against a Transit engine says at INFO that it is
+/// available, with the engine's host and never its token.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn start_says_whether_two_factor_is_available() {
+    let logs = captured_logs();
+
+    let plain = TestServer::start_with_env::<String>(Options::default(), &[]).await;
+    let text = log_text(&logs);
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains(UNAVAILABLE)).collect();
+    assert_eq!(lines.len(), 1, "one unavailable line per start:\n{text}");
+    assert!(lines[0].contains("WARN"), "{}", lines[0]);
+    assert!(!text.contains(AVAILABLE), "{text}");
+    drop(plain);
+
+    let kms = FakeTransit::start().await;
+    let token = std::fs::read_to_string(&kms.token_file).unwrap();
+    let env = vec![
+        ("SIGILLR_TRANSIT_ADDR", kms.addr.to_string()),
+        (
+            "SIGILLR_TRANSIT_TOKEN_FILE",
+            kms.token_file.to_str().expect("utf-8").to_owned(),
+        ),
+        (
+            "SIGILLR_TRANSIT_CA_FILE",
+            kms.ca_file.to_str().expect("utf-8").to_owned(),
+        ),
+    ];
+    let _with = TestServer::start_with_env(Options::default(), &env).await;
+    let text = log_text(&logs);
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains(AVAILABLE)).collect();
+    assert_eq!(lines.len(), 1, "one available line:\n{text}");
+    assert!(lines[0].contains("INFO"), "{}", lines[0]);
+    let host = kms.addr.host_str().unwrap();
+    assert!(lines[0].contains(&format!("host={host}")), "{}", lines[0]);
+    assert!(!text.contains(token.trim()), "the token was logged");
+    assert_eq!(
+        text.lines().filter(|l| l.contains(UNAVAILABLE)).count(),
+        1,
+        "the Transit start logged the unavailable line too"
     );
 }

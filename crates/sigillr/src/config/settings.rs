@@ -228,3 +228,58 @@ pub const LENGTHEN_ONLY: &[&str] = &["SIGILLR_AUDIT_RETENTION"];
 pub fn setting(env: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|s| s.env == env)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SETTINGS;
+
+    /// Whether `name` has the shape of a variable Kubernetes injects for a Service (`N_SERVICE_HOST`,
+    /// `N_SERVICE_PORT[_<PORTNAME>]`, `N_PORT`, `N_PORT_<n>_<PROTO>[_PROTO|_PORT|_ADDR]`) for some
+    /// Service name `N`.
+    fn has_service_link_shape(name: &str) -> bool {
+        if name.ends_with("_SERVICE_HOST")
+            || name.ends_with("_PORT")
+            || name.contains("_SERVICE_PORT")
+        {
+            return true;
+        }
+        name.match_indices("_PORT_").any(|(at, m)| {
+            let rest = &name[at + m.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            digits > 0
+                && ["_TCP", "_UDP", "_SCTP"]
+                    .iter()
+                    .any(|p| rest[digits..].starts_with(p))
+        })
+    }
+
+    /// DEF-027 R-1 supporting. No setting name, nor a secret's `_FILE` form, has the shape of a
+    /// Kubernetes service variable, so an injected one can never be read as a setting.
+    #[test]
+    fn no_setting_has_a_service_link_shape() {
+        for probe in [
+            "SIGILLR_PORT",
+            "SIGILLR_SERVICE_HOST",
+            "SIGILLR_SERVICE_PORT",
+            "SIGILLR_SERVICE_PORT_HTTPS",
+            "SIGILLR_PORT_443_TCP",
+            "SIGILLR_PORT_443_TCP_ADDR",
+            "SIGILLR_PORT_53_UDP_PROTO",
+            "SIGILLR_PORT_9_SCTP_PORT",
+        ] {
+            assert!(has_service_link_shape(probe), "{probe} not recognised");
+        }
+        for s in SETTINGS {
+            let mut names = vec![s.env.to_string()];
+            if s.secret {
+                names.push(format!("{}_FILE", s.env));
+            }
+            for name in names {
+                assert!(
+                    !has_service_link_shape(&name),
+                    "{name} has the shape of a Kubernetes service variable"
+                );
+            }
+        }
+    }
+}

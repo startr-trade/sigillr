@@ -183,14 +183,32 @@ impl Scheduler {
         held.release().await;
         let took = self.clock.now() - started;
         match &result {
-            Ok(()) => tracing::info!(
-                job = job.name,
-                took_ms = took.whole_milliseconds(),
-                "job ran"
-            ),
+            Ok(()) => {
+                let took_std = Duration::try_from(took).unwrap_or(Duration::ZERO);
+                let took_ms = took.whole_milliseconds();
+                if run_level(job.every, took_std) == tracing::Level::DEBUG {
+                    tracing::debug!(job = job.name, took_ms, "job ran");
+                } else {
+                    tracing::info!(job = job.name, took_ms, "job ran");
+                }
+            }
             Err(e) => tracing::warn!(job = job.name, error = %e, "job failed"),
         }
         result
+    }
+}
+
+/// Runs of a job this frequent are routine: a successful one logs at DEBUG.
+pub const ROUTINE_BELOW: Duration = Duration::from_secs(300);
+/// A successful run that took this long logs at INFO whatever the interval.
+pub(crate) const SLOW_RUN: Duration = Duration::from_secs(1);
+
+/// The level of a successful run's "job ran" line.
+pub(crate) fn run_level(every: Duration, took: Duration) -> tracing::Level {
+    if every < ROUTINE_BELOW && took < SLOW_RUN {
+        tracing::Level::DEBUG
+    } else {
+        tracing::Level::INFO
     }
 }
 
@@ -407,5 +425,19 @@ mod tests {
         handle.await.unwrap();
         tokio::time::sleep(Duration::from_secs(100)).await;
         assert_eq!(a.load(Ordering::SeqCst), 3, "no run after shutdown");
+    }
+
+    /// DEF-027 R-5: a successful run of a job under five minutes that took under a second logs
+    /// at DEBUG; a slower job or a slow run logs at INFO.
+    #[test]
+    fn frequent_job_runs_log_at_debug() {
+        use tracing::Level;
+        let s = Duration::from_secs;
+        let ms = Duration::from_millis;
+        assert_eq!(run_level(s(1), ms(5)), Level::DEBUG);
+        assert_eq!(run_level(s(60), ms(5)), Level::DEBUG);
+        assert_eq!(run_level(s(1), ms(1500)), Level::INFO);
+        assert_eq!(run_level(s(300), ms(5)), Level::INFO);
+        assert_eq!(run_level(s(3600), ms(5)), Level::INFO);
     }
 }
