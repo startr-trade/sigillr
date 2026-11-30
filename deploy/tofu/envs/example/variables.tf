@@ -111,6 +111,12 @@ variable "generated_secret_name" {
   default     = "sigillr-generated"
 }
 
+variable "node_selector" {
+  description = "Labels a node must carry for Sigillr's pods (a Kubernetes nodeSelector); empty means any node. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
+  type        = map(string)
+  default     = {}
+}
+
 variable "transit_addr" {
   description = "The Transit engine's https address (OpenBao or Vault), for two-factor, recovery codes and passkeys; empty means none (a plan-time warning says so)."
   type        = string

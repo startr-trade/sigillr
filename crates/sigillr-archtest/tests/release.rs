@@ -616,22 +616,35 @@ fn chef_digest() -> String {
 /// MNT-007 R-3 (build half). The Linux binary is built once: the `build` job's Linux entry runs the
 /// build with `docker run` of the image whose digest is the Dockerfile's `chef` stage digest, strips
 /// the binary before the archive is packaged, and uploads `image-binary`; no other job uploads it,
-/// and no `sigillr-*` pattern matches that name.
+/// and no `sigillr-*` pattern matches that name. FTR-023: every Linux entry does so, for its own
+/// target, and uploads `image-binary-${{ matrix.docker_arch }}`.
 #[test]
 fn release_linux_binary_is_built_once_in_the_builder_image() {
     let text = read(".github/workflows/release.yml");
     let jobs = jobs(&text);
     let build = &jobs["build"].body;
     let digest = chef_digest();
-    let container = build
+    let containers: Vec<&str> = build
         .lines()
-        .find_map(|l| l.trim().strip_prefix("container:"))
+        .filter_map(|l| l.trim().strip_prefix("container:"))
         .map(str::trim)
-        .expect("the Linux matrix entry names a `container`");
+        .collect();
     assert!(
-        container.starts_with("rust:1.99.0-bookworm@sha256:")
-            && container.ends_with(digest.as_str()),
-        "the build container {container} is not the Dockerfile's chef image (digest {digest})"
+        !containers.is_empty(),
+        "the Linux matrix entries name a `container`"
+    );
+    for container in containers {
+        assert!(
+            container.starts_with("rust:1.99.0-bookworm@sha256:")
+                && container.ends_with(digest.as_str()),
+            "the build container {container} is not the Dockerfile's chef image (digest {digest})"
+        );
+    }
+    assert!(
+        build.contains("-e TARGET")
+            && build
+                .contains("sh -c 'cargo build --release --locked -p sigillr --target \"$TARGET\""),
+        "the container build takes the entry's target"
     );
     assert!(
         build.contains("docker run --rm") && build.contains("\"$BUILDER\""),
@@ -678,7 +691,7 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
     for (name, job) in &jobs {
         let lines: Vec<&str> = job.body.lines().collect();
         let uploads = lines.iter().enumerate().any(|(i, l)| {
-            l.trim() == "name: image-binary"
+            l.trim() == "name: image-binary-${{ matrix.docker_arch }}"
                 && lines[..i]
                     .iter()
                     .rev()
@@ -688,9 +701,13 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
         assert_eq!(
             uploads,
             name == "build",
-            "only the `build` job uploads image-binary (checked job: {name})"
+            "only the `build` job uploads image-binary-<arch> (checked job: {name})"
         );
     }
+    assert!(
+        build.contains("path: target/image-bin/\n"),
+        "the upload keeps the folder, so lib/<triple>/ is kept"
+    );
     let image = &jobs["image"].body;
     assert!(
         !image.contains("cargo build") && !image.contains("name: strip"),
@@ -709,8 +726,8 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
             .trim()
             .trim_end_matches('*');
         assert!(
-            !"image-binary".starts_with(prefix),
-            "`{l}` would take image-binary"
+            !"image-binary-".starts_with(prefix),
+            "`{l}` would take image-binary-<arch>"
         );
     }
 }
@@ -777,7 +794,11 @@ fn release_reuse_checks_files_before_use() {
         "the files are checked before the first compile step"
     );
     assert!(build.body.contains("--name \"sigillr-$TARGET\""));
-    assert!(build.body.contains("--name image-binary"));
+    assert!(
+        build
+            .body
+            .contains("--name \"image-binary-$WITH_IMAGE_BINARY\" --dir target/image-bin")
+    );
     // Every step that compiles, strips or packages is skipped when the files were reused.
     for step in [
         "name: build\n",
@@ -879,4 +900,122 @@ fn release_publish_verifies_once_per_commit() {
             .any(|l| l.contains("scripts/publish-crates.sh dry-run"))
     );
     assert!(!dry.iter().any(|l| l.contains("SKIP_VERIFY")));
+}
+
+/// The matrix entries of the `build` job: each `- target:` line and the lines after it.
+fn build_entries(build: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut in_include = false;
+    for l in build.lines() {
+        let t = l.trim();
+        if t == "include:" {
+            in_include = true;
+            continue;
+        }
+        if !in_include {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("- target:") {
+            out.push(format!("target: {}\n", rest.trim()));
+        } else if t.starts_with('#') {
+            continue;
+        } else if l.starts_with("          ") && !t.is_empty() && !out.is_empty() {
+            out.last_mut()
+                .expect("an entry")
+                .push_str(&format!("{t}\n"));
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// FTR-023 R-3. The release builds a Linux arm64 archive on an arm64 runner: the `build` matrix has
+/// `aarch64-unknown-linux-gnu` on `ubuntu-24.04-arm`; the `package (unix)` step, which writes the
+/// `.sha256`, excludes no Linux entry; and `publish` expects five archives.
+#[test]
+fn release_builds_linux_arm64_archive_with_checksum() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let entries = build_entries(build);
+    assert_eq!(entries.len(), 5, "five build entries: {entries:?}");
+    let arm = entries
+        .iter()
+        .find(|e| e.starts_with("target: aarch64-unknown-linux-gnu\n"))
+        .expect("a build entry for aarch64-unknown-linux-gnu");
+    assert!(
+        arm.contains("os: ubuntu-24.04-arm\n"),
+        "the Linux arm64 entry runs on ubuntu-24.04-arm: {arm}"
+    );
+    let package = build
+        .find("name: package (unix)")
+        .expect("a `package (unix)` step");
+    let step: Vec<&str> = build[package..].lines().take(4).collect();
+    let cond = step
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("if:"))
+        .map(str::trim)
+        .expect("package (unix) has its condition");
+    assert_eq!(
+        cond, "runner.os != 'Windows' && steps.reuse.outputs.reused != 'true'",
+        "package (unix) excludes no Linux entry"
+    );
+    assert!(
+        build[package..].contains(".tar.gz.sha256"),
+        "package (unix) writes the checksum file"
+    );
+    let publish = &jobs["publish"].body;
+    assert!(
+        publish.contains("| wc -l)\" -eq 5 || { echo \"expected five archives\"; exit 1; }"),
+        "publish checks for five archives"
+    );
+}
+
+/// FTR-023 R-5. A tag run takes each Linux platform's image binary from the dry run: both Linux
+/// entries name a `docker_arch`, the reuse step downloads `image-binary-$WITH_IMAGE_BINARY` with
+/// `WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}` and compares it with the archive's binary, and the
+/// upload is `image-binary-${{ matrix.docker_arch }}` of the whole `target/image-bin/` folder.
+#[test]
+fn release_reuses_each_platforms_image_binary() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let entries = build_entries(build);
+    let linux: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.contains("-unknown-linux-gnu\n"))
+        .collect();
+    assert_eq!(linux.len(), 2, "two Linux entries: {linux:?}");
+    for (e, arch) in linux.iter().zip(["amd64", "arm64"]) {
+        assert!(
+            e.contains(&format!("docker_arch: {arch}\n")) && e.contains("container: "),
+            "the Linux entry has docker_arch {arch} and the builder container: {e}"
+        );
+    }
+    assert!(
+        entries
+            .iter()
+            .filter(|e| !e.contains("-unknown-linux-gnu\n"))
+            .all(|e| !e.contains("docker_arch:")),
+        "only the Linux entries name a docker_arch"
+    );
+    assert!(build.contains("WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}"));
+    let download = build
+        .find("--name \"image-binary-$WITH_IMAGE_BINARY\" --dir target/image-bin")
+        .expect("the reuse step downloads the entry's image binary");
+    let cmp = build
+        .find("| cmp - target/image-bin/sigillr")
+        .expect("the reused image binary is compared with the archive's");
+    assert!(download < cmp);
+    let upload = build
+        .find("name: image-binary-${{ matrix.docker_arch }}")
+        .expect("the upload is named by docker_arch");
+    assert!(
+        build[upload..]
+            .lines()
+            .nth(1)
+            .is_some_and(|l| l.trim() == "path: target/image-bin/"),
+        "the upload takes the folder target/image-bin/"
+    );
 }

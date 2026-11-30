@@ -269,6 +269,37 @@ async fn metrics_exposed() {
             "s".to_owned(),
             "histogram",
         ),
+        // DEF-026: the packing pass's gauges and failures, primed at start
+        (
+            sigillr_telemetry::REGISTRY_LOOSE_OBJECTS.to_owned(),
+            "{object}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::REGISTRY_PACKS.to_owned(),
+            "{pack}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::REGISTRY_DISK_BYTES.to_owned(),
+            "By".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::REGISTRY_PACK_DURATION.to_owned(),
+            "s".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::REGISTRY_PACK_LAST_SUCCESS.to_owned(),
+            "s".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::REGISTRY_PACK_FAILURES.to_owned(),
+            "{pass}".to_owned(),
+            "sum",
+        ),
     ];
     expected.sort();
     // DEF-027: one commit duration, labelled by result, in the designed buckets.

@@ -228,3 +228,179 @@ async fn registry_git_holds_no_file_handle_after_an_aborted_request() {
     }
     panic!("handle still open after the body was dropped");
 }
+
+/// Runs git in `dir` with no user or system configuration and a fixed identity.
+fn git_in(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("all_proxy")
+        .env_remove("ALL_PROXY")
+        .output()
+        .expect("git runs")
+}
+
+fn git_ok(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = git_in(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// A static dumb-HTTP server over `git_dir` whose `objects/info/packs` answers `old_list` the
+/// first time and the file on disk after that. Every other path is a file under `git_dir` or 404.
+fn serve_dumb(
+    git_dir: std::path::PathBuf,
+    old_list: String,
+    log: std::sync::Arc<std::sync::Mutex<Vec<(String, u16)>>>,
+) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let lists = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let git_dir = git_dir.clone();
+            let old_list = old_list.clone();
+            let log = log.clone();
+            let lists = lists.clone();
+            std::thread::spawn(move || {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req);
+                let target = line.split(' ').nth(1).unwrap_or("/").to_owned();
+                let path = target.split('?').next().unwrap_or("/");
+                let rel = path.trim_start_matches("/repo.git/");
+                let body = if rel == "objects/info/packs" {
+                    if lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        Some(old_list.into_bytes())
+                    } else {
+                        std::fs::read(git_dir.join(rel)).ok()
+                    }
+                } else if rel.contains("..") {
+                    None
+                } else {
+                    std::fs::read(git_dir.join(rel)).ok()
+                };
+                let code = if body.is_some() { 200 } else { 404 };
+                log.lock().unwrap().push((rel.to_owned(), code));
+                let body = body.unwrap_or_default();
+                let head = format!(
+                    "HTTP/1.1 {code} {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    if code == 200 { "OK" } else { "Not Found" },
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn dumb_clone_fails_after_prune_and_is_retried() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: dumb_clone_fails_after_prune_and_is_retried needs `git` on PATH");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!(
+        "sigillr-dumb-clone-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let w = tmp.join("w");
+    std::fs::create_dir_all(&w).unwrap();
+    git_ok(&w, &["init", "-q", "-b", "main"]);
+
+    // c1..c3 in a first pack; `base.txt` stays in every tree, so its blob is only in that pack.
+    std::fs::write(w.join("base.txt"), "kept in every tree\n").unwrap();
+    for i in 1..=3 {
+        std::fs::write(w.join(format!("f{i}.txt")), format!("commit {i}\n")).unwrap();
+        git_ok(&w, &["add", "."]);
+        git_ok(&w, &["commit", "-q", "-m", &format!("c{i}")]);
+    }
+    git_ok(&w, &["repack", "-q", "-d"]);
+    git_ok(&w, &["update-server-info"]);
+    let old_list = std::fs::read_to_string(w.join(".git/objects/info/packs")).unwrap();
+
+    // c4's objects: packed after the client read the list, their loose copies pruned.
+    std::fs::write(w.join("f4.txt"), "commit 4\n").unwrap();
+    git_ok(&w, &["add", "."]);
+    git_ok(&w, &["commit", "-q", "-m", "c4"]);
+    git_ok(&w, &["repack", "-q", "-d"]);
+
+    // c5..c10 stay loose and are served.
+    for i in 5..=10 {
+        std::fs::write(w.join(format!("f{i}.txt")), format!("commit {i}\n")).unwrap();
+        git_ok(&w, &["add", "."]);
+        git_ok(&w, &["commit", "-q", "-m", &format!("c{i}")]);
+    }
+    git_ok(&w, &["update-server-info"]);
+    let head = git_ok(&w, &["rev-parse", "HEAD"]);
+    let new_list = std::fs::read_to_string(w.join(".git/objects/info/packs")).unwrap();
+    assert_ne!(
+        old_list, new_list,
+        "the second pack is in the new list only"
+    );
+
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = serve_dumb(w.join(".git"), old_list, log.clone());
+    let url = format!("http://127.0.0.1:{port}/repo.git");
+    // git's dumb client reads the pack list once per clone, so the first clone, which read the
+    // list before the pack existed, cannot find the pruned loose object.
+    let first = git_in(&tmp, &["clone", "-q", &url, "copy"]);
+    let listed = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(p, _)| p == "objects/info/packs")
+        .count();
+    // The retry reads the current list and succeeds.
+    let second = git_in(&tmp, &["clone", "-q", &url, "copy2"]);
+    let cloned = if second.status.success() {
+        git_ok(&tmp.join("copy2"), &["rev-parse", "HEAD"])
+    } else {
+        String::new()
+    };
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(
+        !first.status.success(),
+        "the first dumb clone was expected to fail after a pruned loose object"
+    );
+    assert_eq!(listed, 1, "the first clone read the pack list once");
+    assert!(
+        second.status.success(),
+        "the retried clone failed: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(cloned, head);
+}

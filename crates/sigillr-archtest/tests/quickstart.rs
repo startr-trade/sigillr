@@ -183,7 +183,7 @@ mod archtest {
 
     #[test]
     fn quickstart_doc_matches_powershell_script_catches_a_change() {
-        let ps = "# doc: one\n& tool one `\n  -x\n# doc: two\n& tool two\n".repeat(1);
+        let ps = "# doc: one\n& tool one `\n  -x\n# doc: two\n& tool two\n".to_string();
         let steps = |n: usize| {
             (1..=n)
                 .map(|i| format!("# doc: step {i}\n& tool{i} run `\n  --flag\n"))

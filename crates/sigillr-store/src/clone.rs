@@ -627,6 +627,7 @@ mod tests {
             origin: ORIGIN.to_owned(),
             committer_host: "sigillr.test".to_owned(),
             gc_every: 1000,
+            pack: crate::PackPolicy::default(),
         };
         let root = Registry::init(&cfg).expect("init");
         Upstream {

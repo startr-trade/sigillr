@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An optional S3-compatible audit store (versitygw) in the namespace with the OpenTofu module's `audit_store`, and `sigillr audit init-bucket` (FTR-026).
+- The container image is published for linux/arm64 as well as linux/amd64, under the same tags (FTR-023).
+- A Linux arm64 archive (`aarch64-unknown-linux-gnu`) with its checksum; `install.sh` installs it (FTR-023).
+- The server refuses to start, with exit 69 naming the missing CPU features, on a processor its TLS library cannot use (FTR-023).
 - The quickstart as a PowerShell script, `scripts/quickstart.ps1`, for Windows (PowerShell 7 and Windows PowerShell 5.1) with Docker Desktop: the same steps, options and output as the bash script, run end to end under PowerShell 7 in the release pipeline, with a Windows preflight (FTR-014).
 - Binding an SSH signing key to an identity by signing a single-use challenge, and looking a key up by its SSH fingerprint (FEAT-041).
 - Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).
@@ -25,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The registry is packed again: the service packs it in-process, at start, every `SIGILLR_REGISTRY_GC_EVERY` commits and every 10 minutes (job `registry-pack`), where it used to run a `git` the image does not have. Loose copies are removed after `SIGILLR_REGISTRY_PACK_GRACE` (default 24 hours), and new metrics and the alert `RegistryPackStale` show the packing (DEF-026).
 - The sign-up, account and add-a-key pages are easier to read and use: the permanence notice shows as its paragraphs, once, below the sign-up fields; the account page says what the identity is for and what to do next and shows each key's full fingerprint; the add-a-key page shows the claim page's full address with a copy button; the identity field is labelled "User ID"; secondary text and form borders meet WCAG 2.1 AA contrast; logged-in pages share a navigation; the header uses a logo without the unreadably small tagline; and every page's footer has the permanence reminder and links to the guide and the source (FTR-020).
 - The guide's 404 page and the links built from its site URL now point to the root of `sigillr.startr.trade` (DEF-011).
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).

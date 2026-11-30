@@ -67,6 +67,8 @@ services:
       SIGILLR_CSRF_KEY_FILE: /run/secrets/sigillr/csrf-key
       SIGILLR_SEAL_KEY_FILE: /run/secrets/sigillr/seal-key
       SIGILLR_LOG: info
+      # DEF-026: how long loose copies stay after packing; the quickstart test sets 0s.
+      SIGILLR_REGISTRY_PACK_GRACE: ${QS_PACK_GRACE:-24h}
       # DEF-027: the development OpenBao above seals TOTP secrets and passkeys.
       SIGILLR_TRANSIT_ADDR: https://openbao:8200
       SIGILLR_TRANSIT_TOKEN_FILE: /run/secrets/sigillr-transit/token

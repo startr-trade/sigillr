@@ -1701,16 +1701,20 @@ dependencies = [
  "crc32fast",
  "crossbeam-deque",
  "gix-chunk",
+ "gix-diff",
  "gix-error",
  "gix-hash",
  "gix-hashtable",
  "gix-object",
  "gix-parallel",
  "gix-path",
+ "gix-tempfile",
  "gix-trace",
+ "gix-traverse",
  "gix-utils",
  "gix-zlib",
  "memmap2",
+ "parking_lot 0.12.5",
  "smallvec",
 ]
 
@@ -4251,6 +4255,7 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "gix",
+ "gix-pack",
  "opentelemetry",
  "opentelemetry_sdk",
  "sigillr-model",

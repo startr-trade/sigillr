@@ -18,6 +18,8 @@ generate_secrets              = false
 generate_seal_key             = false
 generate_registry_signing_key = false
 state_encryption_configured   = false
+# Place Sigillr's pods on nodes with these labels; empty (the default) means any node.
+# node_selector = { "kubernetes.io/arch" = "arm64" }
 
 # FTR-026: run the audit store (versitygw with object lock) in the namespace; create Secret
 # sigillr-audit-store first and put the audit_store_endpoint output in Secret sigillr-audit
