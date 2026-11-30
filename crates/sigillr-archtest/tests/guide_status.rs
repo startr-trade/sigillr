@@ -142,11 +142,33 @@ fn prose_lines(text: &str) -> Vec<&str> {
     out
 }
 
-/// Whether `text` holds something like an email address: a word character, `@`, a word character.
+/// Whether `text` holds an email address in its prose: outside fenced code and inline code
+/// spans, a token that is not a URL with `local@domain.tld` in it. Key types such as
+/// `sk-ssh-ed25519@openssh.com`, image digests and connection strings sit in code, where they are
+/// commands and formats, not someone's address.
 fn has_email(text: &str) -> bool {
-    let b = text.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    (1..b.len().saturating_sub(1)).any(|i| b[i] == b'@' && word(b[i - 1]) && word(b[i + 1]))
+    let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    let domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+    prose_lines(text).iter().any(|line| {
+        // Inline code spans are the odd-numbered pieces between backticks.
+        let prose: String = line.split('`').step_by(2).collect::<Vec<_>>().join(" ");
+        prose
+            .split(|c: char| c.is_whitespace() || "<>()[]\"',;".contains(c))
+            .filter(|t| !t.contains("://"))
+            .any(|t| {
+                t.match_indices('@').any(|(i, _)| {
+                    let before = t[..i].chars().next_back().is_some_and(local);
+                    let host: String = t[i + 1..].chars().take_while(|c| domain(*c)).collect();
+                    let host = host.trim_end_matches('.');
+                    before
+                        && host.contains('.')
+                        && host.split('.').all(|p| !p.is_empty())
+                        && host.rsplit('.').next().is_some_and(|tld| {
+                            tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
+                        })
+                })
+            })
+    })
 }
 
 fn json(rel: &str) -> serde_json::Value {
@@ -703,7 +725,17 @@ fn edited_pages_do_not_grow() {
 #[test]
 fn new_pages_text_has_no_email_address() {
     assert!(has_email("Write to someone@example.org for help."));
+    assert!(has_email("<svg><text>alex.doe@mail.example</text></svg>"));
     assert!(!has_email("ssh-keygen -Y sign -n sigillr; @ alone"));
+    assert!(!has_email(
+        "Types (`sk-ssh-ed25519@openssh.com`) and `name@domain`."
+    ));
+    assert!(!has_email(
+        "```sh\ndocker pull ghcr.io/x/y@sha256:abc\n```\n"
+    ));
+    assert!(!has_email(
+        "Pull oci://ghcr.io/x/y@sha256:abc or postgres://u:p@host.example/db."
+    ));
 
     let mut texts: Vec<(String, String)> = budget()
         .pages
