@@ -94,10 +94,11 @@ locals {
   registry_init = [for n in local.dev_files : local.doc[n]]
 
   configmap = merge(local.doc["configmap"], {
-    data = merge(local.doc["configmap"].data, {
+    # DEF-027: the Transit rows on top.
+    data = merge(merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows, local.transit_rows)
+    }, local.database_tls_rows), local.transit_rows)
   })
 
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated

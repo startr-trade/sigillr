@@ -1976,7 +1976,7 @@ fn tofu_module_wires_transit() {
         assert!(rows.contains(row), "transit_rows lacks `{row}`");
     }
     assert!(
-        main.contains("local.database_tls_rows, local.transit_rows)"),
+        main.contains("local.database_tls_rows), local.transit_rows)"),
         "the ConfigMap does not take transit_rows"
     );
     let check = main
