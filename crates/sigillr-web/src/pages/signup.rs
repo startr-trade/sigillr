@@ -31,7 +31,6 @@ struct SignupPage {
     error: Option<String>,
     /// The full permanence notice and its checkbox (FEAT-037).
     notice: NoticeView,
-    permanence_line: &'static str,
     /// The certificate chains to a public root: the highlighted line above the notice (FTR-012).
     public_ca: bool,
 }
@@ -185,7 +184,6 @@ fn form_page(
         pseudonym,
         error,
         notice: NoticeView::current(shown.highlight),
-        permanence_line: notice::line(),
         public_ca: shown.public_ca,
     };
     page(status, &p)
@@ -372,5 +370,44 @@ fn refused(
                 public_ca,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered() -> String {
+        SignupPage {
+            fingerprint: "ab12".to_owned(),
+            csrf: "t".to_owned(),
+            user_id: String::new(),
+            pseudonym: String::new(),
+            error: None,
+            notice: NoticeView::current(false),
+            public_ca: true,
+        }
+        .render()
+        .unwrap()
+    }
+
+    /// FTR-020 R-1: the notice is its paragraphs, shown once (no short line), below the fields
+    /// and with its checkbox directly over the button.
+    #[test]
+    fn signup_notice_is_paragraphs_and_not_repeated() {
+        let html = rendered();
+        let notice =
+            &html[html.find("<strong>").unwrap()..html.find("name=\"notice_ack\"").unwrap()];
+        assert_eq!(notice.matches("</p>").count(), 2, "{notice}");
+        assert!(!html.contains(sigillr_account::notice::CURRENT.line.trim()));
+        let field = html.find("name=\"user_id\"").unwrap();
+        let pseudonym = html.find("name=\"pseudonym\"").unwrap();
+        let ack = html.find("name=\"notice_ack\"").unwrap();
+        let submit = html.find("type=\"submit\"").unwrap();
+        assert!(
+            field < pseudonym && pseudonym < ack && ack < submit,
+            "{html}"
+        );
+        assert!(html.find("data-public-ca").unwrap() < field);
     }
 }

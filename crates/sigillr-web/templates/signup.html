@@ -12,7 +12,6 @@
 {% if public_ca %}
 <p class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="note" data-public-ca>This certificate was issued by a public certificate authority. Read the paragraph about your certificate below.</p>
 {% endif %}
-{% include "partials/permanence_notice.html" %}
 <div>
 <label for="user_id" class="block text-sm font-semibold">user_id</label>
 <input id="user_id" name="user_id" value="{{ user_id }}" required minlength="3" maxlength="32" autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
@@ -22,7 +21,7 @@
 <label for="pseudonym" class="block text-sm font-semibold">Pseudonym <span class="font-normal text-muted">(optional)</span></label>
 <input id="pseudonym" name="pseudonym" value="{{ pseudonym }}" autocomplete="off" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5">
 </div>
-{% include "partials/permanence_line.html" %}
+{% include "partials/permanence_notice.html" %}
 <button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Register</button>
 </form>
 {% endblock %}
