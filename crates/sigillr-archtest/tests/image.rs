@@ -695,7 +695,20 @@ fn k8s_manifests_meet_baseline() {
         .skip(1)
         .filter_map(|v| v.lines().find_map(|l| l.trim().strip_prefix("name: ")))
         .collect();
-    assert_eq!(map_vols, ["sigillr-sync"], "the Job's configMap volumes");
+    // MNT-004: and the database's CA certificate (public), optional, read only with verify-full.
+    assert_eq!(
+        map_vols,
+        ["sigillr-sync", "sigillr-db-ca"],
+        "the Job's configMap volumes"
+    );
+    let db_ca = volumes
+        .split("configMap:")
+        .find(|v| v.contains("name: sigillr-db-ca"))
+        .expect("the CA volume");
+    assert!(
+        db_ca.lines().take(3).any(|l| l.trim() == "optional: true"),
+        "the CA ConfigMap volume is optional"
+    );
     for needle in [
         "runAsNonRoot: true",
         "runAsUser: 65532",
