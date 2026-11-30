@@ -67,7 +67,7 @@ The design covers these threats. The Status column says whether the defence runs
 | Milestone | What it adds to the model |
 |---|---|
 | MS-002 (v0.2.0 released, v0.2.1 planned) | The registry, login with the certificate, revocation checks, and the OpenID Connect provider |
-| MS-003 (v0.2.1 planned) | Users revoke their own authorisations and keys, and relying parties get logout, token revocation and introspection |
+| MS-003 (v0.2.0 released, v0.2.1 and v0.2.2 planned) | Users revoke their own authorisations (v0.2.1) and keys (v0.2.2), and relying parties get logout, token revocation and introspection (v0.2.1) |
 | MS-004 | A second factor and recovery |
 | MS-005 | Voluntary irrevocable disable, and the permanence notice shown before anything is published |
 | MS-006 | SSH signing keys (v0.2.1), did:web documents and Sigstore identities |
