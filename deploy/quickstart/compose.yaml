@@ -35,6 +35,8 @@ services:
       SIGILLR_CSRF_KEY_FILE: /run/secrets/sigillr/csrf-key
       SIGILLR_SEAL_KEY_FILE: /run/secrets/sigillr/seal-key
       SIGILLR_LOG: info
+      # DEF-026: how long loose copies stay after packing; the quickstart test sets 0s.
+      SIGILLR_REGISTRY_PACK_GRACE: ${QS_PACK_GRACE:-24h}
     volumes:
       - "${QS_DIR:?}/registry:/var/lib/sigillr/registry"
       - "${QS_DIR:?}/secrets:/run/secrets/sigillr:ro"
