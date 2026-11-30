@@ -7,11 +7,3 @@
 #     kind: uncalled               # uncalled | missing
 #     closed_by: FEAT-032
 gaps:
-  - metric: sigillr_introspection_total
-    recorder: introspection
-    kind: uncalled
-    closed_by: FEAT-029
-  - metric: sigillr_token_revocations_total
-    recorder: token_revocation
-    kind: uncalled
-    closed_by: FEAT-029
