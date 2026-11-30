@@ -124,7 +124,7 @@ pub async fn introspect(
     let conn = conn.as_ref().map(|c| &c.0);
     let auth = match client_of(&p, conn, &headers, &form, "/oauth2/introspect").await {
         Ok(a) => a,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     if auth.client.client_type == ClientType::Public || auth.client.auth_method == AuthMethod::None
     {
@@ -135,7 +135,7 @@ pub async fn introspect(
     }
     let raw = match token_of(&form) {
         Ok(t) => t,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let me = auth.client.client_id.as_str();
     let now = p.account.clock.now();

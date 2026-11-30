@@ -48,7 +48,7 @@ pub(crate) async fn client_of(
     headers: &HeaderMap,
     form: &HashMap<String, String>,
     path: &str,
-) -> Result<ClientAuth, Response> {
+) -> Result<ClientAuth, Box<Response>> {
     let url = endpoint(p, conn, path);
     let auth = authenticate(
         p,
@@ -63,14 +63,14 @@ pub(crate) async fn client_of(
     .await
     .map_err(|e| {
         tracing::info!(error = e.code(), path, "client authentication refused");
-        client_auth_error(&e)
+        Box::new(client_auth_error(&e))
     })?;
     if let Err(wait) = p
         .limiter
         .check(auth.client.client_id.as_str(), Instant::now())
     {
         tracing::info!(client_id = %auth.client.client_id, path, "client over its request rate");
-        return Err(too_many(wait));
+        return Err(Box::new(too_many(wait)));
     }
     Ok(auth)
 }
@@ -103,16 +103,16 @@ pub(crate) fn store_unavailable(e: &PrivateError) -> Response {
 }
 
 /// The `token` field, or the `400 invalid_request` answer.
-pub(crate) fn token_of(form: &HashMap<String, String>) -> Result<&str, Response> {
+pub(crate) fn token_of(form: &HashMap<String, String>) -> Result<&str, Box<Response>> {
     form.get("token")
         .map(String::as_str)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            oauth_error(
+            Box::new(oauth_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
                 "token is required",
-            )
+            ))
         })
 }
 
@@ -158,11 +158,11 @@ pub async fn revoke(
     let conn = conn.as_ref().map(|c| &c.0);
     let auth = match client_of(&p, conn, &headers, &form, "/oauth2/revoke").await {
         Ok(a) => a,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let raw = match token_of(&form) {
         Ok(t) => t,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let me = auth.client.client_id.as_str();
     let now = p.account.clock.now();
