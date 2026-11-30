@@ -457,33 +457,33 @@ fn changelog_check_reads_the_listed_release() {
     assert!(changelog_section_of(near, "0.2.0").is_none());
 }
 
-/// The fixture: the release the list is for, and the items a user or operator can see in it.
-#[derive(serde::Deserialize)]
-struct ReleaseItems {
-    version: String,
-    items: Vec<String>,
-}
-
 /// DOC-003 R-2: the changelog section of the listed release names each of its items a user or
 /// operator can see (DEF-024: the list names its release).
 #[test]
 fn changelog_names_each_released_item() {
     let log = read("CHANGELOG.md");
-    let list: ReleaseItems = serde_json::from_str(&read(
+    // The fixture: the release the list is for, and the items a user or operator can see in it.
+    let list: serde_json::Value = serde_json::from_str(&read(
         "crates/sigillr-archtest/tests/fixtures/release-items.json",
     ))
-    .expect("release-items.json is an object with a version and a list of item codes");
-    assert!(
-        !list.version.is_empty() && !list.items.is_empty(),
-        "the fixture names a release and lists items"
-    );
-    let section = changelog_section_of(&log, &list.version)
+    .expect("release-items.json is JSON");
+    let version = list["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .expect("release-items.json names its release in `version`");
+    let items: Vec<&str> = list["items"]
+        .as_array()
+        .expect("release-items.json lists item codes in `items`")
+        .iter()
+        .map(|c| c.as_str().expect("an item code is a string"))
+        .collect();
+    assert!(!items.is_empty(), "the fixture lists items");
+    let section = changelog_section_of(&log, version)
         .unwrap_or_else(|| newest_changelog_section_with_entries(&log));
-    for code in list.items {
+    for code in items {
         assert!(
             section.contains(&format!("({code})")) || section.contains(&format!("{code})")),
-            "the changelog section of {} names {code}",
-            list.version
+            "the changelog section of {version} names {code}"
         );
     }
 }
