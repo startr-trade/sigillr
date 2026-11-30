@@ -138,6 +138,7 @@ pub struct Registry {
 }
 
 /// The sync the writer uses for each path it makes durable (DEF-014).
+#[cfg(test)]
 pub(crate) type SyncFn = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 /// The same sync, shared between the writer and the packer.
 pub(crate) type SharedSync = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
