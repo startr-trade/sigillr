@@ -6,6 +6,7 @@
 
 - [Register in five minutes](register-in-five-minutes.md)
 - [Quickstart](quickstart.md)
+- [Use Sigillr in your project](use-sigillr-in-your-project.md)
 
 # Use
 
