@@ -30,7 +30,7 @@ SIGILLR_QUICKSTART_IMAGE=sigillr:dev scripts/quickstart.sh
 
 The script prints the permanence notice and asks before it registers anything. Pass `--yes` to acknowledge it without a prompt; without a terminal, `--yes` is required.
 
-The first run pulls the PostgreSQL image and the Sigillr image through your container runtime. After that the quickstart works offline. Running it again reuses everything it made, and only starts, checks and looks up.
+The first run pulls the PostgreSQL, OpenBao and Sigillr images through your container runtime. After that the quickstart works offline. Running it again reuses everything it made, and only starts, checks and looks up.
 
 ## On Windows
 
@@ -128,6 +128,7 @@ This removes the Compose project's containers, its networks and its database vol
 - There is no object store: audit events go only to the service's log, a fallback the service marks as development only.
 - The service is published on 127.0.0.1 only, and PostgreSQL has no published port.
 - The database password is passed to the PostgreSQL container as an environment variable, which local Docker users can read. It is random and removed with `--down`.
+- Two-factor, recovery codes and passkeys work because the quickstart also starts a development OpenBao as the Transit engine. It is a development engine with no persistence: it runs in memory, so restarting it makes a new key, and a two-factor secret or passkey set up before that can no longer be opened. A real instance needs an engine of its own: see [The Transit engine](running.md#the-transit-engine).
 
 Do not register the quickstart certificate on a public instance. A self-signed client certificate is accepted by any Sigillr instance, and a public registry keeps what is published in its history permanently. Its subject says `local development only`, and it expires after 30 days, when the lookup shows it as `expired`.
 
