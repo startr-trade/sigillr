@@ -76,6 +76,8 @@ url = { workspace = true }
 sigillr-telemetry = { workspace = true }
 tower = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
+# FEAT-041: tests/keys.rs signs challenges with a generated SSH key (pure Rust, already in the lock).
+ssh-key = { workspace = true }
 # FEAT-025: the local Sigstore test parses Fulcio's certificate (pure Rust, already in the lock).
 der = { workspace = true }
 x509-cert = { workspace = true }
