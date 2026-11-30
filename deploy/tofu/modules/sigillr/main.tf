@@ -74,7 +74,13 @@ locals {
     data = merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows, local.generated_file_rows)
+    }, local.database_tls_rows)
+  })
+
+  # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
+  # Secret's mount (nothing is changed when no key is generated).
+  configmap_generated = merge(local.configmap, {
+    data = merge(local.configmap.data, local.generated_file_rows)
   })
 
   # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the
@@ -122,7 +128,7 @@ resource "kubernetes_manifest" "namespace" {
 }
 
 resource "kubernetes_manifest" "configmap" {
-  manifest   = local.configmap
+  manifest   = local.configmap_generated
   depends_on = [kubernetes_manifest.namespace]
 
   # MNT-004: rules across variables (OpenTofu 1.8 validations see only their own variable).

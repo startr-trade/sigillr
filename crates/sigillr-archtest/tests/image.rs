@@ -1601,14 +1601,30 @@ fn module_refuses_high_value_keys_without_state_encryption() {
     });
     std::fs::create_dir_all(&cache).expect("plugin cache dir");
     let dir = work.join("tofu/envs/example");
+    // The plugin cache is shared with the other tofu tests, which run at the same time: a provider
+    // binary still being written is "text file busy"; try again.
     let run = |args: &[&str]| {
-        std::process::Command::new(&tofu)
-            .arg(format!("-chdir={}", dir.display()))
-            .args(args)
-            .env("TF_PLUGIN_CACHE_DIR", &cache)
-            .env("TF_IN_AUTOMATION", "1")
-            .output()
-            .expect("run tofu")
+        let mut out;
+        let mut tries = 0;
+        loop {
+            out = std::process::Command::new(&tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", &cache)
+                .env("TF_IN_AUTOMATION", "1")
+                .output()
+                .expect("run tofu");
+            tries += 1;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.success() || !text.contains("text file busy") || tries >= 5 {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
     };
     let init = run(&["init", "-backend=false", "-input=false", "-no-color"]);
     assert!(init.status.success(), "tofu init failed");
