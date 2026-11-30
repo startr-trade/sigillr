@@ -72,6 +72,10 @@ If you lose the certificate, see [Recovering an identity](recovery.md).
 To bind a second certificate to the same identity, you use a ticket. A ticket needs two certificates:
 one already registered, and the new one.
 
+![The page after choosing Add a key: a ticket and a code to claim from the new certificate](images/screens/add-key-ticket-1280.png)
+
+![The claim page, where the new certificate enters the ticket and the code](images/screens/claim-a-key-1280.png)
+
 1. With the registered certificate, open your account page and choose **Add a key**. The page shows
    a ticket and a code. They are valid once and for a short time (`SIGILLR_KEY_TICKET_TTL`, 10
    minutes by default).

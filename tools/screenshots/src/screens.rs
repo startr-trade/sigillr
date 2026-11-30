@@ -304,6 +304,16 @@ mod tests {
     }
 
     #[test]
+    fn form_screens_are_listed_when_forms_are_on() {
+        let on: Vec<&str> = screens(true)
+            .into_iter()
+            .filter(|s| s.forms)
+            .map(|s| s.file)
+            .collect();
+        assert_eq!(on, ["add-key-ticket-1280.png", "sign-up-refused-1280.png"]);
+    }
+
+    #[test]
     fn screens_table_sizes_are_1280_and_390() {
         for s in screens(true) {
             assert!(s.width == 1280 || s.width == 390, "{}", s.file);

@@ -50,7 +50,7 @@ docker compose -f tools/screenshots/docker-compose.yml down    # stop the grid
 | `SHOTS_BASE` | `https://login.sigillr.localhost:18444` | base URL of the login host |
 | `SHOTS_USER_ID` | `shots-demo` | the quickstart's user id |
 | `SHOTS_GRID` | `sigillr-screenshots-grid` | the grid's container name |
-| `SHOTS_FORMS` | `off` | `on` also captures the two screens that submit a form |
+| `SHOTS_FORMS` | `on` | `off` leaves out the two screens that submit a form |
 | `OUT_DIR` | `docs/guide/images/screens` | output folder |
 
 `capture.sh` also reads `SHOTS_PORT` (default 18444), `SIGILLR_SHOTS_IMAGE` (default `sigillr:dev`) and `SHOTS_KEEP`.
@@ -103,6 +103,5 @@ tools/screenshots/capture.sh --down     # or: make screenshots-down
 ## Limits
 
 - The browser's own certificate prompt is a dialog outside the page, so WebDriver cannot capture it.
-- The two form screens need the browser form-post defect fixed: a browser's form post is refused today
-  (`cross_origin`, because Chrome sends `Origin: null`). They stay off until then.
+- The two form screens post a form from the browser, which works only where the same-origin guard accepts a browser's `Origin: null` with `Sec-Fetch-Site: same-origin`; against an older instance set `SHOTS_FORMS=off`.
 - Only Chromium was tried. The tool is for Linux and macOS maintainers, like the quickstart script.

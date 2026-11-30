@@ -10,7 +10,7 @@
 //!   SHOTS_BASE    base URL of the login host       (default https://login.sigillr.localhost:18444)
 //!   SHOTS_USER_ID the quickstart's user id          (default shots-demo)
 //!   SHOTS_GRID    the grid's container name         (default sigillr-screenshots-grid)
-//!   SHOTS_FORMS   on or off: also the form screens  (default off)
+//!   SHOTS_FORMS   on or off: also the form screens  (default on)
 //!   OUT_DIR       output folder                     (default <repo>/docs/guide/images/screens)
 //!
 //! `--check` runs no browser: it reports screenshots older than the page templates and exits 1.
@@ -60,7 +60,7 @@ async fn main() -> Result<()> {
     let base = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
     let user_id = env("SHOTS_USER_ID", "shots-demo");
     let container = env("SHOTS_GRID", "sigillr-screenshots-grid");
-    let forms = env("SHOTS_FORMS", "off") == "on";
+    let forms = env("SHOTS_FORMS", "on") == "on";
 
     let tmp = out.join(".new");
     let _ = std::fs::remove_dir_all(&tmp);
