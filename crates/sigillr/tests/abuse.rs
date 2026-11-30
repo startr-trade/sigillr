@@ -322,6 +322,12 @@ async fn appeal_for_reused_user_id_is_422() {
         let res = appeal(&anonymous, "user_id", value).await;
         assert_eq!(res.status, 422, "{value:?}: {}", res.body);
         assert_eq!(code(&res), "not_appealable");
+        assert_eq!(
+            res.json()["reason"],
+            "rule_never_overridden",
+            "{}",
+            res.body
+        );
     }
     // Once an upheld value is registered, the user_id belongs to an identity: never reused.
     upheld(&server, "user_id", REFUSED).await;
@@ -332,6 +338,39 @@ async fn appeal_for_reused_user_id_is_422() {
     let res = appeal(&anonymous, "user_id", REFUSED).await;
     assert_eq!(res.status, 422, "{}", res.body);
     assert_eq!(code(&res), "not_appealable");
+    assert_eq!(res.json()["reason"], "user_id_never_reused", "{}", res.body);
+}
+
+/// The person's decision (2026-11-30): a value more than one rule refuses cannot be appealed,
+/// since an upheld appeal overrides one rule only and the value could never be registered.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn appeal_refused_by_several_rules_is_422() {
+    let server = TestServer::start().await;
+    let anonymous = server.client(None);
+    // Refused as an address written out, and again for the mail domain after "dot".
+    let res = appeal(&anonymous, "user_id", "jane-at-example-dot-com").await;
+    assert_eq!(res.status, 422, "{}", res.body);
+    assert_eq!(code(&res), "not_appealable");
+    assert_eq!(
+        res.json()["reason"],
+        "refused_by_several_rules",
+        "{}",
+        res.body
+    );
+    assert!(
+        server
+            .service
+            .private
+            .moderation()
+            .list_appeals(None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing was stored"
+    );
+    // A value one rule refuses is still appealable.
+    assert_eq!(appeal(&anonymous, "user_id", REFUSED).await.status, 201);
 }
 
 #[tokio::test(flavor = "multi_thread")]

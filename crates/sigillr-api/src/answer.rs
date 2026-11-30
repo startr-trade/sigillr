@@ -392,6 +392,11 @@ pub struct Problem {
     /// How many seconds the answer may be cached (on a 404, as on a 200).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_max_age: Option<u32>,
+    /// Why, more precisely than `code`, where a code has several causes (FEAT-048:
+    /// `not_appealable` with `rule_never_overridden`, `refused_by_several_rules` or
+    /// `user_id_never_reused`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl Problem {
@@ -404,6 +409,7 @@ impl Problem {
             code: code.to_owned(),
             registry_commit: None,
             cache_max_age: None,
+            reason: None,
         }
     }
 

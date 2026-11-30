@@ -110,10 +110,9 @@ pub enum ModerationError {
     /// The value is not refused by the rules now, so there is nothing to appeal.
     #[error("the value is not refused")]
     NotRefused,
-    /// The refusal is one no appeal overrides (hidden characters, the user_id grammar), or the
-    /// user_id belongs to an identity (a user_id is never reused).
-    #[error("this refusal cannot be appealed")]
-    NotAppealable,
+    /// The refusal cannot be appealed, for `reason`.
+    #[error("this refusal cannot be appealed: {}", .0.code())]
+    NotAppealable(NotAppealable),
     /// The appealed value is longer than [`VALUE_MAX_BYTES`].
     #[error("the value is too long")]
     TooLong,
@@ -140,6 +139,29 @@ impl From<PrivateError> for ModerationError {
 impl From<IndexError> for ModerationError {
     fn from(e: IndexError) -> Self {
         ModerationError::Index(e)
+    }
+}
+
+/// Why an appeal cannot be filed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAppealable {
+    /// Hidden characters or the user_id grammar: no appeal overrides them.
+    RuleNeverOverridden,
+    /// More than one rule refuses the value; an upheld appeal overrides one rule only, so the
+    /// value could never be registered (the person's decision, 2026-11-30).
+    RefusedBySeveralRules,
+    /// The user_id belongs to an identity: a user_id is never reused.
+    UserIdNeverReused,
+}
+
+impl NotAppealable {
+    /// The stable reason code.
+    pub fn code(self) -> &'static str {
+        match self {
+            NotAppealable::RuleNeverOverridden => "rule_never_overridden",
+            NotAppealable::RefusedBySeveralRules => "refused_by_several_rules",
+            NotAppealable::UserIdNeverReused => "user_id_never_reused",
+        }
     }
 }
 
@@ -232,10 +254,24 @@ pub async fn file_appeal(
         return Err(ModerationError::NotRefused);
     };
     if matches!(reason, Reason::Syntax | Reason::HiddenCharacters) {
-        return Err(ModerationError::NotAppealable);
+        return Err(ModerationError::NotAppealable(
+            NotAppealable::RuleNeverOverridden,
+        ));
+    }
+    // An allowance overrides one rule; a value another rule also refuses could never register.
+    let still_refused = match kind {
+        Field::UserId => names::check_user_id_allowing(value, &reason).is_err(),
+        Field::Pseudonym => names::check_pseudonym_allowing(value, &reason).is_err(),
+    };
+    if still_refused {
+        return Err(ModerationError::NotAppealable(
+            NotAppealable::RefusedBySeveralRules,
+        ));
     }
     if kind == Field::UserId && registered(d, value).await? {
-        return Err(ModerationError::NotAppealable);
+        return Err(ModerationError::NotAppealable(
+            NotAppealable::UserIdNeverReused,
+        ));
     }
     let mut secret = [0u8; 32];
     getrandom::getrandom(&mut secret).map_err(|e| {

@@ -10,7 +10,9 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use sigillr_account::moderation::{self, ModerationDeps, ModerationError, ReportReason};
+use sigillr_account::moderation::{
+    self, ModerationDeps, ModerationError, NotAppealable, ReportReason,
+};
 use sigillr_api::answer::Problem;
 use sigillr_model::names::Field;
 use utoipa::ToSchema;
@@ -71,6 +73,10 @@ pub struct NameAppealState {
 }
 
 fn problem(status: StatusCode, code: &str, detail: &str) -> Response {
+    problem_with(status, code, detail, None)
+}
+
+fn problem_with(status: StatusCode, code: &str, detail: &str, reason: Option<&str>) -> Response {
     let mut r = Problem {
         problem_type: "about:blank".to_owned(),
         title: status.canonical_reason().unwrap_or("Error").to_owned(),
@@ -79,6 +85,7 @@ fn problem(status: StatusCode, code: &str, detail: &str) -> Response {
         code: code.to_owned(),
         registry_commit: None,
         cache_max_age: None,
+        reason: reason.map(str::to_owned),
     }
     .into_response();
     r.headers_mut()
@@ -109,11 +116,25 @@ pub(crate) fn moderation_error(e: &ModerationError) -> Response {
             "not_refused",
             "This value is not refused; there is nothing to appeal.",
         ),
-        ModerationError::NotAppealable => problem(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "not_appealable",
-            "This refusal cannot be appealed: hidden characters and the user_id grammar are never overridden, and a user_id that belongs to an identity is never reused.",
-        ),
+        ModerationError::NotAppealable(why) => {
+            let detail = match why {
+                NotAppealable::RuleNeverOverridden => {
+                    "This refusal cannot be appealed: hidden characters and the user_id grammar are never overridden."
+                }
+                NotAppealable::RefusedBySeveralRules => {
+                    "This refusal cannot be appealed: more than one rule refuses this value, and an appeal can allow only one."
+                }
+                NotAppealable::UserIdNeverReused => {
+                    "This refusal cannot be appealed: the user_id belongs to an identity, and a user_id is never reused."
+                }
+            };
+            problem_with(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "not_appealable",
+                detail,
+                Some(why.code()),
+            )
+        }
         ModerationError::Decided => problem(
             StatusCode::CONFLICT,
             "already_decided",
@@ -201,7 +222,7 @@ pub const TOKEN_NOTICE: &str =
         (status = 201, description = "Recorded; the token is shown only now", body = NameAppealFiled),
         (status = 400, description = "`invalid_kind`, `too_long` or `note_rejected`", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`not_refused`: the value is accepted; nothing to appeal", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`not_appealable`: hidden characters or the user_id grammar, or a user_id that belongs to an identity (never reused)", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_appealable`, with `reason`: `rule_never_overridden` (hidden characters or the user_id grammar), `refused_by_several_rules` (an appeal allows one rule only) or `user_id_never_reused` (the user_id belongs to an identity)", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`: too many appeals from this network; see `Retry-After`", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`unavailable`; nothing was recorded", body = Problem, content_type = "application/problem+json")
     )
