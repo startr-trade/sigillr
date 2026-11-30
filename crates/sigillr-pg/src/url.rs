@@ -94,16 +94,21 @@ fn is_socket_path(host: &Host) -> bool {
     }
 }
 
-/// Step 5 for a platform with (`unix_sockets`) or without Unix sockets.
+/// Step 5 for a platform with (`unix_sockets`) or without Unix sockets: a host that is a socket
+/// path is refused where there are none (a socket host never silently becomes a TCP host name),
+/// and refused with TLS where there are.
 fn socket_hosts(
     config: &tokio_postgres::Config,
     unix_sockets: bool,
     mode: DbTlsMode,
 ) -> Result<(), DbConfigError> {
-    if unix_sockets
-        && mode == DbTlsMode::VerifyFull
-        && config.get_hosts().iter().any(is_socket_path)
-    {
+    if !config.get_hosts().iter().any(is_socket_path) {
+        return Ok(());
+    }
+    if !unix_sockets {
+        return Err(DbConfigError::NoUnixSockets);
+    }
+    if mode == DbTlsMode::VerifyFull {
         return Err(DbConfigError::UnixSocketWithTls);
     }
     Ok(())

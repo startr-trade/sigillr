@@ -3,6 +3,7 @@
 
 mod support;
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::json;
@@ -255,12 +256,14 @@ fn op_file_of(changed: &[String]) -> String {
 #[cfg(unix)] // used only by the Unix-only renewal test
 /// The registry's head commit object, as text.
 fn head_commit(server: &TestServer) -> String {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(server.repo())
-        .args(["cat-file", "commit", &server.head().to_string()])
-        .output()
-        .expect("git cat-file");
+    let out = run_tool(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(server.repo())
+            .args(["cat-file", "commit", &server.head().to_string()]),
+        TOOL_TIMEOUT,
+    )
+    .expect("git cat-file");
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

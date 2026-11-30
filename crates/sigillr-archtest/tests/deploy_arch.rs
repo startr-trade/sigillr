@@ -42,6 +42,8 @@ fn architecture_allowed(path: &str, text: &str) -> Vec<(usize, usize)> {
             (s, e)
         })
     };
+    // the walk gives `\` paths on Windows
+    let path = path.replace('\\', "/");
     let span = if path.ends_with("deploy/tofu/modules/sigillr/variables.tf") {
         block("variable \"openbao_platform\" {", "\n}")
     } else if path.ends_with("deploy/tofu/modules/sigillr/openbao.tf") {

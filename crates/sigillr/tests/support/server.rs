@@ -8,6 +8,7 @@
 //! the private store and records the new registry's root as the first verified head, with no
 //! pending audit event. [`Setup`] lets a test start servers on a volume and databases it keeps.
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -480,12 +481,14 @@ impl TestServer {
     /// The files at the head that contain `needle`.
     pub fn files_containing(&self, needle: &str) -> Vec<String> {
         let head = self.head().to_string();
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.registry_path)
-            .args(["grep", "-l", "-F", "-i", "-e", needle, &head])
-            .output()
-            .expect("git grep");
+        let out = run_tool(
+            Command::new("git")
+                .arg("-C")
+                .arg(&self.registry_path)
+                .args(["grep", "-l", "-F", "-i", "-e", needle, &head]),
+            TOOL_TIMEOUT,
+        )
+        .expect("git grep");
         // exit 1: no match
         assert!(
             out.status.code() == Some(0) || out.status.code() == Some(1),
@@ -506,24 +509,28 @@ impl TestServer {
             .filter_map(|l| l.split(' ').next())
             .filter(|id| self.git(&["cat-file", "-t", id]).trim() == "blob")
             .map(|id| {
-                Command::new("git")
-                    .arg("-C")
-                    .arg(&self.registry_path)
-                    .args(["cat-file", "blob", id])
-                    .output()
-                    .expect("git cat-file")
-                    .stdout
+                run_tool(
+                    Command::new("git")
+                        .arg("-C")
+                        .arg(&self.registry_path)
+                        .args(["cat-file", "blob", id]),
+                    TOOL_TIMEOUT,
+                )
+                .expect("git cat-file")
+                .stdout
             })
             .collect()
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.registry_path)
-            .args(args)
-            .output()
-            .expect("git");
+        let out = run_tool(
+            Command::new("git")
+                .arg("-C")
+                .arg(&self.registry_path)
+                .args(args),
+            TOOL_TIMEOUT,
+        )
+        .expect("git");
         assert!(
             out.status.success(),
             "git {args:?}: {}",

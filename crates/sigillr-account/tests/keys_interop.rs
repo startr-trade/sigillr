@@ -2,6 +2,7 @@
 //! `parse_ssh` and `verify_ssh` (FEAT-041 T9, R-1). Heavy tier only (ignored by default); it
 //! skips, saying why, where `ssh-keygen` is missing or lacks `-Y sign` (OpenSSH before 8.0).
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,7 +23,7 @@ issued: 2026-11-22T10:00:00Z\nexpires: 2026-11-22T10:10:00Z\n";
 
 /// Runs `ssh-keygen`; `None` when it is not installed.
 fn ssh_keygen(args: &[&str]) -> Option<Output> {
-    match Command::new("ssh-keygen").args(args).output() {
+    match run_tool(Command::new("ssh-keygen").args(args), TOOL_TIMEOUT) {
         Ok(out) => Some(out),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => panic!("cannot run ssh-keygen: {e}"),

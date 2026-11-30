@@ -6,6 +6,7 @@
 mod obs;
 mod support;
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -93,15 +94,16 @@ fn show_expected_failure(name: &str, why: &str, report: &Report) {
 }
 
 fn our_containers() -> usize {
-    let out = Command::new("docker")
-        .args([
+    let out = run_tool(
+        Command::new("docker").args([
             "ps",
             "-q",
             "--filter",
             &format!("label={}", obs::lgtm::LABEL),
-        ])
-        .output()
-        .expect("docker ps");
+        ]),
+        TOOL_TIMEOUT,
+    )
+    .expect("docker ps");
     String::from_utf8_lossy(&out.stdout).lines().count()
 }
 

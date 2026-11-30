@@ -307,6 +307,7 @@ mod tests {
     use sigillr_testkit::tamper;
 
     use super::*;
+    use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 
     fn scratch() -> (tempfile::TempDir, gix::Repository) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -414,10 +415,11 @@ mod tests {
 
     #[test]
     fn find_refuses_substituted_packed_object() {
-        let git_ok = std::process::Command::new("git")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let git_ok = run_tool(
+            std::process::Command::new("git").arg("--version"),
+            TOOL_TIMEOUT,
+        )
+        .is_ok_and(|o| o.status.success());
         if !git_ok {
             println!("skipped: the git CLI is not installed");
             return;
@@ -432,19 +434,25 @@ mod tests {
         let c = commit(&repo, t, None);
         std::fs::create_dir_all(dir.path().join("refs/heads")).expect("refs");
         std::fs::write(dir.path().join("refs/heads/main"), format!("{c}\n")).expect("ref");
-        let st = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir.path())
-            .args(["repack", "-a", "-d", "-q"])
-            .status()
-            .expect("git repack");
+        let st = run_tool(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["repack", "-a", "-d", "-q"]),
+            TOOL_TIMEOUT,
+        )
+        .map(|o| o.status)
+        .expect("git repack");
         assert!(st.success());
-        let st = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir.path())
-            .args(["prune-packed", "-q"])
-            .status()
-            .expect("git prune-packed");
+        let st = run_tool(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["prune-packed", "-q"]),
+            TOOL_TIMEOUT,
+        )
+        .map(|o| o.status)
+        .expect("git prune-packed");
         assert!(st.success());
         assert!(!tamper::loose_path(dir.path(), &a).exists(), "a is packed");
         let pack_dir = dir.path().join("objects").join("pack");

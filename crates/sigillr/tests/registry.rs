@@ -1,5 +1,6 @@
 //! `sigillr registry verify` (FEAT-011 R-3) and `registry init --if-absent` (FEAT-023).
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -16,14 +17,16 @@ fn sigillr(args: &[&str]) -> Output {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("--git-dir")
-        .arg(dir)
-        .args(["-c", "user.name=x", "-c", "user.email=x@example.org"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .expect("git runs");
+    let out = run_tool(
+        Command::new("git")
+            .arg("--git-dir")
+            .arg(dir)
+            .args(["-c", "user.name=x", "-c", "user.email=x@example.org"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args),
+        TOOL_TIMEOUT,
+    )
+    .expect("git runs");
     assert!(out.status.success(), "git {args:?}: {out:?}");
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }

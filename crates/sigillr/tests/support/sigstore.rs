@@ -4,6 +4,7 @@
 //! The routes the test uses are the constants below: the one place to adjust if FEAT-016, FEAT-018
 //! or FEAT-019 change them.
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -118,22 +119,24 @@ impl Identity {
     pub fn generate(dir: &Path, cn: &str) -> Identity {
         let key = dir.join("key.pem");
         let cert = dir.join("cert.pem");
-        let out = Command::new("openssl")
-            .args([
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-            ])
-            .args(["-nodes", "-days", "1", "-subj", &format!("/CN={cn}")])
-            .arg("-keyout")
-            .arg(&key)
-            .arg("-out")
-            .arg(&cert)
-            .output()
-            .expect("run openssl");
+        let out = run_tool(
+            Command::new("openssl")
+                .args([
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                ])
+                .args(["-nodes", "-days", "1", "-subj", &format!("/CN={cn}")])
+                .arg("-keyout")
+                .arg(&key)
+                .arg("-out")
+                .arg(&cert),
+            TOOL_TIMEOUT,
+        )
+        .expect("run openssl");
         assert!(
             out.status.success(),
             "openssl req: {}",
@@ -195,7 +198,8 @@ pub fn dpop_proof(key: &PrivateKey, method: &str, htu: &str, iat: i64) -> String
 }
 
 /// The pinned cosign, with nothing from the caller's environment but `PATH`, and `HOME` at its
-/// own home (so it uses the local TUF root, never the developer's Sigstore cache).
+/// own home (so it uses the local TUF root, never the developer's Sigstore cache). Run it through
+/// `run_tool`.
 pub fn cosign(stack: &Stack) -> Command {
     let mut c = Command::new(&stack.cosign);
     c.env_clear()
@@ -253,7 +257,7 @@ pub fn pod_logs(
     if let Some(name) = container {
         c.args(["-c", name]);
     }
-    match c.output() {
+    match run_tool(&mut c, TOOL_TIMEOUT) {
         Ok(o) => redact(&format!(
             "{}{}",
             String::from_utf8_lossy(&o.stdout),
