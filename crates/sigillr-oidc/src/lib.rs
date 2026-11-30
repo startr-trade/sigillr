@@ -34,6 +34,7 @@ pub mod routes;
 pub mod rs;
 pub mod ssrf;
 pub mod token;
+pub mod token_lookup;
 pub mod tokens;
 pub mod userinfo;
 
@@ -128,11 +129,15 @@ pub struct FlowConfig {
     /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
     /// FTR-009); a client's own `require_pushed_authorization_requests` applies either way.
     pub require_par: bool,
+    /// The longest token the revocation and introspection endpoints parse
+    /// (`SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES`, FEAT-029); a longer one is not recognised.
+    pub introspection_max_token_bytes: usize,
 }
 
 impl Default for FlowConfig {
     /// The Design's defaults: 60 s, 5 min and 10 min; 10 min, 60 s, 5 s and 5 min; 7 d and 30 d;
-    /// a 60 s pushed request lifetime, and pushing not required.
+    /// a 60 s pushed request lifetime, and pushing not required; tokens up to 8 192 bytes
+    /// introspected.
     fn default() -> Self {
         Self {
             lifetimes: TokenLifetimes::default(),
@@ -144,6 +149,7 @@ impl Default for FlowConfig {
             refresh_absolute: refresh::MAX_REFRESH_ABSOLUTE,
             par_lifetime: time::Duration::seconds(60),
             require_par: false,
+            introspection_max_token_bytes: 8192,
         }
     }
 }
