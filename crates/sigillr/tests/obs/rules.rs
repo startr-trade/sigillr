@@ -87,8 +87,16 @@ mod tests {
                 ("sigillr-revocation", "CaStatusUnknown"),
                 ("sigillr-revocation", "CaHoldsSurge"),
                 ("sigillr-audit", "SigillrAuditBacklog"),
+                ("sigillr-capacity", "SigillrLookupSlow"),
+                ("sigillr-capacity", "SigillrTokenSlow"),
+                ("sigillr-capacity", "SigillrServerErrors"),
+                ("sigillr-capacity", "SigillrRegistryCommitSlow"),
+                ("sigillr-capacity", "SigillrRegistryWriterBusy"),
+                ("sigillr-capacity", "SigillrDbPoolWaiting"),
+                ("sigillr-capacity", "SigillrSlowHashSaturated"),
                 ("sigillr-registry", "RegistryNotVerified"),
                 ("sigillr-registry", "RegistryRehashStale"),
+                ("sigillr-registry", "RegistryPackStale"),
             ]
         );
         assert_eq!(r[1].expr, "sigillr_ca_status_unknown_keys > 0");

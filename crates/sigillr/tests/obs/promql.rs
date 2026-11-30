@@ -671,6 +671,12 @@ mod tests {
     const REGS: &str = "sigillr_registrations_total";
     const REVS: &str = "sigillr_revocations_total";
     const DURATION: &str = "sigillr_index_rebuild_duration_seconds";
+    const COMMIT_BUCKET: &str = "sigillr_registry_commit_duration_seconds_bucket";
+    const COMMIT_SUM: &str = "sigillr_registry_commit_duration_seconds_sum";
+    const HTTP_BUCKET: &str = "sigillr_http_server_duration_seconds_bucket";
+    const HTTP_COUNT: &str = "sigillr_http_server_duration_seconds_count";
+    const POOL_WAITING: &str = "sigillr_db_pool_waiting";
+    const HASH_IN_USE: &str = "sigillr_slow_hash_in_use";
 
     /// The expected names for every shipped expression.
     const CORPUS: &[Expect] = &[
@@ -773,6 +779,105 @@ mod tests {
         (
             "time() - sigillr_registry_rehash_last_success_timestamp_seconds > 2 * 86400",
             &["sigillr_registry_rehash_last_success_timestamp_seconds"],
+            &[],
+        ),
+        // DEF-026: registry storage panels and RegistryPackStale.
+        (
+            "time() - sigillr_registry_pack_last_success_timestamp_seconds > 2 * 3600",
+            &["sigillr_registry_pack_last_success_timestamp_seconds"],
+            &[],
+        ),
+        (
+            "histogram_quantile(0.5, sum by (le) (rate(sigillr_registry_commit_duration_seconds_bucket[5m])))",
+            &[COMMIT_BUCKET],
+            &[(COMMIT_BUCKET, &["le"])],
+        ),
+        (
+            "histogram_quantile(0.95, sum by (le) (rate(sigillr_registry_commit_duration_seconds_bucket[5m])))",
+            &[COMMIT_BUCKET],
+            &[(COMMIT_BUCKET, &["le"])],
+        ),
+        (
+            "max(sigillr_registry_loose_objects)",
+            &["sigillr_registry_loose_objects"],
+            &[],
+        ),
+        ("max(sigillr_registry_packs)", &["sigillr_registry_packs"], &[]),
+        (
+            "max(sigillr_registry_disk_bytes)",
+            &["sigillr_registry_disk_bytes"],
+            &[],
+        ),
+        // MNT-008: the capacity row and the sigillr-capacity rules.
+        (
+            "histogram_quantile(0.95, sum by (le, route) (rate(sigillr_http_server_duration_seconds_bucket[5m])))",
+            &[HTTP_BUCKET],
+            &[(HTTP_BUCKET, &["le", "route"])],
+        ),
+        (
+            "sum by (route, status) (rate(sigillr_http_server_duration_seconds_count[5m]))",
+            &[HTTP_COUNT],
+            &[(HTTP_COUNT, &["route", "status"])],
+        ),
+        (
+            "sum(rate(sigillr_registry_commit_duration_seconds_sum[5m]))",
+            &[COMMIT_SUM],
+            &[],
+        ),
+        (
+            "sum by (database, state) (sigillr_db_pool_connections)",
+            &["sigillr_db_pool_connections"],
+            &[("sigillr_db_pool_connections", &["database", "state"])],
+        ),
+        (
+            "max by (database) (sigillr_db_pool_waiting)",
+            &[POOL_WAITING],
+            &[(POOL_WAITING, &["database"])],
+        ),
+        (
+            "max by (database) (sigillr_db_pool_max)",
+            &["sigillr_db_pool_max"],
+            &[("sigillr_db_pool_max", &["database"])],
+        ),
+        ("max(sigillr_slow_hash_in_use)", &[HASH_IN_USE], &[]),
+        (
+            "max(sigillr_slow_hash_limit)",
+            &["sigillr_slow_hash_limit"],
+            &[],
+        ),
+        (
+            "histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route=~\"lookup_key|lookup_identity\"}[10m]))) > 0.1",
+            &[HTTP_BUCKET],
+            &[(HTTP_BUCKET, &["le", "route"])],
+        ),
+        (
+            "histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route=\"oidc_token\"}[10m]))) > 0.25",
+            &[HTTP_BUCKET],
+            &[(HTTP_BUCKET, &["le", "route"])],
+        ),
+        (
+            "sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.1 and sum(rate(sigillr_http_server_duration_seconds_count{status=\"5xx\"}[10m])) / sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.01",
+            &[HTTP_COUNT],
+            &[(HTTP_COUNT, &["status"])],
+        ),
+        (
+            "histogram_quantile(0.95, sum by (le) (rate(sigillr_registry_commit_duration_seconds_bucket[10m]))) > 0.25",
+            &[COMMIT_BUCKET],
+            &[(COMMIT_BUCKET, &["le"])],
+        ),
+        (
+            "sum(rate(sigillr_registry_commit_duration_seconds_sum[5m])) > 0.5",
+            &[COMMIT_SUM],
+            &[],
+        ),
+        (
+            "max by (database) (avg_over_time(sigillr_db_pool_waiting[10m])) > 0.5",
+            &[POOL_WAITING],
+            &[(POOL_WAITING, &["database"])],
+        ),
+        (
+            "avg_over_time(sigillr_slow_hash_in_use[10m]) / sigillr_slow_hash_limit > 0.9",
+            &[HASH_IN_USE, "sigillr_slow_hash_limit"],
             &[],
         ),
     ];

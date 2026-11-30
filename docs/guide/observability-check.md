@@ -111,6 +111,12 @@ the instance. Each is named by id: a panel as `<dashboard uid>#<panel id>`, a ru
 | `sigillr-revocation/CaHoldsSurge` | needs CA holds; the scenario's certificates are never held |
 | `sigillr-audit/SigillrAuditBacklog` | needs an audit backlog; the scenario uploads no audit batch late |
 | `sigillr-registry/RegistryRehashStale` | needs a registry rehash; the scenario runs none |
+| `sigillr-service-health#24` | its waiting series needs requests queued for a database connection; the scenario's traffic never exhausts the pool |
+| `sigillr-capacity/SigillrDbPoolWaiting` | needs requests queued for a database connection; the scenario's traffic never exhausts the pool |
+| `sigillr-service-health#25` | needs a second-factor hash in progress when the metric is read; the scenario uses no second factor |
+| `sigillr-capacity/SigillrSlowHashSaturated` | needs second-factor hashes in progress; the scenario uses no second factor |
+| `sigillr-second-factor/KmsErrors` | needs a failing Transit engine; the scenario's instance has no KMS to fail |
+| `sigillr-revocation/CaStatusUnknown` | needs a key whose CA status cannot be fetched; the scenario's certificates name no CRL or OCSP endpoint |
 
 In local mode the check reads this table. A panel or rule with such a note that the table does
 not list fails the run, and so does a row whose panel or rule showed data in the run or no longer
