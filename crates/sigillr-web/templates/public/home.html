@@ -3,7 +3,7 @@
 {% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Sigillr</h1>
-<p class="mt-4">Sigillr is a public registry that says which identity a key or certificate belongs to. It holds no names or email addresses: an identity is a pseudonymous user_id.</p>
+<p class="mt-4">Sigillr is a public registry that says which identity a key or certificate belongs to. It holds no names or email addresses: an identity is a pseudonymous User ID.</p>
 {% include "partials/lookup_box.html" %}
 <ul class="mt-8 space-y-2">
 <li><a class="text-seal underline" href="{{ nav.cert }}/">Register</a> <span class="text-sm text-muted">(needs a certificate)</span></li>
