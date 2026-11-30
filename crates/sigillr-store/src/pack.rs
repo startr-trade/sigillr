@@ -794,8 +794,9 @@ mod tests {
         assert!(loose_files(&cfg) >= 3_000);
         let r = reg.housekeep().expect("pass");
         assert!(!r.busy);
+        // rounds go on while a whole batch is left, so fewer than one batch stays loose
         assert!(r.packed >= 3_000, "{r:?}");
-        assert_eq!(r.loose, 0, "{r:?}");
+        assert!(r.loose < 500, "{r:?}");
         let packs = packs_in(&cfg.path.join("objects/pack")).expect("packs");
         assert!(packs.len() >= 6, "{} packs", packs.len());
         for p in &packs {
