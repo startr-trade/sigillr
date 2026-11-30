@@ -167,7 +167,7 @@ async fn signup_form_registers_and_me_lists_the_key() {
         "default-src 'self'; frame-ancestors 'none'"
     );
     let html = text(res).await;
-    assert!(html.contains("sigillr-lockup-light.svg"));
+    assert!(html.contains("sigillr-lockup-compact.svg"));
     let token = csrf_of(&html);
 
     let res = site

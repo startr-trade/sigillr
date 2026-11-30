@@ -155,6 +155,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "image/svg+xml",
         include_bytes!("../assets/brand/sigillr-lockup-light.svg"),
     ),
+    // FTR-020: the header's lockup, without the origin word that cannot be read at its size.
+    (
+        "sigillr-lockup-compact.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-compact.svg"),
+    ),
     (
         "sigillr-favicon.svg",
         "image/svg+xml",
@@ -185,6 +191,8 @@ pub(crate) async fn asset(Path(name): Path<String>) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use axum::body::{Body, to_bytes};
+
+    use super::ASSETS;
     use tower::ServiceExt as _;
 
     /// No `<script>` without `src`, and no `on…=` handler attribute (FTR-010; the CSP forbids
@@ -538,9 +546,50 @@ pub(crate) mod tests {
             }
         }
         assert!(logged_in >= 10, "{logged_in}");
+        // the header's lockup has no text too small to read: the compact one, served, without
+        // the origin word
+        let layout = include_str!("../templates/layout.html");
+        assert!(layout.contains(r#"src="/assets/sigillr-lockup-compact.svg""#));
+        let compact = ASSETS
+            .iter()
+            .find(|(n, _, _)| *n == "sigillr-lockup-compact.svg")
+            .map(|(_, _, b)| std::str::from_utf8(b).unwrap())
+            .expect("served");
+        let light = include_str!("../assets/brand/sigillr-lockup-light.svg");
+        assert!(compact.len() < light.len());
+        assert!(compact.contains(r#"aria-label="sigillr logo""#));
+        assert!(compact.contains(r#"viewBox="0 0 720 172""#));
+        assert!(light.contains("#8A8FA8") && !compact.contains("#8A8FA8"));
         let partial = include_str!("../templates/partials/account_nav.html");
         for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
+
+    /// FTR-020 R-7: the layout's footer has default content: the permanence reminder and the
+    /// guide and source links, on every page that does not replace it.
+    #[test]
+    fn footer_has_default_content() {
+        let layout = include_str!("../templates/layout.html");
+        let footer = &layout[layout.find("{% block footer %}").unwrap()..];
+        let footer = &footer[..footer.find("{% endblock %}").unwrap()];
+        for want in [
+            "Sigillr holds no personal data. What is registered is public and permanent.",
+            r#"href="https://sigillr.startr.trade">Guide</a>"#,
+            r#"href="https://github.com/startr-trade/sigillr">Source</a>"#,
+        ] {
+            assert!(footer.contains(want), "{want}");
+            assert!(
+                crate::pages::signup::tests::rendered().contains(want),
+                "{want}"
+            );
+        }
+        for (path, html) in templates() {
+            assert!(
+                !html.contains("{% block footer %}") || path.ends_with("layout.html"),
+                "{} replaces the footer",
+                path.display()
+            );
         }
     }
 }

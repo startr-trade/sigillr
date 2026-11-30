@@ -374,10 +374,10 @@ fn refused(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rendered() -> String {
+    pub(crate) fn rendered() -> String {
         SignupPage {
             fingerprint: "ab12".to_owned(),
             csrf: "t".to_owned(),
