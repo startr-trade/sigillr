@@ -26,7 +26,7 @@ use sigillr_pki::revocation::{CrlReason, RowStatus};
 use sigillr_pki::{AnchorOrigin, LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
 use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
-use sigillr_web::{AppState, CertFiles, TlsSettings};
+use sigillr_web::{AppState, CertFiles, Origins, PublicState, TlsSettings};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -94,7 +94,23 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         clock: Arc::clone(&service.clock),
         metrics: service.metrics.clone(),
         limiter: Arc::clone(&service.limiter),
+        origins: origins(&service.config),
     })
+}
+
+/// The two hosts' origins for the pages (FTR-019): `SIGILLR_PUBLIC_ORIGIN` and
+/// `SIGILLR_CERT_ORIGIN` (the public origin when unset), each without a trailing `/`.
+pub fn origins(config: &Config) -> Origins {
+    let text = |u: &url::Url| u.as_str().trim_end_matches('/').to_owned();
+    let public = text(&config.public_origin);
+    Origins {
+        cert: config
+            .web
+            .cert_origin
+            .as_ref()
+            .map_or_else(|| public.clone(), text),
+        public,
+    }
 }
 
 /// The lookup API's CA status over the private `ca_status` table (FEAT-017 T10): a fresh row's
@@ -438,7 +454,14 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 /// The CA status source stays unset until the revocation item (FEAT-017) provides it.
 // The read-only `/registry.git` route (the store item) is merged in here.
 pub fn public_routes(service: &Service) -> axum::Router {
-    let api = sigillr_api::router(sigillr_api::ApiState {
+    let api = sigillr_api::router(api_state(service));
+    crate::contract::contract_router().fallback_service(api)
+}
+
+/// The lookup API's state over the service; the public pages (FTR-019) share it, so a page
+/// answers as its JSON does.
+pub fn api_state(service: &Service) -> sigillr_api::ApiState {
+    sigillr_api::ApiState {
         index: service.index.clone(),
         reader: service.registry.reader().clone(),
         cache_max_age: service.config.lookup_cache_max_age,
@@ -447,8 +470,7 @@ pub fn public_routes(service: &Service) -> axum::Router {
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
         limiter: service.limiter.clone(),
-    });
-    crate::contract::contract_router().fallback_service(api)
+    }
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
@@ -466,7 +488,12 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let provider = oidc_provider(service, &person, &client)?;
     bootstrap_keys(service, &provider).await;
-    let public = public_routes(service).merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
+    let public = public_routes(service)
+        .merge(sigillr_oidc::public_routes(Arc::clone(&provider)))
+        .merge(sigillr_web::public_page_routes(PublicState {
+            api: api_state(service),
+            origins: state.origins.clone(),
+        }));
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());
