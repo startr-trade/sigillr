@@ -346,6 +346,14 @@ the first apply has three steps:
 | `registry-signing-key` | `tofu apply -replace='module.sigillr.tls_private_key.registry_signing[0]'`, then add the old public line to `registry_allowed_signers` and keep it for as long as commits it signed are in the registry, as [The migration Job's copy](#the-migration-jobs-copy) says for any rotation. The module wires no extra-signers file for the service in this release |
 | TLS certificates, `sigillr-audit` credentials | theirs: cert-manager or your CA; your object store |
 
+**Publish the instance document before a key changes.** Clients pin the TLS keys and mirrors pin
+the registry signing key, and they take both from the
+[instance document](instance-document.md). Before you renew a TLS certificate or rotate the
+signing key, set `SIGILLR_TLS_NEXT_CERT_FILE` (and `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE`) to the
+new certificate, run `sigillr instance` with the instance's configuration, check the pins it
+prints, and publish its output through your second channel. Change the key only once clients
+have had time to pin the next one.
+
 **Back up the keys.** If you lose the state, the keys still exist in Secret `sigillr-generated`:
 recover them with `kubectl`, not from the state. Back up the sealing key and the signing key from
 that Secret, apart from the database backups.

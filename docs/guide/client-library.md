@@ -48,9 +48,9 @@ let client = Client::builder("https://sigillr.provr.dev")
 ```
 
 A pin is `sha256//` and the base64 of the SHA-256 of the certificate's SubjectPublicKeyInfo,
-the form `curl --pinnedpubkey` takes. Take the pins from the instance's operator, through two
-channels you trust, and compare them (the operator can also publish them in an instance
-document, planned in FTR-006). Several pins may be set, so the next key can be pinned
+the form `curl --pinnedpubkey` takes. Take the pins from the instance document and from a
+second channel, and compare the two: [The instance document](instance-document.md) says where
+both come from. Several pins may be set, so the next key can be pinned
 before a certificate is renewed. With pins set, a server whose key is not one of them fails
 every lookup with `ServerKeyNotPinned`; there is no fallback. An empty list is refused.
 
