@@ -33,6 +33,6 @@ Sigillr is a public registry that says which key belongs to which user_id.
 - **I maintain a project.** [Use Sigillr in your project](use-sigillr-in-your-project.md)
 - **I run servers.** [Quickstart](quickstart.md), [Running an instance](running.md)
 
-Released version: 0.2.0
+Released version: 0.2.1
 
 {{#include snippets/public-instance.txt:2:}}
