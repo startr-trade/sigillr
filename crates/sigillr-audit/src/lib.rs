@@ -18,6 +18,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use url::Url;
 
+pub mod provision;
 pub mod reader;
 pub mod s3;
 pub mod spool;
