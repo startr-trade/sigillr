@@ -4,6 +4,12 @@ You register by logging in with a certificate. The site reads the certificate yo
 presents, takes its public key, and binds that key to a `user_id` you choose. After that, the same
 certificate logs you in. Sigillr never sees your private key.
 
+<figure class="diagram">
+{{#include diagrams/registration.svg}}
+<figcaption>From certificate to registered identity: six steps, and nothing is published before you acknowledge the notice.</figcaption>
+</figure>
+
+
 ## Making a certificate
 
 For a try-out, make a self-signed certificate

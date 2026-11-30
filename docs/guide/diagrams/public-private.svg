@@ -1,0 +1,26 @@
+<svg class="diagram-svg" viewBox="0 0 960 440" role="img" aria-labelledby="public-private-t public-private-d">
+<title id="public-private-t">What is public and what stays private</title>
+<desc id="public-private-d">Public and permanent: the registry, a git repository of signed records holding user_id, pseudonym, public keys, status, validity, issuing CA name and full history. The index is a database for fast answers, rebuilt from the registry. Private, never in git: the private store, holding the second-factor secret (sealed), recovery-code hashes, OpenID Connect authorisations and tokens. Never stored anywhere: private keys, email addresses, names and photos.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-public" x="20" y="20" width="560" height="180" rx="8"/>
+<text class="d-label" x="40" y="50" text-anchor="start">Public and permanent</text>
+<rect class="d-box" x="40" y="66" width="520" height="114" rx="8"/>
+<text class="d-label" x="300" y="92" text-anchor="middle">The registry: a git repository</text>
+<text class="d-text" x="300" y="116" text-anchor="middle">of signed records</text>
+<text class="d-text" x="300" y="140" text-anchor="middle">user_id, pseudonym, public keys, status,</text>
+<text class="d-text" x="300" y="164" text-anchor="middle">validity, issuing CA name, full history</text>
+<rect class="d-box" x="720" y="20" width="220" height="180" rx="8"/>
+<text class="d-label" x="830" y="91" text-anchor="middle">Rebuildable</text>
+<text class="d-text" x="830" y="115" text-anchor="middle">The index: a database</text>
+<text class="d-text" x="830" y="139" text-anchor="middle">for fast answers</text>
+<path class="d-arrow" d="M580 135 H718"/>
+<text class="d-text" x="649" y="100" text-anchor="middle">rebuilt from</text>
+<text class="d-text" x="649" y="122" text-anchor="middle">the registry</text>
+<rect class="d-private" x="20" y="230" width="920" height="110" rx="8"/>
+<text class="d-label" x="480" y="254" text-anchor="middle">Private, never in git</text>
+<text class="d-text" x="480" y="278" text-anchor="middle">The private store: second-factor secret (sealed),</text>
+<text class="d-text" x="480" y="302" text-anchor="middle">recovery-code hashes, OpenID Connect</text>
+<text class="d-text" x="480" y="326" text-anchor="middle">authorisations and tokens</text>
+<rect class="d-never" x="20" y="370" width="920" height="56" rx="8"/>
+<text class="d-label" x="480" y="403" text-anchor="middle">Never stored anywhere: private keys, email addresses, names, photos</text>
+</svg>

@@ -1,0 +1,21 @@
+<svg class="diagram-svg" viewBox="0 0 960 410" role="img" aria-labelledby="answer-proves-t answer-proves-d">
+<title id="answer-proves-t">What an answer proves and what it does not</title>
+<desc id="answer-proves-d">Yes, an answer tells you that whoever holds the certificate controlled this key when it was registered and has logged in with it, the status (active, revoked or expired), and the public history of the binding. No, an answer does not tell you who the person is, that one pseudonym is one human, or that a CA certificate's subject matches anything Sigillr publishes. Every identity is self-asserted.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-box" x="20" y="20" width="450" height="300" rx="8"/>
+<text class="d-label" x="40" y="56" text-anchor="start">✓ YES: an answer tells you</text>
+<text class="d-text" x="60" y="100" text-anchor="start">whoever holds the certificate</text>
+<text class="d-text" x="60" y="128" text-anchor="start">controlled this key when it was</text>
+<text class="d-text" x="60" y="156" text-anchor="start">registered, and has logged in with it</text>
+<text class="d-text" x="60" y="212" text-anchor="start">the status: active, revoked or expired</text>
+<text class="d-text" x="60" y="268" text-anchor="start">the public history of the binding</text>
+<rect class="d-private" x="490" y="20" width="450" height="300" rx="8"/>
+<text class="d-label" x="510" y="56" text-anchor="start">✗ NO: an answer does not tell you</text>
+<text class="d-text" x="530" y="100" text-anchor="start">who the person is.</text>
+<text class="d-text" x="530" y="128" text-anchor="start">A user_id is a pseudonym</text>
+<text class="d-text" x="530" y="184" text-anchor="start">that one pseudonym is one human</text>
+<text class="d-text" x="530" y="240" text-anchor="start">that a CA certificate's subject</text>
+<text class="d-text" x="530" y="268" text-anchor="start">matches anything Sigillr publishes</text>
+<rect class="d-public" x="20" y="345" width="920" height="50" rx="8"/>
+<text class="d-label" x="480" y="375" text-anchor="middle">Every identity is self-asserted.</text>
+</svg>

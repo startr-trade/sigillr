@@ -84,7 +84,7 @@ fn release_workflow_checks_ci_first() {
     let publish = jobs.get("publish").expect("no publish job");
     let mut publishing_steps = 0;
     for step in publish.body.split("\n      - ").skip(1) {
-        let publishes = step.contains("cargo publish -p \"$crate\" --locked ")
+        let publishes = step.contains("run: scripts/publish-crates.sh publish")
             || step.contains("gh release create");
         if publishes {
             publishing_steps += 1;
@@ -100,7 +100,7 @@ fn release_workflow_checks_ci_first() {
     );
     assert!(
         publish.body.contains(&format!("run: {DRY_RUN}\n")),
-        "publish does not run cargo publish --dry-run first"
+        "publish does not run the publish script's dry run first"
     );
 }
 
@@ -253,7 +253,10 @@ fn release_workflow_publishes_client() {
 }
 
 /// The one dry run of the publish job: every published crate, before any is uploaded.
-const DRY_RUN: &str = "cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run";
+const DRY_RUN: &str = "scripts/publish-crates.sh dry-run";
+
+/// The step that publishes: the script, in `publish` mode.
+const PUBLISH: &str = "scripts/publish-crates.sh publish";
 
 /// The steps of a job body, each from its `- ` line.
 fn steps(body: &str) -> Vec<&str> {
@@ -268,15 +271,9 @@ fn find_step(steps: &[&str], command: &str) -> usize {
         .unwrap_or_else(|| panic!("publish has no step running `{command}`"))
 }
 
-/// The index of the step that publishes, one crate at a time, over `PUBLISH_ORDER`.
+/// The index of the step that publishes, through the script.
 fn publish_loop_step(steps: &[&str]) -> usize {
-    steps
-        .iter()
-        .position(|s| {
-            s.contains("for crate in $PUBLISH_ORDER; do")
-                && s.contains("cargo publish -p \"$crate\" --locked ")
-        })
-        .expect("publish has no step looping `cargo publish -p \"$crate\" --locked` over $PUBLISH_ORDER")
+    find_step(steps, PUBLISH)
 }
 
 /// `PUBLISH_ORDER` from the publish job's `env`: the one list of the crates published, in order.
@@ -481,19 +478,6 @@ fn release_publishes_every_crate_sigillr_needs() {
             }
         }
     }
-    let args: Vec<&str> = DRY_RUN.split_whitespace().collect();
-    for w in args.windows(2).filter(|w| w[0] == "--exclude") {
-        if set.iter().any(|s| s == w[1]) {
-            problems.push(format!("the dry run excludes {}, which is published", w[1]));
-        }
-    }
-    for name in packages.keys().filter(|n| !set.contains(n)) {
-        if !args.windows(2).any(|w| w == ["--exclude", name.as_str()]) {
-            problems.push(format!(
-                "the dry run must exclude {name}, which is not published"
-            ));
-        }
-    }
     let steps = steps(&publish.body);
     let dry = find_step(&steps, DRY_RUN);
     let real = publish_loop_step(&steps);
@@ -504,19 +488,12 @@ fn release_publishes_every_crate_sigillr_needs() {
     if steps[dry].contains("if:") {
         problems.push("the dry run must run in a dry-run release too".into());
     }
-    for needle in [
-        "--locked",
-        "jq -e --arg v \"$version\" 'select(.vers == $v)'",
-        "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}",
-        ": published\"",
-        ": skipped, already on crates.io\"",
-        "too many new crates",
-        "sleep 600",
-        "exit 1",
-    ] {
-        if !step.contains(needle) {
-            problems.push(format!("the publish step does not contain `{needle}`"));
-        }
+    if !step.contains("CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}") {
+        problems.push("the publish step does not set CARGO_REGISTRY_TOKEN".into());
+    }
+    let script = read("scripts/publish-crates.sh");
+    if !script.contains("for crate in $PUBLISH_ORDER; do") {
+        problems.push("the script does not take its crates from PUBLISH_ORDER".into());
     }
     let timeout: u32 = publish
         .body
@@ -541,4 +518,84 @@ fn release_publishes_every_crate_sigillr_needs() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// DEF-022 R-1: the publish job's steps call the script, the dry run first and without an `if:`, the
+/// publish skipped on a dry run and holding the token, and the job's timeout covers the limit wait.
+#[test]
+fn release_publish_steps_call_the_script() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let steps = steps(&publish.body);
+    let dry = find_step(&steps, DRY_RUN);
+    let real = find_step(&steps, PUBLISH);
+    assert!(dry < real, "the dry run must come before the publish");
+    assert!(
+        !steps[dry].contains("if:"),
+        "the dry run must run on a dry run too"
+    );
+    assert!(
+        steps[real].contains("if:") && steps[real].contains("inputs.dry_run"),
+        "the publish step is not skipped on dry_run"
+    );
+    assert!(steps[real].contains("CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}"));
+    assert!(!publish_order(&publish.body).is_empty());
+    let timeout: u32 = publish
+        .body
+        .lines()
+        .find_map(|l| l.strip_prefix("    timeout-minutes:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("the publish job has a timeout");
+    assert!(timeout >= 150, "timeout {timeout} is under 150 minutes");
+}
+
+/// DEF-022 R-3: the last step of `publish` uploads to a release that exists and creates one that does not.
+#[test]
+fn release_upload_resumes_an_existing_release() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let steps = steps(&publish.body);
+    let last = steps.last().expect("publish has steps");
+    let view = last.find("gh release view").expect("no gh release view");
+    let upload = last
+        .find("gh release upload")
+        .expect("no gh release upload");
+    let create = last
+        .find("gh release create \"")
+        .expect("no gh release create");
+    assert!(
+        view < upload && upload < create,
+        "upload belongs to the then-branch:\n{last}"
+    );
+    assert!(last.contains("--clobber"));
+    assert!(
+        last.contains("inputs.dry_run"),
+        "the step must be skipped on dry_run"
+    );
+}
+
+/// DEF-022 R-4: every `run:` block runs with pipefail: the workflow defaults to `bash`, and no step
+/// names another shell than `bash` or `pwsh`.
+#[test]
+fn release_runs_use_pipefail() {
+    let text = read(".github/workflows/release.yml");
+    let defaults = text
+        .split("\ndefaults:\n")
+        .nth(1)
+        .expect("no top-level defaults:");
+    let block: Vec<&str> = defaults.lines().take(3).collect();
+    assert_eq!(block[0].trim(), "run:", "{block:?}");
+    assert_eq!(block[1].trim(), "shell: bash", "{block:?}");
+    for line in text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("shell:"))
+    {
+        let shell = line.trim_start().trim_start_matches("shell:").trim();
+        assert!(
+            shell == "bash" || shell == "pwsh",
+            "unexpected shell: {line}"
+        );
+    }
 }

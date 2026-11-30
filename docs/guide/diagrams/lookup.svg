@@ -1,0 +1,39 @@
+<svg class="diagram-svg" viewBox="0 0 960 470" role="img" aria-labelledby="lookup-t lookup-d">
+<title id="lookup-t">How a lookup is answered</title>
+<desc id="lookup-d">A verifier, a person or a program that needs no certificate, asks Sigillr's public host for a key by fingerprint or for an identity by user_id. The host reads the index for speed and checks the answer against the registry, where every object is checked when it is read. The answer holds the status, user_id, registry_commit, checked_at and cache_max_age. You can also keep your own checked copy with sigillr sync or the sigillr-client crate.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-box" x="250" y="15" width="300" height="90" rx="8"/>
+<text class="d-label" x="400" y="41" text-anchor="middle">A verifier</text>
+<text class="d-text" x="400" y="65" text-anchor="middle">a person or a program,</text>
+<text class="d-text" x="400" y="89" text-anchor="middle">no certificate needed</text>
+<path class="d-arrow" d="M400 105 V185"/>
+<text class="d-text" x="415" y="138" text-anchor="start">GET /v1/keys/{fingerprint}</text>
+<text class="d-text" x="415" y="162" text-anchor="start">or /v1/identities/{user_id}</text>
+<rect class="d-box" x="250" y="185" width="300" height="90" rx="8"/>
+<text class="d-label" x="400" y="235" text-anchor="middle">Sigillr's public host</text>
+<rect class="d-public" x="700" y="20" width="240" height="150" rx="8"/>
+<text class="d-label" x="820" y="52" text-anchor="middle">The answer</text>
+<text class="d-text" x="820" y="76" text-anchor="middle">status, user_id,</text>
+<text class="d-text" x="820" y="100" text-anchor="middle">registry_commit,</text>
+<text class="d-text" x="820" y="124" text-anchor="middle">checked_at,</text>
+<text class="d-text" x="820" y="148" text-anchor="middle">cache_max_age</text>
+<path class="d-arrow" d="M550 215 H820 V172"/>
+<path class="d-arrow" d="M700 70 H552"/>
+<rect class="d-box" x="20" y="350" width="300" height="80" rx="8"/>
+<text class="d-label" x="170" y="383" text-anchor="middle">The index</text>
+<text class="d-text" x="170" y="407" text-anchor="middle">for fast reads</text>
+<rect class="d-box" x="330" y="350" width="290" height="100" rx="8"/>
+<text class="d-label" x="475" y="381" text-anchor="middle">The registry</text>
+<text class="d-text" x="475" y="405" text-anchor="middle">every object is checked</text>
+<text class="d-text" x="475" y="429" text-anchor="middle">when it is read</text>
+<path class="d-arrow" d="M330 275 L170 348"/>
+<text class="d-text" x="235" y="300" text-anchor="end">fast read</text>
+<path class="d-arrow" d="M470 275 V348"/>
+<text class="d-text" x="490" y="320" text-anchor="start">checked against the registry</text>
+<rect class="d-private" x="670" y="350" width="270" height="100" rx="8"/>
+<text class="d-label" x="805" y="369" text-anchor="middle">Your own copy</text>
+<text class="d-text" x="805" y="393" text-anchor="middle">Or keep your own checked</text>
+<text class="d-text" x="805" y="417" text-anchor="middle">copy: sigillr sync, or the</text>
+<text class="d-text" x="805" y="441" text-anchor="middle">sigillr-client crate</text>
+<path class="d-arrow" d="M620 400 H668"/>
+</svg>
