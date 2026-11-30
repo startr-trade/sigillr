@@ -11,6 +11,15 @@ use crate::support::{TestCa, TestServer, with_ack};
 #[derive(Debug, Clone, Copy)]
 pub struct Driven {
     pub metrics: &'static [&'static str],
+    /// Gauges that must read their healthy value on a healthy instance.
+    pub gauges: &'static [Gauge],
+}
+
+/// A gauge and the value it reads on a healthy instance.
+#[derive(Debug, Clone, Copy)]
+pub struct Gauge {
+    pub metric: &'static str,
+    pub healthy: f64,
 }
 
 /// What [`run`] moves: sign-ups, lookups, and the index rebuild `Service::start` runs.
@@ -20,6 +29,10 @@ pub const DRIVEN: Driven = Driven {
         "sigillr_lookups_total",
         "sigillr_index_rebuild_duration_seconds",
     ],
+    gauges: &[Gauge {
+        metric: "sigillr_registry_verified",
+        healthy: 1.0,
+    }],
 };
 
 /// The fixture identities and the user ids they sign up as.
