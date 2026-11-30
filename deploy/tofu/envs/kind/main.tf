@@ -37,6 +37,12 @@ variable "module_secrets" {
   default     = false
 }
 
+variable "audit_store" {
+  description = "FTR-026: run the audit store (versitygw with object lock) in the namespace, with generated credentials in Secrets sigillr-audit and sigillr-audit-store, so the server's audit sink writes to it. Default on."
+  type        = bool
+  default     = true
+}
+
 variable "kubeconfig_path" {
   type    = string
   default = "~/.kube/config"
@@ -75,6 +81,9 @@ module "sigillr" {
   # DEF-027: the development OpenBao as the Transit engine, its CA from this environment.
   dev_transit          = true
   transit_ca_configmap = "sigillr-transit-ca"
+
+  # FTR-026: the audit store in the namespace, with the Secrets below.
+  audit_store = var.audit_store
 }
 
 # A local CA, the server certificate and a client certificate (for the walkthrough and kind-smoke.sh).
@@ -292,6 +301,51 @@ resource "kubernetes_manifest" "transit_ca" {
     kind       = "ConfigMap"
     metadata   = { name = "sigillr-transit-ca", namespace = module.sigillr.namespace }
     data       = { "ca.crt" = tls_self_signed_cert.ca.cert_pem }
+  }
+}
+
+# FTR-026, kind only: the audit store's root, writer and audit-role secrets, generated per cluster
+# and kept only in the local, encrypted state; the writer's credential and the store's endpoint in
+# Secret sigillr-audit (the server's audit sink), the root and the audit role in Secret
+# sigillr-audit-store (the store and its set-up Job). A pod that starts before its Secret exists
+# waits in CreateContainerConfigError until it does.
+resource "random_password" "audit_store" {
+  for_each = var.audit_store ? toset(["root", "writer", "auditor"]) : toset([])
+  length   = 32
+  special  = false
+}
+
+resource "kubernetes_manifest" "secret_audit" {
+  count = var.audit_store ? 1 : 0
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Secret"
+    type       = "Opaque"
+    metadata   = { name = "sigillr-audit", namespace = module.sigillr.namespace }
+    data = {
+      SIGILLR_AUDIT_S3_ENDPOINT               = base64encode(module.sigillr.audit_store_endpoint)
+      SIGILLR_AUDIT_S3_BUCKET                 = base64encode("sigillr-audit")
+      SIGILLR_AUDIT_S3_REGION                 = base64encode("us-east-1")
+      SIGILLR_AUDIT_S3_ACCESS_KEY_ID          = base64encode("sigillr-writer")
+      SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE = base64encode("/run/secrets/sigillr-audit/secret-access-key")
+      "secret-access-key"                     = base64encode(random_password.audit_store["writer"].result)
+    }
+  }
+}
+
+resource "kubernetes_manifest" "secret_audit_store" {
+  count = var.audit_store ? 1 : 0
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Secret"
+    type       = "Opaque"
+    metadata   = { name = "sigillr-audit-store", namespace = module.sigillr.namespace }
+    data = {
+      "root-access-key-id"        = base64encode("sigillr-root")
+      "root-secret-access-key"    = base64encode(random_password.audit_store["root"].result)
+      "auditor-access-key-id"     = base64encode("sigillr-auditor")
+      "auditor-secret-access-key" = base64encode(random_password.audit_store["auditor"].result)
+    }
   }
 }
 
