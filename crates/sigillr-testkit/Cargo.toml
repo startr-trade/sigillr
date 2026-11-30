@@ -21,13 +21,16 @@ sigillr-pki.workspace = true
 sigillr-model.workspace = true
 sigillr-store.workspace = true
 ssh-key.workspace = true
-sqlx.workspace = true
+secrecy.workspace = true
+sigillr-pg.workspace = true
 tempfile.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-postgres.workspace = true
 
 [dev-dependencies]
-sqlx.workspace = true
+secrecy.workspace = true
+sigillr-pg.workspace = true
 tokio.workspace = true
 
 [lints]

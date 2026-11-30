@@ -7,9 +7,8 @@
 
 use sigillr_model::format::{Mapping, Value};
 use sigillr_model::{OpKind, OpRecord, UserId};
+use sigillr_pg::{GenericClient, Pool};
 use sigillr_store::IdentityDir;
-use sqlx::Row;
-use sqlx::postgres::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use crate::IndexError;
@@ -87,20 +86,25 @@ pub(crate) fn pending_of(ops: &[OpRecord]) -> Option<serde_json::Value> {
 }
 
 /// Clears `pending_recovery` of `ids` (their rows are deleted next by the core projection).
-pub(crate) async fn delete(tx: &mut PgConnection, ids: &[UserId]) -> Result<(), IndexError> {
+pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
     if ids.is_empty() {
         return Ok(());
     }
     let ids: Vec<&str> = ids.iter().map(UserId::as_str).collect();
-    sqlx::query("UPDATE identities SET pending_recovery = NULL WHERE user_id = ANY($1::text[])")
-        .bind(ids)
-        .execute(&mut *tx)
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities SET pending_recovery = NULL WHERE user_id = ANY($1::text[])",
+        )
         .await?;
+    tx.execute(&st, &[&ids]).await?;
     Ok(())
 }
 
 /// Sets `pending_recovery` for each of `dirs` that has one.
-pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Result<(), IndexError> {
+pub(crate) async fn insert(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
     let mut users = Vec::new();
     let mut values = Vec::new();
     for d in dirs {
@@ -112,30 +116,30 @@ pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Resul
     if users.is_empty() {
         return Ok(());
     }
-    sqlx::query(
-        "UPDATE identities i SET pending_recovery = x.p \
-         FROM UNNEST($1::text[], $2::jsonb[]) AS x(u, p) WHERE i.user_id = x.u",
-    )
-    .bind(users)
-    .bind(values)
-    .execute(&mut *tx)
-    .await?;
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities i SET pending_recovery = x.p \
+             FROM UNNEST($1::text[], $2::jsonb[]) AS x(u, p) WHERE i.user_id = x.u",
+        )
+        .await?;
+    tx.execute(&st, &[&users, &values]).await?;
     Ok(())
 }
 
 /// Every pending recovery whose `effective_after` is at or before `now`, by user_id.
 pub(crate) async fn due(
-    pool: &PgPool,
+    pool: &Pool,
     now: OffsetDateTime,
 ) -> Result<Vec<(UserId, RecoveryId)>, IndexError> {
-    let rows = sqlx::query(
-        "SELECT user_id, pending_recovery->>'recovery_id' AS rid FROM identities \
-         WHERE pending_recovery IS NOT NULL \
-         AND (pending_recovery->>'effective_after')::timestamptz <= $1 ORDER BY user_id",
-    )
-    .bind(now)
-    .fetch_all(pool)
-    .await?;
+    let c = pool.get().await?;
+    let st = c
+        .prepare_cached(
+            "SELECT user_id, pending_recovery->>'recovery_id' AS rid FROM identities \
+             WHERE pending_recovery IS NOT NULL \
+             AND (pending_recovery->>'effective_after')::timestamptz <= $1 ORDER BY user_id",
+        )
+        .await?;
+    let rows = c.query(&st, &[&now]).await?;
     rows.iter()
         .map(|r| {
             let rid: Option<String> = r.try_get("rid")?;

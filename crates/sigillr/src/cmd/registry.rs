@@ -235,7 +235,9 @@ const CONNECT_RETRY_MAX: Duration = Duration::from_secs(10);
 async fn connect_private(url: String) -> Result<PrivateStore, String> {
     let mut wait = CONNECT_RETRY_FIRST;
     loop {
-        match PrivateStore::connect(PrivateConfig::new(SecretString::from(url.clone()))).await {
+        // MNT-004 T6 wires SIGILLR_PRIVATE_DATABASE_TLS
+        let cfg = PrivateConfig::new(SecretString::from(url.clone()), sigillr_pg::DbTls::Off);
+        match PrivateStore::connect(cfg).await {
             Ok(p) => return Ok(p),
             Err(PrivateError::Unavailable(e)) if wait <= CONNECT_RETRY_MAX => {
                 tracing::warn!(error = %e, "private store unavailable; retrying");
@@ -296,9 +298,12 @@ async fn open_for_operator(path: Option<PathBuf>) -> Result<Opened, (u8, String)
         .check_migrated()
         .await
         .map_err(|e| fail(format!("cannot reach the private store: {e}")))?;
-    let index = Index::connect(IndexConfig::new(config.index.database_url.clone()))
-        .await
-        .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
+    let index = Index::connect(IndexConfig::new(
+        config.index.database_url.clone(),
+        config.index.tls.clone(),
+    ))
+    .await
+    .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
     Ok(Opened {
         cfg,
         registry,

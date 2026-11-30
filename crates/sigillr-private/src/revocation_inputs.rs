@@ -5,11 +5,10 @@
 use std::str::FromStr;
 
 use sigillr_model::{Fingerprint, UserId};
+use sigillr_pg::{Pool, Row};
 use sigillr_pki::revocation::RevocationInputs;
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 const COLUMNS: &str =
     "fingerprint, user_id, serial, issuer_der, ocsp_urls, crl_urls, cert_not_after, created_at";
@@ -17,34 +16,43 @@ const COLUMNS: &str =
 /// The `revocation_inputs` table.
 #[derive(Debug, Clone, Copy)]
 pub struct RevocationInputsTable<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> RevocationInputsTable<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         RevocationInputsTable { pool }
     }
 
     /// Records the inputs of a bound key. A row for the same fingerprint is replaced (a renewed
     /// certificate for the same key carries a new serial and URLs).
     pub async fn put(&self, row: &RevocationInputs) -> Result<(), PrivateError> {
-        sqlx::query(
-            "INSERT INTO revocation_inputs (fingerprint, user_id, serial, issuer_der, ocsp_urls, \
-             crl_urls, cert_not_after, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-             ON CONFLICT (fingerprint) DO UPDATE SET user_id = EXCLUDED.user_id, \
-             serial = EXCLUDED.serial, issuer_der = EXCLUDED.issuer_der, \
-             ocsp_urls = EXCLUDED.ocsp_urls, crl_urls = EXCLUDED.crl_urls, \
-             cert_not_after = EXCLUDED.cert_not_after, created_at = EXCLUDED.created_at",
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO revocation_inputs (fingerprint, user_id, serial, issuer_der, \
+                 ocsp_urls, crl_urls, cert_not_after, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                 ON CONFLICT (fingerprint) DO UPDATE SET user_id = EXCLUDED.user_id, \
+                 serial = EXCLUDED.serial, issuer_der = EXCLUDED.issuer_der, \
+                 ocsp_urls = EXCLUDED.ocsp_urls, crl_urls = EXCLUDED.crl_urls, \
+                 cert_not_after = EXCLUDED.cert_not_after, created_at = EXCLUDED.created_at",
+            )
+            .await?;
+        let fingerprint = row.fingerprint.to_string();
+        c.execute(
+            &st,
+            &[
+                &fingerprint,
+                &row.user_id.as_str(),
+                &row.serial,
+                &row.issuer_der,
+                &row.ocsp_urls,
+                &row.crl_urls,
+                &row.cert_not_after,
+                &row.created_at,
+            ],
         )
-        .bind(row.fingerprint.to_string())
-        .bind(row.user_id.as_str())
-        .bind(&row.serial)
-        .bind(&row.issuer_der)
-        .bind(&row.ocsp_urls)
-        .bind(&row.crl_urls)
-        .bind(row.cert_not_after)
-        .bind(row.created_at)
-        .execute(self.pool)
         .await?;
         Ok(())
     }
@@ -52,10 +60,8 @@ impl<'a> RevocationInputsTable<'a> {
     /// The inputs recorded for `fp`, if any.
     pub async fn get(&self, fp: &Fingerprint) -> Result<Option<RevocationInputs>, PrivateError> {
         let sql = format!("SELECT {COLUMNS} FROM revocation_inputs WHERE fingerprint = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(fp.to_string())
-            .fetch_optional(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let row = c.query_opt(sql.as_str(), &[&fp.to_string()]).await?;
         row.as_ref().map(inputs_from_row).transpose()
     }
 
@@ -63,13 +69,12 @@ impl<'a> RevocationInputsTable<'a> {
     /// that was cancelled or lapsed, FEAT-033). A row another identity has since stored for the
     /// same key is kept. Returns whether a row was deleted.
     pub async fn delete(&self, fp: &Fingerprint, user: &UserId) -> Result<bool, PrivateError> {
-        let done =
-            sqlx::query("DELETE FROM revocation_inputs WHERE fingerprint = $1 AND user_id = $2")
-                .bind(fp.to_string())
-                .bind(user.as_str())
-                .execute(self.pool)
-                .await?;
-        Ok(done.rows_affected() > 0)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM revocation_inputs WHERE fingerprint = $1 AND user_id = $2")
+            .await?;
+        let done = c.execute(&st, &[&fp.to_string(), &user.as_str()]).await?;
+        Ok(done > 0)
     }
 
     /// The inputs recorded for every fingerprint in `fps` that has a row, in fingerprint order
@@ -83,27 +88,25 @@ impl<'a> RevocationInputsTable<'a> {
             "SELECT {COLUMNS} FROM revocation_inputs WHERE fingerprint = ANY($1) \
              ORDER BY fingerprint"
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(&keys)
-            .fetch_all(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let rows = c.query(sql.as_str(), &[&keys]).await?;
         rows.iter().map(inputs_from_row).collect()
     }
 }
 
-fn inputs_from_row(row: &PgRow) -> Result<RevocationInputs, PrivateError> {
-    let fp: String = row.try_get("fingerprint")?;
-    let user: String = row.try_get("user_id")?;
+fn inputs_from_row(row: &Row) -> Result<RevocationInputs, PrivateError> {
+    let fp: String = col(row, "fingerprint")?;
+    let user: String = col(row, "user_id")?;
     Ok(RevocationInputs {
         fingerprint: Fingerprint::from_str(&fp)
             .map_err(|e| PrivateError::Corrupt(format!("fingerprint {fp:?}: {e}")))?,
         user_id: UserId::from_registry(&user)
             .map_err(|e| PrivateError::Corrupt(format!("user_id {user:?}: {e}")))?,
-        serial: row.try_get("serial")?,
-        issuer_der: row.try_get("issuer_der")?,
-        ocsp_urls: row.try_get("ocsp_urls")?,
-        crl_urls: row.try_get("crl_urls")?,
-        cert_not_after: row.try_get("cert_not_after")?,
-        created_at: row.try_get("created_at")?,
+        serial: col(row, "serial")?,
+        issuer_der: col(row, "issuer_der")?,
+        ocsp_urls: col(row, "ocsp_urls")?,
+        crl_urls: col(row, "crl_urls")?,
+        cert_not_after: col(row, "cert_not_after")?,
+        created_at: col(row, "created_at")?,
     })
 }

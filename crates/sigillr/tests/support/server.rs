@@ -139,6 +139,7 @@ impl Default for Setup {
 pub async fn private_store(url: &str) -> sigillr_private::PrivateStore {
     let p = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
         secrecy::SecretString::from(url.to_owned()),
+        sigillr_pg::DbTls::Off,
     ))
     .await
     .expect("connect the private store");

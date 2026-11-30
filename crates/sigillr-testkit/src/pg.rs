@@ -11,13 +11,19 @@
 //!
 //! Setup and teardown run on a plain thread of their own, so a [`TestDb`] can be made and dropped
 //! from synchronous tests and from inside any tokio runtime alike.
+//!
+//! Ordinary suites stay plaintext ([`TestDb::tls`] is [`DbTls::Off`]). [`TlsTestDb`] is a
+//! database on a TLS-only server (MNT-004): a container of the same pinned image with per-run
+//! certificates made by the host `openssl` CLI, and a `pg_hba.conf` with no plaintext TCP line.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use sqlx::Connection;
-use sqlx::postgres::PgConnection;
+use secrecy::SecretString;
+use sigillr_pg::{DbTls, PoolOptions, SearchPath};
+use tokio_postgres::NoTls;
 
 /// The variable naming an existing server, as a URL to its maintenance database.
 pub const DATABASE_URL_ENV: &str = "SIGILLR_TEST_DATABASE_URL";
@@ -71,14 +77,12 @@ impl TestDb {
             let server = shared_server();
             let name = format!("sigillr_test_{}", hex(&crate::random_32()[..8]));
             block_on(async {
-                let mut conn = PgConnection::connect(&server.admin_url)
+                let conn = plain_connect(&server.admin_url)
                     .await
                     .unwrap_or_else(|e| panic!("cannot reach the test PostgreSQL: {e}"));
-                sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-                    .execute(&mut conn)
+                conn.batch_execute(&format!("CREATE DATABASE \"{name}\""))
                     .await
                     .unwrap_or_else(|e| panic!("cannot create test database {name}: {e}"));
-                conn.close().await.ok();
             });
             TestDb {
                 url: with_database(&server.admin_url, &name),
@@ -98,6 +102,21 @@ impl TestDb {
         &self.name
     }
 
+    /// The TLS setting for this database: the shared test server is plaintext.
+    pub fn tls(&self) -> DbTls {
+        DbTls::Off
+    }
+
+    /// A plaintext client on this test's database, its connection task spawned on the caller's
+    /// runtime (tests use it for direct SQL).
+    pub async fn client(&self) -> tokio_postgres::Client {
+        let (client, connection) = tokio_postgres::connect(&self.url, NoTls)
+            .await
+            .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
+        tokio::spawn(connection);
+        client
+    }
+
     /// Every row of every table of this database whose text form contains `needle`, as text or
     /// as the hex of its UTF-8 bytes (so inside a `bytea` too), case ignored, as `<table>: <row>`
     /// lines (FTR-012 R-3). Every schema but the system ones is searched.
@@ -106,37 +125,41 @@ impl TestDb {
         let needle = needle.to_owned();
         on_own_thread(move || {
             block_on(async {
-                let mut conn = PgConnection::connect(&url)
+                let conn = plain_connect(&url)
                     .await
                     .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
-                let tables: Vec<(String, String)> = sqlx::query_as(
-                    "SELECT table_schema::text, table_name::text FROM information_schema.tables \
-                     WHERE table_type = 'BASE TABLE' \
-                     AND table_schema NOT IN ('pg_catalog', 'information_schema') \
-                     ORDER BY 1, 2",
-                )
-                .fetch_all(&mut conn)
-                .await
-                .unwrap_or_else(|e| panic!("cannot list the tables: {e}"));
+                let tables = conn
+                    .query(
+                        "SELECT table_schema::text, table_name::text FROM information_schema.tables \
+                         WHERE table_type = 'BASE TABLE' \
+                         AND table_schema NOT IN ('pg_catalog', 'information_schema') \
+                         ORDER BY 1, 2",
+                        &[],
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot list the tables: {e}"));
                 let mut out = Vec::new();
-                for (schema, table) in tables {
+                for row in tables {
+                    let schema: String = row.get(0);
+                    let table: String = row.get(1);
                     let name = format!(
                         "\"{}\".\"{}\"",
                         schema.replace('"', "\"\""),
                         table.replace('"', "\"\"")
                     );
                     let sql = format!(
-                        "SELECT t::text FROM {name} t WHERE t::text ILIKE '%' || $1 || '%' \
-                         OR t::text ILIKE '%' || encode(convert_to($1, 'UTF8'), 'hex') || '%'"
+                        "SELECT t::text FROM {name} t WHERE t::text ILIKE '%' || $1::text || '%' \
+                         OR t::text ILIKE '%' || encode(convert_to($1::text, 'UTF8'), 'hex') || '%'"
                     );
-                    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                        .bind(&needle)
-                        .fetch_all(&mut conn)
+                    let rows = conn
+                        .query(sql.as_str(), &[&needle])
                         .await
                         .unwrap_or_else(|e| panic!("cannot search {name}: {e}"));
-                    out.extend(rows.into_iter().map(|r| format!("{schema}.{table}: {r}")));
+                    out.extend(
+                        rows.iter()
+                            .map(|r| format!("{schema}.{table}: {}", r.get::<_, String>(0))),
+                    );
                 }
-                conn.close().await.ok();
                 out
             })
         })
@@ -149,14 +172,12 @@ impl TestDb {
         let sql = sql.to_owned();
         on_own_thread(move || {
             block_on(async {
-                let mut conn = PgConnection::connect(&url)
+                let conn = plain_connect(&url)
                     .await
                     .unwrap_or_else(|e| panic!("cannot reach the test database: {e}"));
-                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                    .execute(&mut conn)
+                conn.batch_execute(&sql)
                     .await
                     .unwrap_or_else(|e| panic!("test SQL failed: {e}"));
-                conn.close().await.ok();
             });
         });
     }
@@ -178,12 +199,9 @@ impl Drop for TestDb {
         let name = std::mem::take(&mut self.name);
         let result = std::thread::spawn(move || {
             block_on(async {
-                if let Ok(mut conn) = PgConnection::connect(&server.admin_url).await {
+                if let Ok(conn) = plain_connect(&server.admin_url).await {
                     let sql = format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
-                    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                        .execute(&mut conn)
-                        .await;
-                    conn.close().await.ok();
+                    let _ = conn.batch_execute(&sql).await;
                 }
             });
             drop(server);
@@ -243,6 +261,376 @@ fn start_server() -> Server {
     }
 }
 
+/// A TLS-only server with per-run certificates; removed (container and certificates) on drop.
+struct TlsServer {
+    port: String,
+    /// Holds `ca.crt`, `other-ca.crt` and the server's key and certificate for this run.
+    dir: tempfile::TempDir,
+    _container: Container,
+}
+
+impl TlsServer {
+    fn admin_url(&self) -> String {
+        format!(
+            "postgres://postgres:{PASSWORD}@127.0.0.1:{}/postgres",
+            self.port
+        )
+    }
+
+    fn ca_file(&self) -> PathBuf {
+        self.dir.path().join("ca.crt")
+    }
+}
+
+/// The TLS server shared by the TLS test databases alive now; empty when none is.
+static TLS_SERVER: Mutex<Weak<TlsServer>> = Mutex::new(Weak::new());
+
+/// One database of its own for one test, on a server that speaks only TLS (MNT-004).
+pub struct TlsTestDb {
+    name: String,
+    url: String,
+    server: Option<Arc<TlsServer>>,
+}
+
+impl TlsTestDb {
+    /// Creates a fresh database on the shared TLS-only server, starting the server if none is up.
+    /// Panics with the reason when docker or the `openssl` CLI is missing.
+    pub fn new() -> TlsTestDb {
+        on_own_thread(|| {
+            let server = shared_tls_server();
+            let name = format!("sigillr_tls_test_{}", hex(&crate::random_32()[..8]));
+            let admin = server.admin_url();
+            let tls = DbTls::VerifyFull {
+                ca_file: server.ca_file(),
+            };
+            block_on(async {
+                let conn = tls_connect(&admin, &tls)
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot reach the TLS test PostgreSQL: {e}"));
+                conn.batch_execute(&format!("CREATE DATABASE \"{name}\""))
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot create test database {name}: {e}"));
+            });
+            TlsTestDb {
+                url: with_database(&admin, &name),
+                name,
+                server: Some(server),
+            }
+        })
+    }
+
+    fn server(&self) -> &TlsServer {
+        self.server
+            .as_deref()
+            .expect("the server is held until drop")
+    }
+
+    /// The URL of this test's database, with host `127.0.0.1` (the name its certificate carries).
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The name of this test's database.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The same server and database under a name its certificate does not carry: `hostaddr`
+    /// connects to 127.0.0.1, while TLS verifies `wrong-name.sigillr.test`.
+    pub fn url_with_wrong_name(&self) -> String {
+        format!(
+            "postgres://postgres:{PASSWORD}@wrong-name.sigillr.test:{}/{}?hostaddr=127.0.0.1",
+            self.server().port,
+            self.name
+        )
+    }
+
+    /// Verified TLS against the CA that signed the server's certificate.
+    pub fn tls(&self) -> DbTls {
+        DbTls::VerifyFull {
+            ca_file: self.server().ca_file(),
+        }
+    }
+
+    /// Verified TLS against a second CA that signed nothing here.
+    pub fn untrusted_tls(&self) -> DbTls {
+        DbTls::VerifyFull {
+            ca_file: self.server().dir.path().join("other-ca.crt"),
+        }
+    }
+
+    /// `(client backends of this database using TLS, all client backends of this database)`,
+    /// read over an admin TLS connection, which is not counted.
+    pub fn ssl_backends(&self) -> (i64, i64) {
+        let admin = self.server().admin_url();
+        let tls = self.tls();
+        let name = self.name.clone();
+        on_own_thread(move || {
+            block_on(async {
+                let conn = tls_connect(&admin, &tls)
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot reach the TLS test PostgreSQL: {e}"));
+                let row = conn
+                    .query_one(
+                        "SELECT count(*) FILTER (WHERE s.ssl), count(*) \
+                         FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) \
+                         WHERE a.datname = $1 AND a.backend_type = 'client backend' \
+                         AND a.pid <> pg_backend_pid()",
+                        &[&name],
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("cannot read pg_stat_ssl: {e}"));
+                (row.get::<_, i64>(0), row.get::<_, i64>(1))
+            })
+        })
+    }
+}
+
+impl Default for TlsTestDb {
+    fn default() -> Self {
+        TlsTestDb::new()
+    }
+}
+
+impl Drop for TlsTestDb {
+    /// Drops the database, then lets go of the server, which removes the container and the
+    /// certificates if this was the last TLS database on it.
+    fn drop(&mut self) {
+        let Some(server) = self.server.take() else {
+            return;
+        };
+        let name = std::mem::take(&mut self.name);
+        let result = std::thread::spawn(move || {
+            let admin = server.admin_url();
+            let tls = DbTls::VerifyFull {
+                ca_file: server.ca_file(),
+            };
+            block_on(async {
+                if let Ok(conn) = tls_connect(&admin, &tls).await {
+                    let sql = format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+                    let _ = conn.batch_execute(&sql).await;
+                }
+            });
+            drop(server);
+        })
+        .join();
+        if result.is_err() && !std::thread::panicking() {
+            panic!("dropping the TLS test database panicked");
+        }
+    }
+}
+
+/// One verified-TLS connection through `sigillr_pg`, detached from its one-connection pool.
+async fn tls_connect(url: &str, tls: &DbTls) -> Result<sigillr_pg::Object, sigillr_pg::DbError> {
+    let pool = sigillr_pg::pool(
+        &SecretString::from(url.to_owned()),
+        tls,
+        PoolOptions {
+            name: "test",
+            max_size: 1,
+            search_path: SearchPath::Startup("pg_catalog"),
+        },
+    )
+    .unwrap_or_else(|e| panic!("the TLS test pool is refused: {e}"));
+    sigillr_pg::first_connection(&pool).await
+}
+
+fn shared_tls_server() -> Arc<TlsServer> {
+    let mut slot = TLS_SERVER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(server) = slot.upgrade() {
+        return server;
+    }
+    let server = Arc::new(start_tls_server());
+    *slot = Arc::downgrade(&server);
+    server
+}
+
+/// Runs `openssl <args>` in `dir`, panicking unless it exits 0.
+fn openssl(dir: &std::path::Path, args: &[&str]) {
+    let out = Command::new("openssl")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("the TLS PostgreSQL tests need the openssl CLI: {e}"));
+    assert!(
+        out.status.success(),
+        "openssl {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A CA certificate and key, P-256, valid for two days.
+fn make_ca(dir: &std::path::Path, name: &str) {
+    let key = format!("{name}.key");
+    let crt = format!("{name}.crt");
+    openssl(
+        dir,
+        &[
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            &key,
+            "-out",
+            &crt,
+            "-days",
+            "2",
+            "-subj",
+            "/CN=sigillr-test-db-ca",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        ],
+    );
+}
+
+/// The per-run certificates and `pg_hba.conf` in a fresh temporary directory.
+fn make_tls_files() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let d = dir.path();
+    make_ca(d, "ca");
+    make_ca(d, "other-ca");
+    openssl(
+        d,
+        &[
+            "req",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            "server.key",
+            "-out",
+            "server.csr",
+            "-subj",
+            "/CN=127.0.0.1",
+        ],
+    );
+    std::fs::write(
+        d.join("ext.cnf"),
+        "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n",
+    )
+    .expect("write ext.cnf");
+    openssl(
+        d,
+        &[
+            "x509",
+            "-req",
+            "-in",
+            "server.csr",
+            "-CA",
+            "ca.crt",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-days",
+            "2",
+            "-out",
+            "server.crt",
+            "-extfile",
+            "ext.cnf",
+        ],
+    );
+    // No `host` line: plaintext TCP is refused by the server too.
+    std::fs::write(
+        d.join("pg_hba.conf"),
+        "local all all trust\nhostssl all all all scram-sha-256\n",
+    )
+    .expect("write pg_hba.conf");
+    // `docker cp` keeps this directory's mode as `/tls-in`'s; the server (user postgres) must be
+    // able to read `pg_hba.conf` there.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod the run directory");
+        std::fs::set_permissions(
+            d.join("pg_hba.conf"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .expect("chmod pg_hba.conf");
+    }
+    dir
+}
+
+/// The wrapper the container runs: PostgreSQL refuses a key it does not own, so the key and
+/// certificate are installed for user postgres before the image's entrypoint starts it.
+const TLS_WRAPPER: &str = "install -o postgres -g postgres -m 0600 /tls-in/server.key \
+    /var/lib/postgresql/server.key && install -o postgres -g postgres -m 0644 \
+    /tls-in/server.crt /var/lib/postgresql/server.crt && exec docker-entrypoint.sh postgres \
+    -c ssl=on -c ssl_cert_file=/var/lib/postgresql/server.crt \
+    -c ssl_key_file=/var/lib/postgresql/server.key -c hba_file=/tls-in/pg_hba.conf";
+
+fn start_tls_server() -> TlsServer {
+    let dir = make_tls_files();
+    let pw = format!("POSTGRES_PASSWORD={PASSWORD}");
+    let id = docker(&[
+        "create",
+        "--label",
+        "sigillr-test=sigillr-testkit",
+        "--entrypoint",
+        "sh",
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        &pw,
+        IMAGE,
+        "-c",
+        TLS_WRAPPER,
+    ]);
+    let container = Container { id };
+    // `docker cp` works with a remote daemon, where a bind mount may not.
+    let src = format!("{}/.", dir.path().display());
+    docker(&["cp", &src, &format!("{}:/tls-in", container.id)]);
+    docker(&["start", &container.id]);
+    let port = docker(&["port", &container.id, "5432/tcp"]);
+    let port = port
+        .lines()
+        .next()
+        .and_then(|l| l.rsplit(':').next())
+        .unwrap_or_else(|| panic!("docker port gave no port for 5432: {port:?}"))
+        .to_owned();
+    let server = TlsServer {
+        port,
+        dir,
+        _container: container,
+    };
+    wait_tls_ready(&server);
+    server
+}
+
+/// Waits until a verified-TLS connection answers `SELECT 1`.
+fn wait_tls_ready(server: &TlsServer) {
+    let admin = server.admin_url();
+    let tls = DbTls::VerifyFull {
+        ca_file: server.ca_file(),
+    };
+    let deadline = Instant::now() + READY_WITHIN;
+    block_on(async {
+        loop {
+            match tls_connect(&admin, &tls).await {
+                Ok(conn) => {
+                    if conn.batch_execute("SELECT 1").await.is_ok() {
+                        return;
+                    }
+                }
+                Err(e) if Instant::now() >= deadline => {
+                    panic!("the TLS test PostgreSQL did not accept connections in time: {e}")
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+}
+
 /// Runs `docker <args>`, panics unless it exits 0, and returns its trimmed stdout.
 fn docker(args: &[&str]) -> String {
     let out = Command::new("docker")
@@ -268,10 +656,9 @@ fn wait_ready(admin_url: &str) {
     let deadline = Instant::now() + READY_WITHIN;
     block_on(async {
         loop {
-            match PgConnection::connect(admin_url).await {
-                Ok(mut conn) => {
-                    if sqlx::raw_sql("SELECT 1").execute(&mut conn).await.is_ok() {
-                        conn.close().await.ok();
+            match plain_connect(admin_url).await {
+                Ok(conn) => {
+                    if conn.batch_execute("SELECT 1").await.is_ok() {
                         return;
                     }
                 }
@@ -283,6 +670,14 @@ fn wait_ready(admin_url: &str) {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     });
+}
+
+/// A plaintext connection, its connection task spawned on the current runtime (the harness's
+/// own thread runtime).
+async fn plain_connect(url: &str) -> Result<tokio_postgres::Client, tokio_postgres::Error> {
+    let (client, connection) = tokio_postgres::connect(url, NoTls).await?;
+    tokio::spawn(connection);
+    Ok(client)
 }
 
 /// Runs `f` on a new plain thread (outside any tokio runtime) and returns its result,

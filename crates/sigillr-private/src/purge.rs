@@ -13,14 +13,15 @@ impl PrivateStore {
     /// how many.
     pub async fn purge(&self, now: OffsetDateTime) -> Result<u64, PrivateError> {
         let cutoff = now - self.keep_ended_grants;
-        let n = sqlx::query(
-            "DELETE FROM grants WHERE (revoked_at IS NOT NULL AND revoked_at < $1) \
-             OR (revoked_at IS NULL AND expires_at < $1)",
-        )
-        .bind(cutoff)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached(
+                "DELETE FROM grants WHERE (revoked_at IS NOT NULL AND revoked_at < $1) \
+                 OR (revoked_at IS NULL AND expires_at < $1)",
+            )
+            .await?;
+        let n = conn.execute(&st, &[&cutoff]).await?;
+        drop(conn);
         tracing::info!(rows = n, "purged ended grants");
         // FTR-010: passkey ceremony challenges past their expiry.
         let c = self.passkeys().delete_expired_challenges(now).await?;

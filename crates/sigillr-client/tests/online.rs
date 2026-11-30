@@ -59,7 +59,7 @@ fn client_lookup_returns_identity_and_commit() {
     let reader = tr.registry().reader().clone();
     let head = reader.head().expect("head");
     let index = rt.block_on(async {
-        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("connect");
         ix.ensure(&reader, head).await.expect("ensure");

@@ -6,12 +6,12 @@
 //! user at the client, so a second revocation while one waits adds nothing.
 
 use sigillr_model::UserId;
-use sqlx::{PgConnection, PgPool, Row};
+use sigillr_pg::{GenericClient, Pool};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::PrivateError;
 use crate::grants::{Grant, RevokeReason};
+use crate::{PrivateError, col};
 
 /// Whether a revocation for `why` tells the clients: not for `Superseded` (the user consented
 /// again to the same client), `Idle` (the client's own refresh already failed), `ClientRevoked`
@@ -31,7 +31,7 @@ fn notifies(why: RevokeReason) -> bool {
 /// Whether the client has a back-channel logout URI is decided at delivery. Returns the rows
 /// added.
 pub(crate) async fn enqueue_in(
-    tx: &mut PgConnection,
+    tx: &impl GenericClient,
     ended: &[Grant],
     why: RevokeReason,
     now: OffsetDateTime,
@@ -46,19 +46,16 @@ pub(crate) async fn enqueue_in(
     pairs.sort_unstable();
     pairs.dedup();
     let mut added = 0;
-    for (user, client) in pairs {
-        added += sqlx::query(
+    let st = tx
+        .prepare_cached(
             "INSERT INTO logout_outbox (id, user_id, client_id, reason, created_at, \
              next_attempt_at) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT DO NOTHING",
         )
-        .bind(Uuid::new_v4())
-        .bind(user)
-        .bind(client)
-        .bind(why.as_str())
-        .bind(now)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        .await?;
+    for (user, client) in pairs {
+        added += tx
+            .execute(&st, &[&Uuid::new_v4(), &user, &client, &why.as_str(), &now])
+            .await?;
     }
     if added > 0 {
         tracing::info!(rows = added, reason = why.as_str(), "logouts queued");
@@ -82,11 +79,11 @@ pub struct DueLogout {
 /// The `logout_outbox` table.
 #[derive(Debug, Clone, Copy)]
 pub struct LogoutOutbox<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> LogoutOutbox<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         LogoutOutbox { pool }
     }
 
@@ -99,27 +96,26 @@ impl<'a> LogoutOutbox<'a> {
         limit: i64,
         lease: Duration,
     ) -> Result<Vec<DueLogout>, PrivateError> {
-        let rows = sqlx::query(
-            "UPDATE logout_outbox SET next_attempt_at = $2 WHERE id IN ( \
-               SELECT id FROM logout_outbox \
-               WHERE delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= $1 \
-               ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED) \
-             RETURNING id, user_id, client_id, attempts",
-        )
-        .bind(now)
-        .bind(now + lease)
-        .bind(limit)
-        .fetch_all(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE logout_outbox SET next_attempt_at = $2 WHERE id IN ( \
+                   SELECT id FROM logout_outbox \
+                   WHERE delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= $1 \
+                   ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED) \
+                 RETURNING id, user_id, client_id, attempts",
+            )
+            .await?;
+        let rows = c.query(&st, &[&now, &(now + lease), &limit]).await?;
         rows.iter()
             .map(|r| {
-                let user: String = r.try_get("user_id")?;
+                let user: String = col(r, "user_id")?;
                 Ok(DueLogout {
-                    id: r.try_get("id")?,
+                    id: col(r, "id")?,
                     user_id: UserId::from_registry(&user)
                         .map_err(|e| PrivateError::Corrupt(format!("user_id {user:?}: {e}")))?,
-                    client_id: r.try_get("client_id")?,
-                    attempts: r.try_get("attempts")?,
+                    client_id: col(r, "client_id")?,
+                    attempts: col(r, "attempts")?,
                 })
             })
             .collect()
@@ -127,13 +123,14 @@ impl<'a> LogoutOutbox<'a> {
 
     /// How many of the user's rows are neither delivered nor given up.
     pub async fn pending_for_user(&self, user: &UserId) -> Result<u64, PrivateError> {
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM logout_outbox \
-             WHERE user_id = $1 AND delivered_at IS NULL AND failed_at IS NULL",
-        )
-        .bind(user.as_str())
-        .fetch_one(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT count(*) FROM logout_outbox \
+                 WHERE user_id = $1 AND delivered_at IS NULL AND failed_at IS NULL",
+            )
+            .await?;
+        let n: i64 = col(&c.query_one(&st, &[&user.as_str()]).await?, 0)?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
@@ -144,15 +141,14 @@ impl<'a> LogoutOutbox<'a> {
         status: u16,
         now: OffsetDateTime,
     ) -> Result<(), PrivateError> {
-        sqlx::query(
-            "UPDATE logout_outbox SET delivered_at = $2, attempts = attempts + 1, \
-             last_status = $3 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(now)
-        .bind(i32::from(status))
-        .execute(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE logout_outbox SET delivered_at = $2, attempts = attempts + 1, \
+                 last_status = $3 WHERE id = $1",
+            )
+            .await?;
+        c.execute(&st, &[&id, &now, &i32::from(status)]).await?;
         Ok(())
     }
 
@@ -163,15 +159,15 @@ impl<'a> LogoutOutbox<'a> {
         status: Option<u16>,
         next: OffsetDateTime,
     ) -> Result<(), PrivateError> {
-        sqlx::query(
-            "UPDATE logout_outbox SET next_attempt_at = $2, attempts = attempts + 1, \
-             last_status = $3 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(next)
-        .bind(status.map(i32::from))
-        .execute(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE logout_outbox SET next_attempt_at = $2, attempts = attempts + 1, \
+                 last_status = $3 WHERE id = $1",
+            )
+            .await?;
+        c.execute(&st, &[&id, &next, &status.map(i32::from)])
+            .await?;
         Ok(())
     }
 
@@ -182,36 +178,34 @@ impl<'a> LogoutOutbox<'a> {
         status: Option<u16>,
         now: OffsetDateTime,
     ) -> Result<(), PrivateError> {
-        sqlx::query(
-            "UPDATE logout_outbox SET failed_at = $2, attempts = attempts + 1, \
-             last_status = $3 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(now)
-        .bind(status.map(i32::from))
-        .execute(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE logout_outbox SET failed_at = $2, attempts = attempts + 1, \
+                 last_status = $3 WHERE id = $1",
+            )
+            .await?;
+        c.execute(&st, &[&id, &now, &status.map(i32::from)]).await?;
         Ok(())
     }
 
     /// Deletes the row: the client has no back-channel logout URI, or is gone.
     pub async fn drop_row(&self, id: Uuid) -> Result<(), PrivateError> {
-        sqlx::query("DELETE FROM logout_outbox WHERE id = $1")
-            .bind(id)
-            .execute(self.pool)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM logout_outbox WHERE id = $1")
             .await?;
+        c.execute(&st, &[&id]).await?;
         Ok(())
     }
 
     /// Deletes delivered and given-up rows that ended before `older_than`; returns how many.
     pub async fn purge(&self, older_than: OffsetDateTime) -> Result<u64, PrivateError> {
-        Ok(
-            sqlx::query("DELETE FROM logout_outbox WHERE delivered_at < $1 OR failed_at < $1")
-                .bind(older_than)
-                .execute(self.pool)
-                .await?
-                .rows_affected(),
-        )
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM logout_outbox WHERE delivered_at < $1 OR failed_at < $1")
+            .await?;
+        Ok(c.execute(&st, &[&older_than]).await?)
     }
 }
 
@@ -234,9 +228,12 @@ mod tests {
     }
 
     async fn store(db: &TestDb) -> PrivateStore {
-        let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-            .await
-            .expect("connect");
+        let s = PrivateStore::connect(PrivateConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        ))
+        .await
+        .expect("connect");
         s.migrate().await.expect("migrate");
         s
     }
@@ -264,8 +261,9 @@ mod tests {
         why: RevokeReason,
         t: OffsetDateTime,
     ) -> u64 {
-        let mut tx = s.pool.begin().await.expect("begin");
-        let n = enqueue_in(&mut tx, ended, why, t).await.expect("enqueue");
+        let mut c = s.pool.get().await.expect("connection");
+        let tx = c.transaction().await.expect("begin");
+        let n = enqueue_in(&tx, ended, why, t).await.expect("enqueue");
         tx.commit().await.expect("commit");
         n
     }

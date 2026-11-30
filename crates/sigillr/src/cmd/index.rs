@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use secrecy::SecretString;
 use sigillr_index::{Index, IndexConfig, IndexError};
+use sigillr_pg::DbTls;
 use sigillr_store::{AllowedSigners, Reader, StoreError, layout};
 
 use crate::cli::EXIT_CONFIG;
@@ -63,7 +64,8 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
     };
     let result = runtime.block_on(async {
         let reader = open_reader(&path).map_err(IndexError::Store)?;
-        let index = Index::connect(IndexConfig::new(SecretString::from(url))).await?;
+        // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
+        let index = Index::connect(IndexConfig::new(SecretString::from(url), DbTls::Off)).await?;
         if prepare {
             prepare_on(&index, &reader).await
         } else {
@@ -95,7 +97,12 @@ async fn prepare_on(index: &Index, reader: &Reader) -> Result<String, IndexError
 /// The body `Prepare` runs, over a reader the caller opened (the migrate job's verified copy,
 /// opened with the pinned signers).
 pub(crate) async fn prepare_with(reader: &Reader, index_url: &str) -> Result<String, IndexError> {
-    let index = Index::connect(IndexConfig::new(SecretString::from(index_url.to_owned()))).await?;
+    // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
+    let index = Index::connect(IndexConfig::new(
+        SecretString::from(index_url.to_owned()),
+        DbTls::Off,
+    ))
+    .await?;
     prepare_on(&index, reader).await
 }
 

@@ -70,7 +70,7 @@ async fn env() -> Env {
 async fn env_with(metrics: Metrics) -> Env {
     let tr = TempRegistry::new();
     let db = TestDb::new();
-    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect");
     let reader = tr.registry().reader().clone();
@@ -377,15 +377,11 @@ async fn answers_carry_cache_lifetime() {
 }
 
 async fn drop_live_schema(db: &TestDb) {
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE")
-        .execute(&mut c)
+        .batch_execute("DROP SCHEMA IF EXISTS sigillr_index CASCADE")
         .await
         .expect("drop schema");
-    c.close().await.ok();
 }
 
 /// Malformed inputs are 400 with a stable code, before any query.

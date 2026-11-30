@@ -5,11 +5,10 @@
 //! knows, never a secret. A client is disabled by setting `disabled_at` (RFC 7592 management is
 //! not offered).
 
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sigillr_pg::Row;
 use time::OffsetDateTime;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 const CLIENT_COLUMNS: &str =
     "client_id, client_type, metadata, initial_token_id, registered_at, disabled_at";
@@ -34,27 +33,34 @@ pub struct OidcClientRow {
 /// The `oidc_clients` table.
 #[derive(Debug, Clone, Copy)]
 pub struct OidcClients<'a> {
-    pool: &'a PgPool,
+    pool: &'a sigillr_pg::Pool,
 }
 
 impl<'a> OidcClients<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a sigillr_pg::Pool) -> Self {
         OidcClients { pool }
     }
 
     /// Writes a new client. A `client_id` already present is [`PrivateError::Conflict`].
     pub async fn insert(&self, c: &OidcClientRow) -> Result<(), PrivateError> {
-        sqlx::query(
-            "INSERT INTO oidc_clients (client_id, client_type, metadata, initial_token_id, \
-             registered_at, disabled_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached(
+                "INSERT INTO oidc_clients (client_id, client_type, metadata, initial_token_id, \
+                 registered_at, disabled_at) VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .await?;
+        conn.execute(
+            &st,
+            &[
+                &c.client_id,
+                &c.client_type,
+                &c.metadata,
+                &c.initial_token_id,
+                &c.registered_at,
+                &c.disabled_at,
+            ],
         )
-        .bind(&c.client_id)
-        .bind(&c.client_type)
-        .bind(&c.metadata)
-        .bind(&c.initial_token_id)
-        .bind(c.registered_at)
-        .bind(c.disabled_at)
-        .execute(self.pool)
         .await?;
         Ok(())
     }
@@ -62,21 +68,19 @@ impl<'a> OidcClients<'a> {
     /// The client with this id, disabled or not.
     pub async fn get(&self, client_id: &str) -> Result<Option<OidcClientRow>, PrivateError> {
         let sql = format!("SELECT {CLIENT_COLUMNS} FROM oidc_clients WHERE client_id = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(client_id)
-            .fetch_optional(self.pool)
-            .await?;
+        let conn = self.pool.get().await?;
+        let row = conn.query_opt(sql.as_str(), &[&client_id]).await?;
         row.as_ref().map(client_from_row).transpose()
     }
 }
 
-fn client_from_row(r: &PgRow) -> Result<OidcClientRow, PrivateError> {
+fn client_from_row(r: &Row) -> Result<OidcClientRow, PrivateError> {
     Ok(OidcClientRow {
-        client_id: r.try_get("client_id")?,
-        client_type: r.try_get("client_type")?,
-        metadata: r.try_get("metadata")?,
-        initial_token_id: r.try_get("initial_token_id")?,
-        registered_at: r.try_get("registered_at")?,
-        disabled_at: r.try_get("disabled_at")?,
+        client_id: col(r, "client_id")?,
+        client_type: col(r, "client_type")?,
+        metadata: col(r, "metadata")?,
+        initial_token_id: col(r, "initial_token_id")?,
+        registered_at: col(r, "registered_at")?,
+        disabled_at: col(r, "disabled_at")?,
     })
 }

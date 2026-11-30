@@ -7,11 +7,11 @@
 //! FEAT-034 adds its renewal methods to [`SecondFactorStore`].
 
 use sigillr_model::UserId;
-use sqlx::{PgPool, Row as _};
+use sigillr_pg::Row;
 use time::{Duration, OffsetDateTime};
 
-use crate::PrivateError;
 use crate::op_outbox::{NewOutboxRow, insert_in};
+use crate::{PrivateError, col};
 
 /// A TOTP secret sealed by the KMS, and the scheme and key reference that open it.
 #[derive(Clone, PartialEq, Eq)]
@@ -101,18 +101,18 @@ pub struct AttemptState {
 /// The four second-factor tables.
 #[derive(Debug, Clone, Copy)]
 pub struct SecondFactorStore<'a> {
-    pool: &'a PgPool,
+    pool: &'a sigillr_pg::Pool,
 }
 
-fn sealed_from(row: &sqlx::postgres::PgRow) -> Result<SealedSecret, PrivateError> {
+fn sealed_from(row: &Row) -> Result<SealedSecret, PrivateError> {
     Ok(SealedSecret {
-        ct: row.try_get("totp_secret_ct")?,
-        key_id: row.try_get("totp_key_id")?,
+        ct: col(row, "totp_secret_ct")?,
+        key_id: col(row, "totp_key_id")?,
     })
 }
 
 impl<'a> SecondFactorStore<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a sigillr_pg::Pool) -> Self {
         SecondFactorStore { pool }
     }
 
@@ -124,19 +124,26 @@ impl<'a> SecondFactorStore<'a> {
         now: OffsetDateTime,
         expires_at: OffsetDateTime,
     ) -> Result<(), PrivateError> {
-        sqlx::query(
-            "INSERT INTO second_factor_enrolment (user_id, totp_secret_ct, totp_key_id, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (user_id) DO UPDATE SET totp_secret_ct = EXCLUDED.totp_secret_ct, \
-               totp_key_id = EXCLUDED.totp_key_id, created_at = EXCLUDED.created_at, \
-               expires_at = EXCLUDED.expires_at",
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO second_factor_enrolment (user_id, totp_secret_ct, totp_key_id, created_at, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5) \
+                 ON CONFLICT (user_id) DO UPDATE SET totp_secret_ct = EXCLUDED.totp_secret_ct, \
+                   totp_key_id = EXCLUDED.totp_key_id, created_at = EXCLUDED.created_at, \
+                   expires_at = EXCLUDED.expires_at",
+            )
+            .await?;
+        c.execute(
+            &st,
+            &[
+                &user.as_str(),
+                &secret.ct,
+                &secret.key_id,
+                &now,
+                &expires_at,
+            ],
         )
-        .bind(user.as_str())
-        .bind(&secret.ct)
-        .bind(&secret.key_id)
-        .bind(now)
-        .bind(expires_at)
-        .execute(self.pool)
         .await?;
         Ok(())
     }
@@ -147,19 +154,19 @@ impl<'a> SecondFactorStore<'a> {
         user: &UserId,
         now: OffsetDateTime,
     ) -> Result<Option<PendingEnrolment>, PrivateError> {
-        let row = sqlx::query(
-            "SELECT totp_secret_ct, totp_key_id, created_at, expires_at \
-             FROM second_factor_enrolment WHERE user_id = $1 AND expires_at > $2",
-        )
-        .bind(user.as_str())
-        .bind(now)
-        .fetch_optional(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT totp_secret_ct, totp_key_id, created_at, expires_at \
+                 FROM second_factor_enrolment WHERE user_id = $1 AND expires_at > $2",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&user.as_str(), &now]).await?;
         row.map(|r| {
             Ok(PendingEnrolment {
                 secret: sealed_from(&r)?,
-                created_at: r.try_get("created_at")?,
-                expires_at: r.try_get("expires_at")?,
+                created_at: col(&r, "created_at")?,
+                expires_at: col(&r, "expires_at")?,
             })
         })
         .transpose()
@@ -176,38 +183,37 @@ impl<'a> SecondFactorStore<'a> {
         codes: &[(i16, String)],
         now: OffsetDateTime,
     ) -> Result<bool, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let inserted = sqlx::query(
-            "INSERT INTO second_factor (user_id, totp_secret_ct, totp_key_id, totp_last_step, enrolled_at) \
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id) DO NOTHING",
-        )
-        .bind(user.as_str())
-        .bind(&secret.ct)
-        .bind(&secret.key_id)
-        .bind(last_step)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "INSERT INTO second_factor (user_id, totp_secret_ct, totp_key_id, totp_last_step, enrolled_at) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id) DO NOTHING",
+            )
+            .await?;
+        let inserted = tx
+            .execute(
+                &st,
+                &[&user.as_str(), &secret.ct, &secret.key_id, &last_step, &now],
+            )
+            .await?;
         if inserted == 0 {
             tx.rollback().await?;
             return Ok(false);
         }
-        sqlx::query("DELETE FROM second_factor_enrolment WHERE user_id = $1")
-            .bind(user.as_str())
-            .execute(&mut *tx)
+        let st = tx
+            .prepare_cached("DELETE FROM second_factor_enrolment WHERE user_id = $1")
             .await?;
-        sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1")
-            .bind(user.as_str())
-            .execute(&mut *tx)
+        tx.execute(&st, &[&user.as_str()]).await?;
+        let st = tx
+            .prepare_cached("DELETE FROM recovery_codes WHERE user_id = $1")
+            .await?;
+        tx.execute(&st, &[&user.as_str()]).await?;
+        let st = tx
+            .prepare_cached("INSERT INTO recovery_codes (user_id, slot, phc) VALUES ($1, $2, $3)")
             .await?;
         for (slot, phc) in codes {
-            sqlx::query("INSERT INTO recovery_codes (user_id, slot, phc) VALUES ($1, $2, $3)")
-                .bind(user.as_str())
-                .bind(*slot)
-                .bind(phc)
-                .execute(&mut *tx)
-                .await?;
+            tx.execute(&st, &[&user.as_str(), slot, phc]).await?;
         }
         tx.commit().await?;
         tracing::info!("second factor enrolled");
@@ -216,19 +222,20 @@ impl<'a> SecondFactorStore<'a> {
 
     /// The user's live factor.
     pub async fn live(&self, user: &UserId) -> Result<Option<LiveFactor>, PrivateError> {
-        let row = sqlx::query(
-            "SELECT totp_secret_ct, totp_key_id, totp_last_step, generation, enrolled_at \
-             FROM second_factor WHERE user_id = $1",
-        )
-        .bind(user.as_str())
-        .fetch_optional(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT totp_secret_ct, totp_key_id, totp_last_step, generation, enrolled_at \
+                 FROM second_factor WHERE user_id = $1",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&user.as_str()]).await?;
         row.map(|r| {
             Ok(LiveFactor {
                 secret: sealed_from(&r)?,
-                last_step: r.try_get("totp_last_step")?,
-                generation: r.try_get("generation")?,
-                enrolled_at: r.try_get("enrolled_at")?,
+                last_step: col(&r, "totp_last_step")?,
+                generation: col(&r, "generation")?,
+                enrolled_at: col(&r, "enrolled_at")?,
             })
         })
         .transpose()
@@ -237,15 +244,14 @@ impl<'a> SecondFactorStore<'a> {
     /// Accepts time step `step` once: `true` when it is later than the last accepted step (and
     /// records it), `false` on a replay or when the user has no live factor.
     pub async fn accept_step(&self, user: &UserId, step: i64) -> Result<bool, PrivateError> {
-        let changed = sqlx::query(
-            "UPDATE second_factor SET totp_last_step = $2 \
-             WHERE user_id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)",
-        )
-        .bind(user.as_str())
-        .bind(step)
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE second_factor SET totp_last_step = $2 \
+                 WHERE user_id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)",
+            )
+            .await?;
+        let changed = c.execute(&st, &[&user.as_str(), &step]).await?;
         Ok(changed == 1)
     }
 
@@ -255,13 +261,15 @@ impl<'a> SecondFactorStore<'a> {
         user: &UserId,
         slot: i16,
     ) -> Result<Option<String>, PrivateError> {
-        Ok(sqlx::query_scalar(
-            "SELECT phc FROM recovery_codes WHERE user_id = $1 AND slot = $2 AND used_at IS NULL",
-        )
-        .bind(user.as_str())
-        .bind(slot)
-        .fetch_optional(self.pool)
-        .await?)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT phc FROM recovery_codes WHERE user_id = $1 AND slot = $2 AND used_at IS NULL",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&user.as_str(), &slot]).await?;
+        row.map(|r| -> Result<String, PrivateError> { col(&r, 0) })
+            .transpose()
     }
 
     /// Marks the code in `slot` used: `true` for the one caller that used it (single use).
@@ -271,48 +279,46 @@ impl<'a> SecondFactorStore<'a> {
         slot: i16,
         now: OffsetDateTime,
     ) -> Result<bool, PrivateError> {
-        let changed = sqlx::query(
-            "UPDATE recovery_codes SET used_at = $3 \
-             WHERE user_id = $1 AND slot = $2 AND used_at IS NULL",
-        )
-        .bind(user.as_str())
-        .bind(slot)
-        .bind(now)
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE recovery_codes SET used_at = $3 \
+                 WHERE user_id = $1 AND slot = $2 AND used_at IS NULL",
+            )
+            .await?;
+        let changed = c.execute(&st, &[&user.as_str(), &slot, &now]).await?;
         Ok(changed == 1)
     }
 
     /// Sets a used code back to unused; only for FEAT-033's compensation when its commit fails.
     pub async fn release_code(&self, user: &UserId, slot: i16) -> Result<bool, PrivateError> {
-        let changed = sqlx::query(
-            "UPDATE recovery_codes SET used_at = NULL \
-             WHERE user_id = $1 AND slot = $2 AND used_at IS NOT NULL",
-        )
-        .bind(user.as_str())
-        .bind(slot)
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE recovery_codes SET used_at = NULL \
+                 WHERE user_id = $1 AND slot = $2 AND used_at IS NOT NULL",
+            )
+            .await?;
+        let changed = c.execute(&st, &[&user.as_str(), &slot]).await?;
         Ok(changed == 1)
     }
 
     /// Whether a factor is live, its generation and how many codes are left.
     pub async fn summary(&self, user: &UserId) -> Result<FactorSummary, PrivateError> {
-        let row = sqlx::query(
-            "SELECT f.enrolled_at, f.generation, \
-               (SELECT count(*) FROM recovery_codes c WHERE c.user_id = $1 AND c.used_at IS NULL) AS left_ \
-             FROM (SELECT 1) AS one LEFT JOIN second_factor f ON f.user_id = $1",
-        )
-        .bind(user.as_str())
-        .fetch_one(self.pool)
-        .await?;
-        let generation: Option<i32> = row.try_get("generation")?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT f.enrolled_at, f.generation, \
+                   (SELECT count(*) FROM recovery_codes c WHERE c.user_id = $1 AND c.used_at IS NULL) AS left_ \
+                 FROM (SELECT 1) AS one LEFT JOIN second_factor f ON f.user_id = $1",
+            )
+            .await?;
+        let row = c.query_one(&st, &[&user.as_str()]).await?;
+        let generation: Option<i32> = col(&row, "generation")?;
         Ok(FactorSummary {
-            enrolled_at: row.try_get("enrolled_at")?,
+            enrolled_at: col(&row, "enrolled_at")?,
             generation: generation.unwrap_or(0),
-            codes_left: row.try_get("left_")?,
+            codes_left: col(&row, "left_")?,
         })
     }
 
@@ -322,14 +328,17 @@ impl<'a> SecondFactorStore<'a> {
         subject: &str,
         now: OffsetDateTime,
     ) -> Result<Option<OffsetDateTime>, PrivateError> {
-        Ok(sqlx::query_scalar(
-            "SELECT locked_until FROM second_factor_attempts WHERE subject = $1 AND locked_until > $2",
-        )
-        .bind(subject)
-        .bind(now)
-        .fetch_optional(self.pool)
-        .await?
-        .flatten())
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT locked_until FROM second_factor_attempts WHERE subject = $1 AND locked_until > $2",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&subject, &now]).await?;
+        Ok(row
+            .map(|r| -> Result<Option<OffsetDateTime>, PrivateError> { col(&r, 0) })
+            .transpose()?
+            .flatten())
     }
 
     /// Records one failure on `subject`: a window older than `limits.window` restarts at 1; when
@@ -341,32 +350,38 @@ impl<'a> SecondFactorStore<'a> {
         limits: AttemptLimits,
         now: OffsetDateTime,
     ) -> Result<AttemptState, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let failures: i32 = sqlx::query_scalar(
-            "INSERT INTO second_factor_attempts (subject, user_id, failures, window_started_at) \
-             VALUES ($1, $2, 1, $3) \
-             ON CONFLICT (subject) DO UPDATE SET \
-               failures = CASE WHEN second_factor_attempts.window_started_at + $4 <= $3 THEN 1 \
-                               ELSE second_factor_attempts.failures + 1 END, \
-               window_started_at = CASE WHEN second_factor_attempts.window_started_at + $4 <= $3 THEN $3 \
-                                        ELSE second_factor_attempts.window_started_at END \
-             RETURNING failures",
-        )
-        .bind(subject)
-        .bind(user.as_str())
-        .bind(now)
-        .bind(limits.window)
-        .fetch_one(&mut *tx)
-        .await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        // The window is compared as `window_started_at <= now - window` (the same instants as
+        // `window_started_at + window <= now`): an interval has no tokio-postgres binding.
+        let st = tx
+            .prepare_cached(
+                "INSERT INTO second_factor_attempts (subject, user_id, failures, window_started_at) \
+                 VALUES ($1, $2, 1, $3) \
+                 ON CONFLICT (subject) DO UPDATE SET \
+                   failures = CASE WHEN second_factor_attempts.window_started_at <= $4 THEN 1 \
+                                   ELSE second_factor_attempts.failures + 1 END, \
+                   window_started_at = CASE WHEN second_factor_attempts.window_started_at <= $4 THEN $3 \
+                                            ELSE second_factor_attempts.window_started_at END \
+                 RETURNING failures",
+            )
+            .await?;
+        let window_open = now - limits.window;
+        let failures: i32 = col(
+            &tx.query_one(&st, &[&subject, &user.as_str(), &now, &window_open])
+                .await?,
+            0,
+        )?;
         let failures = u32::try_from(failures).unwrap_or(0);
         let mut locked_until = None;
         if failures >= limits.max_failures {
             let until = now + limits.lockout;
-            sqlx::query("UPDATE second_factor_attempts SET locked_until = $2 WHERE subject = $1")
-                .bind(subject)
-                .bind(until)
-                .execute(&mut *tx)
+            let st = tx
+                .prepare_cached(
+                    "UPDATE second_factor_attempts SET locked_until = $2 WHERE subject = $1",
+                )
                 .await?;
+            tx.execute(&st, &[&subject, &until]).await?;
             locked_until = Some(until);
         }
         tx.commit().await?;
@@ -378,10 +393,11 @@ impl<'a> SecondFactorStore<'a> {
 
     /// Clears the counter of `subject` after a success.
     pub async fn clear_attempts(&self, subject: &str) -> Result<(), PrivateError> {
-        sqlx::query("DELETE FROM second_factor_attempts WHERE subject = $1")
-            .bind(subject)
-            .execute(self.pool)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM second_factor_attempts WHERE subject = $1")
             .await?;
+        c.execute(&st, &[&subject]).await?;
         Ok(())
     }
 
@@ -398,36 +414,42 @@ impl<'a> SecondFactorStore<'a> {
         now: OffsetDateTime,
         ttl: Duration,
     ) -> Result<(), PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "DELETE FROM second_factor_renewal_starts WHERE user_id = $1 AND started_at < $2",
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "DELETE FROM second_factor_renewal_starts WHERE user_id = $1 AND started_at < $2",
+            )
+            .await?;
+        tx.execute(&st, &[&user.as_str(), &(now - Duration::hours(1))])
+            .await?;
+        let st = tx
+            .prepare_cached(
+                "INSERT INTO second_factor_renewal_starts (user_id, started_at) VALUES ($1, $2)",
+            )
+            .await?;
+        tx.execute(&st, &[&user.as_str(), &now]).await?;
+        let st = tx
+            .prepare_cached(
+                "INSERT INTO second_factor_renewal \
+                   (user_id, totp_secret_ct, totp_key_id, recovery_phc, created_at, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (user_id) DO UPDATE SET totp_secret_ct = EXCLUDED.totp_secret_ct, \
+                   totp_key_id = EXCLUDED.totp_key_id, recovery_phc = EXCLUDED.recovery_phc, \
+                   created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
+            )
+            .await?;
+        tx.execute(
+            &st,
+            &[
+                &user.as_str(),
+                &secret.ct,
+                &secret.key_id,
+                &phc,
+                &now,
+                &(now + ttl),
+            ],
         )
-        .bind(user.as_str())
-        .bind(now - Duration::hours(1))
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO second_factor_renewal_starts (user_id, started_at) VALUES ($1, $2)",
-        )
-        .bind(user.as_str())
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO second_factor_renewal \
-               (user_id, totp_secret_ct, totp_key_id, recovery_phc, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6) \
-             ON CONFLICT (user_id) DO UPDATE SET totp_secret_ct = EXCLUDED.totp_secret_ct, \
-               totp_key_id = EXCLUDED.totp_key_id, recovery_phc = EXCLUDED.recovery_phc, \
-               created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
-        )
-        .bind(user.as_str())
-        .bind(&secret.ct)
-        .bind(&secret.key_id)
-        .bind(phc)
-        .bind(now)
-        .bind(now + ttl)
-        .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(())
@@ -435,19 +457,20 @@ impl<'a> SecondFactorStore<'a> {
 
     /// The user's pending renewal, expired or not.
     pub async fn renewal(&self, user: &UserId) -> Result<Option<PendingRenewal>, PrivateError> {
-        let row = sqlx::query(
-            "SELECT totp_secret_ct, totp_key_id, recovery_phc, created_at, expires_at \
-             FROM second_factor_renewal WHERE user_id = $1",
-        )
-        .bind(user.as_str())
-        .fetch_optional(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT totp_secret_ct, totp_key_id, recovery_phc, created_at, expires_at \
+                 FROM second_factor_renewal WHERE user_id = $1",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&user.as_str()]).await?;
         row.map(|r| {
             Ok(PendingRenewal {
                 secret: sealed_from(&r)?,
-                recovery_phc: r.try_get("recovery_phc")?,
-                created_at: r.try_get("created_at")?,
-                expires_at: r.try_get("expires_at")?,
+                recovery_phc: col(&r, "recovery_phc")?,
+                created_at: col(&r, "created_at")?,
+                expires_at: col(&r, "expires_at")?,
             })
         })
         .transpose()
@@ -466,60 +489,60 @@ impl<'a> SecondFactorStore<'a> {
         outbox: NewOutboxRow,
         now: OffsetDateTime,
     ) -> Result<Option<u32>, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let Some(pending) = sqlx::query(
-            "SELECT totp_secret_ct, totp_key_id, recovery_phc FROM second_factor_renewal \
-             WHERE user_id = $1 AND expires_at > $2 FOR UPDATE",
-        )
-        .bind(user.as_str())
-        .bind(now)
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "SELECT totp_secret_ct, totp_key_id, recovery_phc FROM second_factor_renewal \
+                 WHERE user_id = $1 AND expires_at > $2 FOR UPDATE",
+            )
+            .await?;
+        let Some(pending) = tx.query_opt(&st, &[&user.as_str(), &now]).await? else {
             tx.rollback().await?;
             return Ok(None);
         };
         let secret = sealed_from(&pending)?;
-        let phc: Vec<String> = pending.try_get("recovery_phc")?;
-        let Some(generation) = sqlx::query_scalar::<_, i32>(
-            "UPDATE second_factor SET totp_secret_ct = $2, totp_key_id = $3, totp_last_step = $4, \
-               generation = generation + 1 WHERE user_id = $1 RETURNING generation",
-        )
-        .bind(user.as_str())
-        .bind(&secret.ct)
-        .bind(&secret.key_id)
-        .bind(matched_step)
-        .fetch_optional(&mut *tx)
-        .await?
+        let phc: Vec<String> = col(&pending, "recovery_phc")?;
+        let st = tx
+            .prepare_cached(
+                "UPDATE second_factor SET totp_secret_ct = $2, totp_key_id = $3, totp_last_step = $4, \
+                   generation = generation + 1 WHERE user_id = $1 RETURNING generation",
+            )
+            .await?;
+        let Some(generation) = tx
+            .query_opt(
+                &st,
+                &[&user.as_str(), &secret.ct, &secret.key_id, &matched_step],
+            )
+            .await?
         else {
             tx.rollback().await?;
             return Ok(None);
         };
-        sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1")
-            .bind(user.as_str())
-            .execute(&mut *tx)
+        let generation: i32 = col(&generation, 0)?;
+        let st = tx
+            .prepare_cached("DELETE FROM recovery_codes WHERE user_id = $1")
+            .await?;
+        tx.execute(&st, &[&user.as_str()]).await?;
+        let st = tx
+            .prepare_cached("INSERT INTO recovery_codes (user_id, slot, phc) VALUES ($1, $2, $3)")
             .await?;
         for (slot, p) in phc.iter().enumerate() {
             let slot = i16::try_from(slot)
                 .map_err(|_| PrivateError::Corrupt("too many recovery codes".into()))?;
-            sqlx::query("INSERT INTO recovery_codes (user_id, slot, phc) VALUES ($1, $2, $3)")
-                .bind(user.as_str())
-                .bind(slot)
-                .bind(p)
-                .execute(&mut *tx)
-                .await?;
+            tx.execute(&st, &[&user.as_str(), &slot, p]).await?;
         }
-        sqlx::query("DELETE FROM second_factor_renewal WHERE user_id = $1")
-            .bind(user.as_str())
-            .execute(&mut *tx)
+        let st = tx
+            .prepare_cached("DELETE FROM second_factor_renewal WHERE user_id = $1")
             .await?;
+        tx.execute(&st, &[&user.as_str()]).await?;
         let generation = u32::try_from(generation)
             .map_err(|_| PrivateError::Corrupt(format!("generation {generation}")))?;
         let mut outbox = outbox;
         if let Some(o) = outbox.payload.as_object_mut() {
             o.insert("generation".into(), generation.into());
         }
-        insert_in(&mut tx, &outbox).await?;
+        insert_in(&tx, &outbox).await?;
         tx.commit().await?;
         tracing::info!(generation, "second factor renewed");
         Ok(Some(generation))
@@ -531,13 +554,14 @@ impl<'a> SecondFactorStore<'a> {
         user: &UserId,
         since: OffsetDateTime,
     ) -> Result<u32, PrivateError> {
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM second_factor_renewal_starts WHERE user_id = $1 AND started_at >= $2",
-        )
-        .bind(user.as_str())
-        .bind(since)
-        .fetch_one(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT count(*) FROM second_factor_renewal_starts WHERE user_id = $1 AND started_at >= $2",
+            )
+            .await?;
+        let row = c.query_one(&st, &[&user.as_str(), &since]).await?;
+        let n: i64 = col(&row, 0)?;
         Ok(u32::try_from(n).unwrap_or(u32::MAX))
     }
 
@@ -546,13 +570,11 @@ impl<'a> SecondFactorStore<'a> {
         &self,
         now: OffsetDateTime,
     ) -> Result<u64, PrivateError> {
-        Ok(
-            sqlx::query("DELETE FROM second_factor_enrolment WHERE expires_at <= $1")
-                .bind(now)
-                .execute(self.pool)
-                .await?
-                .rows_affected(),
-        )
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM second_factor_enrolment WHERE expires_at <= $1")
+            .await?;
+        Ok(c.execute(&st, &[&now]).await?)
     }
 }
 
@@ -574,9 +596,12 @@ mod tests {
     }
 
     async fn store(db: &TestDb) -> PrivateStore {
-        let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-            .await
-            .expect("connect");
+        let s = PrivateStore::connect(PrivateConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        ))
+        .await
+        .expect("connect");
         s.migrate().await.expect("migrate");
         s
     }

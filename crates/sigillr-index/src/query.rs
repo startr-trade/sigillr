@@ -1,8 +1,7 @@
 //! Lookups: single statements, so each answer comes from one snapshot, with its commit.
 
 use sigillr_model::{CommitId, Fingerprint, UserId};
-use sqlx::postgres::PgPool;
-use sqlx::{AssertSqlSafe, Row};
+use sigillr_pg::Pool;
 
 use crate::core::{IDENTITY_COLS, KEY_COLS, identity_from_row, key_from_row};
 use crate::schema::commit_id;
@@ -10,7 +9,7 @@ use crate::{IdentityAnswer, IndexError, KeyAnswer};
 
 /// The key `fp` with its identity, and the commit (returned also when not found).
 pub(crate) async fn key(
-    pool: &PgPool,
+    pool: &Pool,
     fp: &Fingerprint,
 ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
     let sql = format!(
@@ -18,9 +17,9 @@ pub(crate) async fn key(
          LEFT JOIN keys k ON k.fingerprint = $1 \
          LEFT JOIN identities i ON i.user_id = k.user_id"
     );
-    let row = sqlx::query(AssertSqlSafe(sql))
-        .bind(fp.to_string())
-        .fetch_optional(pool)
+    let c = pool.get().await?;
+    let row = c
+        .query_opt(sql.as_str(), &[&fp.to_string()])
         .await?
         .ok_or(IndexError::Empty)?;
     let commit = commit_id(row.try_get("commit")?)?;
@@ -43,7 +42,7 @@ pub(crate) async fn key(
 /// The identity `id` with its keys sorted by fingerprint, and the commit (returned also when
 /// not found).
 pub(crate) async fn identity(
-    pool: &PgPool,
+    pool: &Pool,
     id: &UserId,
 ) -> Result<(Option<IdentityAnswer>, CommitId), IndexError> {
     let sql = format!(
@@ -52,10 +51,8 @@ pub(crate) async fn identity(
          LEFT JOIN keys k ON k.user_id = i.user_id \
          ORDER BY k.fingerprint"
     );
-    let rows = sqlx::query(AssertSqlSafe(sql))
-        .bind(id.as_str())
-        .fetch_all(pool)
-        .await?;
+    let c = pool.get().await?;
+    let rows = c.query(sql.as_str(), &[&id.as_str()]).await?;
     let first = rows.first().ok_or(IndexError::Empty)?;
     let commit = commit_id(first.try_get("commit")?)?;
     let found: Option<String> = first.try_get("i_user_id")?;
@@ -81,15 +78,15 @@ pub(crate) async fn identity(
 }
 
 /// The `(user_id, fingerprint)` of every active key with a CA issuer, ordered by fingerprint.
-pub(crate) async fn active_ca_keys(
-    pool: &PgPool,
-) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
-    let rows = sqlx::query(
-        "SELECT user_id, fingerprint FROM keys WHERE status = 'active' \
-         AND issuer <> '\"self-signed\"' ORDER BY fingerprint",
-    )
-    .fetch_all(pool)
-    .await?;
+pub(crate) async fn active_ca_keys(pool: &Pool) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
+    let c = pool.get().await?;
+    let st = c
+        .prepare_cached(
+            "SELECT user_id, fingerprint FROM keys WHERE status = 'active' \
+             AND issuer <> '\"self-signed\"' ORDER BY fingerprint",
+        )
+        .await?;
+    let rows = c.query(&st, &[]).await?;
     rows.iter()
         .map(|r| {
             let id: String = r.try_get("user_id")?;

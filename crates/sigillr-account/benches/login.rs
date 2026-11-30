@@ -99,7 +99,7 @@ fn bench_login(c: &mut Criterion) {
     let reg = tr.registry();
     let db = TestDb::new();
     let index = rt.block_on(async {
-        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("connect");
         ix.ensure(reg.reader(), reg.head()).await.expect("ensure");

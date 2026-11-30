@@ -25,7 +25,7 @@ fn now() -> OffsetDateTime {
 }
 
 fn config(db: &TestDb) -> PrivateConfig {
-    PrivateConfig::new(SecretString::from(db.url().to_owned()))
+    PrivateConfig::new(SecretString::from(db.url().to_owned()), db.tls())
 }
 
 /// A connected and migrated store on the test database.
@@ -173,9 +173,10 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 #[tokio::test]
 async fn connect_lazy_makes_no_connection() {
     // Nothing listens on port 1: a connecting constructor would fail.
-    let cfg = PrivateConfig::new(SecretString::from(
-        "postgres://u:p@127.0.0.1:1/none".to_owned(),
-    ));
+    let cfg = PrivateConfig::new(
+        SecretString::from("postgres://u:p@127.0.0.1:1/none".to_owned()),
+        sigillr_pg::DbTls::Off,
+    );
     let s = PrivateStore::connect_lazy(cfg).expect("lazy connect makes no connection");
     assert!(
         s.check_migrated().await.is_err(),
@@ -201,15 +202,13 @@ async fn migrations_run_twice() {
 
     // The SQL itself is idempotent too: rerunning 0001 by hand changes nothing.
     let sql = include_str!("../migrations/0001_grants.sql");
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SET search_path = sigillr_private, pg_catalog; {sql}"
-    )))
-    .execute(&mut conn)
-    .await
-    .expect("0001 runs twice");
+        .batch_execute(&format!(
+            "SET search_path = sigillr_private, pg_catalog; {sql}"
+        ))
+        .await
+        .expect("0001 runs twice");
 
     // A second connect on a migrated database (CREATE SCHEMA IF NOT EXISTS) is fine.
     let again = PrivateStore::connect(config(&db)).await.expect("reconnect");
@@ -343,23 +342,22 @@ const POLICY: RefreshPolicy = RefreshPolicy {
 };
 
 /// A raw connection to the test database, on the private schema.
-async fn raw(db: &TestDb) -> sqlx::PgConnection {
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
-        .await
-        .expect("connect");
-    sqlx::raw_sql("SET search_path = sigillr_private, pg_catalog")
-        .execute(&mut conn)
+async fn raw(db: &TestDb) -> tokio_postgres::Client {
+    let conn = db.client().await;
+    conn.batch_execute("SET search_path = sigillr_private, pg_catalog")
         .await
         .expect("search_path");
     conn
 }
 
-async fn token_count(conn: &mut sqlx::PgConnection, g: &Grant) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM refresh_tokens WHERE grant_id = $1")
-        .bind(g.id.as_uuid())
-        .fetch_one(conn)
-        .await
-        .expect("count")
+async fn token_count(conn: &tokio_postgres::Client, g: &Grant) -> i64 {
+    conn.query_one(
+        "SELECT count(*) FROM refresh_tokens WHERE grant_id = $1",
+        &[&g.id.as_uuid()],
+    )
+    .await
+    .expect("count")
+    .get(0)
 }
 
 fn rotated(o: RotateOutcome) -> (sigillr_private::RefreshToken, Grant) {
@@ -393,12 +391,14 @@ async fn refresh_token_rows_hold_only_hashes() {
         );
         plains.push(next.expose().to_owned());
     }
-    let mut conn = raw(&db).await;
-    let rows: Vec<(String, Vec<u8>)> =
-        sqlx::query_as("SELECT r::text, r.hash FROM refresh_tokens r")
-            .fetch_all(&mut conn)
-            .await
-            .expect("rows");
+    let conn = raw(&db).await;
+    let rows: Vec<(String, Vec<u8>)> = conn
+        .query("SELECT r::text, r.hash FROM refresh_tokens r", &[])
+        .await
+        .expect("rows")
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
     assert_eq!(rows.len(), plains.len(), "one row per issued token");
     let mut hashes: Vec<Vec<u8>> = plains
         .iter()
@@ -444,12 +444,8 @@ async fn rotate_detects_reuse_and_revokes_grant() {
     );
     assert_eq!(after.last_used_at, t1_at);
     assert!(after.is_live(t1_at));
-    let mut conn = raw(&db).await;
-    assert_eq!(
-        token_count(&mut conn, &g).await,
-        2,
-        "the used token is kept"
-    );
+    let conn = raw(&db).await;
+    assert_eq!(token_count(&conn, &g).await, 2, "the used token is kept");
 
     let reuse_at = t + Duration::minutes(2);
     match s
@@ -464,11 +460,7 @@ async fn rotate_detects_reuse_and_revokes_grant() {
         }
         other => panic!("expected Reused, got {other:?}"),
     }
-    assert_eq!(
-        token_count(&mut conn, &g).await,
-        0,
-        "every token is deleted"
-    );
+    assert_eq!(token_count(&conn, &g).await, 0, "every token is deleted");
     // The successor dies with the grant.
     assert!(matches!(
         s.refresh_tokens()
@@ -547,8 +539,8 @@ async fn rotate_refuses_idle_and_expired() {
         }
         other => panic!("expected Refused(Idle), got {other:?}"),
     }
-    let mut conn = raw(&db).await;
-    assert_eq!(token_count(&mut conn, &idle).await, 0);
+    let conn = raw(&db).await;
+    assert_eq!(token_count(&conn, &idle).await, 0);
 }
 
 /// A second `try_advisory_lock` on the same name is `None` until the guard drops.
@@ -712,28 +704,32 @@ async fn delete_user_leaves_nothing() {
     // The three grants, and the logout queued when one was revoked (FEAT-028's outbox).
     assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 4);
 
-    let mut conn = raw(&db).await;
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT table_name::text FROM information_schema.columns \
-         WHERE table_schema = 'sigillr_private' AND column_name = 'user_id'",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .expect("tables");
+    let conn = raw(&db).await;
+    let tables: Vec<String> = conn
+        .query(
+            "SELECT table_name::text FROM information_schema.columns \
+             WHERE table_schema = 'sigillr_private' AND column_name = 'user_id'",
+            &[],
+        )
+        .await
+        .expect("tables")
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
     assert!(tables.contains(&"grants".to_owned()), "{tables:?}");
     for table in &tables {
         let sql = format!("SELECT count(*) FROM \"{table}\" WHERE user_id = $1");
-        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(gone.as_str())
-            .fetch_one(&mut conn)
+        let n: i64 = conn
+            .query_one(sql.as_str(), &[&gone.as_str()])
             .await
-            .expect("count");
+            .expect("count")
+            .get(0);
         assert_eq!(n, 0, "{table} still holds rows of the deleted user");
     }
     for g in &gone_grants {
-        assert_eq!(token_count(&mut conn, g).await, 0);
+        assert_eq!(token_count(&conn, g).await, 0);
     }
-    assert_eq!(token_count(&mut conn, &other).await, 1);
+    assert_eq!(token_count(&conn, &other).await, 1);
     assert!(s.grants().get(other.id).await.expect("get").is_some());
     assert_eq!(s.delete_user(&gone).await.expect("again"), 0);
 }
@@ -781,12 +777,8 @@ async fn purge_deletes_grants_ended_past_retention() {
     assert!(s.grants().get(expired_old.id).await.expect("get").is_none());
     assert!(s.grants().get(revoked_new.id).await.expect("get").is_some());
     assert!(s.grants().get(live.id).await.expect("get").is_some());
-    let mut conn = raw(&db).await;
-    assert_eq!(
-        token_count(&mut conn, &expired_old).await,
-        0,
-        "tokens cascade"
-    );
+    let conn = raw(&db).await;
+    assert_eq!(token_count(&conn, &expired_old).await, 0, "tokens cascade");
 }
 
 /// The backup rehearsal of `docs/guide/backup-and-restore.md`: `pg_dump` the private schema,
@@ -903,12 +895,9 @@ async fn registry_head_first_advance_and_cas() {
     assert!(heads.restores().await.expect("restores").is_empty());
 
     // a corrupt pending value is refused when read
-    sqlx::query("UPDATE sigillr_private.registry_head SET pending = 'restored'")
-        .execute(
-            &mut <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
-                .await
-                .expect("connect"),
-        )
+    db.client()
+        .await
+        .batch_execute("UPDATE sigillr_private.registry_head SET pending = 'restored'")
         .await
         .expect("corrupt the row");
     assert!(matches!(heads.get().await, Err(PrivateError::Corrupt(_))));
@@ -1009,11 +998,322 @@ async fn rp_logout_queues_no_backchannel_notice() {
         .await
         .expect("revoke");
     assert_eq!(ended.len(), 1);
-    let mut conn = raw(&db).await;
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM logout_outbox WHERE user_id = $1")
-        .bind(user.as_str())
-        .fetch_one(&mut conn)
+    let conn = raw(&db).await;
+    let n: i64 = conn
+        .query_one(
+            "SELECT count(*) FROM logout_outbox WHERE user_id = $1",
+            &[&user.as_str()],
+        )
         .await
-        .expect("count");
+        .expect("count")
+        .get(0);
     assert_eq!(n, 0, "rp_logout tells no one");
+}
+
+/// `_sqlx_migrations` as rows of text: version, description, installed_on, success, checksum
+/// (hex) and execution_time.
+async fn bookkeeping(conn: &tokio_postgres::Client) -> Vec<String> {
+    conn.query(
+        "SELECT version::text || '|' || description || '|' || installed_on::text || '|' || \
+         success::text || '|' || encode(checksum, 'hex') || '|' || execution_time::text \
+         FROM sigillr_private._sqlx_migrations ORDER BY version",
+        &[],
+    )
+    .await
+    .expect("bookkeeping")
+    .iter()
+    .map(|r| r.get(0))
+    .collect()
+}
+
+/// Every column of every table of `sigillr_private`, but the bookkeeping table's.
+async fn private_schema(conn: &tokio_postgres::Client) -> Vec<String> {
+    conn.query(
+        "SELECT table_name::text || '.' || column_name::text || ' ' || data_type::text || ' ' || \
+         is_nullable::text || ' ' || coalesce(column_default, '') FROM information_schema.columns \
+         WHERE table_schema = 'sigillr_private' AND table_name <> '_sqlx_migrations' \
+         ORDER BY table_name, ordinal_position",
+        &[],
+    )
+    .await
+    .expect("columns")
+    .iter()
+    .map(|r| r.get(0))
+    .collect()
+}
+
+/// A pool on the test database's private schema, as the store makes it.
+fn private_pool(db: &TestDb) -> sigillr_pg::Pool {
+    sigillr_pg::pool(
+        &SecretString::from(db.url().to_owned()),
+        &db.tls(),
+        sigillr_pg::PoolOptions {
+            name: "private store",
+            max_size: 2,
+            search_path: sigillr_pg::SearchPath::Startup("sigillr_private,pg_catalog"),
+        },
+    )
+    .expect("a pool")
+}
+
+/// A store that sqlx 0.9 migrated (each migration's SQL applied by hand, its row written as
+/// sqlx writes it, from the fixture recorded while sqlx was in place) is continued: nothing
+/// re-runs, no row changes, and a new migration is recorded in sqlx's format (MNT-004 R-3).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn migrations_continue_a_sqlx_migrated_store() {
+    let db = TestDb::new();
+    let conn = raw(&db).await;
+    conn.batch_execute(
+        "CREATE SCHEMA sigillr_private; SET search_path = sigillr_private, pg_catalog; \
+         CREATE TABLE IF NOT EXISTS _sqlx_migrations ( \
+           version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
+           installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, \
+           checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL)",
+    )
+    .await
+    .expect("sqlx's table");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for line in include_str!("fixtures/sqlx_migrations.tsv").lines() {
+        let mut f = line.split('\t');
+        let (v, d, sum) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+        let version: i64 = v.parse().expect("a version");
+        let file = dir.join(format!("{version:04}_{}.sql", d.replace(' ', "_")));
+        let sql = std::fs::read_to_string(&file).expect("the migration file");
+        let tx_sql = format!("BEGIN; {sql}; COMMIT");
+        conn.batch_execute(&tx_sql).await.expect("apply by hand");
+        conn.execute(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+             VALUES ($1, $2, TRUE, decode($3, 'hex'), 1234)",
+            &[&version, &d, &sum],
+        )
+        .await
+        .expect("sqlx's row");
+    }
+    let rows_before = bookkeeping(&conn).await;
+    let schema_before = private_schema(&conn).await;
+    assert_eq!(rows_before.len(), PrivateStore::migration_versions().len());
+
+    let s = store(&db).await;
+    assert_eq!(bookkeeping(&conn).await, rows_before, "no row changed");
+    assert_eq!(
+        private_schema(&conn).await,
+        schema_before,
+        "the schema is unchanged"
+    );
+    s.check_migrated().await.expect("migrated");
+
+    // A new migration is applied and recorded as sqlx records one.
+    let extra_sql = "CREATE TABLE mnt004_extra (x int)";
+    let mut with_extra = sigillr_private::migrate::MIGRATIONS.to_vec();
+    with_extra.push(sigillr_private::migrate::Migration {
+        version: 99_999,
+        description: "mnt004 extra",
+        sql: extra_sql,
+        no_tx: false,
+    });
+    sigillr_private::migrate::run_with(&private_pool(&db), &with_extra)
+        .await
+        .expect("the extra migration");
+    let row = conn
+        .query_one(
+            "SELECT description, success, checksum, execution_time FROM _sqlx_migrations \
+             WHERE version = 99999",
+            &[],
+        )
+        .await
+        .expect("the extra row");
+    assert_eq!(row.get::<_, String>(0), "mnt004 extra");
+    assert!(row.get::<_, bool>(1));
+    use sha2::Digest;
+    assert_eq!(
+        row.get::<_, Vec<u8>>(2),
+        sha2::Sha384::digest(extra_sql.as_bytes()).to_vec()
+    );
+    assert!(row.get::<_, i64>(3) >= 0, "execution_time is recorded");
+    assert_eq!(
+        bookkeeping(&conn).await[..rows_before.len()],
+        rows_before[..],
+        "the earlier rows are untouched"
+    );
+}
+
+/// A migration whose checksum differs from the one applied is refused (B-066).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn migrate_refuses_changed_checksum() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    raw(&db)
+        .await
+        .batch_execute("UPDATE _sqlx_migrations SET checksum = '\\x00' WHERE version = 1")
+        .await
+        .expect("change a checksum");
+    match s.migrate().await {
+        Err(PrivateError::Conflict(m)) => assert!(m.contains("differs"), "{m}"),
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+}
+
+/// An applied version this binary does not embed is refused (B-066).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn migrate_refuses_unknown_applied_version() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    raw(&db)
+        .await
+        .batch_execute(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+             VALUES (999999, 'from the future', TRUE, '\\x00', 1)",
+        )
+        .await
+        .expect("an unknown row");
+    match s.migrate().await {
+        Err(PrivateError::Conflict(m)) => assert!(m.contains("not in this binary"), "{m}"),
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+}
+
+/// A second migrate writes nothing (B-066).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn migrate_twice_is_a_no_op() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let conn = raw(&db).await;
+    let before = bookkeeping(&conn).await;
+    let schema = private_schema(&conn).await;
+    s.migrate().await.expect("second migrate");
+    assert_eq!(bookkeeping(&conn).await, before);
+    assert_eq!(private_schema(&conn).await, schema);
+}
+
+/// When the guard's unlock fails (its session was ended under it), the guard detaches and
+/// drops the connection, and another session gets the lock; the pool keeps serving.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn advisory_lock_released_when_unlock_fails() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let guard = s
+        .try_advisory_lock("test:unlock-fails")
+        .await
+        .expect("try")
+        .expect("free");
+    let killed: i64 = raw(&db)
+        .await
+        .query_one(
+            "SELECT count(pg_terminate_backend(l.pid)) FROM pg_locks l \
+             JOIN pg_database d ON d.oid = l.database \
+             WHERE l.locktype = 'advisory' AND l.granted AND d.datname = current_database()",
+            &[],
+        )
+        .await
+        .expect("terminate the holder")
+        .get(0);
+    assert_eq!(killed, 1, "one session held the lock");
+    assert!(guard.release().await.is_err(), "the unlock fails");
+    let again = s
+        .try_advisory_lock("test:unlock-fails")
+        .await
+        .expect("the pool still serves")
+        .expect("the lock is free again");
+    again.release().await.expect("a normal unlock");
+}
+
+/// The store's Debug shows no URL, password or host (B-031).
+#[test]
+fn private_store_debug_shows_no_url() {
+    let cfg = PrivateConfig::new(
+        SecretString::from("postgres://sigillr:pw-secret@db.internal.example:5432/x".to_owned()),
+        sigillr_pg::DbTls::Off,
+    );
+    let s = PrivateStore::connect_lazy(cfg).expect("lazy");
+    let text = format!("{s:?}");
+    for secret in ["pw-secret", "db.internal.example", "postgres://"] {
+        assert!(!text.contains(secret), "{text}");
+    }
+}
+
+/// tokio-postgres types each parameter by the server's inference and refuses a Rust type that
+/// does not match at run time, where sqlx typed them on the client (MNT-004). So every public
+/// store method that no other test calls gets one smoke call here: a wrong bind or decode type
+/// surfaces as `Unavailable`, whatever the data (MNT-004 R-3).
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn private_store_methods_all_exercised() {
+    fn typed<T: std::fmt::Debug>(what: &str, r: Result<T, PrivateError>) {
+        assert!(
+            !matches!(r, Err(PrivateError::Unavailable(_))),
+            "{what}: {r:?}"
+        );
+    }
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let u = user_id(1);
+    let id = uuid::Uuid::new_v4();
+    let ticket = sigillr_private::TicketId::random();
+
+    typed("ca_status.fresh", s.ca_status().fresh(&key(), t).await);
+    typed(
+        "grants.set_dpop_jkt",
+        s.grants()
+            .set_dpop_jkt(sigillr_private::GrantId::from(id), "jkt")
+            .await,
+    );
+    let kt = s.key_tickets();
+    typed(
+        "key_tickets.begin_confirm",
+        kt.begin_confirm(ticket, &u).await,
+    );
+    typed("key_tickets.undo_confirm", kt.undo_confirm(ticket).await);
+    typed("key_tickets.reject", kt.reject(ticket, &u).await);
+    let lo = s.logout_outbox();
+    typed(
+        "logout_outbox.claim_due",
+        lo.claim_due(t, 10, Duration::seconds(30)).await,
+    );
+    typed(
+        "logout_outbox.mark_delivered",
+        lo.mark_delivered(id, 200, t).await,
+    );
+    typed(
+        "logout_outbox.mark_retry",
+        lo.mark_retry(id, Some(503), t).await,
+    );
+    typed(
+        "logout_outbox.mark_retry none",
+        lo.mark_retry(id, None, t).await,
+    );
+    typed(
+        "logout_outbox.mark_failed",
+        lo.mark_failed(id, Some(400), t).await,
+    );
+    typed("logout_outbox.drop_row", lo.drop_row(id).await);
+    let oo = s.op_outbox();
+    typed("op_outbox.mark_committed", oo.mark_committed(id, t).await);
+    typed("op_outbox.bump_attempts", oo.bump_attempts(id).await);
+    typed(
+        "passkeys.delete_expired_challenges",
+        s.passkeys().delete_expired_challenges(t).await,
+    );
+    let sf = s.second_factor();
+    typed("second_factor.renewal", sf.renewal(&u).await);
+    typed(
+        "second_factor.renewals_started_since",
+        sf.renewals_started_since(&u, t - Duration::days(1)).await,
+    );
+    let sk = s.signing_keys();
+    typed("signing_keys.erase_retired", sk.erase_retired(t).await);
+    typed(
+        "signing_keys.mark_compromised",
+        sk.mark_compromised("no-such-kid", t).await,
+    );
+    typed(
+        "signing_keys.live_grants_signed_during",
+        sk.live_grants_signed_during(t - Duration::days(1), t, t)
+            .await,
+    );
 }
