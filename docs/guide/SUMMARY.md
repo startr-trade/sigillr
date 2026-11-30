@@ -43,6 +43,7 @@
 - [Roadmap](roadmap.md)
 - [Taking part](contributing.md)
 - [Release notes](releases/README.md)
+  - [v0.2.1](releases/v0.2.1.md)
   - [v0.2.0](releases/v0.2.0.md)
   - [v0.1.1](releases/v0.1.1.md)
   - [v0.1.0](releases/v0.1.0.md)
