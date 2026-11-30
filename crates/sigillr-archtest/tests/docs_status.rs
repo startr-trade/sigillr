@@ -550,9 +550,8 @@ fn guide_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// the old `/sigillr/` path.
 #[test]
 fn guide_site_url_is_the_host_root() {
-    let book: toml::Value = read("docs/guide/book.toml")
-        .parse()
-        .expect("book.toml parses");
+    let book: toml::Value =
+        toml::from_str(&read("docs/guide/book.toml")).expect("book.toml parses");
     let site_url = book["output"]["html"]["site-url"]
         .as_str()
         .expect("output.html.site-url is a string");
