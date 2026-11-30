@@ -58,6 +58,15 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     Ok(total)
 }
 
+/// As [`duration`], but zero (`0s`) is allowed: for a wait that may be switched off, such as the
+/// registry pack grace (DEF-026).
+pub fn duration_or_zero(text: &str) -> Result<Duration, String> {
+    match duration(text) {
+        Err(e) if e == "must be longer than zero" => Ok(Duration::ZERO),
+        other => other,
+    }
+}
+
 /// A size in bytes: a whole number, optionally followed by `KiB`, `MiB` or `GiB` (`64MiB`).
 pub fn bytes(text: &str) -> Result<u64, String> {
     let t = text.trim();
@@ -151,4 +160,17 @@ pub fn secret_file(path: &Path) -> Result<String, String> {
         }
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod pack_grace_tests {
+    use super::*;
+
+    #[test]
+    fn duration_or_zero_allows_zero() {
+        assert_eq!(duration_or_zero("0s"), Ok(Duration::ZERO));
+        assert_eq!(duration_or_zero("24h"), Ok(Duration::from_secs(86_400)));
+        assert!(duration_or_zero("soon").is_err());
+        assert!(duration("0s").is_err(), "other durations still refuse zero");
+    }
 }

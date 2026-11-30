@@ -829,7 +829,8 @@ impl Config {
             }),
         };
         let gc_every = raw.parse("SIGILLR_REGISTRY_GC_EVERY", parse::count);
-        let pack_grace = raw.duration("SIGILLR_REGISTRY_PACK_GRACE");
+        // zero is allowed: loose copies go at the next pass (the quickstart test uses it)
+        let pack_grace = raw.parse("SIGILLR_REGISTRY_PACK_GRACE", parse::duration_or_zero);
         let index_url = raw.parse("SIGILLR_INDEX_DATABASE_URL", |t| {
             parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
         });
