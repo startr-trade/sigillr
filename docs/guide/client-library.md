@@ -93,7 +93,7 @@ with `Stale`. A stale answer is never returned. `clear_cache` drops every cached
 | `Stale` | The registry could not answer, and the cached answer is past its lifetime. |
 | `WrongInstance` | The answer names another instance than the pinned one. |
 | `NotAMirror` | Mirror mode, and the answer has no `mirror` block. Only in mirror mode, which has no server yet. |
-| `MirrorStale` | The mirror is stale and `accept_stale_mirror(false)` is set. Only in mirror mode, which has no server yet. |
+| `MirrorStale` | The mirror is stale and `accept_stale_mirror` is set to false. Only in mirror mode, which has no server yet. |
 | `ServerKeyNotPinned` | Server keys are pinned and the server's TLS key is not one of them. |
 | `Protocol` | Bad JSON, a bad commit id, or an unexpected status, a redirect included: no redirect is followed. |
 
