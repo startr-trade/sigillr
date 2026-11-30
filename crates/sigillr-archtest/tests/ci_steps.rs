@@ -127,21 +127,31 @@ fn actionlint_passes() {
     );
 }
 
-/// R-6. codeql.yml is one job `sast`, run on `release/**` pushes and on demand, whose analyze
-/// step has `category: sast`.
+/// DEF-009 R-1. codeql.yml is one job `sast`, run on every push to main (no path filter, so a docs
+/// commit at the release tip gets its own run) and on demand, with no `release/**` trigger, whose
+/// analyze step has `category: sast`.
 #[test]
-fn codeql_runs_as_sast_on_release_branches() {
+fn codeql_runs_on_every_push_to_main() {
     let text = read(".github/workflows/codeql.yml");
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     for needle in [
         "sast:",
         "workflow_dispatch:",
-        "branches: [\"release/**\"]",
+        "push:",
+        "branches: [main]",
         "category: sast",
         "languages: rust",
     ] {
         assert!(lines.contains(&needle), "codeql.yml lacks `{needle}`");
     }
+    assert!(
+        !text.contains("release/**"),
+        "codeql.yml still names release/**"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("paths")),
+        "codeql.yml filters by path"
+    );
     let jobs = text.lines().skip_while(|l| *l != "jobs:").skip(1);
     let names: Vec<&str> = jobs
         .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'))
@@ -150,6 +160,29 @@ fn codeql_runs_as_sast_on_release_branches() {
         names,
         ["  sast:"],
         "codeql.yml must hold exactly the job sast"
+    );
+}
+
+/// DEF-009 R-2. codeql.yml has a schedule of one cron of five fields, run on one weekday.
+#[test]
+fn codeql_runs_weekly() {
+    let text = read(".github/workflows/codeql.yml");
+    assert!(
+        text.lines().any(|l| l.trim() == "schedule:"),
+        "no schedule:"
+    );
+    let crons: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- cron:"))
+        .map(|c| c.trim().trim_matches('"'))
+        .collect();
+    assert_eq!(crons.len(), 1, "{crons:?}");
+    let fields: Vec<&str> = crons[0].split_whitespace().collect();
+    assert_eq!(fields.len(), 5, "{crons:?}");
+    assert!(
+        fields[4].len() == 1 && fields[4].chars().all(|c| c.is_ascii_digit()),
+        "the weekday field must be a single day: {}",
+        fields[4]
     );
 }
 
