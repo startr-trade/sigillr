@@ -171,6 +171,20 @@ if ($onWindows -and (Test-Path -LiteralPath $gitUsr)) {
       $code = ($curlOut | Select-Object -Last 1)
       $noCert = "$(& $curlPath @base @without $url 2>$null)".Trim()
       $ErrorActionPreference = 'Stop'
+      if ($tls -eq 'schannel') {
+        # The exported PKCS#12 file must load on Windows with its private key (asserted). Schannel
+        # presenting it to the server is reported but not asserted: it fails in a non-interactive
+        # (SSH) session on Windows 10 with SEC_E_NO_CREDENTIALS, which a logged-on host does not show.
+        $pfx = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2("$tmp/client.p12", $password, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+        if (-not $pfx.HasPrivateKey) { Fail 'the exported client.p12 has no private key when Windows loads it' }
+        [Console]::Out.WriteLine('quickstart-windows-check: client.p12 loads on Windows with its private key')
+        if ("$code".Trim() -ne '200') {
+          [Console]::Out.WriteLine("quickstart-windows-check: note: schannel curl ($curlPath) got '$code' from the local mTLS server: $($curlOut -join ' ')")
+        } else {
+          [Console]::Out.WriteLine("quickstart-windows-check: schannel curl ($curlPath) presents its client certificate")
+        }
+        continue
+      }
       if ($code -ne '200') { Fail "$tls curl ($curlPath) did not get 200 with its client certificate (got '$code')`n$($curlOut -join "`n")" }
       if ($noCert -eq '200') { Fail "$tls curl ($curlPath) got 200 without a client certificate: the server did not require one" }
       [Console]::Out.WriteLine("quickstart-windows-check: $tls curl ($curlPath) presents its client certificate")
