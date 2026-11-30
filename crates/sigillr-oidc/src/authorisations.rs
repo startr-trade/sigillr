@@ -234,13 +234,13 @@ async fn login(
     conn: Option<&Extension<ConnInfo>>,
     headers: &HeaderMap,
     json: bool,
-) -> Result<LoggedIn, Response> {
+) -> Result<LoggedIn, Box<Response>> {
     let chain = conn.and_then(|c| c.0.chain.clone());
     s.app
         .login
         .login(chain.as_deref(), staple(headers).as_deref())
         .await
-        .map_err(|r| login_refused_page(&r, None, json))
+        .map_err(|r| Box::new(login_refused_page(&r, None, json)))
 }
 
 fn json_error(status: StatusCode, code: &'static str) -> Response {
@@ -268,7 +268,7 @@ pub async fn list_get(
 ) -> Response {
     let who = match login(&s, conn.as_ref(), &headers, wants_json(&headers)).await {
         Ok(w) => w,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let p = &s.provider;
     match list(&p.account, &p.clients, &who.user_id).await {
@@ -292,7 +292,7 @@ pub async fn confirm_get(
 ) -> Response {
     let who = match login(&s, conn.as_ref(), &headers, wants_json(&headers)).await {
         Ok(w) => w,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let p = &s.provider;
     let views = match list(&p.account, &p.clients, &who.user_id).await {
@@ -324,7 +324,7 @@ pub async fn revoke_post(
 ) -> Response {
     let who = match login(&s, conn.as_ref(), &headers, wants_json(&headers)).await {
         Ok(w) => w,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let p = &s.provider;
     let now = p.account.clock.now();
@@ -374,7 +374,7 @@ pub async fn api_list(
 ) -> Response {
     let who = match login(&s, conn.as_ref(), &headers, true).await {
         Ok(w) => w,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     let p = &s.provider;
     match list(&p.account, &p.clients, &who.user_id).await {
@@ -429,7 +429,7 @@ pub async fn api_revoke(
 ) -> Response {
     let who = match login(&s, conn.as_ref(), &headers, true).await {
         Ok(w) => w,
-        Err(res) => return res,
+        Err(res) => return *res,
     };
     match revoke(&s.provider.account, &who.user_id, &client_id).await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
