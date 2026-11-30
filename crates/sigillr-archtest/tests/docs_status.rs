@@ -433,20 +433,57 @@ fn changelog_check_reads_newest_section_with_entries() {
     assert!(s.contains("(FEAT-002)") && !s.contains("(FEAT-001)"));
 }
 
-/// DOC-003 R-2: the changelog's newest section names each released item a user or operator can see.
+/// The changelog section headed `## [<version>]`, if the changelog has one (DEF-024).
+fn changelog_section_of<'a>(log: &'a str, version: &str) -> Option<&'a str> {
+    let head = format!("\n## [{version}]");
+    let at = log.find(&head)?;
+    let body = &log[at + 1..];
+    let end = body[4..].find("\n## [").map_or(body.len(), |i| i + 4);
+    Some(&body[..end])
+}
+
+/// DEF-024 R-1: the check reads the section of the release its item list names, and only while
+/// that section does not exist yet, the newest section with entries (Unreleased).
+#[test]
+fn changelog_check_reads_the_listed_release() {
+    let log = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- New (FEAT-002).\n\n## [0.2.0] - 2026-11-29\n\n- A thing (FEAT-001).\n\n## [0.1.0] - 2026-11-01\n\n- Old (FEAT-000).\n";
+    let s = changelog_section_of(log, "0.2.0").expect("the 0.2.0 section");
+    assert!(s.starts_with("## [0.2.0] - 2026-11-29"), "{s}");
+    assert!(s.contains("(FEAT-001)") && !s.contains("(FEAT-002)") && !s.contains("(FEAT-000)"));
+    assert!(changelog_section_of(log, "0.2.1").is_none());
+    let fallback = newest_changelog_section_with_entries(log);
+    assert!(fallback.starts_with("## [Unreleased]"), "{fallback}");
+    let near = "# Changelog\n\n## [0.2.01] - 2026-11-29\n\n- A thing (FEAT-001).\n";
+    assert!(changelog_section_of(near, "0.2.0").is_none());
+}
+
+/// DOC-003 R-2: the changelog section of the listed release names each of its items a user or
+/// operator can see (DEF-024: the list names its release).
 #[test]
 fn changelog_names_each_released_item() {
     let log = read("CHANGELOG.md");
-    let newest = newest_changelog_section_with_entries(&log);
-    let items: Vec<String> = serde_json::from_str(&read(
+    // The fixture: the release the list is for, and the items a user or operator can see in it.
+    let list: serde_json::Value = serde_json::from_str(&read(
         "crates/sigillr-archtest/tests/fixtures/release-items.json",
     ))
-    .expect("release-items.json is a JSON list of item codes");
+    .expect("release-items.json is JSON");
+    let version = list["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .expect("release-items.json names its release in `version`");
+    let items: Vec<&str> = list["items"]
+        .as_array()
+        .expect("release-items.json lists item codes in `items`")
+        .iter()
+        .map(|c| c.as_str().expect("an item code is a string"))
+        .collect();
     assert!(!items.is_empty(), "the fixture lists items");
+    let section = changelog_section_of(&log, version)
+        .unwrap_or_else(|| newest_changelog_section_with_entries(&log));
     for code in items {
         assert!(
-            newest.contains(&format!("({code})")) || newest.contains(&format!("{code})")),
-            "the newest changelog section names {code}"
+            section.contains(&format!("({code})")) || section.contains(&format!("{code})")),
+            "the changelog section of {version} names {code}"
         );
     }
 }
