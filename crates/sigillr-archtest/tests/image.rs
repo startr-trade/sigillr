@@ -483,11 +483,13 @@ fn k8s_manifests_meet_baseline() {
                         "{what} does not use the IMAGE_TAG sentinel"
                     );
                 } else {
-                    // DEF-027 T13: the public instance's OpenBao is the other foreign image.
+                    // DEF-027 T13: the public instance's OpenBao is the other foreign image;
+                    // MNT-008: and the namespace's otel-lgtm.
                     assert!(
                         path.starts_with("deploy/k8s/dev/")
-                            || path.starts_with("deploy/k8s/openbao/"),
-                        "{what} runs a foreign image outside dev/ and openbao/"
+                            || path.starts_with("deploy/k8s/openbao/")
+                            || path.starts_with("deploy/k8s/observability/"),
+                        "{what} runs a foreign image outside dev/, openbao/ and observability/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -528,9 +530,11 @@ fn k8s_manifests_meet_baseline() {
     let policies: Vec<&(String, String)> = docs
         .iter()
         // DEF-027 T13: the public OpenBao's own policy (deploy/k8s/openbao) guards OpenBao, not
-        // PostgreSQL.
+        // PostgreSQL; MNT-008: otel-lgtm's (deploy/k8s/observability) guards otel-lgtm.
         .filter(|(p, d)| {
-            kind_of(d) == Some("NetworkPolicy") && !p.starts_with("deploy/k8s/openbao/")
+            kind_of(d) == Some("NetworkPolicy")
+                && !p.starts_with("deploy/k8s/openbao/")
+                && !p.starts_with("deploy/k8s/observability/")
         })
         .collect();
     assert_eq!(

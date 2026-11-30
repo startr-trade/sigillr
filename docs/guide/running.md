@@ -251,6 +251,84 @@ Every pod the repository ships sets `enableServiceLinks: false`, so a Service na
 injects no `SIGILLR_*` variables into it. If your own manifests leave service links on, the
 server warns about each such variable at start and reads none of them as a setting.
 
+### Checking the cluster
+
+Three rows of the table above depend on a provider's service behaving as Sigillr needs. Check
+each before going live; `scripts/measure-cluster.sh check` runs the checks it can (see
+[Sizing and capacity](sizing.md) for the rest of the script). Its lines are C-1 to C-6.
+
+**The load balancer passes mutual TLS through (C-1).** The service ends its own TLS and asks for
+the client certificate on the certificate host, so the balancer must forward TCP, not end TLS.
+It must also keep the client's address: the rate limiter keys on the peer address, and with the
+node's address instead every client shares one limit. On Oracle's OKE that is a network load
+balancer with `externalTrafficPolicy: Local` (required: with `Cluster` the client's address is
+lost):
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: sigillr-public
+  namespace: sigillr
+  annotations:
+    oci.oraclecloud.com/load-balancer-type: "nlb"
+    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: "None"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: server
+  ports:
+    - { name: https, port: 443, targetPort: 8443, protocol: TCP }
+```
+
+The balancer is yours, as `deploy/k8s/service.yaml` says; the repository does not ship it. The
+check: through the balancer's address, a `curl --cert` sign-in on the certificate host succeeds
+(`measure-cluster.sh check --through <address>`), and the address the service logs for it at
+debug level is your client's, not a node's.
+
+**Which database TLS mode the network allows (C-2).** `database_tls = "off"` is acceptable only
+for a database in the same namespace, when the cluster enforces NetworkPolicy and
+`database_pod_labels` is set. The check applies a deny-all NetworkPolicy to a throwaway pod and
+reports whether traffic to it stopped. If NetworkPolicy is not enforced (a network plugin
+without policy support), use `database_tls = "verify-full"` with the database's CA in
+`database_ca_configmap`, even on the same node.
+
+**The object store accepts compliance-mode object lock (C-3).** The audit sink writes each object
+with `x-amz-object-lock-mode: COMPLIANCE`, `x-amz-object-lock-retain-until-date`,
+`x-amz-checksum-sha256` and `If-None-Match: *`, and confirms the lock with GetObjectRetention
+before it deletes its spool segment. The store must accept all of them. With the writer's
+credentials in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`, and the bucket's URL
+in `BUCKET`:
+
+```sh
+KEY=sigillr-check/$(date -u +%Y%m%dT%H%M%SZ)
+UNTIL=$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)
+SUM=$(printf check | openssl dgst -sha256 -binary | base64)
+put() {
+  printf check | curl -s -o /dev/null -w '%{http_code}\n' -X PUT --data-binary @- \
+    --aws-sigv4 "aws:amz:$AWS_REGION:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+    -H 'x-amz-object-lock-mode: COMPLIANCE' -H "x-amz-object-lock-retain-until-date: $UNTIL" \
+    -H "x-amz-checksum-sha256: $SUM" -H 'If-None-Match: *' "$BUCKET/$KEY"
+}
+put    # 200: stored and locked
+put    # 412: refused, never replaced
+curl -s --aws-sigv4 "aws:amz:$AWS_REGION:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+  "$BUCKET/$KEY?retention"   # names COMPLIANCE and the date
+```
+
+`measure-cluster.sh check --audit-bucket <url>` runs the same three requests. The object stays
+locked for a day. Oracle's Object Storage S3 compatibility API does not list object lock or
+GetObjectRetention among its operations, so the audit sink cannot use it directly.
+
+**Room on the node and in the namespace (C-4 to C-6).** The node is `arm64` or `amd64`, as the
+image you run; its unreserved requests cover what the running workloads of the
+[sizing table](sizing.md#sizing) request (1050m CPU and 576Mi for the service, PostgreSQL and
+OpenBao, plus otel-lgtm's if you run it; the migrate Job's 100m and 128Mi run before the
+service starts); and no LimitRange in the namespace sets a CPU limit, which would bring back the
+throttling the sizing avoids.
+
 ### The Transit engine
 
 Only a key service may seal a TOTP secret or a passkey, so two-factor, recovery codes and

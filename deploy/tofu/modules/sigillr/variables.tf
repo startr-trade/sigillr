@@ -188,6 +188,12 @@ variable "registry_storage_class" {
   default     = ""
 }
 
+variable "observability_lgtm" {
+  description = "MNT-008: also run Grafana's otel-lgtm (deploy/k8s/observability) in the namespace and send Sigillr's metrics to it (OTEL_EXPORTER_OTLP_ENDPOINT). About 200m CPU and 512Mi-1Gi of memory, and a 50Gi claim of the default class."
+  type        = bool
+  default     = false
+}
+
 variable "transit_addr" {
   description = "DEF-027: the Transit engine's https:// address (OpenBao or Vault), which seals TOTP secrets and passkeys. Empty means none: two-factor, recovery codes and passkeys answer \"not available\" (a plan-time warning says so). The token comes from Secret transit_secret_name (key token)."
   type        = string

@@ -122,7 +122,8 @@ locals {
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
   # Secret's mount (nothing is changed when no key is generated).
   configmap_generated = merge(local.configmap, {
-    data = merge(local.configmap.data, local.generated_file_rows)
+    # MNT-008: with observability_lgtm, the OTLP endpoint of the namespace's otel-lgtm.
+    data = merge(local.configmap.data, local.generated_file_rows, local.lgtm_rows)
   })
 
   # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the
