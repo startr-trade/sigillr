@@ -53,6 +53,8 @@ struct MePage {
     /// acknowledged the current version (FEAT-037).
     notice: Option<NoticeView>,
     permanence_line: &'static str,
+    /// The identity's public page (FTR-019): how others see it.
+    public_page: String,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -147,6 +149,7 @@ pub(crate) async fn render(
             }),
             notice: shown,
             permanence_line: notice::line(),
+            public_page: format!("{}/id/{}", st.origins.public, record.user_id.as_str()),
         },
     )
 }

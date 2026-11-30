@@ -214,3 +214,9 @@ pub(crate) fn init_logging(log: &crate::config::LogConfig) {
         eprintln!("cannot initialise logging: {e}");
     }
 }
+
+/// The command line's clap definition, for the guide check.
+#[cfg(test)]
+pub(crate) fn command() -> clap::Command {
+    <Cli as clap::CommandFactory>::command()
+}

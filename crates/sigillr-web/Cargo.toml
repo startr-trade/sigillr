@@ -24,12 +24,15 @@ axum.workspace = true
 http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+percent-encoding.workspace = true
 rustls.workspace = true
 sigillr-pki.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tower.workspace = true
+# the public pages' request span (FTR-019), as the lookup API's
+tower-http = { version = "0.6", features = ["trace"] }
 tracing.workspace = true
 zeroize.workspace = true
 utoipa = { version = "6", features = ["time", "uuid"] }
@@ -43,6 +46,8 @@ sigillr-store.workspace = true
 sigillr-testkit.workspace = true
 time = { workspace = true, features = ["macros"] }
 tempfile.workspace = true
+# the public pages' log capture (FTR-019)
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [lints]
 workspace = true

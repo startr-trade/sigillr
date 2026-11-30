@@ -181,6 +181,47 @@ fn release_workflow_builds_image_from_tag_commit() {
 /// run; `publish-image` needs the scan and the smoke test, is skipped unless a tag was pushed,
 /// pushes the scanned archive and attests it; every image job has a timeout; image-scan.yml scans
 /// the published image weekly and on a Dockerfile, lockfile or exception change.
+/// FTR-014 R-2: the release runs the PowerShell quickstart on the built image, on Windows runs the
+/// preflight under both PowerShells, and `publish-image` waits for both.
+#[test]
+fn release_runs_powershell_quickstart() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let ps = job(&jobs, "quickstart-powershell");
+    assert!(
+        ps.needs.iter().any(|n| n == "image"),
+        "quickstart-powershell does not need image"
+    );
+    assert!(
+        ps.body
+            .contains("SIGILLR_QUICKSTART_TEST_SHELL=pwsh scripts/quickstart-test.sh sigillr:ci"),
+        "quickstart-powershell does not run the quickstart test under pwsh"
+    );
+    assert!(
+        ps.body.contains("pwsh --version"),
+        "quickstart-powershell does not print the PowerShell version first"
+    );
+    let windows = job(&jobs, "quickstart-windows-preflight");
+    for needle in [
+        "runs-on: windows-2025",
+        "shell: pwsh",
+        "shell: powershell",
+        "scripts/quickstart-windows-check.ps1",
+    ] {
+        assert!(
+            windows.body.contains(needle),
+            "quickstart-windows-preflight lacks `{needle}`"
+        );
+    }
+    let publish = job(&jobs, "publish-image");
+    for need in ["quickstart-powershell", "quickstart-windows-preflight"] {
+        assert!(
+            publish.needs.iter().any(|n| n == need),
+            "publish-image does not need {need}"
+        );
+    }
+}
+
 #[test]
 fn release_workflow_scans_image_before_push() {
     let text = read(".github/workflows/release.yml");
@@ -202,7 +243,13 @@ fn release_workflow_scans_image_before_push() {
         "image-scan must run in a dry run too"
     );
     let publish = job(&jobs, "publish-image");
-    for need in ["image-scan", "image-smoke", "quickstart"] {
+    for need in [
+        "image-scan",
+        "image-smoke",
+        "quickstart",
+        "quickstart-powershell",
+        "quickstart-windows-preflight",
+    ] {
         assert!(
             publish.needs.iter().any(|n| n == need),
             "publish-image does not need {need}"

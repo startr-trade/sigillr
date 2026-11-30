@@ -35,7 +35,7 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down clients
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test quickstart-test-ps sigstore-up sigstore-test sigstore-down clients
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -221,6 +221,9 @@ quickstart-down:
 
 quickstart-test: ## The quickstart's container checks against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
 	$(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
+
+quickstart-test-ps: ## The same container checks against scripts/quickstart.ps1 under PowerShell 7 (FTR-014; needs pwsh).
+	SIGILLR_QUICKSTART_TEST_SHELL=pwsh $(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
 
 # The local Sigstore test (FEAT-025): cosign signs through a local Fulcio and Rekor that trust a
 # local Sigillr. Heavy, on demand and nightly, never part of `make ci`. Needs `make image` first.
