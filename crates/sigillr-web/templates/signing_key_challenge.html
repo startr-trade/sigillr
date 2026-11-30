@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Sign the challenge{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Sign the challenge</h1>
 <p class="mt-4">Save this message, exactly as shown, as <code class="font-mono">{{ file }}</code>. It is valid until {{ expires }}, for one attempt.</p>

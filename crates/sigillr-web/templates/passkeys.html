@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Passkeys{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Passkeys</h1>
 <p class="mt-4">A passkey is kept only in this instance's private store, never in the public registry. It is not public and not permanent: removing it here, or disabling your identity, deletes it. If you recover your identity with a passkey, the public record of that recovery says the factor was 'passkey', and never names the passkey itself.</p>

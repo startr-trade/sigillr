@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Record the new validity{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Record the new validity</h1>
 <p class="mt-4">Your certificate authority renewed the certificate your browser presented. Its key, <code class="font-mono">{{ fingerprint }}</code>, is already registered to your identity.</p>

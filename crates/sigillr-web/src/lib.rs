@@ -522,4 +522,25 @@ pub(crate) mod tests {
         let signup = include_str!("../templates/signup.html");
         assert!(signup.contains(">User ID</label>"));
     }
+
+    /// FTR-020 R-6: every logged-in page (one that shows the login notices) carries the
+    /// navigation between a person's pages.
+    #[test]
+    fn header_is_readable_and_logged_in_pages_navigate() {
+        let nav = r#"{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}"#;
+        let mut logged_in = 0;
+        for (path, html) in templates() {
+            if html.contains(r#"{% include "partials/notices.html" %}"#)
+                || path.ends_with("key_renew.html")
+            {
+                logged_in += 1;
+                assert!(html.contains(nav), "{}", path.display());
+            }
+        }
+        assert!(logged_in >= 10, "{logged_in}");
+        let partial = include_str!("../templates/partials/account_nav.html");
+        for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
+            assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
 }
