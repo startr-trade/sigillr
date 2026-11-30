@@ -20,6 +20,7 @@ pub const TEST_HOST: &str = "sigillr.test";
 
 pub mod pg;
 pub mod tamper;
+pub mod tool;
 pub mod webauthn;
 
 /// 32 random bytes from the operating system.

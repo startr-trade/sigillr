@@ -5,7 +5,8 @@
 //! overridden (decision Q-3). Only Grafana's anonymous access is turned off, so the API needs a
 //! credential as a real Grafana does (coordinator, 2026-11-28).
 
-use std::process::{Command, Stdio};
+use sigillr_testkit::tool::{PULL_TIMEOUT, TOOL_TIMEOUT, run_tool};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use url::Url;
@@ -33,10 +34,7 @@ pub struct Lgtm {
 
 /// Runs `docker <args>`, panics with its stderr unless it exits 0, and returns its stdout.
 fn docker(args: &[&str]) -> String {
-    let out = Command::new("docker")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
+    let out = run_tool(Command::new("docker").args(args), PULL_TIMEOUT)
         .expect("run docker (the observability check needs docker)");
     assert!(
         out.status.success(),
@@ -60,11 +58,10 @@ fn host_port(id: &str, inner: &str) -> u16 {
 
 impl Drop for Lgtm {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.id])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = run_tool(
+            Command::new("docker").args(["rm", "-f", "-v", &self.id]),
+            TOOL_TIMEOUT,
+        );
     }
 }
 
@@ -147,17 +144,18 @@ impl Lgtm {
             }
             tokio::time::sleep(READY_POLL).await;
         }
-        let logs = Command::new("docker")
-            .args(["logs", "--tail", "50", &self.id])
-            .output()
-            .map(|o| {
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&o.stdout),
-                    String::from_utf8_lossy(&o.stderr)
-                )
-            })
-            .unwrap_or_default();
+        let logs = run_tool(
+            Command::new("docker").args(["logs", "--tail", "50", &self.id]),
+            TOOL_TIMEOUT,
+        )
+        .map(|o| {
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            )
+        })
+        .unwrap_or_default();
         panic!(
             "otel-lgtm was not ready within {}s (last: {last}); docker logs --tail 50:\n{logs}",
             READY_DEADLINE.as_secs()

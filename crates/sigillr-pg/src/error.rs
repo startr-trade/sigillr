@@ -149,6 +149,9 @@ pub enum DbConfigError {
     SslParameter(String),
     #[error("a Unix socket cannot carry TLS; use a host name, or set the TLS setting to off")]
     UnixSocketWithTls,
+    /// A host that is a socket path, on a platform without Unix sockets (Windows).
+    #[error("this platform has no Unix sockets; give a host name")]
+    NoUnixSockets,
     #[error("CA file {path}: {reason}")]
     CaFile { path: PathBuf, reason: String },
     #[error("TLS setup: {0}")]

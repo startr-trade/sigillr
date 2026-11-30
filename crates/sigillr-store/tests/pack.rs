@@ -1,6 +1,7 @@
 //! DEF-026: the registry packs itself in-process, beside its commits, and packing changes no
 //! object, ref or commit.
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,19 +59,22 @@ fn packs(repo: &Path) -> Vec<std::path::PathBuf> {
 }
 
 fn have_git() -> bool {
-    std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    run_tool(
+        std::process::Command::new("git").arg("--version"),
+        TOOL_TIMEOUT,
+    )
+    .is_ok_and(|o| o.status.success())
 }
 
 fn git_ok(repo: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .expect("git runs");
+    let out = run_tool(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args),
+        TOOL_TIMEOUT,
+    )
+    .expect("git runs");
     assert!(
         out.status.success(),
         "git {args:?}: {}",

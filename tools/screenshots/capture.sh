@@ -7,7 +7,9 @@
 #   3. runs the Rust WebDriver tool (src/main.rs), which writes the PNGs and manifest.json into
 #      docs/guide/images/screens/.
 #
-# The grid is left up between runs for fast reruns; stop it with:
+# On every exit, success or failure, the script stops the grid and the quickstart it started itself
+# (DEF-030); one it found already running is left alone. SHOTS_KEEP=1 leaves both up for fast reruns;
+# stop them later with:
 #   tools/screenshots/capture.sh --down
 #
 # Usage: tools/screenshots/capture.sh        (or: make screenshots)
@@ -45,9 +47,13 @@ done
 [ -n "$GRID_IMAGE" ] || { echo "capture: no pinned grid image in docker-compose.yml" >&2; exit 1; }
 
 STARTED_QS=""
+STARTED_GRID=""
 cleanup() {
   docker exec "$CONTAINER" rm -f /tmp/registered.p12 /tmp/newcomer.p12 /tmp/persona.sh >/dev/null 2>&1 || true
-  if [ -n "$STARTED_QS" ] && [ -z "${SHOTS_KEEP:-}" ]; then quickstart --down || true; fi
+  if [ -z "${SHOTS_KEEP:-}" ]; then
+    if [ -n "$STARTED_GRID" ]; then docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; fi
+    if [ -n "$STARTED_QS" ]; then quickstart --down || true; fi
+  fi
 }
 trap cleanup EXIT
 
@@ -81,6 +87,7 @@ if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   echo "reusing running $CONTAINER"
 else
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  STARTED_GRID=1
   echo "starting $GRID_IMAGE (the first run pulls it, about 1 GB)"
   docker run -d --rm --name "$CONTAINER" --network host --shm-size 2g -e SE_START_VNC=false \
     -v "$HERE/grid/policy.json:/etc/chromium/policies/managed/sigillr.json:ro" \
@@ -107,4 +114,6 @@ done
 SHOTS_BASE="https://login.sigillr.localhost:$PORT" SHOTS_USER_ID="$USER_ID" SHOTS_GRID="$CONTAINER" \
   cargo run --locked --quiet
 
-echo "(grid '$CONTAINER' left running: stop it with tools/screenshots/capture.sh --down)"
+if [ -n "${SHOTS_KEEP:-}" ]; then
+  echo "(SHOTS_KEEP set: grid '$CONTAINER' and the quickstart left running: stop them with tools/screenshots/capture.sh --down)"
+fi

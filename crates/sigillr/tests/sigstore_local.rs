@@ -4,6 +4,7 @@
 
 mod support;
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::Path;
 use std::process::Output;
 
@@ -30,6 +31,9 @@ const OID_ISSUER_V2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.
 const OID_ISSUER_V1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.57264.1.1");
 /// The SAN extension.
 const OID_SAN: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
+/// configure-fulcio.sh waits up to 3 minutes for Fulcio's new revision.
+const CONFIGURE_FULCIO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// The subject domain Fulcio's issuer entry for Sigillr names (configure-fulcio.sh).
 const SUBJECT_DOMAIN: &str = "sigillr.localhost";
 
@@ -153,23 +157,25 @@ fn fulcio_identity(der: &[u8]) -> (Vec<String>, Option<String>) {
 
 /// `cosign verify-blob` of `artifact` against `bundle` for `identity` and `issuer`.
 fn verify(stack: &Stack, dir: &Path, artifact: &str, identity: &str, issuer: &str) -> Output {
-    cosign(stack)
-        .current_dir(dir)
-        .args([
-            "verify-blob",
-            "--bundle",
-            "artifact.sigstore.json",
-            "--use-signed-timestamps",
-        ])
-        .args([
-            "--certificate-identity",
-            identity,
-            "--certificate-oidc-issuer",
-            issuer,
-        ])
-        .arg(artifact)
-        .output()
-        .expect("run cosign verify-blob")
+    run_tool(
+        cosign(stack)
+            .current_dir(dir)
+            .args([
+                "verify-blob",
+                "--bundle",
+                "artifact.sigstore.json",
+                "--use-signed-timestamps",
+            ])
+            .args([
+                "--certificate-identity",
+                identity,
+                "--certificate-oidc-issuer",
+                issuer,
+            ])
+            .arg(artifact),
+        TOOL_TIMEOUT,
+    )
+    .expect("run cosign verify-blob")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -252,10 +258,12 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
         .to_owned();
 
     // 4. Fulcio trusts Sigillr for that client id.
-    let out = std::process::Command::new(stack.root.join("scripts/sigstore/configure-fulcio.sh"))
-        .arg(&client_id)
-        .output()
-        .expect("run configure-fulcio.sh");
+    let out = run_tool(
+        std::process::Command::new(stack.root.join("scripts/sigstore/configure-fulcio.sh"))
+            .arg(&client_id),
+        CONFIGURE_FULCIO_TIMEOUT,
+    )
+    .expect("run configure-fulcio.sh");
     ensure(
         &stack,
         out.status.success(),
@@ -427,15 +435,17 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
         std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600))
             .expect("chmod");
     }
-    let out = cosign(&stack)
-        .current_dir(dir)
-        .args(["sign-blob", "--yes", "--signing-config"])
-        .arg(&stack.signing_config)
-        .args(["--bundle", "artifact.sigstore.json", "--identity-token"])
-        .arg(&token_file)
-        .arg("artifact")
-        .output()
-        .expect("run cosign sign-blob");
+    let out = run_tool(
+        cosign(&stack)
+            .current_dir(dir)
+            .args(["sign-blob", "--yes", "--signing-config"])
+            .arg(&stack.signing_config)
+            .args(["--bundle", "artifact.sigstore.json", "--identity-token"])
+            .arg(&token_file)
+            .arg("artifact"),
+        TOOL_TIMEOUT,
+    )
+    .expect("run cosign sign-blob");
     std::fs::remove_file(&token_file).expect("remove the token file");
     ensure(
         &stack,

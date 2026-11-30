@@ -98,10 +98,28 @@ job's result.
 
 ### What the scripted traffic does not drive
 
-The scenario signs up, looks up and rebuilds the index. It does not drive revocations, CA holds,
-the audit backlog or the registry rehash. Measured, 5 of the 17 panels and 6 of the 7 rules read
-a metric the scenario leaves at 0, so a `stayed 0` note on them is expected and says nothing about
-the instance.
+The scenario signs up, looks up and rebuilds the index. The panels (`<dashboard uid>#<panel id>`)
+and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stayed 0` or
+`no sample` note is expected.
+
+| Panel or rule | Needs |
+|---|---|
+| `sigillr-release-view#4` | a revocation |
+| `sigillr-service-health#2` | a revocation |
+| `sigillr-service-health#9` | a CA hold |
+| `sigillr-revocation/CaHoldsSurge` | CA holds |
+| `sigillr-audit/SigillrAuditBacklog` | an audit upload backlog |
+| `sigillr-registry/RegistryRehashStale` | a registry rehash |
+| `sigillr-service-health#24` | requests waiting for a database connection |
+| `sigillr-capacity/SigillrDbPoolWaiting` | requests waiting for a database connection |
+| `sigillr-service-health#25` | a second-factor hash in progress |
+| `sigillr-capacity/SigillrSlowHashSaturated` | second-factor hashes in progress |
+| `sigillr-second-factor/KmsErrors` | a failing Transit engine |
+| `sigillr-revocation/CaStatusUnknown` | a key whose CA status cannot be fetched |
+
+Local mode reads this table: a quiet panel or rule it does not list fails the run, and so does a
+row that showed data or names no shipped panel or rule. The archtest
+`guide_not_driven_list_matches_dashboards_and_rules` checks the ids without Docker.
 
 ## Known gaps: `deploy/observability/known-gaps.yaml`
 

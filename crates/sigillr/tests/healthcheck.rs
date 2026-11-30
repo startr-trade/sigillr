@@ -1,6 +1,7 @@
 //! `sigillr healthcheck` against a closed port and a local TLS stub (one host, and two hosts).
 
 use rustls::pki_types::pem::PemObject;
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::Command;
@@ -37,23 +38,25 @@ fn healthcheck_exits_nonzero_when_not_ready() {
 
 fn self_signed(dir: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
     let (k, c) = (dir.join("k.pem"), dir.join("c.pem"));
-    let ok = Command::new("openssl")
-        .args([
-            "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:prime256v1",
-        ])
-        .args(["-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout"])
-        .arg(&k)
-        .arg("-out")
-        .arg(&c)
-        .output()
-        .expect("openssl runs")
-        .status
-        .success();
+    let ok = run_tool(
+        Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ])
+            .args(["-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout"])
+            .arg(&k)
+            .arg("-out")
+            .arg(&c),
+        TOOL_TIMEOUT,
+    )
+    .expect("openssl runs")
+    .status
+    .success();
     assert!(ok, "openssl could not make a certificate");
     (std::fs::read(c).unwrap(), std::fs::read(k).unwrap())
 }

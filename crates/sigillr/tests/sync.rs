@@ -3,6 +3,7 @@
 #[path = "support/forge.rs"]
 mod forge;
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -306,12 +307,15 @@ async fn sync_refuses_object_with_invalid_zlib() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_reads_packed_upstream() {
     let fx = Fixture::new(4).await;
-    let st = std::process::Command::new("git")
-        .args(["-C"])
-        .arg(fx.tr.path())
-        .args(["repack", "-a", "-d", "-q"])
-        .status()
-        .expect("git repack runs");
+    let st = run_tool(
+        std::process::Command::new("git")
+            .args(["-C"])
+            .arg(fx.tr.path())
+            .args(["repack", "-a", "-d", "-q"]),
+        TOOL_TIMEOUT,
+    )
+    .map(|o| o.status)
+    .expect("git repack runs");
     assert!(st.success());
     let loose: Vec<String> = forge::files_under(&fx.tr.path().join("objects"))
         .into_iter()

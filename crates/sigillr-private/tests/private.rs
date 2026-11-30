@@ -1,6 +1,7 @@
 //! The private store against PostgreSQL (FEAT-014): R-1 and the supporting tests.
 //! Every test here needs PostgreSQL (`make test-pg`).
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::path::Path;
 
 use base64::Engine;
@@ -805,12 +806,14 @@ async fn private_store_restore_round_trip() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let dump = dir.path().join("private.dump");
-    let out = Command::new("pg_dump")
-        .args(["--schema=sigillr_private", "--format=custom", "--no-owner"])
-        .arg(format!("--file={}", dump.display()))
-        .arg(format!("--dbname={}", src.url()))
-        .output()
-        .expect("run pg_dump");
+    let out = run_tool(
+        Command::new("pg_dump")
+            .args(["--schema=sigillr_private", "--format=custom", "--no-owner"])
+            .arg(format!("--file={}", dump.display()))
+            .arg(format!("--dbname={}", src.url())),
+        TOOL_TIMEOUT,
+    )
+    .expect("run pg_dump");
     assert!(
         out.status.success(),
         "pg_dump: {}",
@@ -818,12 +821,14 @@ async fn private_store_restore_round_trip() {
     );
 
     let dst = TestDb::new();
-    let out = Command::new("pg_restore")
-        .args(["--no-owner", "--exit-on-error"])
-        .arg(format!("--dbname={}", dst.url()))
-        .arg(&dump)
-        .output()
-        .expect("run pg_restore");
+    let out = run_tool(
+        Command::new("pg_restore")
+            .args(["--no-owner", "--exit-on-error"])
+            .arg(format!("--dbname={}", dst.url()))
+            .arg(&dump),
+        TOOL_TIMEOUT,
+    )
+    .expect("run pg_restore");
     assert!(
         out.status.success(),
         "pg_restore: {}",

@@ -16,8 +16,9 @@
 //! database on a TLS-only server (MNT-004): a container of the same pinned image with per-run
 //! certificates made by the host `openssl` CLI, and a `pg_hba.conf` with no plaintext TCP line.
 
+use crate::tool::{PULL_TIMEOUT, TOOL_TIMEOUT, run_tool};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -45,11 +46,10 @@ struct Container {
 
 impl Drop for Container {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.id])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = run_tool(
+            Command::new("docker").args(["rm", "-f", "-v", &self.id]),
+            TOOL_TIMEOUT,
+        );
     }
 }
 
@@ -447,12 +447,11 @@ fn shared_tls_server() -> Arc<TlsServer> {
 
 /// Runs `openssl <args>` in `dir`, panicking unless it exits 0.
 fn openssl(dir: &std::path::Path, args: &[&str]) {
-    let out = Command::new("openssl")
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap_or_else(|e| panic!("the TLS PostgreSQL tests need the openssl CLI: {e}"));
+    let out = run_tool(
+        Command::new("openssl").args(args).current_dir(dir),
+        TOOL_TIMEOUT,
+    )
+    .unwrap_or_else(|e| panic!("the TLS PostgreSQL tests need the openssl CLI: {e}"));
     assert!(
         out.status.success(),
         "openssl {args:?}: {}",
@@ -633,15 +632,9 @@ fn wait_tls_ready(server: &TlsServer) {
 
 /// Runs `docker <args>`, panics unless it exits 0, and returns its trimmed stdout.
 fn docker(args: &[&str]) -> String {
-    let out = Command::new("docker")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap_or_else(|e| {
-            panic!(
-                "no {DATABASE_URL_ENV} and cannot run docker (the PostgreSQL tests need one): {e}"
-            )
-        });
+    let out = run_tool(Command::new("docker").args(args), PULL_TIMEOUT).unwrap_or_else(|e| {
+        panic!("no {DATABASE_URL_ENV} and cannot run docker (the PostgreSQL tests need one): {e}")
+    });
     assert!(
         out.status.success(),
         "docker {args:?}: {}",

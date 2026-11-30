@@ -6,10 +6,10 @@ mod support;
 
 use serde_json::json;
 use sigillr_account::new_key;
-use sigillr_account::notice::{CURRENT, sha256_hex};
+use sigillr_account::notice::{sha256_hex, CURRENT};
 use sigillr_model::{Kind, UserId};
 use sigillr_pki::PresentedChain;
-use sigillr_store::{Register, layout};
+use sigillr_store::{layout, Register};
 use support::client::{csrf_for, first_csrf};
 use support::{CertClient, TestCa, TestServer};
 
@@ -95,7 +95,8 @@ async fn claimed_ticket(owner: &CertClient, claimer: &CertClient) -> String {
             .trim()
             .to_owned()
     };
-    let ticket = after("<dt class=\"text-sm font-semibold\">Ticket</dt> <dd class=\"font-mono\">");
+    let ticket =
+        after("<dt class=\"text-sm font-semibold\">Ticket</dt> <dd><span class=\"font-mono\">");
     let code = after("<dd class=\"font-mono text-2xl tracking-widest\">");
     let form = claimer.get(&format!("/keys/claim?ticket={ticket}")).await;
     let token = first_csrf(&form.body);

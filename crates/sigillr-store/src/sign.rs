@@ -480,6 +480,7 @@ pub fn split_commit(raw: &[u8]) -> SplitCommit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 
     /// The same key wrapped at `width` columns, as a file.
     fn key_file(width: usize) -> tempfile::NamedTempFile {
@@ -656,11 +657,12 @@ register 7c3f2a\n";
         // The fingerprint is the one `ssh-keygen -lf` prints, where ssh-keygen is installed.
         let pubfile = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(pubfile.path(), format!("{}\n", got[1].key)).unwrap();
-        if let Ok(out) = std::process::Command::new("ssh-keygen")
-            .arg("-lf")
-            .arg(pubfile.path())
-            .output()
-            && out.status.success()
+        if let Ok(out) = run_tool(
+            std::process::Command::new("ssh-keygen")
+                .arg("-lf")
+                .arg(pubfile.path()),
+            TOOL_TIMEOUT,
+        ) && out.status.success()
         {
             let text = String::from_utf8(out.stdout).unwrap();
             assert_eq!(
