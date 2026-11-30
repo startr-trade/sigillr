@@ -127,8 +127,9 @@ async fn find_key(
 }
 
 /// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
-/// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
-pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
+/// `lookup` when answered (found or not found), none for a 400 or 503. REST, gRPC and the
+/// public pages (FTR-019) share it, so a page cannot differ from its JSON answer.
+pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
     let candidates = parse_key_query(fp).map_err(|_| Problem::invalid_fingerprint())?;
     fresh(s).await?;
     let (answer, commit, via) = find_key(s, &candidates).await?;
@@ -161,10 +162,7 @@ pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32
 /// Looks up the identity `id` (folded to lower case): the answer and its cache lifetime. The id
 /// is checked only against the grammar every stored user_id has ([`UserId::from_registry`]), not
 /// the sign-up rules, so an id admitted on appeal answers too (FEAT-021, MNT-006).
-pub(crate) async fn lookup_identity(
-    s: &ApiState,
-    id: &str,
-) -> Result<(IdentityLookup, u32), Problem> {
+pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, u32), Problem> {
     let id = UserId::from_registry(&id.to_lowercase()).map_err(|_| Problem::invalid_user_id())?;
     fresh(s).await?;
     let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;

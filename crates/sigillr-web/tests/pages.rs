@@ -19,9 +19,12 @@ use sigillr_private::{PrivateConfig, PrivateStore};
 use sigillr_store::Registry;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::pg::TestDb;
-use sigillr_web::{AppState, ConnInfo, CsrfKey, HostRole, cert_host_routes};
+use sigillr_web::{AppState, ConnInfo, CsrfKey, HostRole, Origins, cert_host_routes};
 use time::macros::datetime;
 use tower::ServiceExt;
+
+/// The public origin the account page links to (FTR-019).
+const PUBLIC_ORIGIN: &str = "https://sigillr.test";
 
 struct Site {
     app: Router,
@@ -88,6 +91,10 @@ impl Site {
             csrf: Arc::new(CsrfKey::new([7; 32])),
             clock,
             metrics: sigillr_telemetry::Metrics::noop(),
+            origins: Origins {
+                public: PUBLIC_ORIGIN.to_owned(),
+                cert: "https://cert.sigillr.test".to_owned(),
+            },
         };
         Site {
             app: cert_host_routes(state),

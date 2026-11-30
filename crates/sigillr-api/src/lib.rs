@@ -33,7 +33,7 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-pub use lookup::{Answer, COMMIT_HEADER};
+pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
 
 /// What the handlers share. Cheap to clone.
 #[derive(Clone)]
