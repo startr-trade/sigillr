@@ -349,8 +349,7 @@ fn dumb_clone_survives_prune_after_listing() {
         git_ok(&w, &["commit", "-q", "-m", &format!("c{i}")]);
     }
     git_ok(&w, &["repack", "-q", "-d"]);
-    let old_packs = git_ok(&w, &["update-server-info"]);
-    let _ = old_packs;
+    git_ok(&w, &["update-server-info"]);
     let old_list = std::fs::read_to_string(w.join(".git/objects/info/packs")).unwrap();
 
     // c4's objects: packed after the client read the list, their loose copies pruned.
