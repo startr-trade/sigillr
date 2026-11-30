@@ -24,8 +24,8 @@ enum Command {
     Serve,
     /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
-    /// Print the verifier contract (the lookup API only: key and identity lookups) (OpenAPI 3.1
-    /// JSON), the file transport clients for other languages are generated from.
+    /// Print the verifier contract (the key and identity lookups and the instance document)
+    /// (OpenAPI 3.1 JSON), the file transport clients for other languages are generated from.
     OpenapiVerifier,
     /// Print the instance document (its origin, TLS key pins and registry signing keys) as
     /// `/.well-known/sigillr-instance.json` serves it, from the configuration read from the
