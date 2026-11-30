@@ -60,6 +60,9 @@ struct Packs {
     idx: HashMap<String, PathBuf>,
     /// Packs already moved into the quarantine.
     fetched: HashSet<String>,
+    /// `objects/info/packs` was fetched a second time in this sync, after an object was in no
+    /// pack of the first list (the upstream packed it meanwhile; DEF-026). Once per sync.
+    relisted: bool,
 }
 
 /// Shared by the walk's tasks.
@@ -119,52 +122,67 @@ impl Fetcher {
                 .unwrap_or_default();
             packs.listed = Some(upstream::parse_info_packs(&body)?);
         }
-        let listed = packs.listed.clone().unwrap_or_default();
         let tmp = self.incoming.tmp_dir();
-        for hash in listed {
-            if packs.fetched.contains(&hash) {
-                continue;
-            }
-            let idx_path = match packs.idx.get(&hash) {
-                Some(p) => p.clone(),
-                None => {
-                    let dest = upstream::download_path(&tmp, &hash, "idx");
-                    let cap = MAX_IDX_BYTES.min(self.up.bytes_left());
-                    if !self
-                        .up
-                        .get_to_file(&RemotePath::PackIdx(hash.clone()), cap, &dest)
-                        .await?
-                    {
-                        return Err(SyncError::Transfer(format!(
-                            "objects/info/packs lists pack-{hash} but its index is missing"
-                        )));
-                    }
-                    packs.idx.insert(hash.clone(), dest.clone());
-                    dest
+        loop {
+            let listed = packs.listed.clone().unwrap_or_default();
+            for hash in listed {
+                if packs.fetched.contains(&hash) {
+                    continue;
                 }
-            };
-            let lists = block_in_place(|| Incoming::idx_lists(&idx_path, &id)).map_err(refused)?;
-            if !lists {
-                continue;
+                let idx_path = match packs.idx.get(&hash) {
+                    Some(p) => p.clone(),
+                    None => {
+                        let dest = upstream::download_path(&tmp, &hash, "idx");
+                        let cap = MAX_IDX_BYTES.min(self.up.bytes_left());
+                        if !self
+                            .up
+                            .get_to_file(&RemotePath::PackIdx(hash.clone()), cap, &dest)
+                            .await?
+                        {
+                            return Err(SyncError::Transfer(format!(
+                                "objects/info/packs lists pack-{hash} but its index is missing"
+                            )));
+                        }
+                        packs.idx.insert(hash.clone(), dest.clone());
+                        dest
+                    }
+                };
+                let lists =
+                    block_in_place(|| Incoming::idx_lists(&idx_path, &id)).map_err(refused)?;
+                if !lists {
+                    continue;
+                }
+                let pack_path = upstream::download_path(&tmp, &hash, "pack");
+                let cap = self.up.bytes_left();
+                if !self
+                    .up
+                    .get_to_file(&RemotePath::Pack(hash.clone()), cap, &pack_path)
+                    .await?
+                {
+                    return Err(SyncError::Transfer(format!(
+                        "objects/info/packs lists pack-{hash} but it is missing"
+                    )));
+                }
+                block_in_place(|| self.incoming.put_pack(&hash, &idx_path, &pack_path))
+                    .map_err(refused)?;
+                packs.idx.remove(&hash);
+                packs.fetched.insert(hash.clone());
+                return self
+                    .read(&id)?
+                    .ok_or_else(|| refused(StoreError::MissingObject { id: id.to_string() }));
             }
-            let pack_path = upstream::download_path(&tmp, &hash, "pack");
-            let cap = self.up.bytes_left();
-            if !self
+            if packs.relisted {
+                break;
+            }
+            // in no pack of the list read earlier: the upstream may have packed it since, and
+            // pruned the loose copy after its grace
+            packs.relisted = true;
+            let body = self
                 .up
-                .get_to_file(&RemotePath::Pack(hash.clone()), cap, &pack_path)
+                .get(&RemotePath::InfoPacks, MAX_LIST_BYTES)
                 .await?
-            {
-                return Err(SyncError::Transfer(format!(
-                    "objects/info/packs lists pack-{hash} but it is missing"
-                )));
-            }
-            block_in_place(|| self.incoming.put_pack(&hash, &idx_path, &pack_path))
-                .map_err(refused)?;
-            packs.idx.remove(&hash);
-            packs.fetched.insert(hash.clone());
-            return self
-                .read(&id)?
-                .ok_or_else(|| refused(StoreError::MissingObject { id: id.to_string() }));
+                .unwrap_or_default();
+            packs.listed = Some(upstream::parse_info_packs(&body)?);
         }
         Err(refused(StoreError::MissingObject { id: id.to_string() }))
     }

@@ -821,3 +821,72 @@ async fn copy_accepts_head_after_signed_restore_notice() {
         Some((c2, c1, c3))
     );
 }
+
+/// DEF-026 (R-3): the upstream packs and prunes between the walk's read of
+/// `objects/info/packs` and its requests for the remaining objects; the walk reads the list
+/// once more and finds them in the new pack.
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_reads_registry_packed_during_walk() {
+    let mut tr = TempRegistry::new();
+    tr.close();
+    let mut cfg = tr.config().clone();
+    cfg.pack.grace = Duration::ZERO;
+    let reg = Arc::new(sigillr_store::Registry::open(&cfg).expect("open"));
+    let now = OffsetDateTime::now_utc();
+    for i in 1..=4 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    // the older identities are packed; the newer ones stay loose
+    reg.housekeep().expect("first pass");
+    for i in 5..=14 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    let head = reg.head();
+
+    let trusted = reg.reader().trusted().clone();
+    let bare = sigillr_store::Reader::open(tr.path(), &trusted).expect("reader");
+    let packer = Arc::clone(&reg);
+    let listed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let app = sigillr_api::registry_git::router(bare).layer(axum::middleware::from_fn(
+        move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let packer = Arc::clone(&packer);
+            let listed = Arc::clone(&listed);
+            async move {
+                let is_list = req.uri().path().ends_with("objects/info/packs");
+                let res = next.run(req).await;
+                if is_list && !listed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    // the list is answered as it was; then everything loose is packed and,
+                    // with no grace, its loose copies removed
+                    tokio::task::block_in_place(|| {
+                        let r = packer.housekeep().expect("pass during the walk");
+                        assert!(r.pruned > 0, "{r:?}");
+                    });
+                }
+                res
+            }
+        },
+    ));
+    let served = Served::start(app).await;
+    let work = tempfile::tempdir().expect("tempdir");
+    let opts = SyncOptions {
+        upstream: Url::parse(&served.url()).expect("url"),
+        clone: work.path().join("copy.git"),
+        trusted: trusted.clone(),
+        instance: ORIGIN.to_owned(),
+        connect_to: None,
+        ca_file: None,
+        timeout: Duration::from_secs(60),
+        connect_timeout: Duration::from_secs(5),
+        max_bytes: 512 << 20,
+        max_objects: 5_000_000,
+        parallel: 8,
+    };
+    let report = sigillr::sync::sync(&opts).await.expect("sync");
+    assert_eq!(report.head, head);
+    LocalCopy::open_or_init(&opts.clone)
+        .expect("copy")
+        .check(&trusted, ORIGIN, head)
+        .expect("the copy checks");
+}
