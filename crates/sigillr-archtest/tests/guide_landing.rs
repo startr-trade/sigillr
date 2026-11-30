@@ -9,28 +9,41 @@ use sigillr_archtest::{read, repo_root};
 
 const GUIDE: &str = "docs/guide";
 
-/// The diagram files and the one page that includes each (the landing page holds `overview`).
-const PLACEMENT: [(&str, &str); 6] = [
+/// The diagram files and the one page that includes each (the landing page holds `overview`;
+/// DOC-007 adds the SSH binding flow and what changed in the release).
+const PLACEMENT: [(&str, &str); 8] = [
     ("overview", "introduction.md"),
     ("registration", "registering.md"),
     ("public-private", "threat-model.md"),
     ("answer-proves", "threat-model.md"),
     ("lookup", "looking-up-keys.md"),
     ("deployment", "running.md"),
+    ("bind-ssh-key", "keys.md"),
+    ("what-changed", "roadmap.md"),
 ];
 
-/// Words naming what the released version does not do yet (as whole words, in lower case).
-const UNRELEASED: [&str; 9] = [
-    "organisation",
-    "organisations",
-    "sigstore",
-    "directory",
-    "ssh",
-    "gpg",
-    "mirror",
-    "mirrors",
-    "nip",
+/// The pictures DOC-007 adds or redraws, each on the page it explains (R-6).
+const NEW_PICTURES: [(&str, &str); 4] = [
+    ("overview", "introduction.md"),
+    ("deployment", "running.md"),
+    ("bind-ssh-key", "keys.md"),
+    ("what-changed", "roadmap.md"),
 ];
+
+/// Words naming what the released version does not do yet (as whole words, in lower case): the
+/// `words` of `fixtures/unreleased-features.json` (DOC-007; `ssh` left it when SSH keys shipped).
+fn unreleased() -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(&read(
+        "crates/sigillr-archtest/tests/fixtures/unreleased-features.json",
+    ))
+    .expect("unreleased-features.json is JSON");
+    v["words"]
+        .as_array()
+        .expect("`words` is a list")
+        .iter()
+        .map(|w| w.as_str().expect("a word").to_lowercase())
+        .collect()
+}
 
 fn diagram_files() -> Vec<(String, String)> {
     let dir = repo_root().join(GUIDE).join("diagrams");
@@ -77,9 +90,9 @@ fn words_of(text: &str) -> BTreeSet<String> {
 fn problems(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let words = words_of(text);
-    for w in UNRELEASED {
-        if words.contains(w) {
-            found.push(w.to_owned());
+    for w in unreleased() {
+        if words.contains(&w) {
+            found.push(w);
         }
     }
     let lower = text.to_lowercase();
@@ -424,9 +437,88 @@ fn docs_workflow_checks_that_built_pages_hold_their_diagrams() {
         "threat-model",
         "looking-up-keys",
         "running",
+        "keys",
+        "roadmap",
     ] {
         assert!(after.contains(page), "the check names the page {page}");
     }
     assert!(step.contains("grep"), "the check uses grep");
     assert!(after.contains("exit 1"), "the check fails the job");
+}
+
+/// What is wrong with a picture's place: the page includes it once, inside a
+/// `<figure class="diagram">`, and the flow on the keys page and the roadmap's picture come before
+/// the parts they explain (the keys page's first `##` heading, the roadmap's first `### v`).
+fn picture_problems(name: &str, page: &str, text: &str) -> Vec<String> {
+    let include = format!("{{{{#include diagrams/{name}.svg}}}}");
+    let lines: Vec<&str> = text.lines().collect();
+    let at: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains(&include))
+        .collect();
+    if at.len() != 1 {
+        return vec![format!(
+            "{page} includes {name} {} times, not once",
+            at.len()
+        )];
+    }
+    let at = at[0];
+    let mut out = Vec::new();
+    let opened = lines[..at]
+        .iter()
+        .rev()
+        .find(|l| l.contains("<figure") || l.contains("</figure"));
+    if !opened.is_some_and(|l| l.contains("<figure class=\"diagram\"")) {
+        out.push(format!(
+            "{page}: {name} is not inside <figure class=\"diagram\">"
+        ));
+    }
+    let before = |marker: &str| {
+        lines
+            .iter()
+            .position(|l| l.starts_with(marker))
+            .is_none_or(|h| at < h)
+    };
+    if name == "bind-ssh-key" && !before("## ") {
+        out.push(format!("{page}: {name} is not at the page's start"));
+    }
+    if name == "what-changed" && !before("### v") {
+        out.push(format!("{page}: {name} is not above the version sections"));
+    }
+    out
+}
+
+/// DOC-007 R-6: the four new or redrawn pictures exist and each sits on the page it explains, in a
+/// diagram figure, the SSH flow at the start of the keys page and the roadmap's picture above its
+/// version sections.
+#[test]
+fn new_pictures_sit_on_their_pages() {
+    let fault = "# Adding SSH signing keys\n\n## Steps\n\n<figure class=\"diagram\">\n{{#include diagrams/bind-ssh-key.svg}}\n</figure>\n";
+    let found = picture_problems("bind-ssh-key", "keys.md", fault);
+    assert!(
+        found.iter().any(|p| p.contains("start")),
+        "a flow under the first heading passes: {found:?}"
+    );
+
+    let mut bad = Vec::new();
+    for (name, page) in NEW_PICTURES {
+        assert!(
+            PLACEMENT.contains(&(name, page)),
+            "{name} is placed on {page} in PLACEMENT"
+        );
+        if !repo_root()
+            .join(GUIDE)
+            .join("diagrams")
+            .join(format!("{name}.svg"))
+            .exists()
+        {
+            bad.push(format!("diagrams/{name}.svg does not exist"));
+            continue;
+        }
+        bad.extend(picture_problems(
+            name,
+            page,
+            &read(&format!("{GUIDE}/{page}")),
+        ));
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }

@@ -1,0 +1,28 @@
+{
+  "words": [
+    "organisation",
+    "organisations",
+    "sigstore",
+    "directory",
+    "gpg",
+    "mirror",
+    "mirrors",
+    "nip"
+  ],
+  "phrases": [
+    "did:web",
+    "nip-05",
+    "provisional identit",
+    "provisional registration",
+    "provisional sign-up",
+    "allowed-signers export",
+    "gpg key",
+    "sigstore identit"
+  ],
+  "plan_pages": [
+    "comparison.md",
+    "roadmap.md",
+    "threat-model.md"
+  ],
+  "not_planned_marker": "not planned"
+}

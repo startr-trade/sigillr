@@ -1,0 +1,137 @@
+{
+  "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
+  "taken_at": "1ce7e8b",
+  "guide_total": 31661,
+  "guide_growth_max": 800,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts",
+  "exempt": {
+    "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
+  },
+  "pages": {
+    "README.md": {
+      "words": 479,
+      "allowance": 150,
+      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3)"
+    },
+    "auditing.md": {
+      "words": 901,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "backup-and-restore.md": {
+      "words": 1164,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "client-library.md": {
+      "words": 876,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "comparison.md": {
+      "words": 1108,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "configuration.md": {
+      "words": 3315,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "contributing.md": {
+      "words": 209,
+      "allowance": 60,
+      "reason": "the Use the pictures section offering the infographic (T12)"
+    },
+    "instance-document.md": {
+      "words": 605,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "keys.md": {
+      "words": 456,
+      "allowance": 40,
+      "reason": "the caption of the binding flow (T10)"
+    },
+    "looking-up-keys.md": {
+      "words": 735,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "oidc.md": {
+      "words": 2567,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "permanence.md": {
+      "words": 498,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "quickstart.md": {
+      "words": 1558,
+      "allowance": 100,
+      "reason": "the six-row box (T8)"
+    },
+    "recovery.md": {
+      "words": 917,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "register-in-five-minutes.md": {
+      "words": 467,
+      "allowance": 160,
+      "reason": "the six-row box and a Takes and an If it goes wrong line per step (T6)"
+    },
+    "registering.md": {
+      "words": 868,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "reporting.md": {
+      "words": 436,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "roadmap.md": {
+      "words": 87,
+      "allowance": 300,
+      "reason": "the per-reader lists of each version still to ship, which the page never had (T4)"
+    },
+    "running.md": {
+      "words": 6363,
+      "allowance": 150,
+      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9)"
+    },
+    "sizing.md": {
+      "words": 1587,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "threat-model.md": {
+      "words": 748,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "two-factor.md": {
+      "words": 573,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "use-sigillr-in-your-project.md": {
+      "words": 371,
+      "allowance": 100,
+      "reason": "the six-row box (T7)"
+    },
+    "verifying-the-registry.md": {
+      "words": 1489,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    },
+    "write-a-verifier.md": {
+      "words": 1960,
+      "allowance": 0,
+      "reason": "stale notes corrected or removed only; no new section"
+    }
+  }
+}
