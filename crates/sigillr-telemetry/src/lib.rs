@@ -13,6 +13,7 @@ pub use labels::{
     LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
     TokenKind,
 };
+pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
@@ -20,6 +21,11 @@ pub use metrics::{
     KEY_BINDS, KEY_CHALLENGES, KMS_ERRORS, LOGOUT_DELIVERIES, LOOKUPS, Metrics, RECOVERIES,
     REGISTRATIONS, REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED,
     REVOCATION_CHECKS, REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
+};
+pub use metrics::{
+    DB_POOL_CONNECTIONS, DB_POOL_MAX, DB_POOL_WAITING, GaugeSource, HTTP_SERVER_DURATION,
+    HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
+    SlowHashReading,
 };
 pub use metrics::{REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION};
 

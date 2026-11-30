@@ -22,6 +22,16 @@ pub const OPERATION: &str = "operation";
 pub const EVENT: &str = "event";
 /// The attribute key of [`RateClass`] (FEAT-048).
 pub const CLASS: &str = "class";
+/// The attribute key of [`HostKind`] (MNT-008).
+pub const HOST: &str = "host";
+/// The attribute key of [`RouteGroup`] (MNT-008).
+pub const ROUTE: &str = "route";
+/// The attribute key of [`StatusClass`] (MNT-008).
+pub const STATUS: &str = "status";
+/// The attribute key of [`PoolDatabase`] (MNT-008).
+pub const DATABASE: &str = "database";
+/// The attribute key of a pool connection's state: `"in_use"` or `"idle"` (MNT-008).
+pub const STATE: &str = "state";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -390,5 +400,303 @@ impl RateClass {
             Self::Invite => "invite",
             Self::Directory => "directory",
         }
+    }
+}
+
+/// Which listener answered a request (MNT-008): the public host or the certificate host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKind {
+    /// The public host: lookups, the registry, the API.
+    Public,
+    /// The certificate host: sign-up, sign-in and the account pages, behind mutual TLS.
+    Cert,
+}
+
+impl HostKind {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Public, Self::Cert];
+
+    /// The label value: `"public"` or `"cert"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Cert => "cert",
+        }
+    }
+}
+
+/// The class of an HTTP status (MNT-008): `1xx` to `5xx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusClass {
+    Informational,
+    Success,
+    Redirect,
+    ClientError,
+    ServerError,
+}
+
+impl StatusClass {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Informational,
+        Self::Success,
+        Self::Redirect,
+        Self::ClientError,
+        Self::ServerError,
+    ];
+
+    /// The class of the status code `code`; anything outside 100–499 counts as a server error.
+    pub const fn of(code: u16) -> Self {
+        match code {
+            100..=199 => Self::Informational,
+            200..=299 => Self::Success,
+            300..=399 => Self::Redirect,
+            400..=499 => Self::ClientError,
+            _ => Self::ServerError,
+        }
+    }
+
+    /// The label value: `"1xx"` to `"5xx"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Informational => "1xx",
+            Self::Success => "2xx",
+            Self::Redirect => "3xx",
+            Self::ClientError => "4xx",
+            Self::ServerError => "5xx",
+        }
+    }
+}
+
+/// Which database pool a gauge describes (MNT-008).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolDatabase {
+    /// The relational index's pool.
+    Index,
+    /// The private store's pool.
+    Private,
+}
+
+impl PoolDatabase {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Index, Self::Private];
+
+    /// The label value: `"index"` or `"private"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Private => "private",
+        }
+    }
+}
+
+/// The group a request's path belongs to (MNT-008), from a closed prefix table: a path is never
+/// a label value, so a scan of random paths cannot add series.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteGroup {
+    LookupKey,
+    LookupIdentity,
+    RegistryGit,
+    OidcToken,
+    OidcAuthorize,
+    OidcUserinfo,
+    OidcOther,
+    SecondFactor,
+    Account,
+    Signup,
+    Recover,
+    Reports,
+    Health,
+    Assets,
+    Pages,
+    Other,
+}
+
+/// The prefix table of [`RouteGroup::of`]: first match wins, in this order. `/` alone is matched
+/// exactly, before the table.
+const ROUTE_PREFIXES: [(&str, RouteGroup); 30] = [
+    ("/v1/keys/", RouteGroup::LookupKey),
+    ("/key/", RouteGroup::LookupKey),
+    ("/v1/identities/", RouteGroup::LookupIdentity),
+    ("/id/", RouteGroup::LookupIdentity),
+    ("/registry.git/", RouteGroup::RegistryGit),
+    ("/r/", RouteGroup::RegistryGit),
+    ("/oauth2/token", RouteGroup::OidcToken),
+    ("/oauth2/authorize", RouteGroup::OidcAuthorize),
+    ("/oauth2/par", RouteGroup::OidcAuthorize),
+    ("/oauth2/userinfo", RouteGroup::OidcUserinfo),
+    ("/oauth2/", RouteGroup::OidcOther),
+    ("/.well-known/", RouteGroup::OidcOther),
+    ("/me/2fa", RouteGroup::SecondFactor),
+    ("/v1/me/2fa", RouteGroup::SecondFactor),
+    ("/me", RouteGroup::Account),
+    ("/keys/", RouteGroup::Account),
+    ("/signup", RouteGroup::Signup),
+    ("/recover", RouteGroup::Recover),
+    ("/report", RouteGroup::Reports),
+    ("/appeal", RouteGroup::Reports),
+    ("/v1/reports", RouteGroup::Reports),
+    ("/v1/appeals", RouteGroup::Reports),
+    ("/healthz", RouteGroup::Health),
+    ("/readyz", RouteGroup::Health),
+    ("/assets/", RouteGroup::Assets),
+    ("/docs", RouteGroup::Assets),
+    ("/openapi.json", RouteGroup::Assets),
+    ("/lookup", RouteGroup::Pages),
+    ("/notice/", RouteGroup::Pages),
+    ("/elsewhere", RouteGroup::Pages),
+];
+
+impl RouteGroup {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 16] = [
+        Self::LookupKey,
+        Self::LookupIdentity,
+        Self::RegistryGit,
+        Self::OidcToken,
+        Self::OidcAuthorize,
+        Self::OidcUserinfo,
+        Self::OidcOther,
+        Self::SecondFactor,
+        Self::Account,
+        Self::Signup,
+        Self::Recover,
+        Self::Reports,
+        Self::Health,
+        Self::Assets,
+        Self::Pages,
+        Self::Other,
+    ];
+
+    /// The group of the request path `path` (without its query): a prefix match against the
+    /// table, first match wins; `/` exactly is [`RouteGroup::Pages`]; anything else is
+    /// [`RouteGroup::Other`].
+    pub fn of(path: &str) -> Self {
+        if path == "/" {
+            return Self::Pages;
+        }
+        ROUTE_PREFIXES
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix))
+            .map_or(Self::Other, |(_, group)| *group)
+    }
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LookupKey => "lookup_key",
+            Self::LookupIdentity => "lookup_identity",
+            Self::RegistryGit => "registry_git",
+            Self::OidcToken => "oidc_token",
+            Self::OidcAuthorize => "oidc_authorize",
+            Self::OidcUserinfo => "oidc_userinfo",
+            Self::OidcOther => "oidc_other",
+            Self::SecondFactor => "second_factor",
+            Self::Account => "account",
+            Self::Signup => "signup",
+            Self::Recover => "recover",
+            Self::Reports => "reports",
+            Self::Health => "health",
+            Self::Assets => "assets",
+            Self::Pages => "pages",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MNT-008 R-5: every path the service mounts (from the routers of sigillr-api, sigillr-web,
+    /// sigillr-oidc and sigillr) maps to its group; unknown paths map to `other`.
+    #[test]
+    fn route_group_covers_every_route() {
+        use RouteGroup as G;
+        let mounted: &[(&str, RouteGroup)] = &[
+            ("/v1/keys/SHA256:abc", G::LookupKey),
+            ("/key/SHA256:abc", G::LookupKey),
+            ("/v1/identities/alice", G::LookupIdentity),
+            ("/id/alice", G::LookupIdentity),
+            ("/registry.git/info/refs", G::RegistryGit),
+            ("/registry.git/objects/info/packs", G::RegistryGit),
+            ("/r/info/refs", G::RegistryGit),
+            ("/oauth2/token", G::OidcToken),
+            ("/oauth2/authorize", G::OidcAuthorize),
+            ("/oauth2/authorize/decision", G::OidcAuthorize),
+            ("/oauth2/par", G::OidcAuthorize),
+            ("/oauth2/userinfo", G::OidcUserinfo),
+            ("/oauth2/introspect", G::OidcOther),
+            ("/oauth2/jwks.json", G::OidcOther),
+            ("/oauth2/logout", G::OidcOther),
+            ("/oauth2/logout/decision", G::OidcOther),
+            ("/oauth2/register", G::OidcOther),
+            ("/oauth2/revoke", G::OidcOther),
+            ("/.well-known/openid-configuration", G::OidcOther),
+            ("/.well-known/sigillr-instance.json", G::OidcOther),
+            ("/me/2fa", G::SecondFactor),
+            ("/me/2fa/confirm", G::SecondFactor),
+            ("/me/2fa/enrol", G::SecondFactor),
+            ("/me/2fa/renew", G::SecondFactor),
+            ("/me/2fa/renew/confirm", G::SecondFactor),
+            ("/v1/me/2fa/renew", G::SecondFactor),
+            ("/v1/me/2fa/renew/confirm", G::SecondFactor),
+            ("/me", G::Account),
+            ("/me/authorisations", G::Account),
+            ("/me/authorisations/rp-1/revoke", G::Account),
+            ("/me/keys/tickets", G::Account),
+            ("/me/keys/tickets/7/confirm", G::Account),
+            ("/me/keys/tickets/7/reject", G::Account),
+            ("/me/passkeys", G::Account),
+            ("/me/passkeys/7/remove", G::Account),
+            ("/me/recoveries/7/cancel", G::Account),
+            ("/me/signing-keys", G::Account),
+            ("/me/signing-keys/challenge", G::Account),
+            ("/keys/claim", G::Account),
+            ("/keys/renew", G::Account),
+            ("/signup", G::Signup),
+            ("/recover", G::Recover),
+            ("/report", G::Reports),
+            ("/appeal", G::Reports),
+            ("/appeal/status", G::Reports),
+            ("/v1/reports", G::Reports),
+            ("/v1/appeals", G::Reports),
+            ("/v1/appeals/42", G::Reports),
+            ("/healthz", G::Health),
+            ("/readyz", G::Health),
+            ("/assets/app.css", G::Assets),
+            ("/docs", G::Assets),
+            ("/docs/redoc.js", G::Assets),
+            ("/openapi.json", G::Assets),
+            ("/lookup", G::Pages),
+            ("/notice/permanence", G::Pages),
+            ("/elsewhere", G::Pages),
+            ("/", G::Pages),
+            // `/v1/me/authorisations` is not in the table: it falls to `other`.
+            ("/v1/me/authorisations", G::Other),
+            ("/sigillr.lookup.v1.Lookup/GetKey", G::Other),
+        ];
+        for (path, want) in mounted {
+            assert_eq!(RouteGroup::of(path), *want, "{path}");
+        }
+        for unknown in ["/x", "/wp-login.php", "", "/v1", "/oauth", "/../etc/passwd"] {
+            assert_eq!(RouteGroup::of(unknown), G::Other, "{unknown}");
+        }
+        // Every group is reachable and has a distinct label value.
+        let mut seen: Vec<&str> = RouteGroup::ALL.iter().map(|g| g.as_str()).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), RouteGroup::ALL.len());
+        for g in RouteGroup::ALL {
+            assert!(
+                g == G::Other || ROUTE_PREFIXES.iter().any(|(_, t)| *t == g) || g == G::Pages,
+                "{g:?} unreachable"
+            );
+        }
+        assert_eq!(StatusClass::of(204).as_str(), "2xx");
+        assert_eq!(StatusClass::of(404).as_str(), "4xx");
+        assert_eq!(StatusClass::of(101).as_str(), "1xx");
+        assert_eq!(StatusClass::of(302).as_str(), "3xx");
+        assert_eq!(StatusClass::of(503).as_str(), "5xx");
     }
 }
