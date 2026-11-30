@@ -221,6 +221,9 @@ pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
         )?,
         par_lifetime: d("SIGILLR_PAR_LIFETIME", o.par_lifetime)?,
         require_par: o.require_par,
+        introspection_max_token_bytes: usize::try_from(o.introspection_max_token_bytes)
+            .unwrap_or(usize::MAX),
+        client_rps: o.client_rps,
     })
 }
 
@@ -406,6 +409,7 @@ pub fn oidc_provider(
             .unwrap_or_else(|| config.public_origin.clone()),
         flow: flow_config(config)?,
     };
+    let limiter = Arc::new(sigillr_oidc::ClientLimiter::new(cfg.flow.client_rps));
     Ok(Arc::new(Provider {
         cfg: Arc::new(cfg),
         keys: Arc::new(keys),
@@ -413,6 +417,7 @@ pub fn oidc_provider(
         account: Arc::clone(&service.account),
         client_trust: Arc::clone(client),
         person_trust: Arc::clone(person),
+        limiter,
     }))
 }
 
@@ -509,6 +514,9 @@ pub fn api_state(service: &Service) -> sigillr_api::ApiState {
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
         limiter: service.limiter.clone(),
+        instance: Arc::new(crate::instance::FileInstanceSource::new(
+            service.config.clone(),
+        )),
     }
 }
 
@@ -640,4 +648,18 @@ pub async fn shutdown_signal() {
         () = term => {},
     }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use sigillr_account::jobs::ROUTINE_BELOW;
+
+    /// DEF-027 R-5 supporting: the shipped jobs that run every few seconds are routine (their
+    /// successful runs log at DEBUG); the daily purge is not.
+    #[test]
+    fn shipped_frequent_jobs_are_routine() {
+        assert!(sigillr_oidc::logout::LogoutConfig::default().poll_every < ROUTINE_BELOW);
+        assert!(sigillr_account::renewal::OUTBOX_EVERY < ROUTINE_BELOW);
+        assert!(super::PURGE_EVERY >= ROUTINE_BELOW);
+    }
 }

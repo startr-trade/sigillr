@@ -24,9 +24,14 @@ enum Command {
     Serve,
     /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
-    /// Print the verifier contract (the lookup API only: key and identity lookups) (OpenAPI 3.1
-    /// JSON), the file transport clients for other languages are generated from.
+    /// Print the verifier contract (the key and identity lookups and the instance document)
+    /// (OpenAPI 3.1 JSON), the file transport clients for other languages are generated from.
     OpenapiVerifier,
+    /// Print the instance document (its origin, TLS key pins and registry signing keys) as
+    /// `/.well-known/sigillr-instance.json` serves it, from the configuration read from the
+    /// environment, to publish through a second channel. Opens no database and no connection.
+    /// Exit 78 for a configuration error, 1 when a certificate or key file cannot be read.
+    Instance,
     /// Inspect the configuration read from the environment.
     Config {
         #[command(subcommand)]
@@ -100,6 +105,7 @@ pub fn run() -> ExitCode {
             print!("{}", sigillr_api::openapi_json());
             ExitCode::SUCCESS
         }
+        Some(Command::Instance) => instance(),
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => config_show(),
@@ -127,6 +133,26 @@ fn config_show() -> ExitCode {
         Err(e) => {
             eprintln!("{e}");
             ExitCode::from(EXIT_CONFIG)
+        }
+    }
+}
+
+fn instance() -> ExitCode {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
+    match crate::instance::build(&config) {
+        Ok(doc) => {
+            print!("{}", doc.to_json());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }

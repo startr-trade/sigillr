@@ -8,8 +8,7 @@ use std::process::Command;
 use sigillr_archtest::{read, repo_root};
 
 /// The line generate.sh puts at the top of each client's README.
-const TRANSPORT_ONLY: &str =
-    "Transport only: this client makes the two lookups and decodes the answers.";
+const TRANSPORT_ONLY: &str = "Transport only: this client makes the two lookups and fetches the instance document, and decodes the answers.";
 
 const LANGS: [&str; 3] = ["go", "typescript", "python"];
 

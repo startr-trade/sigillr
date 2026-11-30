@@ -16,7 +16,7 @@ image=$(lock image)
 [ -n "$image" ] || { echo "clients/generator.lock names no image" >&2; exit 1; }
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml")
 [ -n "$version" ] || { echo "no workspace version in Cargo.toml" >&2; exit 1; }
-line="Transport only: this client makes the two lookups and decodes the answers. It does not implement the rules a verifier needs (cache lifetime, stale answers, CA status, pinning); see the guide page 'Write a verifier in any language' and the conformance vectors."
+line="Transport only: this client makes the two lookups and fetches the instance document, and decodes the answers. It does not implement the rules a verifier needs (cache lifetime, stale answers, CA status, pinning); see the guide page 'Write a verifier in any language' and the conformance vectors."
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

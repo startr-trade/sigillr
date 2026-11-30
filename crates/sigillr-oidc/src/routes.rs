@@ -1,9 +1,10 @@
 //! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
 //! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
 //! `Access-Control-Allow-Origin: *` (ADR-0023); `/oauth2/token` and `/oauth2/userinfo`
-//! (FEAT-019); `/oauth2/par` (FTR-009). On the certificate host: `/oauth2/authorize` with its
-//! decision, `/oauth2/logout` with its decision (RP-Initiated Logout, FTR-009), and the mTLS
-//! aliases of the token, PAR and userinfo endpoints; the user's authorisations (FEAT-027):
+//! (FEAT-019); `/oauth2/par` (FTR-009); `/oauth2/revoke` and `/oauth2/introspect` (FEAT-029). On
+//! the certificate host: `/oauth2/authorize` with its decision, `/oauth2/logout` with its
+//! decision (RP-Initiated Logout, FTR-009), and the mTLS aliases of the token, PAR, userinfo,
+//! revocation and introspection endpoints; the user's authorisations (FEAT-027):
 //! `/me/authorisations` with its revoke confirmation and `POST`, and `GET /v1/me/authorisations`
 //! and `DELETE /v1/me/authorisations/{client_id}`.
 
@@ -49,6 +50,8 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
         .route("/oauth2/par", par_route())
+        .route("/oauth2/revoke", post(crate::revoke::revoke))
+        .route("/oauth2/introspect", post(crate::introspect::introspect))
         .with_state(Arc::clone(&p));
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
@@ -72,6 +75,8 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
         .route("/oauth2/par", par_route())
+        .route("/oauth2/revoke", post(crate::revoke::revoke))
+        .route("/oauth2/introspect", post(crate::introspect::introspect))
         .with_state(Arc::clone(&p));
     let state = CertState { app, provider: p };
     let decision = Router::new()

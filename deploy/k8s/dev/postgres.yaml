@@ -24,6 +24,7 @@ spec:
       labels:
         app.kubernetes.io/name: postgres
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

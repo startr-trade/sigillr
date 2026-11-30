@@ -92,6 +92,12 @@ pub struct WebSettings {
     /// The certificate host's server certificate: `Some` when both files are given, which is
     /// required when `cert_origin` is set.
     pub cert_origin_tls: Option<TlsFiles>,
+    /// `SIGILLR_TLS_NEXT_CERT_FILE`: the public host's next certificate, read for its pin only
+    /// (FTR-006).
+    pub tls_next: Option<PathBuf>,
+    /// `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE`: the certificate host's next certificate, read for
+    /// its pin only; valid only while `SIGILLR_CERT_ORIGIN` is set.
+    pub cert_origin_tls_next: Option<PathBuf>,
     /// A PEM bundle of the accepted certificate issuers; `None` accepts self-signed only.
     pub accepted_issuers: Option<PathBuf>,
     /// Whether certificates from public CAs are accepted (`SIGILLR_PUBLIC_ROOTS`, true; FTR-012).
@@ -160,6 +166,12 @@ pub struct OidcSettings {
     /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
     /// false; FTR-009).
     pub require_par: bool,
+    /// The longest token the revocation and introspection endpoints parse
+    /// (`SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES`, 8192; FEAT-029).
+    pub introspection_max_token_bytes: u32,
+    /// Revocation and introspection requests each client may make a second, per replica
+    /// (`SIGILLR_OIDC_CLIENT_RPS`, 50; FEAT-029).
+    pub client_rps: u32,
 }
 
 /// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
@@ -895,6 +907,18 @@ impl Config {
                 }
             }
         }
+        let tls_next = raw.text("SIGILLR_TLS_NEXT_CERT_FILE").map(PathBuf::from);
+        let cert_origin_tls_next = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE")
+            .map(PathBuf::from);
+        if cert_origin_tls_next.is_some() && raw.text("SIGILLR_CERT_ORIGIN").is_none() {
+            raw.err.missing_while.push((
+                setting("SIGILLR_CERT_ORIGIN").expect("in SETTINGS"),
+                "required while SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE is set; set the certificate \
+                 host's origin, or unset the next certificate"
+                    .into(),
+            ));
+        }
         let cert_origin_tls = match (cert_origin_cert, cert_origin_key) {
             (Some(cert_file), Some(key_file)) => Some(TlsFiles {
                 cert_file,
@@ -952,6 +976,9 @@ impl Config {
             }
         });
         let require_par = raw.parse("SIGILLR_REQUIRE_PAR", parse::boolean);
+        let introspection_max_token_bytes =
+            raw.parse("SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", parse::count);
+        let client_rps = raw.parse("SIGILLR_OIDC_CLIENT_RPS", parse::count);
         let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
             let n = parse::count(t)?;
             if n < 2048 {
@@ -1070,6 +1097,8 @@ impl Config {
                 client_assertion_max_lifetime: assertion_max?,
                 par_lifetime: par_lifetime?,
                 require_par: require_par?,
+                introspection_max_token_bytes: introspection_max_token_bytes?,
+                client_rps: client_rps?,
             },
             second_factor: second_factor?,
             revocation: RevocationSettings {
@@ -1100,6 +1129,8 @@ impl Config {
                     key_file: tls_key?,
                 },
                 cert_origin_tls,
+                tls_next,
+                cert_origin_tls_next,
                 accepted_issuers,
                 public_roots: public_roots?,
                 public_roots_file,

@@ -697,31 +697,42 @@ impl Registry {
         f: impl FnOnce(&mut Edit<'_>) -> Result<(), StoreError>,
     ) -> Result<Committed, StoreError> {
         let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
-        self.check_not_stopped()?;
-        // 1. old head; anything not seen is verified first (a tampered ref fails here)
-        let old = self.reader.head()?;
-        if old != state.head {
-            self.reader.verify_chain(Some(state.head), old)?;
+        // DEF-027: the time this commit holds the writer, from here (the mutex held) to return.
+        let started = std::time::Instant::now();
+        let mut refused = false;
+        let result: Result<(CommitId, CommitId, usize), StoreError> = (|| {
+            self.check_not_stopped()?;
+            // 1. old head; anything not seen is verified first (a tampered ref fails here)
+            let old = self.reader.head()?;
+            if old != state.head {
+                self.reader.verify_chain(Some(state.head), old)?;
+            }
+            // 2. the edit, against Snapshot(old)
+            let snap = self.reader.snapshot(old)?;
+            let mut edit = Edit::new(&snap, &self.signer, user_id.clone(), now)?;
+            f(&mut edit).inspect_err(|_| refused = true)?;
+            let head_op = edit.pushed().last().map_or("edit", |k| k.as_str());
+            let reflog = format!("sigillr: {head_op} {user_id}");
+            let staged: Vec<(String, Vec<u8>)> = edit
+                .staged()
+                .iter()
+                .map(|(p, b)| (p.clone(), b.clone()))
+                .collect();
+            let new = self.write_commit(
+                &mut state,
+                old,
+                &staged,
+                message(edit.pushed(), user_id),
+                &reflog,
+                now,
+            )?;
+            Ok((new, old, staged.len()))
+        })();
+        // A commit `f` refused wrote nothing and is not timed.
+        if !refused {
+            self.record_commit(started.elapsed(), result.as_ref().map(|r| r.2));
         }
-        // 2. the edit, against Snapshot(old)
-        let snap = self.reader.snapshot(old)?;
-        let mut edit = Edit::new(&snap, &self.signer, user_id.clone(), now)?;
-        f(&mut edit)?;
-        let head_op = edit.pushed().last().map_or("edit", |k| k.as_str());
-        let reflog = format!("sigillr: {head_op} {user_id}");
-        let staged: Vec<(String, Vec<u8>)> = edit
-            .staged()
-            .iter()
-            .map(|(p, b)| (p.clone(), b.clone()))
-            .collect();
-        let new = self.write_commit(
-            &mut state,
-            old,
-            &staged,
-            message(edit.pushed(), user_id),
-            &reflog,
-            now,
-        )?;
+        let (new, old, _) = result?;
         // 10. packing, in the background and outside this mutex's work
         self.packer.committed();
         Ok(Committed {
@@ -729,6 +740,25 @@ impl Registry {
             parent: old,
             changed: vec![user_id.clone()],
         })
+    }
+
+    /// Records a finished commit's hold on the writer (DEF-027): the histogram
+    /// `sigillr.registry.commit.duration` by result, and a DEBUG line with `took_ms` and
+    /// `objects` (the staged blobs written).
+    fn record_commit(&self, took: std::time::Duration, outcome: Result<usize, &StoreError>) {
+        let took_ms = took.as_secs_f64() * 1000.0;
+        match outcome {
+            Ok(objects) => {
+                self.metrics
+                    .registry_commit(took, sigillr_telemetry::CommitResult::Committed);
+                tracing::debug!(took_ms, objects, "registry commit");
+            }
+            Err(e) => {
+                self.metrics
+                    .registry_commit(took, sigillr_telemetry::CommitResult::Failed);
+                tracing::debug!(took_ms, error = %e, "registry commit failed");
+            }
+        }
     }
 
     /// Writes the restore notice (DEF-008) as one signed commit on the current head `T`:
@@ -742,34 +772,41 @@ impl Registry {
         at: OffsetDateTime,
     ) -> Result<Committed, StoreError> {
         let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
-        self.check_not_stopped()?;
-        let old = self.reader.head()?;
-        if old != state.head {
-            self.reader.verify_chain(Some(state.head), old)?;
-        }
-        let snap = self.reader.snapshot(old)?;
-        let seq = 1 + restore_count(&snap)?;
-        let notice = RestoreNotice {
-            seq,
-            at,
-            origin: snap.origin()?,
-            from,
-            to: old,
-        };
-        let bytes = to_yaml(&notice);
-        let sig = self
-            .signer
-            .op(&bytes)
-            .map_err(|e| StoreError::Git(e.to_string()))?;
-        let staged = vec![
-            (layout::restore_file(seq), bytes),
-            (layout::restore_sig_file(seq), sig),
-        ];
-        let message = format!(
-            "restore registry\n\nSigillr-Op: restore\nSigillr-Restored-From: {from}\n\
-             Sigillr-Restored-To: {old}\n"
-        );
-        let new = self.write_commit(&mut state, old, &staged, message, "sigillr: restore", at)?;
+        let started = std::time::Instant::now();
+        let result: Result<(CommitId, CommitId, usize), StoreError> = (|| {
+            self.check_not_stopped()?;
+            let old = self.reader.head()?;
+            if old != state.head {
+                self.reader.verify_chain(Some(state.head), old)?;
+            }
+            let snap = self.reader.snapshot(old)?;
+            let seq = 1 + restore_count(&snap)?;
+            let notice = RestoreNotice {
+                seq,
+                at,
+                origin: snap.origin()?,
+                from,
+                to: old,
+            };
+            let bytes = to_yaml(&notice);
+            let sig = self
+                .signer
+                .op(&bytes)
+                .map_err(|e| StoreError::Git(e.to_string()))?;
+            let staged = vec![
+                (layout::restore_file(seq), bytes),
+                (layout::restore_sig_file(seq), sig),
+            ];
+            let message = format!(
+                "restore registry\n\nSigillr-Op: restore\nSigillr-Restored-From: {from}\n\
+                 Sigillr-Restored-To: {old}\n"
+            );
+            let new =
+                self.write_commit(&mut state, old, &staged, message, "sigillr: restore", at)?;
+            Ok((new, old, staged.len()))
+        })();
+        self.record_commit(started.elapsed(), result.as_ref().map(|r| r.2));
+        let (new, old, _) = result?;
         self.packer.committed();
         Ok(Committed {
             commit: new,

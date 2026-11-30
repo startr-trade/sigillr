@@ -123,6 +123,8 @@ pub static SETTINGS: &[Setting] = &[
     s("public host TLS key", "SIGILLR_TLS_KEY_FILE", Kind::Path, Required, false, "FEAT-016"),
     s("certificate host TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", Kind::Path, Unset, false, "FEAT-016"),
     s("certificate host TLS key", "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", Kind::Path, Unset, false, "FEAT-016"),
+    s("public host next TLS certificate", "SIGILLR_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
+    s("certificate host next TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
     s("form token key", "SIGILLR_CSRF_KEY", Kind::Text, Required, true, "FEAT-016"),
     s("key ticket lifetime", "SIGILLR_KEY_TICKET_TTL", Kind::Duration, Value("10m"), false, "FEAT-016"),
     s("signing-key challenge lifetime", "SIGILLR_KEY_CHALLENGE_TTL", Kind::Duration, Value("10m"), false, "FEAT-041"),
@@ -145,6 +147,8 @@ pub static SETTINGS: &[Setting] = &[
     s("client assertion lifetime, at most", "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME", Kind::Duration, Value("5m"), false, "FEAT-019"),
     s("pushed request lifetime", "SIGILLR_PAR_LIFETIME", Kind::Duration, Value("60s"), false, "FTR-009"),
     s("every client must push its requests", "SIGILLR_REQUIRE_PAR", Kind::Text, Value("false"), false, "FTR-009"),
+    s("longest token introspected or revoked (bytes)", "SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", Kind::Count, Value("8192"), false, "FEAT-029"),
+    s("revocation and introspection requests per client per second", "SIGILLR_OIDC_CLIENT_RPS", Kind::Count, Value("50"), false, "FEAT-029"),
     s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
@@ -228,4 +232,59 @@ pub const LENGTHEN_ONLY: &[&str] = &["SIGILLR_AUDIT_RETENTION"];
 /// The setting whose variable is `env`.
 pub fn setting(env: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|s| s.env == env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SETTINGS;
+
+    /// Whether `name` has the shape of a variable Kubernetes injects for a Service (`N_SERVICE_HOST`,
+    /// `N_SERVICE_PORT[_<PORTNAME>]`, `N_PORT`, `N_PORT_<n>_<PROTO>[_PROTO|_PORT|_ADDR]`) for some
+    /// Service name `N`.
+    fn has_service_link_shape(name: &str) -> bool {
+        if name.ends_with("_SERVICE_HOST")
+            || name.ends_with("_PORT")
+            || name.contains("_SERVICE_PORT")
+        {
+            return true;
+        }
+        name.match_indices("_PORT_").any(|(at, m)| {
+            let rest = &name[at + m.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            digits > 0
+                && ["_TCP", "_UDP", "_SCTP"]
+                    .iter()
+                    .any(|p| rest[digits..].starts_with(p))
+        })
+    }
+
+    /// DEF-027 R-1 supporting. No setting name, nor a secret's `_FILE` form, has the shape of a
+    /// Kubernetes service variable, so an injected one can never be read as a setting.
+    #[test]
+    fn no_setting_has_a_service_link_shape() {
+        for probe in [
+            "SIGILLR_PORT",
+            "SIGILLR_SERVICE_HOST",
+            "SIGILLR_SERVICE_PORT",
+            "SIGILLR_SERVICE_PORT_HTTPS",
+            "SIGILLR_PORT_443_TCP",
+            "SIGILLR_PORT_443_TCP_ADDR",
+            "SIGILLR_PORT_53_UDP_PROTO",
+            "SIGILLR_PORT_9_SCTP_PORT",
+        ] {
+            assert!(has_service_link_shape(probe), "{probe} not recognised");
+        }
+        for s in SETTINGS {
+            let mut names = vec![s.env.to_string()];
+            if s.secret {
+                names.push(format!("{}_FILE", s.env));
+            }
+            for name in names {
+                assert!(
+                    !has_service_link_shape(&name),
+                    "{name} has the shape of a Kubernetes service variable"
+                );
+            }
+        }
+    }
 }

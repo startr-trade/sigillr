@@ -68,6 +68,7 @@ impl Env {
             readiness: Arc::new(Ready),
             ca_status: None,
             limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+            instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
         };
         let pages = public_page_routes(PublicState {
             api: state.clone(),
