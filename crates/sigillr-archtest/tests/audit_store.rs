@@ -371,7 +371,7 @@ fn tofu_module_applies_audit_store() {
     assert!(
         main.contains(
             "audit_store_rows = var.audit_store ? { SIGILLR_AUDIT_BATCH_MAX_AGE = \"60s\" } : {}"
-        ) && main.contains("local.transit_rows, local.audit_store_rows)"),
+        ) && main.contains("local.transit_rows), local.audit_store_rows)"),
         "the ConfigMap gets the 60 s batch age with the store only"
     );
     assert!(

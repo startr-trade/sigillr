@@ -95,10 +95,11 @@ locals {
 
   configmap = merge(local.doc["configmap"], {
     # DEF-027: the Transit rows on top.
-    data = merge(merge(local.doc["configmap"].data, {
+    # FTR-026: and the batch age with the audit store.
+    data = merge(merge(merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows), local.transit_rows, local.audit_store_rows)
+    }, local.database_tls_rows), local.transit_rows), local.audit_store_rows)
   })
 
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
