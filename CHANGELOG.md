@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A home page and lookup pages for people on the public host: look up a user_id or a key fingerprint in a browser and see the same facts as the JSON answer, revoked and expired keys included; the account page links to the person's own public page (FTR-019).
 - The OpenTofu module can generate the form-token key, the sealing key and the registry signing key into a second Secret, each behind its own switch (off by default); the sealing key and the signing key only when the operator states that the state is encrypted (FTR-016).
 - Rate limits per client network on sign-up, impersonation reports and appeals (`SIGILLR_LIMIT_*`, `429` with `Retry-After`); anonymous impersonation reports (`/report`, `POST /v1/reports`) and appeals against a refused user_id or pseudonym (`/appeal`, `POST /v1/appeals`), kept only in the private store and decided by maintainers with `sigillr moderation`; an upheld appeal lets the value be registered once (FEAT-048).
+- What a Kubernetes deployment must provide, on the guide's running page, with the Transit engine that two-factor, recovery codes and passkeys need: the Deployment mounts an optional token Secret `sigillr-transit` and CA ConfigMap, the OpenTofu module takes `transit_addr` (warning at plan time without it, output `two_factor_available`) or runs OpenBao in the cluster unsealed by OCI KMS (`openbao = true`), the kind test runs a development OpenBao, and the start logs once whether two-factor is available (DEF-027).
+- A histogram `sigillr.registry.commit.duration` of the time each registry commit holds the writer, labelled by result, with a p50/p95 panel on the service-health dashboard (DEF-027).
 
 ### Fixed
 
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).
 - A browser can submit the forms on the certificate host again: the same-origin guard accepts the `Origin: null` a browser sends with `Sec-Fetch-Site: same-origin`, and pages are served with `Referrer-Policy: same-origin` so browsers send their real origin (DEF-025).
 - The guide's client page no longer tells readers to run `sigillr serve --mirror`, which does not exist; it names the mirror once as planned, and a unit test now fails when a guide page shows a `sigillr` command or flag the command line lacks (DEF-023).
+- Every pod the repository ships turns service links off, so a Service named `sigillr` no longer fills the log with warnings about injected `SIGILLR_*` variables; the development registry-init Job's origin row is optional, so without it the Job starts and names the missing setting instead of never starting; scheduled jobs that run every few seconds log successful runs at DEBUG instead of INFO; a key lookup reads every candidate form, as key and as subkey, with one statement (DEF-027).
 
 ## [0.2.0] - 2026-11-29
 

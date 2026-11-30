@@ -483,9 +483,11 @@ fn k8s_manifests_meet_baseline() {
                         "{what} does not use the IMAGE_TAG sentinel"
                     );
                 } else {
+                    // DEF-027 T13: the public instance's OpenBao is the other foreign image.
                     assert!(
-                        path.starts_with("deploy/k8s/dev/"),
-                        "{what} runs a foreign image outside dev/"
+                        path.starts_with("deploy/k8s/dev/")
+                            || path.starts_with("deploy/k8s/openbao/"),
+                        "{what} runs a foreign image outside dev/ and openbao/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -1935,19 +1937,28 @@ fn configmap_key_refs_resolve_or_are_optional() {
 fn tofu_module_wires_transit() {
     let vars = read("deploy/tofu/modules/sigillr/variables.tf");
     let addr = tf_variable(&vars, "transit_addr").expect("variable transit_addr");
-    assert!(addr.contains("default     = \"\""), "transit_addr must default to empty");
+    assert!(
+        addr.contains("default     = \"\""),
+        "transit_addr must default to empty"
+    );
     assert!(
         addr.contains("startswith(var.transit_addr, \"https://\")")
             && addr.contains("transit_addr must be an https address"),
         "transit_addr must be validated as https"
     );
     for name in ["transit_secret_name", "transit_ca_configmap"] {
-        assert!(tf_variable(&vars, name).is_some(), "the module lacks {name}");
+        assert!(
+            tf_variable(&vars, name).is_some(),
+            "the module lacks {name}"
+        );
     }
 
     let main = read("deploy/tofu/modules/sigillr/main.tf");
     let rows_at = main.find("transit_rows = ").expect("local transit_rows");
-    let rows = &main[rows_at..main[rows_at..].find("\n\n").map_or(main.len(), |e| rows_at + e)];
+    let rows = &main[rows_at
+        ..main[rows_at..]
+            .find("\n\n")
+            .map_or(main.len(), |e| rows_at + e)];
     assert!(
         rows.contains("local.transit_addr == \"\" ? {} :"),
         "transit_rows must be empty without an engine: {rows}"
@@ -1967,7 +1978,10 @@ fn tofu_module_wires_transit() {
         .split("check \"two_factor\" {")
         .nth(1)
         .expect("a check block for two-factor");
-    assert!(check.contains("transit_addr"), "the check must name transit_addr");
+    assert!(
+        check.contains("transit_addr"),
+        "the check must name transit_addr"
+    );
 
     let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
     assert!(
@@ -1997,7 +2011,10 @@ fn tofu_module_wires_transit() {
         .split("\n---\n")
         .find(|d| d.contains("  name: sigillr-transit\n"))
         .expect("secrets.example.yaml shows Secret sigillr-transit");
-    assert!(secret.contains("kind: Secret"), "sigillr-transit must be a Secret");
+    assert!(
+        secret.contains("kind: Secret"),
+        "sigillr-transit must be a Secret"
+    );
     assert!(
         secret.contains("  token: \"\""),
         "Secret sigillr-transit must show key token with no value"

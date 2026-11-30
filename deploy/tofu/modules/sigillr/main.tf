@@ -30,7 +30,7 @@ locals {
   }
 
   # DEF-027: the Transit engine. With dev_transit, the development OpenBao in the namespace.
-  transit_addr         = var.dev_transit ? "https://openbao.${var.namespace}.svc:8201" : var.transit_addr
+  transit_addr         = var.dev_transit ? "https://openbao.${var.namespace}.svc:8201" : var.transit_addr != "" ? var.transit_addr : var.openbao ? "https://openbao.${var.namespace}.svc:8200" : ""
   transit_ca_configmap = var.transit_ca_configmap == "" ? "sigillr-transit-ca" : var.transit_ca_configmap
   transit_rows = local.transit_addr == "" ? {} : merge({
     SIGILLR_TRANSIT_ADDR       = local.transit_addr
@@ -284,7 +284,7 @@ resource "kubernetes_manifest" "dev_transit" {
 
 resource "kubernetes_manifest" "deployment" {
   manifest   = local.doc["deployment"]
-  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit]
+  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao]
 }
 
 # DEF-027: without a Transit engine the instance runs, but two-factor does not. A failed check is

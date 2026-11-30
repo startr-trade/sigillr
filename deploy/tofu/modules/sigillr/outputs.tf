@@ -27,6 +27,6 @@ output "registry_allowed_signers" {
 }
 
 output "two_factor_available" {
-  description = "DEF-027: whether a Transit engine is configured (transit_addr or dev_transit), so two-factor, recovery codes and passkeys can work."
-  value       = var.transit_addr != "" || var.dev_transit
+  description = "DEF-027: whether a Transit engine is configured (transit_addr, openbao or dev_transit), so two-factor, recovery codes and passkeys can work."
+  value       = local.transit_addr != ""
 }

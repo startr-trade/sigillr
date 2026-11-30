@@ -7,6 +7,8 @@ of an identity that does not have it yet.
 An instance offers two-factor only when it is configured with a key service (an OpenBao or Vault
 Transit engine, `SIGILLR_TRANSIT_ADDR`; see [Configuration](configuration.md)). Without one,
 setting it up answers "two-factor is not available on this instance".
+An operator running Sigillr on Kubernetes finds what the engine needs, and how to give it to the
+server, in [The Transit engine](running.md#the-transit-engine).
 
 ## Setting it up
 

@@ -172,3 +172,55 @@ variable "dev_transit" {
   type        = bool
   default     = false
 }
+
+variable "openbao" {
+  description = "DEF-027 T13: also run OpenBao in the namespace as the Transit engine (deploy/k8s/openbao), unsealed by Oracle's key service through the kms-oci plugin with instance-principal authentication. With transit_addr empty, Sigillr uses it (https://openbao.<namespace>.svc:8200). Initialise it once by hand (docs/guide/running.md). Not with dev_transit."
+  type        = bool
+  default     = false
+}
+
+variable "openbao_oci_kms_key_id" {
+  description = "With openbao: the OCI KMS key's OCID that seals OpenBao's root key."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_crypto_endpoint" {
+  description = "With openbao: the vault's cryptographic endpoint (https://<id>-crypto.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_management_endpoint" {
+  description = "With openbao: the vault's management endpoint (https://<id>-management.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_platform" {
+  description = "With openbao: the nodes' platform, which picks the kms-oci plugin binary's pinned SHA-256: linux/arm64 (default) or linux/amd64."
+  type        = string
+  default     = "linux/arm64"
+  validation {
+    condition     = contains(["linux/arm64", "linux/amd64"], var.openbao_platform)
+    error_message = "openbao_platform must be linux/arm64 or linux/amd64 (the platforms whose plugin digest is pinned)."
+  }
+}
+
+variable "openbao_storage_class" {
+  description = "With openbao: the storage class of its raft volume (a block volume); empty means the cluster's default."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_storage_size" {
+  description = "With openbao: the size of its raft volume (50Gi is the smallest OCI block volume)."
+  type        = string
+  default     = "50Gi"
+}
+
+variable "openbao_tls_secret" {
+  description = "With openbao: the TLS Secret (tls.crt, tls.key) of its listener, for the name openbao.<namespace>.svc; its CA goes in ConfigMap transit_ca_configmap."
+  type        = string
+  default     = "openbao-tls"
+}
