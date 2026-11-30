@@ -88,7 +88,25 @@ locals {
       "            - { name: signing-key, mountPath: /run/secrets/sigillr-generated, readOnly: true }\n")
     )
   }
-  doc = { for name, text in local.adapted : name => yamldecode(text) }
+  # MNT-008: the sizing variables as exact anchor blocks of the manifests (the archtest
+  # sizing_anchors_exist_once fails when one is missing or repeated). Defaults leave the text as is.
+  sizing_anchor = "          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              memory: 512Mi\n"
+  sizing_block = { for name, r in { deployment = var.server_resources, "migrate-job" = var.migrate_resources } :
+  name => "          resources:\n            requests:\n              cpu: ${r.requests.cpu}\n              memory: ${r.requests.memory}\n            limits:\n              memory: ${r.limits.memory}\n" }
+  registry_volume_anchor = "      storage: 1Gi\n"
+  sized = {
+    for name, text in local.adapted : name => (
+      contains(keys(local.sizing_block), name) ? replace(text, local.sizing_anchor, local.sizing_block[name]) :
+      name == "pvc" ? replace(text, local.registry_volume_anchor, "      storage: ${var.registry_volume_size}\n") :
+      text
+    )
+  }
+  doc = { for name, text in local.sized : name => yamldecode(text) }
+
+  # MNT-008: the registry claim with its storage class merged in, as migrate_copy does.
+  registry_pvc = merge(local.doc["pvc"], {
+    spec = merge(local.doc["pvc"].spec, var.registry_storage_class == "" ? {} : { storageClassName = var.registry_storage_class })
+  })
 
   # Development only: empty unless dev_postgres is on.
   registry_init = [for n in local.dev_files : local.doc[n]]
@@ -169,7 +187,7 @@ resource "kubernetes_manifest" "configmap" {
 }
 
 resource "kubernetes_manifest" "pvc" {
-  manifest   = local.doc["pvc"]
+  manifest   = local.registry_pvc
   depends_on = [kubernetes_manifest.namespace]
 }
 

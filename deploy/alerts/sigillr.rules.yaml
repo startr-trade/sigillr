@@ -57,6 +57,78 @@ groups:
             from the pod and the writer credential is valid, read `sigillr audit status` and the
             `audit` part of /readyz. Nothing is lost while the spool has room; when it runs
             short, audited actions answer 503 audit_unavailable until it drains.
+  - name: sigillr-capacity # MNT-008: thresholds as the guide's sizing page states them
+    rules:
+      - alert: SigillrLookupSlow
+        # Lookups (key and user_id) are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route=~"lookup_key|lookup_identity"}[10m]))) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lookups are slow (p95 over 100 ms)"
+          runbook: >-
+            The 95th percentile of lookups is above the threshold. Check the PostgreSQL pod's CPU (throttling if it has a CPU limit), the index pool's waiters (sigillr_db_pool_waiting) and the request rate by route. See docs/guide/sizing.md#alerts.
+      - alert: SigillrTokenSlow
+        # Token requests are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route="oidc_token"}[10m]))) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Token requests are slow (p95 over 250 ms)"
+          runbook: >-
+            The 95th percentile of /oauth2/token is above the threshold. Check the private store pool's waiters and PostgreSQL's CPU. See docs/guide/sizing.md#alerts.
+      - alert: SigillrServerErrors
+        # More than 1 % of requests answer 5xx (with some traffic).
+        expr: sum(rate(sigillr_http_server_duration_seconds_count{status="5xx"}[10m])) / sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.01 and sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1 % of requests fail with a server error"
+          runbook: >-
+            Read the service's error log lines and the requests by route and status to find the failing route group. See docs/guide/sizing.md#alerts.
+      - alert: SigillrRegistryCommitSlow
+        # Registry commits are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_registry_commit_duration_seconds_bucket[10m]))) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry commits are slow (p95 over 250 ms)"
+          runbook: >-
+            Registry commits hold the writer too long. Check the registry volume (its performance class, inode use with df -i) and whether the registry is packed. See docs/guide/sizing.md#alerts.
+      - alert: SigillrRegistryWriterBusy
+        # The registry writer is held more than half the time: writers queue.
+        expr: sum(rate(sigillr_registry_commit_duration_seconds_sum[5m])) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The registry writer is busy more than half the time"
+          runbook: >-
+            Writes queue behind the single registry writer. Check the registration rate and the commit duration; a faster volume class or fewer syncs per commit is the remedy. See docs/guide/sizing.md#alerts.
+      - alert: SigillrDbPoolWaiting
+        # Callers wait for a database connection.
+        expr: max by (database) (avg_over_time(sigillr_db_pool_waiting[10m])) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Callers wait for a database pool connection"
+          runbook: >-
+            A database pool is exhausted. Check PostgreSQL's CPU and slow queries before raising SIGILLR_INDEX_MAX_CONNECTIONS or SIGILLR_PRIVATE_MAX_CONNECTIONS. See docs/guide/sizing.md#alerts.
+      - alert: SigillrSlowHashSaturated
+        # The slow-hash permits are nearly always all in use.
+        expr: avg_over_time(sigillr_slow_hash_in_use[10m]) / sigillr_slow_hash_limit > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow hashes are saturated"
+          runbook: >-
+            Second-factor confirmations and recoveries queue for a slow-hash permit. Check for a burst of attempts (rate limits) before raising SIGILLR_SLOW_HASH_CONCURRENCY, which costs memory. See docs/guide/sizing.md#alerts.
   - name: sigillr-registry # DEF-007
     rules:
       - alert: RegistryNotVerified

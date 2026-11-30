@@ -1,0 +1,17 @@
+# MNT-008: the bench Job's TMPDIR, on the same kind of block volume as the registry (oci-bv; 50Gi
+# is the class's smallest size), so store benches sync where the registry syncs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sigillr-measure-scratch
+  namespace: SIGILLR_MEASURE_NAMESPACE
+  labels:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: bench
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: oci-bv
+  resources:
+    requests:
+      storage: 50Gi

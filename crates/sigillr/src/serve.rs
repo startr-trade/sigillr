@@ -25,6 +25,7 @@ use sigillr_oidc::{
 use sigillr_pki::revocation::{CrlReason, RowStatus};
 use sigillr_pki::{AnchorOrigin, LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
+use sigillr_telemetry::{HostKind, RouteGroup, StatusClass};
 use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
 use sigillr_web::{AppState, CertFiles, Origins, PublicState, TlsSettings};
 use tokio::net::TcpListener;
@@ -505,6 +506,11 @@ pub async fn run(
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());
+    // MNT-008: every request on both hosts is timed, fallbacks and 404s included; the pool and
+    // slow-hash gauges are read from the service for as long as it serves.
+    let public = timed(public, &service.metrics, HostKind::Public);
+    let cert_host = timed(cert_host, &service.metrics, HostKind::Cert);
+    let _observers = service.metrics.observe(Arc::new(service.clone()));
     let jobs = scheduler(service, &provider);
     // The daily purge also runs once at start, as it did before it was a scheduler job.
     let first_purge = purge_job(service).run;
@@ -535,6 +541,34 @@ pub async fn run(
         .shutdown_audit(service.config.web.shutdown_grace)
         .await;
     served
+}
+
+/// `router` with [`request_timer`] around all of it (MNT-008).
+fn timed(router: axum::Router, metrics: &Metrics, host: HostKind) -> axum::Router {
+    router.layer(axum::middleware::from_fn_with_state(
+        (metrics.clone(), host),
+        request_timer,
+    ))
+}
+
+/// Records how long the inner service took to answer, by host, route group (from the path, a
+/// closed list: never the path itself) and status class (MNT-008). A panic in the inner service
+/// is not timed.
+pub async fn request_timer(
+    axum::extract::State((metrics, host)): axum::extract::State<(Metrics, HostKind)>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let started = std::time::Instant::now();
+    let route = RouteGroup::of(req.uri().path());
+    let res = next.run(req).await;
+    metrics.http_request(
+        host,
+        route,
+        StatusClass::of(res.status().as_u16()),
+        started.elapsed(),
+    );
+    res
 }
 
 /// The exporter behind the service's [`Metrics`] (FEAT-024), kept so shutdown can flush it.

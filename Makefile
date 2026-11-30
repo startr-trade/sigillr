@@ -156,6 +156,12 @@ else
 	cargo test -p sigillr --locked --test observability -- --ignored --nocapture --exact check_given_grafana_from_env
 endif
 
+# MNT-008: the benches as a linux/arm64 test image for the cluster measurement's bench Job
+# (scripts/measure-cluster.sh benches): cross-compiled in the bookworm builder, no emulation.
+.PHONY: bench-arm64
+bench-arm64: ## Build the benches as a linux/arm64 test image sigillr-bench:dev-arm64 (no emulation; pushes nothing).
+	$(HEAVY_EXCL) scripts/bench-arm64.sh
+
 actionlint: ## Lint the workflow files.
 	actionlint .github/workflows/*.yml
 
