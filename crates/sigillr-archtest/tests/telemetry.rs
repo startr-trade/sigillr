@@ -134,6 +134,10 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_registry_rehash_last_success_timestamp_seconds",
     // FTR-013
     "sigillr_ca_held_keys",
+    // DEF-026
+    "sigillr_registry_loose_objects",
+    "sigillr_registry_packs",
+    "sigillr_registry_disk_bytes",
     // DEF-027
     "sigillr_registry_commit_duration_seconds_bucket",
     // MNT-008

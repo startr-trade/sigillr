@@ -262,6 +262,43 @@ pub fn purge_job(service: &Service) -> sigillr_account::Job {
     }
 }
 
+/// The name of the registry packing job (`sigillr jobs run registry-pack`), DEF-026.
+pub const REGISTRY_PACK_JOB: &str = "registry-pack";
+
+/// How often the registry packing job runs.
+pub const REGISTRY_PACK_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// One registry packing pass ([`sigillr_store::Registry::housekeep`]) on a blocking thread. A
+/// pass already running (`busy`) is success; an error is logged at `warn` and returned.
+pub fn registry_pack_job(service: &Service) -> sigillr_account::Job {
+    let registry = Arc::clone(&service.registry);
+    sigillr_account::Job {
+        name: REGISTRY_PACK_JOB,
+        every: REGISTRY_PACK_EVERY,
+        run: Arc::new(move || {
+            let registry = Arc::clone(&registry);
+            Box::pin(async move {
+                let pass = tokio::task::spawn_blocking(move || registry.housekeep()).await;
+                match pass {
+                    Ok(Ok(_)) => Ok(()),
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, "registry packing pass failed");
+                        Err(sigillr_account::JobError::Failed(format!(
+                            "registry-pack: {e}"
+                        )))
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "registry packing pass did not finish");
+                        Err(sigillr_account::JobError::Failed(format!(
+                            "registry-pack: {e}"
+                        )))
+                    }
+                }
+            })
+        }),
+    }
+}
+
 /// The one scheduler of every periodic job, as `serve` runs it and `sigillr jobs run` runs one
 /// of its jobs: the CA revocation sweep, key rotation, `oidc-gc`, the recovery finaliser, logout
 /// dispatch, the operation outbox and the daily purge.
@@ -289,6 +326,8 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         &service.account,
     )));
     jobs.add(purge_job(service));
+    // Packs the registry's loose objects in-process (DEF-026), under `job:registry-pack`.
+    jobs.add(registry_pack_job(service));
     // Reports, appeals and allowances (FEAT-048): the hourly purge, and the audit of decisions
     // the moderation CLI recorded, within a minute.
     jobs.add(sigillr_account::moderation::purge_job(

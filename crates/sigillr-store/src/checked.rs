@@ -138,6 +138,27 @@ pub(crate) fn find(
     })
 }
 
+/// As `find`, but a mismatch or decoding error is returned without being recorded in
+/// `integrity`: for the packer, which may meet an unreferenced loose object a crash left torn.
+/// Still refuses with `NotVerified` when `integrity` already holds a fault.
+pub(crate) fn find_unrecorded(
+    repo: &gix::Repository,
+    id: ObjectId,
+    integrity: &Integrity,
+) -> Result<CheckedObject, StoreError> {
+    integrity.check()?;
+    let obj = repo
+        .try_find_object(id)
+        .map_err(git)?
+        .ok_or_else(|| StoreError::MissingObject { id: id.to_string() })?;
+    let obj = obj.detach();
+    verify_object(&id, obj.kind, &obj.data)?;
+    Ok(CheckedObject {
+        kind: obj.kind,
+        data: obj.data,
+    })
+}
+
 /// `find`, then `StoreError::Git("{id} is not a {kind}")` if the kind differs.
 pub(crate) fn find_kind(
     repo: &gix::Repository,
@@ -337,6 +358,24 @@ mod tests {
     /// A fresh handle, so nothing read earlier is cached.
     fn reopen(path: &Path) -> gix::Repository {
         gix::open_opts(path, gix::open::Options::isolated()).expect("open")
+    }
+
+    #[test]
+    fn find_unrecorded_does_not_record_mismatch() {
+        let (dir, repo) = scratch();
+        let a = blob(&repo, b"a\n");
+        let b = blob(&repo, b"b\n");
+        tamper::substitute(dir.path(), &a, &b);
+        let repo = reopen(dir.path());
+        let integrity = Integrity::default();
+        match find_unrecorded(&repo, a, &integrity) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, a.to_string()),
+            Err(e) => panic!("expected ObjectMismatch, got {e:?}"),
+            Ok(_) => panic!("expected ObjectMismatch"),
+        }
+        assert_eq!(integrity.not_verified(), None);
+        let got = find_unrecorded(&repo, b, &integrity).expect("b reads");
+        assert_eq!(got.data, b"b\n");
     }
 
     #[test]

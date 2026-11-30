@@ -201,6 +201,37 @@ The image has no shell and no `curl`, so the probe is the binary: `sigillr healt
 when the service answers ready on `/readyz`, and 1 otherwise. Use it as the health command
 (`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe.
 
+### The registry packs itself
+
+The service packs the registry repository in-process: the image has no `git`, and needs none. A
+packing pass runs at start, every `SIGILLR_REGISTRY_GC_EVERY` commits (default 1000), and every 10
+minutes as the scheduler job `registry-pack` (`sigillr jobs run registry-pack` runs one now). A
+pass writes the loose objects into packs of at most 25 000 objects and makes them durable. Loose
+copies are removed only after `SIGILLR_REGISTRY_PACK_GRACE` (default `24h`), a few hundred at a
+time, so a commit waits for at most one small batch. Small packs are merged: packs older than a
+week geometrically, and the young ones once there are more than eight. A pack a merge replaced
+moves to `sigillr-superseded/` inside the repository and is still served for the grace, then
+deleted. Nothing in the history, the refs or the objects changes. A pack sync that fails stops
+registry writes until a restart, as a failed commit sync does.
+
+What a copy downloads changes with this. A fresh clone fetches a few packs and their indexes, not
+one request per object. A mirror less than the grace behind still fetches loose objects. One that
+is further behind fetches the packs that hold what it lacks.
+
+The metrics `sigillr_registry_loose_objects`, `sigillr_registry_packs`,
+`sigillr_registry_disk_bytes` and `sigillr_registry_pack_last_success_timestamp_seconds` show the
+packing, and the alert `RegistryPackStale` fires when no pass has succeeded for two hours.
+
+Packs hold each object whole (no deltas), without the filesystem block each loose file takes. These
+are estimates until the packed size is measured on a cluster:
+
+| Identities | Loose | Packed |
+|---|---|---|
+| 901 | 16 323 files, 70 MiB (measured, cluster, 2026-11-30) | about 12 MB |
+| 10 000 | about 0.18 M files, 0.8 GiB | about 0.14 GB |
+| 100 000 | about 1.9 M files, 9 GiB | about 1.7 GB |
+| 1 000 000 | about 21 M files, 100 GiB | about 22 GB |
+
 ### Check the image you run
 
 The release notes list the image's digest. Pull by digest, and check the build provenance that

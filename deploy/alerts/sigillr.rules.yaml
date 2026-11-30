@@ -170,3 +170,15 @@ groups:
           runbook: >-
             The daily registry rehash has not passed for two days. Look for its warn log lines
             (missing object, read error), then run `sigillr registry verify` against the volume.
+      - alert: RegistryPackStale
+        # No registry packing pass has succeeded for two hours (passes run every 10 minutes).
+        expr: time() - sigillr_registry_pack_last_success_timestamp_seconds > 2 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry packing has not succeeded for two hours"
+          runbook: >-
+            Registry packing has not succeeded for two hours, so loose objects are piling up. Look for
+            the warn lines of the registry-pack job (sync failure, disk full, a skipped object). A
+            sync failure has also stopped registry writes: check the disk, then restart the service.

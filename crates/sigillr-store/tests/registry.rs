@@ -332,7 +332,7 @@ fn write_outside_service_refused() {
 
 #[test]
 fn store_only_fast_forwards_head() {
-    // housekeeping runs every 7 commits, alongside the writers
+    // a packing pass runs every 7 commits, alongside the writers
     let mut tr = TempRegistry::new();
     tr.close();
     let mut cfg = tr.config().clone();
@@ -353,10 +353,10 @@ fn store_only_fast_forwards_head() {
         t.join().unwrap();
     }
     reg.wait_for_housekeeping();
-    assert!(
-        tr.path().join("info/refs").exists(),
-        "update-server-info ran"
-    );
+    let packed = std::fs::read_dir(tr.path().join("objects/pack"))
+        .unwrap()
+        .any(|e| e.unwrap().path().extension().is_some_and(|x| x == "pack"));
+    assert!(packed, "a packing pass ran");
     let repo = repo(&tr);
 
     // linear: 50 commits, each the parent of the next, down to the root
