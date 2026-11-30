@@ -88,7 +88,9 @@ async fn http_requests_are_timed_by_route_group() {
     assert_eq!(found.status.as_u16(), 200, "{}", found.body);
     let absent = server
         .public()
-        .get_json("/v1/keys/SHA256:AbsentAbsentAbsentAbsentAbsentAbsentAbsent00")
+        .get_json(
+            "/v1/keys/sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        )
         .await;
     assert_eq!(absent.status.as_u16(), 404, "{}", absent.body);
     let unknown = server.public().get_json("/no-such-page").await;
