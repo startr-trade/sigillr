@@ -11,14 +11,14 @@ use sigillr_index::{Index, IndexError};
 use sigillr_model::id::sha256;
 use sigillr_model::names::{self, Field, Reason};
 use sigillr_model::{Actor, AuditEvent, Clock, Subject, UserId};
-use sigillr_private::{
-    AppealStatus, DecisionKind, NewAppeal, NewReport, PrivateError, PrivateStore, ReportReason,
-    ReportStatus,
+pub use sigillr_private::{
+    AppealRow, AppealStatus, PurgeCount, ReportReason, ReportRow, ReportStatus,
 };
+use sigillr_private::{DecisionKind, NewAppeal, NewReport, PrivateError, PrivateStore};
 use sigillr_telemetry::Metrics;
 use subtle::ConstantTimeEq;
 use time::{Date, UtcOffset};
-use uuid::Uuid;
+pub use uuid::Uuid;
 
 use crate::AccountDeps;
 use crate::jobs::{Job, JobError};
@@ -150,6 +150,11 @@ pub struct AppealView {
     pub status: AppealStatus,
     /// The maintainer's note, once decided.
     pub decision_note: Option<String>,
+}
+
+/// A report or appeal id as written in a path or a command line; `None` if it is not a UUID.
+pub fn parse_id(s: &str) -> Option<Uuid> {
+    Uuid::parse_str(s.trim()).ok()
 }
 
 fn today(d: &ModerationDeps) -> Date {
@@ -349,7 +354,7 @@ pub async fn consume_allowance(
 
 /// One purge: decided and audited reports and appeals past their retention, and unused
 /// allowances past theirs.
-pub async fn purge(d: &ModerationDeps) -> Result<sigillr_private::PurgeCount, ModerationError> {
+pub async fn purge(d: &ModerationDeps) -> Result<PurgeCount, ModerationError> {
     let c = &d.cfg;
     Ok(d.private
         .moderation()

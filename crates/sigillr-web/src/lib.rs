@@ -121,6 +121,18 @@ pub fn cert_host_routes(state: AppState) -> Router {
             post(pages::signing_keys::issue),
         )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
+        .route(
+            "/v1/reports",
+            post(api::moderation::file_report.layer(limit(sigillr_api::ratelimit::Class::Report))),
+        )
+        .route(
+            "/v1/appeals",
+            post(api::moderation::file_appeal.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
+        )
+        .route(
+            "/v1/appeals/{appeal_id}",
+            get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

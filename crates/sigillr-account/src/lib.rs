@@ -48,7 +48,7 @@ pub use login::{
 };
 pub use notice::{NoticeAck, NoticeRequired};
 pub use passkey::{PasskeyConfig, PasskeyError};
-pub use publish::{PublishError, PublishTarget, publish, publish_new};
+pub use publish::{PublishError, PublishTarget, publish, publish_new, publish_new_with};
 pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
     RecoveryRequest, finaliser_job, recovery_allowed,
