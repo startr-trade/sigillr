@@ -145,8 +145,10 @@ fn codeql_runs_on_every_push_to_main() {
         assert!(lines.contains(&needle), "codeql.yml lacks `{needle}`");
     }
     assert!(
-        !text.contains("release/**"),
-        "codeql.yml still names release/**"
+        !lines
+            .iter()
+            .any(|l| !l.starts_with('#') && l.contains("release/**")),
+        "codeql.yml still triggers on release/**"
     );
     assert!(
         !lines.iter().any(|l| l.starts_with("paths")),
