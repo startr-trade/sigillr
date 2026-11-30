@@ -563,7 +563,7 @@ fn release_upload_resumes_an_existing_release() {
         .find("gh release upload")
         .expect("no gh release upload");
     let create = last
-        .find("gh release create")
+        .find("gh release create \"")
         .expect("no gh release create");
     assert!(
         view < upload && upload < create,
