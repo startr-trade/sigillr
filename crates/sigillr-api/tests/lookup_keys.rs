@@ -99,6 +99,7 @@ async fn lookup_resolves_ssh_keys() {
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
         limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
 
     let c = reg

@@ -111,6 +111,7 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
         readiness: Arc::new(Ready),
         ca_status: None,
         limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
     let samples = keys.min(1000);
     let step = (keys / samples).max(1);

@@ -9,6 +9,7 @@ pub mod config;
 pub mod contract;
 #[cfg(test)]
 mod guide_commands;
+pub mod instance;
 pub mod oidc_cmd;
 mod readiness;
 pub mod serve;

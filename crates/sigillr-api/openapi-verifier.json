@@ -10,6 +10,62 @@
     "version": "1"
   },
   "paths": {
+    "/.well-known/sigillr-instance.json": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "The instance document.",
+        "description": "The instance's origin, the pins of its TLS keys (the one in use and the next), the\nregistry's signing keys, where to clone the registry from and the OIDC issuer. Needs no\ncertificate. Compare it with a copy the operator publishes elsewhere before trusting it.",
+        "operationId": "get_instance",
+        "responses": {
+          "200": {
+            "description": "The instance document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceDocument"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`instance_unavailable`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "60"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -250,6 +306,30 @@
           "held"
         ]
       },
+      "HostPins": {
+        "type": "object",
+        "description": "One host's pins, each `sha256//<base64 of the SHA-256 of the SubjectPublicKeyInfo>`, the form\n`curl --pinnedpubkey` and `sigillr-client` take.",
+        "required": [
+          "current",
+          "next"
+        ],
+        "properties": {
+          "current": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pin of the key in use."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pin of the next key, when one is configured; empty otherwise."
+          }
+        }
+      },
       "Identity": {
         "type": "object",
         "description": "An identity.",
@@ -359,6 +439,61 @@
           "disabled",
           "retired"
         ]
+      },
+      "InstanceDocument": {
+        "type": "object",
+        "description": "The document. Its fields serialise in this order.",
+        "required": [
+          "format",
+          "name",
+          "origin",
+          "oidc_issuer",
+          "registry_clone_url",
+          "tls_pins",
+          "registry_signing_keys"
+        ],
+        "properties": {
+          "certificate_host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`SIGILLR_CERT_ORIGIN`, without a trailing `/`; `null` in single-host mode."
+          },
+          "format": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The document's format: 1.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The instance's name: its origin (it has no separate display name)."
+          },
+          "oidc_issuer": {
+            "type": "string",
+            "description": "The OpenID Connect issuer: the origin."
+          },
+          "origin": {
+            "type": "string",
+            "description": "`SIGILLR_PUBLIC_ORIGIN`, without a trailing `/`; lookup answers carry it as `instance`."
+          },
+          "registry_clone_url": {
+            "type": "string",
+            "description": "Where the registry is cloned from: `<origin>/registry.git`."
+          },
+          "registry_signing_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SigningKey"
+            },
+            "description": "The keys the registry's commits and ops are signed with: the service key first."
+          },
+          "tls_pins": {
+            "$ref": "#/components/schemas/TlsPins",
+            "description": "The pins of each host's TLS keys."
+          }
+        }
       },
       "Issuer": {
         "oneOf": [
@@ -759,6 +894,66 @@
         "enum": [
           "self-signed"
         ]
+      },
+      "SignerRole": {
+        "type": "string",
+        "description": "Which configured key a signing key is.",
+        "enum": [
+          "service",
+          "extra"
+        ]
+      },
+      "SigningKey": {
+        "type": "object",
+        "description": "A registry signing key.",
+        "required": [
+          "role",
+          "key",
+          "fingerprint",
+          "allowed_signers_line"
+        ],
+        "properties": {
+          "allowed_signers_line": {
+            "type": "string",
+            "description": "The line a verifier puts in the `allowed_signers` file `sigillr sync` trusts."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The OpenSSH `SHA256:` fingerprint."
+          },
+          "key": {
+            "type": "string",
+            "description": "The OpenSSH public key line, without comment."
+          },
+          "role": {
+            "$ref": "#/components/schemas/SignerRole",
+            "description": "`service` or `extra`."
+          }
+        }
+      },
+      "TlsPins": {
+        "type": "object",
+        "description": "The pins of the TLS keys of both hosts.",
+        "required": [
+          "public_host"
+        ],
+        "properties": {
+          "certificate_host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostPins",
+                "description": "The certificate host; `null` in single-host mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_host": {
+            "$ref": "#/components/schemas/HostPins",
+            "description": "The public host."
+          }
+        }
       }
     }
   },
@@ -766,6 +961,10 @@
     {
       "name": "lookup",
       "description": "Public, anonymous lookups"
+    },
+    {
+      "name": "instance",
+      "description": "The instance's name, TLS key pins and registry signing keys"
     }
   ]
 }

@@ -24,4 +24,6 @@ pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{
     Allow, Committed, LOCK_FILE, NewKey, Register, Registry, RegistryConfig, VERIFIED_MARKER,
 };
-pub use sign::{AllowedSigner, AllowedSigners, Signer};
+pub use sign::{
+    AllowedSigner, AllowedSigners, PublishedSigner, Signer, SignerRole, published_signers,
+};

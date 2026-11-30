@@ -17,7 +17,7 @@ pub mod trust;
 
 pub use cert::{
     CertError, CertKind, ClientCert, KeyAlg, PresentedChain, is_x509_v3, parse_client_cert,
-    subject_dn,
+    subject_dn, tls_pin,
 };
 pub use crypto::{CryptoError, PrivateKey, PublicKey, SignatureAlg};
 pub use public_roots::{PUBLIC_ROOTS_PEM, PUBLIC_ROOTS_SOURCE};
