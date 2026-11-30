@@ -15,7 +15,7 @@ use support::Env;
 use uuid::Uuid;
 
 /// A user_id the rules refuse as an email address written out.
-const REFUSED: &str = "jane-at-gmail-com";
+const REFUSED: &str = "jane-at-example-dot-com";
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
