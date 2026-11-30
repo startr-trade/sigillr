@@ -8,6 +8,10 @@ An instance offers two-factor only when it is configured with a key service (an 
 Transit engine, `SIGILLR_TRANSIT_ADDR`; see [Configuration](configuration.md)). Without one,
 setting it up answers "two-factor is not available on this instance".
 
+![The two-factor page of an identity that has not set it up, with a Set up button](images/screens/two-factor-1280.png)
+
+![The passkeys page, which asks for an authenticator app to be set up first](images/screens/passkeys-1280.png)
+
 ## Setting it up
 
 1. Log in with your registered certificate and open `/me/2fa`.

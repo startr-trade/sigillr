@@ -1045,6 +1045,69 @@
         }
       }
     },
+    "/v1/me/authorisations": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /v1/me/authorisations`.",
+        "description": "The services the certificate's identity signed into with Sigillr (its live authorisations), most recently used first. Needs a bound, valid client certificate on the certificate host.",
+        "operationId": "list_authorisations",
+        "responses": {
+          "200": {
+            "description": "The authorisations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorisationList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No certificate, or one that is not valid or bound to no identity (`error` says which)."
+          },
+          "503": {
+            "description": "The private store cannot be reached."
+          }
+        }
+      }
+    },
+    "/v1/me/authorisations/{client_id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /v1/me/authorisations/{client_id}`.",
+        "description": "Revokes the identity's authorisation of one client: its refresh tokens end at once, its access tokens are marked revoked, and the client asks for consent again at its next sign-in. Needs a bound, valid client certificate on the certificate host; a cross-origin browser request is refused.",
+        "operationId": "revoke_authorisation",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "description": "The client's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked."
+          },
+          "403": {
+            "description": "No certificate, or one that is not valid or bound to no identity (`error` says which), or a cross-origin request (`cross_origin`)."
+          },
+          "404": {
+            "description": "`not_found`: no live authorisation of that client."
+          },
+          "503": {
+            "description": "The private store or the audit sink cannot be reached."
+          }
+        }
+      }
+    },
     "/v1/reports": {
       "post": {
         "tags": [
@@ -1155,6 +1218,60 @@
           "target": {
             "type": "string",
             "description": "The reported identity's user_id."
+          }
+        }
+      },
+      "AuthorisationJson": {
+        "type": "object",
+        "description": "One authorisation in the JSON answer.",
+        "required": [
+          "client_id",
+          "client_name",
+          "scopes",
+          "consented_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The client's id."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "The client's name."
+          },
+          "consented_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user consented (RFC 3339)."
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the authorisation was last used (RFC 3339)."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the user approved."
+          }
+        }
+      },
+      "AuthorisationList": {
+        "type": "object",
+        "description": "`GET /v1/me/authorisations`.",
+        "required": [
+          "authorisations"
+        ],
+        "properties": {
+          "authorisations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthorisationJson"
+            },
+            "description": "The live authorisations, most recently used first."
           }
         }
       },

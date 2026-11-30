@@ -9,3 +9,6 @@ deploy/tofu/**/.terraform/
 deploy/quickstart/state/
 # The local Sigstore test's state, logs and pinned tools (FEAT-025)
 .sigstore/
+# The screenshot tool's build output and its quickstart state (FTR-021)
+/tools/screenshots/target
+/tools/screenshots/state

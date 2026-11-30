@@ -132,23 +132,34 @@ pub(crate) fn line() -> &'static str {
     CURRENT.line
 }
 
-/// The notice text as HTML: escaped, with `**…**` as `<strong>`.
+/// The notice text as HTML: each paragraph (separated by a blank line) in its own `<p>`,
+/// escaped, with `**…**` as `<strong>` (FTR-020).
 fn to_html(text: &str) -> String {
     let mut out = String::new();
-    for (i, part) in text.trim().split("**").enumerate() {
-        let escaped = part
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\'', "&#39;");
-        if i % 2 == 1 {
-            out.push_str("<strong>");
-            out.push_str(&escaped);
-            out.push_str("</strong>");
-        } else {
-            out.push_str(&escaped);
+    for (n, para) in text
+        .trim()
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .enumerate()
+    {
+        out.push_str(if n == 0 { "<p>" } else { "<p class=\"mt-2\">" });
+        for (i, part) in para.split("**").enumerate() {
+            let escaped = part
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+                .replace('\'', "&#39;");
+            if i % 2 == 1 {
+                out.push_str("<strong>");
+                out.push_str(&escaped);
+                out.push_str("</strong>");
+            } else {
+                out.push_str(&escaped);
+            }
         }
+        out.push_str("</p>");
     }
     out
 }
@@ -178,8 +189,34 @@ mod tests {
     fn notice_html_escapes_and_bolds() {
         assert_eq!(
             to_html("**a<b** c & d"),
-            "<strong>a&lt;b</strong> c &amp; d"
+            "<p><strong>a&lt;b</strong> c &amp; d</p>"
         );
-        assert!(NoticeView::current(false).html.starts_with("<strong>"));
+        assert!(NoticeView::current(false).html.starts_with("<p><strong>"));
+    }
+
+    /// FTR-020 R-1: a blank line starts a new paragraph; the notice has two.
+    #[test]
+    fn notice_html_splits_paragraphs() {
+        assert_eq!(
+            to_html("**a** b\n\nc **d**\n"),
+            "<p><strong>a</strong> b</p><p class=\"mt-2\">c <strong>d</strong></p>"
+        );
+        let html = NoticeView::current(false).html;
+        assert_eq!(html.matches("<p").count(), 2, "{html}");
+        assert_eq!(html.matches("</p>").count(), 2, "{html}");
+    }
+
+    /// FTR-020: the rendering changed, the text did not; an acknowledgement stays valid.
+    #[test]
+    fn notice_hash_and_version_unchanged() {
+        assert_eq!(CURRENT.version, 2);
+        assert_eq!(
+            notice::sha256_hex(&CURRENT),
+            "fcda59f6eaebb4921b9580a38e94c8b4f76708a861c12b3bb02eb14b679ba89c"
+        );
+        assert_eq!(
+            NoticeView::current(false).sha256,
+            notice::sha256_hex(&CURRENT)
+        );
     }
 }

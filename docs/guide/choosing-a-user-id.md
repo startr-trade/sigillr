@@ -27,6 +27,8 @@ characters long. Extra spaces are removed, and the text is stored in its normali
 Both the user_id and the pseudonym are checked against the rules below. The first rule that
 matches gives the reason.
 
+![The sign-up page refusing a user_id that looks like an email address, with the reason](images/screens/sign-up-refused-1280.png)
+
 | What | Example | Reason code |
 |---|---|---|
 | Hidden characters: zero-width spaces, text-direction marks and other invisible or control characters | `ali​ce` (with a zero-width space) | `hidden_characters` |

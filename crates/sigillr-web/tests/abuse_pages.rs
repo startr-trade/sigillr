@@ -73,7 +73,10 @@ fn web_abuse_pages_render() {
     );
     assert!(receipt.contains(APPEAL_ID), "{receipt}");
     assert!(receipt.contains("shown only now"), "{receipt}");
-    assert!(receipt.contains("data-copy=\"appeal-token\""), "{receipt}");
+    assert!(
+        receipt.contains("data-copy-from=\"appeal-token\""),
+        "{receipt}"
+    );
     assert!(receipt.contains("<script src=\"/assets/copy.js\" defer></script>"));
 
     let status_form = AppealStatus {

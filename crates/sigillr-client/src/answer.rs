@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use time::OffsetDateTime;
 
-use crate::wire::{CaStatus, IdentityStatus, KeyEntry, KeyLookup, KeyStatus, Revoked};
+use crate::wire::{CaStatus, IdentityStatus, KeyEntry, KeyLookup, KeyStatus, KeyType, Revoked};
 
 /// A lookup's answer, with its provenance and cache state.
 #[non_exhaustive]
@@ -103,9 +103,16 @@ fn ca_usable(ca_status: Option<CaStatus>) -> bool {
     matches!(ca_status, None | Some(CaStatus::Good))
 }
 
-/// The validity rule both lookups share.
-fn valid(status: KeyStatus, identity: IdentityStatus, ca_status: Option<CaStatus>) -> bool {
-    status == KeyStatus::Active
+/// The validity rule both lookups share. A key type this client does not know (`Other`) is never
+/// valid: the client fails closed.
+fn valid(
+    key_type: KeyType,
+    status: KeyStatus,
+    identity: IdentityStatus,
+    ca_status: Option<CaStatus>,
+) -> bool {
+    key_type != KeyType::Other
+        && status == KeyStatus::Active
         && matches!(identity, IdentityStatus::Active | IdentityStatus::Disabling)
         && ca_usable(ca_status)
 }
@@ -125,20 +132,26 @@ impl KeyLookup {
         )
     }
 
-    /// `status` is `Active`, the identity is `Active` or `Disabling`, and `ca_status` is absent
-    /// or `Good`: a CA status of `Held`, `Unknown`, `Revoked` or one this client does not know
-    /// is not valid.
+    /// `status` is `Active`, the identity is `Active` or `Disabling`, `ca_status` is absent
+    /// or `Good`, and the key type is one this client knows: a CA status of `Held`, `Unknown`,
+    /// `Revoked` or one this client does not know is not valid, and neither is a key of a type
+    /// this client does not know (`KeyType::Other`).
     pub fn is_valid(&self) -> bool {
-        valid(self.status, self.identity.status, self.ca_status)
+        valid(
+            self.key_type,
+            self.status,
+            self.identity.status,
+            self.ca_status,
+        )
     }
 }
 
 impl KeyEntry {
     /// The rule of [`KeyLookup::is_valid`], with the identity's status from the enclosing
     /// [`crate::IdentityLookup`]: `status` is `Active`, `identity` is `Active` or `Disabling`,
-    /// and `ca_status` is absent or `Good`.
+    /// `ca_status` is absent or `Good`, and the key type is not `KeyType::Other`.
     pub fn is_valid(&self, identity: IdentityStatus) -> bool {
-        valid(self.status, identity, self.ca_status)
+        valid(self.key_type, self.status, identity, self.ca_status)
     }
 
     /// The status at `t`, by the same rule as [`KeyLookup::status_at`].

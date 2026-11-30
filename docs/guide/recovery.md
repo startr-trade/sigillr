@@ -4,6 +4,8 @@ If the certificate of your identity has expired, was revoked, or is lost, you ca
 certificate with your second factor (see [Two-factor](two-factor.md)). Without a second factor an
 identity cannot be recovered.
 
+![The recovery page: a user_id, a choice of second factor and a code](images/screens/recovery-1280.png)
+
 ## When to recover
 
 Recover when you can no longer log in with any certificate bound to your identity. If one of

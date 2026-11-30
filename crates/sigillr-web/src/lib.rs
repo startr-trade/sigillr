@@ -194,6 +194,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "image/svg+xml",
         include_bytes!("../assets/brand/sigillr-lockup-light.svg"),
     ),
+    // FTR-020: the header's lockup, without the origin word that cannot be read at its size.
+    (
+        "sigillr-lockup-compact.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-compact.svg"),
+    ),
     (
         "sigillr-favicon.svg",
         "image/svg+xml",
@@ -205,7 +211,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/passkey.js"),
     ),
-    // FEAT-048: the copy button of the appeal receipt (same origin).
+    // FTR-020 and FEAT-048: the copy buttons (same origin; the CSP is unchanged).
     (
         "copy.js",
         "text/javascript; charset=utf-8",
@@ -224,6 +230,8 @@ pub(crate) async fn asset(Path(name): Path<String>) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use axum::body::{Body, to_bytes};
+
+    use super::ASSETS;
     use tower::ServiceExt as _;
 
     /// No `<script>` without `src`, and no `on…=` handler attribute (FTR-010; the CSP forbids
@@ -267,6 +275,32 @@ pub(crate) mod tests {
         let body = to_bytes(r.into_body(), 1 << 20).await.unwrap();
         let js = std::str::from_utf8(&body).unwrap();
         assert!(js.contains("navigator.credentials"));
+        for banned in ["eval(", "innerHTML", "new Function", "document.write"] {
+            assert!(!js.contains(banned), "{banned}");
+        }
+    }
+
+    /// FTR-020: `copy.js` is served as JavaScript, uses the clipboard API and none of the
+    /// calls that run or write markup.
+    #[tokio::test]
+    async fn copy_js_is_served_and_safe() {
+        let r = assets()
+            .oneshot(
+                http::Request::get("/assets/copy.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), http::StatusCode::OK);
+        assert_eq!(
+            r.headers()[http::header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let body = to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let js = std::str::from_utf8(&body).unwrap();
+        assert!(js.contains("navigator.clipboard"));
+        assert!(js.contains("textContent"));
         for banned in ["eval(", "innerHTML", "new Function", "document.write"] {
             assert!(!js.contains(banned), "{banned}");
         }
@@ -423,5 +457,182 @@ pub(crate) mod tests {
         assert!(no_inline_script(
             "<script src=\"/assets/passkey.js\" defer></script><p>only once</p>"
         ));
+    }
+
+    /// The `#rrggbb` value of the custom property `name` in `css`.
+    fn css_color(css: &str, name: &str) -> String {
+        let i = css
+            .find(&format!("{name}:"))
+            .unwrap_or_else(|| panic!("{name}"));
+        let rest = css[i + name.len() + 1..].trim_start();
+        assert!(rest.starts_with('#'), "{name}: {rest:.20}");
+        rest[..7].to_owned()
+    }
+
+    /// WCAG 2.1 relative luminance of `#rrggbb`.
+    fn luminance(hex: &str) -> f64 {
+        let channel = |i: usize| {
+            let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    }
+
+    /// WCAG 2.1 contrast ratio of two `#rrggbb` colours.
+    fn contrast(a: &str, b: &str) -> f64 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// FTR-020 R-5: secondary text is at least 4.5:1 on the page backgrounds, control borders
+    /// at least 3:1 on white, and `make css` was run after the tokens changed.
+    #[test]
+    fn grey_text_meets_wcag_aa() {
+        let input = include_str!("../tailwind/input.css");
+        let muted = css_color(input, "--color-muted");
+        let field = css_color(input, "--color-field");
+        for bg in ["#ffffff", "#f9fafb"] {
+            let c = contrast(&muted, bg);
+            assert!(c >= 4.5, "--color-muted {muted} on {bg}: {c:.2}");
+        }
+        let c = contrast(&field, "#ffffff");
+        assert!(c >= 3.0, "--color-field {field} on white: {c:.2}");
+        let css = include_str!("../assets/app.css");
+        for v in [&muted, &field] {
+            assert!(
+                css.contains(&v.to_ascii_lowercase()),
+                "run `make css`: {v} not in app.css"
+            );
+        }
+        // the measure itself: the old grey failed, black on white is 21:1
+        assert!(contrast("#8A8FA8", "#ffffff") < 4.5);
+        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 1e-9);
+    }
+
+    /// The places of `user_id` in `html` that a person would read: outside template code and
+    /// `<code>`, in text or in an attribute other than `name`, `id`, `for` and `action`.
+    fn visible_user_id(html: &str) -> Vec<String> {
+        let mut text = without_template_code(html);
+        while let Some(i) = text.find("<code") {
+            let end = text[i..].find("</code>").map_or(text.len(), |j| i + j + 7);
+            text.replace_range(i..end, " ");
+        }
+        let mut found = Vec::new();
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let (chunk, tag, next) = match rest.find('<') {
+                Some(0) => {
+                    let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+                    (&rest[..end], true, &rest[end..])
+                }
+                Some(i) => (&rest[..i], false, &rest[i..]),
+                None => (rest, false, ""),
+            };
+            for (i, _) in chunk.match_indices("user_id") {
+                if !tag {
+                    found.push(chunk.trim().to_owned());
+                    continue;
+                }
+                let before = &chunk[..i];
+                let attr = before
+                    .rfind(char::is_whitespace)
+                    .map_or(before, |s| &before[s + 1..]);
+                let attr = attr.split('=').next().unwrap_or_default();
+                // an <option>'s value is what the form submits, never shown (FEAT-048's appeal)
+                let option_value = attr == "value" && chunk.starts_with("<option");
+                if !["name", "id", "for", "action"].contains(&attr) && !option_value {
+                    found.push(chunk.to_owned());
+                }
+            }
+            rest = next;
+        }
+        found
+    }
+
+    /// FTR-020 R-4: the identity field is "User ID" in words; `user_id` appears only as a
+    /// field's name, in template code or inside `<code>`.
+    #[test]
+    fn pages_say_user_id_in_words() {
+        let mut bad = Vec::new();
+        for (path, html) in templates() {
+            for v in visible_user_id(&html) {
+                bad.push(format!("{}: {v}", path.display()));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+        // the checker itself
+        assert!(visible_user_id(r#"<label for="user_id">User ID</label><input id="user_id" name="user_id" value="{{ user_id }}"><code>user_id</code>"#).is_empty());
+        assert_eq!(visible_user_id("<label>user_id</label>").len(), 1);
+        assert_eq!(visible_user_id(r#"<input placeholder="user_id">"#).len(), 1);
+        assert!(visible_user_id(r#"<option value="user_id">User ID</option>"#).is_empty());
+        assert_eq!(visible_user_id(r#"<input value="user_id">"#).len(), 1);
+        let signup = include_str!("../templates/signup.html");
+        assert!(signup.contains(">User ID</label>"));
+    }
+
+    /// FTR-020 R-6: every logged-in page (one that shows the login notices) carries the
+    /// navigation between a person's pages.
+    #[test]
+    fn header_is_readable_and_logged_in_pages_navigate() {
+        let nav = r#"{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}"#;
+        let mut logged_in = 0;
+        for (path, html) in templates() {
+            if html.contains(r#"{% include "partials/notices.html" %}"#)
+                || path.ends_with("key_renew.html")
+            {
+                logged_in += 1;
+                assert!(html.contains(nav), "{}", path.display());
+            }
+        }
+        assert!(logged_in >= 10, "{logged_in}");
+        // the header's lockup has no text too small to read: the compact one, served, without
+        // the origin word
+        let layout = include_str!("../templates/layout.html");
+        assert!(layout.contains(r#"src="/assets/sigillr-lockup-compact.svg""#));
+        let compact = ASSETS
+            .iter()
+            .find(|(n, _, _)| *n == "sigillr-lockup-compact.svg")
+            .map(|(_, _, b)| std::str::from_utf8(b).unwrap())
+            .expect("served");
+        let light = include_str!("../assets/brand/sigillr-lockup-light.svg");
+        assert!(compact.len() < light.len());
+        assert!(compact.contains(r#"aria-label="sigillr logo""#));
+        assert!(compact.contains(r#"viewBox="0 0 720 172""#));
+        assert!(light.contains("#8A8FA8") && !compact.contains("#8A8FA8"));
+        let partial = include_str!("../templates/partials/account_nav.html");
+        for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
+            assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
+
+    /// FTR-020 R-7: the layout's footer has default content: the permanence reminder and the
+    /// guide and source links, on every page that does not replace it.
+    #[test]
+    fn footer_has_default_content() {
+        let layout = include_str!("../templates/layout.html");
+        let footer = &layout[layout.find("{% block footer %}").unwrap()..];
+        let footer = &footer[..footer.find("{% endblock %}").unwrap()];
+        for want in [
+            "Sigillr holds no personal data. What is registered is public and permanent.",
+            r#"href="https://sigillr.startr.trade">Guide</a>"#,
+            r#"href="https://github.com/startr-trade/sigillr">Source</a>"#,
+        ] {
+            assert!(footer.contains(want), "{want}");
+            assert!(
+                crate::pages::signup::tests::rendered().contains(want),
+                "{want}"
+            );
+        }
+        for (path, html) in templates() {
+            assert!(
+                !html.contains("{% block footer %}") || path.ends_with("layout.html"),
+                "{} replaces the footer",
+                path.display()
+            );
+        }
     }
 }
