@@ -127,6 +127,25 @@ async fn openapi_matches_routes() {
     }
 }
 
+/// The verifier contract: the committed `openapi-verifier.json` is this crate's own contract
+/// (the lookups only), the file the transport clients for other languages are generated from.
+#[test]
+fn verifier_contract_is_committed() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi-verifier.json");
+    let committed = std::fs::read_to_string(path).unwrap_or_default();
+    if committed != sigillr_api::openapi_json() {
+        let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("openapi-verifier.json");
+        std::fs::write(&out, sigillr_api::openapi_json()).expect("write the generated contract");
+        panic!(
+            "crates/sigillr-api/openapi-verifier.json is not the generated verifier contract; \
+             refresh it with \
+             `cargo run -q -p sigillr -- openapi-verifier > crates/sigillr-api/openapi-verifier.json` \
+             (the generated document is at {})",
+            out.display()
+        );
+    }
+}
+
 /// `/docs` loads only the vendored renderer, whose SHA-256 is the one in `assets/SHA256SUMS`.
 #[tokio::test]
 async fn docs_page_serves_vendored_renderer() {

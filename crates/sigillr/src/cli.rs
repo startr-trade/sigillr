@@ -24,6 +24,9 @@ enum Command {
     Serve,
     /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
+    /// Print the verifier contract (the lookup API only: key and identity lookups) (OpenAPI 3.1
+    /// JSON), the file transport clients for other languages are generated from.
+    OpenapiVerifier,
     /// Inspect the configuration read from the environment.
     Config {
         #[command(subcommand)]
@@ -86,6 +89,10 @@ pub fn run() -> ExitCode {
         Some(Command::Serve) => serve(),
         Some(Command::Openapi) => {
             print!("{}", crate::contract::openapi_json());
+            ExitCode::SUCCESS
+        }
+        Some(Command::OpenapiVerifier) => {
+            print!("{}", sigillr_api::openapi_json());
             ExitCode::SUCCESS
         }
         Some(Command::Config {
