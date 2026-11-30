@@ -38,7 +38,14 @@ jobs:
         id: latest
         shell: bash
         run: |
-          tag="$(gh release view --json tagName --jq .tagName 2>release.err)" || { grep -q 'release not found' release.err && tag='' || { cat release.err; exit 1; }; }
+          if ! tag="$(gh release view --json tagName --jq .tagName 2>release.err)"; then
+            if grep -q 'release not found' release.err; then
+              tag=''
+            else
+              cat release.err
+              exit 1
+            fi
+          fi
           if [ -z "$tag" ]; then
             echo "::notice::no release yet, so no published image to scan"
             exit 0
