@@ -158,6 +158,25 @@ impl CertClient {
         }
         self.send(req).await
     }
+
+    /// This client's origin, `https://<certificate host>:<port>`, as a browser names it.
+    pub fn origin(&self) -> &str {
+        &self.base
+    }
+
+    /// `POST path` with an urlencoded form body (already encoded) and the headers a browser
+    /// sends with a same-origin form post: `Sec-Fetch-Site: same-origin` and `Origin: origin`.
+    pub async fn post_form_from(&self, path: &str, form: &str, origin: &str) -> Answer {
+        self.send(
+            self.http
+                .post(self.url(path))
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("sec-fetch-site", "same-origin")
+                .header("origin", origin)
+                .body(form.to_owned()),
+        )
+        .await
+    }
 }
 
 /// The value of the hidden `csrf` field of the form posting to `action` in `html`.

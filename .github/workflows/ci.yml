@@ -52,11 +52,51 @@ jobs:
       - name: make actionlint
         run: make actionlint
 
+  # MNT-007: the Linux test job builds the test programs once (`make test-archive`: one archive
+  # without and one with sigillr/test-hooks), runs the plain tests from the archive, and hands both
+  # archives to integration and observability, which compile nothing.
   test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: rustup show
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: mdbook,cargo-nextest,cargo-deny
+      # install-action cannot install actionlint; use the lint job's pinned script (bash on all three systems).
+      - name: install actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+          # pwd -W gives Windows a D:/… path it can put on PATH; elsewhere it fails and pwd is used.
+          { pwd -W 2>/dev/null || pwd; } >> "$GITHUB_PATH"
+      - name: make test-archive
+        run: make test-archive
+      - name: make test
+        run: make test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-archives
+          path: |
+            target/nextest/plain.tar.zst
+            target/nextest/hooks.tar.zst
+            target/nextest/built-at.txt
+          retention-days: 3
+          if-no-files-found: error
+
+  # The same tests on macOS and Windows, built in place once per system (`make test`).
+  test-other:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -104,12 +144,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
         run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-archives
+          path: target/nextest
+      # Some tests read env!("CARGO_MANIFEST_DIR"), fixed when the archive was built.
+      - name: the archive was built at this path
+        run: |
+          built="$(cat target/nextest/built-at.txt)"
+          echo "built at $built, running at $PWD"
+          test "$built" = "$PWD"
       # FTR-001: the audit sink's object store; the harness (crates/sigillr-audit/tests/support/
       # versitygw.rs) starts it with the docker CLI, by this digest (versitygw v1.11.0).
       - name: docker pull versitygw
@@ -150,12 +197,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
         run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-archives
+          path: target/nextest
+      # Some tests read env!("CARGO_MANIFEST_DIR"), fixed when the archive was built.
+      - name: the archive was built at this path
+        run: |
+          built="$(cat target/nextest/built-at.txt)"
+          echo "built at $built, running at $PWD"
+          test "$built" = "$PWD"
       # FTR-007: the observability check's one-container Grafana stack; the harness
       # (crates/sigillr/tests/obs/lgtm.rs) starts it with the docker CLI, by this digest
       # (grafana/otel-lgtm 0.36.0).

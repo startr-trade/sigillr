@@ -11,7 +11,42 @@ terraform {
     }
   }
   # State backend: yours to choose (README.md).
+
+  # FTR-016: state encryption. The module can generate the sealing key and the registry signing key
+  # (generate_seal_key, generate_registry_signing_key); a generated value is written to the state,
+  # so the state must be encrypted first. To turn it on, uncomment this block and the variable
+  # below it, export TF_VAR_state_passphrase (at least 16 characters, kept out of the repository),
+  # and set state_encryption_configured = true in terraform.tfvars. `enforced = true` makes
+  # OpenTofu refuse a plain state or plan. A KMS key provider (key_provider "aws_kms", "gcp_kms"
+  # and others) is the stronger choice: the passphrase is the key's only protection.
+  #
+  # encryption {
+  #   key_provider "pbkdf2" "state" {
+  #     passphrase = var.state_passphrase
+  #   }
+  #   method "aes_gcm" "state" {
+  #     keys = key_provider.pbkdf2.state
+  #   }
+  #   state {
+  #     method   = method.aes_gcm.state
+  #     enforced = true
+  #   }
+  #   plan {
+  #     method   = method.aes_gcm.state
+  #     enforced = true
+  #   }
+  # }
 }
+
+# variable "state_passphrase" {
+#   description = "Passphrase of the state encryption (read from TF_VAR_state_passphrase)."
+#   type        = string
+#   sensitive   = true
+#   validation {
+#     condition     = length(var.state_passphrase) >= 16
+#     error_message = "state_passphrase must be at least 16 characters."
+#   }
+# }
 
 provider "kubernetes" {
   config_path    = pathexpand(var.kubeconfig_path)
@@ -41,6 +76,15 @@ module "sigillr" {
   sync_ca_pem                = var.sync_ca_pem
   migrate_copy_size          = var.migrate_copy_size
   migrate_copy_storage_class = var.migrate_copy_storage_class
+
+  # FTR-016: secrets the module can make (all off by default). The sealing key and the registry
+  # signing key are made only with state_encryption_configured = true, which asserts the
+  # encryption block above is on.
+  generate_secrets              = var.generate_secrets
+  generate_seal_key             = var.generate_seal_key
+  generate_registry_signing_key = var.generate_registry_signing_key
+  state_encryption_configured   = var.state_encryption_configured
+  generated_secret_name         = var.generated_secret_name
 }
 
 output "namespace" {

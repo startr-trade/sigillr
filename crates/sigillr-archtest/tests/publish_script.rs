@@ -331,6 +331,45 @@ fi
         );
     }
 
+    /// MNT-007 R-5. With SKIP_VERIFY=1 every publish call carries `--no-verify` and the dry run's
+    /// call does not; without it, no call does.
+    #[test]
+    fn publish_script_skips_verification_when_asked() {
+        let r = run("skip", "publish", &[], &[], &[("SKIP_VERIFY", "1")], &[]);
+        assert!(r.out.status.success(), "{}", r.stdout());
+        let calls = r.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .all(|c| c.starts_with("publish -p ") && c.contains("--no-verify")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            r.stdout()
+                .matches("verification skipped: the dry run of this commit verified the packages")
+                .count(),
+            1
+        );
+
+        let r = run("noskip", "publish", &[], &[], &[], &[]);
+        assert!(r.out.status.success(), "{}", r.stdout());
+        assert!(!r.calls().iter().any(|c| c.contains("--no-verify")));
+        assert!(!r.stdout().contains("verification skipped"));
+
+        let r = run(
+            "skip-dry",
+            "dry-run",
+            &[],
+            &[],
+            &[("SKIP_VERIFY", "1")],
+            &[],
+        );
+        assert!(r.out.status.success(), "{}", r.stdout());
+        assert!(!r.calls().iter().any(|c| c.contains("--no-verify")));
+        assert!(!r.stdout().contains("verification skipped"));
+    }
+
     #[test]
     fn publish_script_dry_run_with_nothing_pending_runs_no_cargo() {
         let r = run(

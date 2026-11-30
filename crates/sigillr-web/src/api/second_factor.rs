@@ -1,8 +1,8 @@
 //! Renewing the second factor over JSON (FEAT-034), on the certificate host. Both routes need a
 //! login with a bound, valid certificate (`authorise_renew_2fa`); a request without one is
-//! refused `403` before anything is read. Every answer is `Cache-Control: no-store` and
-//! `Referrer-Policy: no-referrer` (the security headers); the new secret is only ever in a
-//! response body, never in a URL, a cookie or a log.
+//! refused `403` before anything is read. Every answer is `Cache-Control: no-store` (the
+//! security headers); the new secret is only ever in a response body, never in a URL, a cookie
+//! or a log, so no referrer can carry it whatever the referrer policy.
 
 use axum::Json;
 use axum::extract::State;

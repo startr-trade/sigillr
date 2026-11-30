@@ -508,8 +508,8 @@ mod archtest {
         assert_eq!(got, ["direct", "through_helper", "through_support"]);
     }
 
-    /// `make test-pg` runs the ignored tests but not the Sigstore tier (FEAT-025), in both its
-    /// nextest and its libtest branch.
+    /// `make test-pg` runs the ignored tests but not the Sigstore tier (FEAT-025), in its
+    /// nextest archive, nextest source and libtest runs.
     #[test]
     fn test_pg_skips_the_sigstore_tier() {
         let makefile = fs::read_to_string(repo_root().join("Makefile")).expect("Makefile");
@@ -530,8 +530,8 @@ mod archtest {
             .collect();
         assert_eq!(
             runs.len(),
-            2,
-            "test-pg has a nextest and a libtest run: {recipe:?}"
+            3,
+            "test-pg has an archive, a nextest and a libtest run: {recipe:?}"
         );
         for run in runs {
             assert!(

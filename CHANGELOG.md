@@ -12,11 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The quickstart as a PowerShell script, `scripts/quickstart.ps1`, for Windows (PowerShell 7 and Windows PowerShell 5.1) with Docker Desktop: the same steps, options and output as the bash script, run end to end under PowerShell 7 in the release pipeline, with a Windows preflight (FTR-014).
 - Binding an SSH signing key to an identity by signing a single-use challenge, and looking a key up by its SSH fingerprint (FEAT-041).
 - Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).
+- The OpenTofu module can generate the form-token key, the sealing key and the registry signing key into a second Secret, each behind its own switch (off by default); the sealing key and the signing key only when the operator states that the state is encrypted (FTR-016).
 
 ### Fixed
 
 - The guide's 404 page and the links built from its site URL now point to the root of `sigillr.startr.trade` (DEF-011).
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).
+- A browser can submit the forms on the certificate host again: the same-origin guard accepts the `Origin: null` a browser sends with `Sec-Fetch-Site: same-origin`, and pages are served with `Referrer-Policy: same-origin` so browsers send their real origin (DEF-025).
 
 ## [0.2.0] - 2026-11-29
 

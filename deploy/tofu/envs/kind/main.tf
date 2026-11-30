@@ -4,6 +4,9 @@
 #
 #   tofu -chdir=deploy/tofu/envs/kind init
 #   tofu -chdir=deploy/tofu/envs/kind apply -auto-approve -var image_tag=dev
+#
+# FTR-016: `make kind-test KIND_MODULE_SECRETS=true` lets the module make the form-token key, the
+# sealing key and the registry signing key itself (variable module_secrets) under encrypted state.
 
 terraform {
   required_version = ">= 1.8"
@@ -26,6 +29,12 @@ terraform {
 variable "image_tag" {
   description = "Image tag loaded into kind (make image tags dev)."
   type        = string
+}
+
+variable "module_secrets" {
+  description = "FTR-016: let the module generate the form-token key, the sealing key and the registry signing key (Secret sigillr-generated) instead of this environment. The module requires encrypted state for the last two: set TF_ENCRYPTION from local-state-encryption.hcl (make kind-test KIND_MODULE_SECRETS=true does). The default (false) leaves this environment as it was."
+  type        = bool
+  default     = false
 }
 
 variable "kubeconfig_path" {
@@ -52,8 +61,16 @@ module "sigillr" {
   public_origin = "https://${local.public_host}:8443"
   login_origin  = "https://${local.login_host}:8443"
   # FTR-008: the migration Job's sync pins the registry key and trusts the local CA.
-  registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ${trimspace(tls_private_key.registry_signing.public_key_openssh)}"
+  # With module_secrets the module pins the key it generated.
+  registry_allowed_signers = var.module_secrets ? "" : "sigillr namespaces=\"git,sigillr-op\" ${trimspace(tls_private_key.registry_signing[0].public_key_openssh)}"
   sync_ca_pem              = tls_self_signed_cert.ca.cert_pem
+
+  # FTR-016: the module's own secrets. The state is local, git-ignored and encrypted (TF_ENCRYPTION,
+  # see var.module_secrets), which is what state_encryption_configured asserts.
+  generate_secrets              = var.module_secrets
+  generate_seal_key             = var.module_secrets
+  generate_registry_signing_key = var.module_secrets
+  state_encryption_configured   = var.module_secrets
 }
 
 # A local CA, the server certificate and a client certificate (for the walkthrough and kind-smoke.sh).
@@ -135,6 +152,7 @@ resource "tls_locally_signed_cert" "client" {
 }
 
 resource "tls_private_key" "registry_signing" {
+  count     = var.module_secrets ? 0 : 1
   algorithm = "ED25519"
 }
 
@@ -169,10 +187,12 @@ resource "kubernetes_manifest" "secret_login_tls" {
 # cluster and kept only in the local state. `.base64` is standard base64 with padding, which both
 # settings' parsers take.
 resource "random_bytes" "csrf_key" {
+  count  = var.module_secrets ? 0 : 1
   length = 32
 }
 
 resource "random_bytes" "seal_key" {
+  count  = var.module_secrets ? 0 : 1
   length = 32
 }
 
@@ -182,15 +202,16 @@ resource "kubernetes_manifest" "secret" {
     kind       = "Secret"
     type       = "Opaque"
     metadata   = { name = "sigillr", namespace = module.sigillr.namespace }
-    data = {
+    data = merge({
       SIGILLR_INDEX_DATABASE_URL   = base64encode(local.database_url)
       SIGILLR_PRIVATE_DATABASE_URL = base64encode(local.database_url)
-      SIGILLR_CSRF_KEY             = base64encode(random_bytes.csrf_key.base64)
-      SIGILLR_SEAL_KEY             = base64encode(random_bytes.seal_key.base64)
-      "registry-signing-key"       = base64encode(tls_private_key.registry_signing.private_key_openssh)
       "client.crt"                 = base64encode(tls_locally_signed_cert.client.cert_pem)
       "client.key"                 = base64encode(tls_private_key.client.private_key_pem)
-    }
+      }, var.module_secrets ? {} : {
+      SIGILLR_CSRF_KEY       = base64encode(random_bytes.csrf_key[0].base64)
+      SIGILLR_SEAL_KEY       = base64encode(random_bytes.seal_key[0].base64)
+      "registry-signing-key" = base64encode(tls_private_key.registry_signing[0].private_key_openssh)
+    })
   }
 }
 
