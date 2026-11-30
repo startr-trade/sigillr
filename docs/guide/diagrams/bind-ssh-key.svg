@@ -1,0 +1,26 @@
+<svg class="diagram-svg" viewBox="0 0 960 250" role="img" aria-labelledby="bind-ssh-key-t bind-ssh-key-d">
+<title id="bind-ssh-key-t">How an SSH key is bound to your identity</title>
+<desc id="bind-ssh-key-d">Four steps, left to right. 1. Get a challenge on the signing keys page. 2. Sign it with ssh-keygen -Y sign, namespace sigillr. 3. Paste the public key and the signature. 4. The key is bound, and shown on your account and in lookups. The challenge is valid for 10 minutes and for one attempt. Your private key never leaves your machine.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-box" x="20" y="20" width="200" height="110" rx="8"/>
+<text class="d-label" x="120" y="56" text-anchor="middle">1. Get a challenge</text>
+<text class="d-text" x="120" y="80" text-anchor="middle">on the page</text>
+<text class="d-text" x="120" y="104" text-anchor="middle">/me/signing-keys</text>
+<rect class="d-box" x="270" y="20" width="200" height="110" rx="8"/>
+<text class="d-label" x="370" y="56" text-anchor="middle">2. Sign it</text>
+<text class="d-text" x="370" y="80" text-anchor="middle">ssh-keygen -Y sign</text>
+<text class="d-text" x="370" y="104" text-anchor="middle">-n sigillr</text>
+<rect class="d-box" x="520" y="20" width="200" height="110" rx="8"/>
+<text class="d-label" x="620" y="56" text-anchor="middle">3. Paste</text>
+<text class="d-text" x="620" y="80" text-anchor="middle">the public key and</text>
+<text class="d-text" x="620" y="104" text-anchor="middle">the signature</text>
+<rect class="d-box" x="770" y="20" width="170" height="110" rx="8"/>
+<text class="d-label" x="855" y="56" text-anchor="middle">4. Bound</text>
+<text class="d-text" x="855" y="80" text-anchor="middle">shown on your</text>
+<text class="d-text" x="855" y="104" text-anchor="middle">account and in lookups</text>
+<path class="d-arrow" d="M220 75 H268"/>
+<path class="d-arrow" d="M470 75 H518"/>
+<path class="d-arrow" d="M720 75 H768"/>
+<text class="d-text" x="245" y="170" text-anchor="middle">↑ valid 10 minutes, one attempt</text>
+<text class="d-text" x="495" y="210" text-anchor="middle">↑ your private key never leaves your machine</text>
+</svg>
