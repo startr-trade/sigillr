@@ -116,18 +116,27 @@ pub fn verify(
 
 /// Refuses a state-changing request (anything but GET, HEAD and OPTIONS) whose `Sec-Fetch-Site`
 /// is present and not `same-origin`, or whose `Origin` is present and not this host's origin.
+/// An `Origin` of exactly `null` passes only when `Sec-Fetch-Site` was present and `same-origin`
+/// (a header a page cannot set); `null` is refused in every other case.
 /// A request with neither (a command-line client) passes. Layer it on the certificate host.
 pub async fn same_origin_guard(req: Request, next: Next) -> Response {
     if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
         return next.run(req).await;
     }
     let headers = req.headers();
-    if let Some(site) = headers.get("sec-fetch-site")
+    let site = headers.get("sec-fetch-site");
+    if let Some(site) = site
         && site.as_bytes() != b"same-origin"
     {
         return cross_origin();
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
+        if origin.as_bytes() == b"null" {
+            if site.is_some_and(|s| s.as_bytes() == b"same-origin") {
+                return next.run(req).await;
+            }
+            return cross_origin();
+        }
         let host = req
             .uri()
             .authority()
@@ -159,7 +168,7 @@ fn cross_origin() -> Response {
 }
 
 /// Adds `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
-/// `Referrer-Policy: no-referrer` and `Cache-Control: no-store` to every response.
+/// `Referrer-Policy: same-origin` and `Cache-Control: no-store` to every response.
 pub async fn security_headers(req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
@@ -169,7 +178,7 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     );
     h.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static("same-origin"),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
@@ -277,20 +286,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn security_headers_are_set() {
+    async fn same_origin_guard_accepts_null_origin_from_same_origin_fetch() {
+        assert_eq!(
+            post_with(&[("sec-fetch-site", "same-origin"), ("origin", "null")]).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_with(&[("origin", "null")]).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post_with(&[("sec-fetch-site", "cross-site"), ("origin", "null")]).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post_with(&[("sec-fetch-site", "same-site"), ("origin", "null")]).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    async fn served_headers() -> http::HeaderMap {
         let app = Router::new()
             .route("/", axum::routing::get(|| async { "ok" }))
             .layer(axum::middleware::from_fn(security_headers));
-        let res = app
-            .oneshot(http::Request::get("/").body(Body::empty()).unwrap())
+        app.oneshot(http::Request::get("/").body(Body::empty()).unwrap())
             .await
-            .unwrap();
-        let h = res.headers();
+            .unwrap()
+            .headers()
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn pages_are_served_with_same_origin_referrer_policy() {
+        assert_eq!(
+            served_headers().await[header::REFERRER_POLICY],
+            "same-origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn security_headers_are_set() {
+        let h = &served_headers().await;
         assert_eq!(
             h[header::CONTENT_SECURITY_POLICY],
             "default-src 'self'; frame-ancestors 'none'"
         );
-        assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(h[header::REFERRER_POLICY], "same-origin");
         assert_eq!(h[header::CACHE_CONTROL], "no-store");
     }
 }

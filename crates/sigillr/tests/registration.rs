@@ -301,3 +301,49 @@ async fn signup_writes_audit_events() {
         }
     }
 }
+
+/// DEF-025 R-3: the sign-up form posted as a browser posts it registers the identity, under
+/// either referrer policy a browser applies: `Origin: null` (no-referrer) and the page's own
+/// origin (same-origin), each with `Sec-Fetch-Site: same-origin` and the form's CSRF token.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn browser_form_post_signs_up() {
+    // The value of the hidden field `name` in `html`, as the browser posts it back.
+    fn hidden(html: &str, name: &str) -> String {
+        let at = html
+            .find(&format!("name=\"{name}\" value=\""))
+            .unwrap_or_else(|| panic!("no field {name}: {html}"))
+            + name.len()
+            + 15;
+        html[at..].split('"').next().expect("value").to_owned()
+    }
+    let server = TestServer::start().await;
+    for (cert, id, null_origin) in [
+        ("s1", "browser-null", true),
+        ("s2", "browser-origin", false),
+    ] {
+        let c = server.client(Some(cert));
+        let page = c.get("/signup").await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        let token = support::client::csrf_for(&page.body, "/signup");
+        let form = format!(
+            "csrf={token}&notice_version={}&notice_sha256={}&notice_ack=yes&user_id={id}&pseudonym=",
+            hidden(&page.body, "notice_version"),
+            hidden(&page.body, "notice_sha256"),
+        );
+        let origin = if null_origin {
+            "null".to_owned()
+        } else {
+            c.origin().to_owned()
+        };
+        let res = c.post_form_from("/signup", &form, &origin).await;
+        assert_eq!(res.status, 303, "{origin}: {}", res.body);
+        assert_eq!(res.location.as_deref(), Some("/me/2fa"), "{origin}");
+        let user = UserId::from_registry(id).expect("user id");
+        assert_eq!(
+            server.owner_of(&TestCa::fingerprint(cert)),
+            Some(user),
+            "{origin}"
+        );
+    }
+}

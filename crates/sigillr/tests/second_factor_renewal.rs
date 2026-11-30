@@ -155,7 +155,7 @@ async fn confirm_json(c: &CertClient, code: &str) -> Answer {
 
 /// B-031, B-046: the new secret, its URI and the new recovery codes are in the one response
 /// that shows them and nowhere else: not in any log line, not in a later answer; the response is
-/// `no-store` and `no-referrer`; what the account layer hands over is zeroized and redacted.
+/// `no-store`; what the account layer hands over is zeroized and redacted.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn secrets_zeroized_and_not_logged() {
