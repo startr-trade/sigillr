@@ -4,6 +4,7 @@
 
 # Start here
 
+- [Register in five minutes](register-in-five-minutes.md)
 - [Quickstart](quickstart.md)
 
 # Use
@@ -21,6 +22,7 @@
 # Check
 
 - [The client library](client-library.md)
+- [Write a verifier in any language](write-a-verifier.md)
 - [Verifying the registry](verifying-the-registry.md)
 - [Threat model](threat-model.md)
 - [How Sigillr compares](comparison.md)

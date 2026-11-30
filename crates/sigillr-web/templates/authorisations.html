@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block title %}Authorised services{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Authorised services</h1>
+{% if let Some(b) = banner %}<p role="status" class="mt-4 rounded-md border border-gray-300 px-4 py-3">{{ b }}</p>{% endif %}
+{% if rows.is_empty() %}
+<p class="mt-4 text-muted">No service is signed in with Sigillr.</p>
+{% else %}
+<table class="mt-4 w-full text-left">
+<caption class="text-left text-sm text-muted">The services you signed into with your Sigillr identity. Revoking one ends its access at once; it asks for your consent again at its next sign-in.</caption>
+<thead><tr><th scope="col" class="py-2">Service</th><th scope="col" class="py-2">Allowed to</th><th scope="col" class="py-2">Consented</th><th scope="col" class="py-2">Last used</th><th scope="col" class="py-2"><span class="sr-only">Action</span></th></tr></thead>
+<tbody class="divide-y divide-gray-200">
+{% for (r, path) in rows %}
+<tr>
+<td class="py-2"><strong>{{ r.client_name }}</strong>{% if !r.redirect_host.is_empty() %} <code class="font-mono text-sm">{{ r.redirect_host }}</code>{% endif %}</td>
+<td class="py-2"><ul>{% for s in r.scopes %}<li>{{ s }}</li>{% endfor %}</ul></td>
+<td class="py-2">{{ r.consented }}</td>
+<td class="py-2">{{ r.last_used }}</td>
+<td class="py-2"><a class="text-red-800 underline" href="{{ path }}">Revoke access for {{ r.client_name }}</a></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<p class="mt-8"><a class="text-seal underline" href="/me">Back to your identity</a></p>
+{% endblock %}

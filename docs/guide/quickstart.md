@@ -21,6 +21,8 @@ The quickstart is a bash script, `scripts/quickstart.sh`, for macOS and Linux. O
 git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
 ```
 
+<!-- recording goes here: see docs/media/README.md -->
+
 The script runs the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. Until the first image is published, build it yourself and point the script at it:
 
 ```sh

@@ -232,6 +232,15 @@ pub(crate) async fn end_grants(
         .prepare_cached("DELETE FROM refresh_tokens WHERE grant_id = ANY($1)")
         .await?;
     tx.execute(&st, &[&uuids]).await?;
+    // FEAT-027: the grants' access tokens are marked revoked in the same transaction. They are
+    // refused already through the grant join; the mark is on the rows themselves.
+    let st = tx
+        .prepare_cached(
+            "UPDATE access_tokens SET revoked_at = $2 \
+             WHERE grant_id = ANY($1) AND revoked_at IS NULL",
+        )
+        .await?;
+    tx.execute(&st, &[&uuids, &now]).await?;
     let ended = rows
         .iter()
         .map(grant_from_row)
@@ -457,5 +466,153 @@ impl<'a> Grants<'a> {
         now: OffsetDateTime,
     ) -> Result<Vec<Grant>, PrivateError> {
         end_matching(self.pool, "user_id = $1", user.as_str(), why, now).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use secrecy::SecretString;
+    use sigillr_model::Fingerprint;
+    use sigillr_testkit::pg::TestDb;
+    use time::Duration;
+
+    use super::*;
+    use crate::{NewAccessToken, PrivateConfig, PrivateStore};
+
+    fn now() -> OffsetDateTime {
+        let t = OffsetDateTime::now_utc();
+        t.replace_nanosecond(t.nanosecond() / 1000 * 1000)
+            .expect("a valid nanosecond")
+    }
+
+    async fn store(db: &TestDb) -> PrivateStore {
+        let s = PrivateStore::connect(PrivateConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        ))
+        .await
+        .expect("connect");
+        s.migrate().await.expect("migrate");
+        s
+    }
+
+    /// A live grant of (`user`, `client`) with one refresh token and one access token.
+    async fn grant_with_tokens(
+        s: &PrivateStore,
+        user: &UserId,
+        client: &str,
+        jti: &str,
+        t: OffsetDateTime,
+    ) -> Grant {
+        let g = s
+            .grants()
+            .create(
+                NewGrant {
+                    user_id: user.clone(),
+                    client_id: client.to_owned(),
+                    scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
+                    login_key: Fingerprint::from_str(&format!("sha256:{}", "cd".repeat(32)))
+                        .expect("a fingerprint"),
+                    expires_at: t + Duration::days(30),
+                    resource: None,
+                },
+                t,
+            )
+            .await
+            .expect("create");
+        s.refresh_tokens().issue(g.id, t).await.expect("issue");
+        s.access_tokens()
+            .insert(
+                g.id,
+                &NewAccessToken {
+                    jti: jti.to_owned(),
+                    client_id: client.to_owned(),
+                    kid: "k1".to_owned(),
+                    issued_at: t,
+                    expires_at: t + Duration::minutes(10),
+                },
+            )
+            .await
+            .expect("access token");
+        g
+    }
+
+    /// (grant revoked_at, refresh-token rows, access-token revoked_at) of one grant.
+    async fn state(
+        s: &PrivateStore,
+        g: GrantId,
+    ) -> (Option<OffsetDateTime>, i64, Option<OffsetDateTime>) {
+        let c = s.pool.get().await.expect("connection");
+        let row = c
+            .query_one(
+                "SELECT (SELECT revoked_at FROM grants WHERE id = $1), \
+                 (SELECT count(*) FROM refresh_tokens WHERE grant_id = $1), \
+                 (SELECT revoked_at FROM access_tokens WHERE grant_id = $1)",
+                &[&g.as_uuid()],
+            )
+            .await
+            .expect("state");
+        (row.get(0), row.get(1), row.get(2))
+    }
+
+    /// R-2 support: revoking a user's grants of one client changes the grant, its refresh
+    /// tokens and its access-token rows together; a failure later in the same transaction
+    /// leaves all three as they were; another client's grant is untouched.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn revoke_authorisation_is_one_transaction() {
+        let db = TestDb::new();
+        let s = store(&db).await;
+        let t = now();
+        let user = UserId::from_registry("txn-alice").expect("a user id");
+        let a = grant_with_tokens(&s, &user, "client-a", "jti-a", t).await;
+        let b = grant_with_tokens(&s, &user, "client-b", "jti-b", t).await;
+        assert_eq!(state(&s, a.id).await, (None, 1, None));
+
+        // A forced failure after end_grants rolls everything back.
+        {
+            let mut c = s.pool.get().await.expect("connection");
+            let tx = c.transaction().await.expect("begin");
+            let ended = end_grants(&tx, &[a.id], RevokeReason::User, t)
+                .await
+                .expect("end");
+            assert_eq!(ended.len(), 1);
+            assert!(
+                tx.execute("SELECT 1 / 0", &[]).await.is_err(),
+                "the forced failure"
+            );
+            drop(tx);
+        }
+        assert_eq!(
+            state(&s, a.id).await,
+            (None, 1, None),
+            "a failed transaction changes nothing"
+        );
+
+        let later = t + Duration::seconds(1);
+        let ended = s
+            .grants()
+            .revoke_for_client(&user, "client-a", RevokeReason::User, later)
+            .await
+            .expect("revoke");
+        assert_eq!(ended.iter().map(|g| g.id).collect::<Vec<_>>(), [a.id]);
+        assert_eq!(
+            state(&s, a.id).await,
+            (Some(later), 0, Some(later)),
+            "grant, refresh tokens and access tokens change together"
+        );
+        let got = s.grants().get(a.id).await.expect("get").expect("a row");
+        assert_eq!(
+            got.revoked.map(|r| r.1),
+            Some(RevokeReason::User),
+            "revoked with reason user"
+        );
+        assert_eq!(
+            state(&s, b.id).await,
+            (None, 1, None),
+            "another client is untouched"
+        );
     }
 }

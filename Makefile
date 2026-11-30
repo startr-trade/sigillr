@@ -35,7 +35,8 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test quickstart-test-ps sigstore-up sigstore-test sigstore-down
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test quickstart-test-ps sigstore-up sigstore-test sigstore-down clients
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test screenshots screenshots-down screenshots-check screenshots-deny sigstore-up sigstore-test sigstore-down quickstart-test-ps
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -181,6 +182,10 @@ css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the temp
 public-roots: ## Regenerate the committed public root bundle from CCADB (network; not part of ci).
 	scripts/public-roots.sh
 
+clients: ## Generate the Go, TypeScript and Python transport clients into target/clients and check they build (FTR-017; needs Docker and the network; run under `heavy docker`; not part of ci).
+	scripts/clients/generate.sh target/clients
+	scripts/clients/check-build.sh target/clients
+
 image: ## Build the container image as sigillr:dev (and the ghcr.io name the kind manifests use).
 	$(HEAVY_EXCL) docker build -t sigillr:dev -t $(IMAGE_DEV) .
 
@@ -218,6 +223,19 @@ quickstart-down:
 quickstart-test: ## The quickstart's container checks against $(QUICKSTART_IMAGE) (default sigillr:dev; run make image first).
 	$(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
 
+# The guide's screenshots (FTR-021): a real browser over a local quickstart. Heavy, on demand, never part
+# of `make ci`. Needs Docker and `make image` first. The tool is a crate of its own outside the workspace.
+screenshots: ## Regenerate docs/guide/images/screens with a real browser over a local quickstart (needs Docker and `make image`; FTR-021).
+	$(HEAVY_EXCL) tools/screenshots/capture.sh
+
+screenshots-down: ## Stop the screenshot grid and the quickstart it started.
+	tools/screenshots/capture.sh --down
+
+screenshots-check: ## Report screenshots older than the page templates (no browser; FTR-021).
+	cd tools/screenshots && $(HEAVY) cargo run --locked --quiet -- --check
+
+screenshots-deny: ## cargo-deny over the screenshot tool's own dependencies (not part of ci).
+	$(HEAVY) cargo deny --manifest-path tools/screenshots/Cargo.toml --config tools/screenshots/deny.toml check
 quickstart-test-ps: ## The same container checks against scripts/quickstart.ps1 under PowerShell 7 (FTR-014; needs pwsh).
 	SIGILLR_QUICKSTART_TEST_SHELL=pwsh $(HEAVY_DOCKER) scripts/quickstart-test.sh $(QUICKSTART_IMAGE)
 

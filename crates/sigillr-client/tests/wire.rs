@@ -123,6 +123,34 @@ fn client_treats_unknown_status_as_not_valid() {
     assert_eq!(k.key_type, sigillr_client::KeyType::Other);
 }
 
+/// A key of a type the client does not know is never valid, even when it is active, its identity
+/// is active and its CA status is good: the client fails closed.
+#[test]
+fn unknown_key_type_is_never_valid() {
+    let mut v: Value = serde_json::from_str(KEY).unwrap();
+    v["key_type"] = Value::String("quantum".into());
+    let k: KeyLookup = serde_json::from_value(v.clone()).expect("decodes");
+    assert_eq!(k.key_type, sigillr_client::KeyType::Other);
+    assert_eq!(k.status, KeyStatus::Active);
+    assert_eq!(k.identity.status, IdentityStatus::Active);
+    assert!(!k.is_valid());
+
+    v["ca_status"] = Value::String("good".into());
+    let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+    assert!(
+        !k.is_valid(),
+        "a good CA status does not make an unknown key type valid"
+    );
+
+    // The same rule for a key listed in an identity answer.
+    let mut i: Value = serde_json::from_str(IDENTITY).unwrap();
+    i["keys"][1]["key_type"] = Value::String("quantum".into());
+    let id: sigillr_client::IdentityLookup = serde_json::from_value(i).expect("decodes");
+    let entry = &id.keys[1];
+    assert_eq!(entry.status, KeyStatus::Active);
+    assert!(!entry.is_valid(IdentityStatus::Active));
+}
+
 fn key_with(not_before: &str, not_after: Option<&str>, revoked_at: Option<&str>) -> KeyLookup {
     let mut v: Value = serde_json::from_str(KEY).unwrap();
     v["not_before"] = Value::String(not_before.into());

@@ -1,0 +1,18 @@
+{
+  "tool": "sigillr-screenshots",
+  "version": 1,
+  "instance": "quickstart",
+  "pages_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "images": [
+    {
+      "file": "account-1280.png",
+      "page": "the account page",
+      "route": "/me",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 11,
+      "sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+    }
+  ]
+}

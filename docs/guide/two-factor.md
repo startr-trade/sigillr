@@ -10,6 +10,10 @@ setting it up answers "two-factor is not available on this instance".
 An operator running Sigillr on Kubernetes finds what the engine needs, and how to give it to the
 server, in [The Transit engine](running.md#the-transit-engine).
 
+![The two-factor page of an identity that has not set it up, with a Set up button](images/screens/two-factor-1280.png)
+
+![The passkeys page, which asks for an authenticator app to be set up first](images/screens/passkeys-1280.png)
+
 ## Setting it up
 
 1. Log in with your registered certificate and open `/me/2fa`.
