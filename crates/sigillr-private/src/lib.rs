@@ -24,6 +24,7 @@ mod ca_holds;
 mod ca_status;
 mod codes;
 mod grants;
+mod key_challenges;
 mod key_tickets;
 mod lock;
 mod logout_outbox;
@@ -48,6 +49,7 @@ mod second_factor;
 pub use ca_holds::{CaHold, CaHolds, HoldReason};
 pub use ca_status::{CaKeyState, CaStatusTable};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
+pub use key_challenges::{ConsumeOutcome, KeyChallenges, NewKeyChallenge};
 pub use key_tickets::{
     ClaimOutcome, KeyTicket, KeyTickets, MAX_CLAIM_ATTEMPTS, NewTicket, TicketId, TicketState,
 };
@@ -397,6 +399,11 @@ impl PrivateStore {
     /// The key tickets (FEAT-016), codes stored only as hashes.
     pub fn key_tickets(&self) -> KeyTickets<'_> {
         KeyTickets::new(&self.pool)
+    }
+
+    /// The signing-key challenges (FEAT-041); `delete_user` covers them by their `user_id`.
+    pub fn key_challenges(&self) -> KeyChallenges<'_> {
+        KeyChallenges::new(&self.pool)
     }
 
     /// The refresh tokens, stored only as hashes.

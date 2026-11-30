@@ -447,6 +447,7 @@ impl Service {
                     per_hour: config.second_factor.renew_per_hour,
                 },
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
+                signing_keys: signing_keys_config(&config.web, &config.public_origin),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -804,6 +805,26 @@ fn rethrow(e: tokio::task::JoinError) -> ! {
 /// `/me/passkeys` (`SIGILLR_CERT_ORIGIN`; in single-host mode `SIGILLR_PUBLIC_ORIGIN`). The RP
 /// ID is its host name and the origin its ASCII serialisation, compared exactly. No setting of
 /// its own: renaming the certificate host orphans every passkey.
+/// The signing-key settings (FEAT-041); the challenge names the public origin as its instance.
+fn signing_keys_config(
+    web: &crate::config::WebSettings,
+    public_origin: &url::Url,
+) -> sigillr_account::signing_keys::SigningKeysConfig {
+    use sigillr_account::signing_keys::{DEFAULT_CHALLENGE_TTL, KeyPolicy, SigningKeysConfig};
+    SigningKeysConfig {
+        instance: public_origin.origin().ascii_serialization(),
+        challenge_ttl: time::Duration::try_from(web.key_challenge_ttl)
+            .unwrap_or(DEFAULT_CHALLENGE_TTL),
+        challenges_per_hour: web.key_challenges_per_hour,
+        max_keys: web.max_keys_per_identity as usize,
+        policy: KeyPolicy {
+            min_rsa_bits: web.key_min_rsa_bits,
+            max_key_bytes: web.key_max_bytes as usize,
+            max_sig_bytes: web.sig_max_bytes as usize,
+        },
+    }
+}
+
 fn passkey_config(
     cert_origin: Option<&url::Url>,
     public_origin: &url::Url,

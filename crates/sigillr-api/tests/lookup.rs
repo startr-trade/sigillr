@@ -539,6 +539,8 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
     serde_json::json!({
         "fingerprint": k.fingerprint,
         "key_type": k.key_type,
+        "algorithm": k.algorithm,
+        "matched_via": k.matched_via,
         "usage": k.usage,
         "status": k.status,
         "not_before": pb_time(&k.not_before),

@@ -140,6 +140,8 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
     pb::KeyLookup {
         fingerprint: k.fingerprint,
         key_type: word(&k.key_type),
+        algorithm: k.algorithm,
+        matched_via: word(&k.matched_via),
         usage: word(&k.usage),
         status: word(&k.status),
         not_before: Some(ts(k.not_before)),

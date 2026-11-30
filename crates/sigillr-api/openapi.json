@@ -656,7 +656,7 @@
           {
             "name": "fingerprint",
             "in": "path",
-            "description": "`sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex, case-insensitive",
+            "description": "`sha256:<64 hex>`, `sha256-<64 hex>`, `ssh:<64 hex>`, `ssh-<64 hex>`, bare 64 hex, or OpenSSH's `SHA256:<base64>`; case-insensitive except the base64. 8- and 16-hex key ids and `MD5:` are refused",
             "required": true,
             "schema": {
               "type": "string"
@@ -1574,12 +1574,14 @@
         "required": [
           "fingerprint",
           "key_type",
+          "algorithm",
           "usage",
           "status",
           "not_before",
           "not_after",
           "revoked",
           "issuer",
+          "matched_via",
           "user_id",
           "identity",
           "registry_commit",
@@ -1588,6 +1590,10 @@
           "instance"
         ],
         "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041)."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -1637,6 +1643,10 @@
           "key_type": {
             "$ref": "#/components/schemas/KeyType",
             "description": "x509, ssh or openpgp."
+          },
+          "matched_via": {
+            "$ref": "#/components/schemas/MatchedVia",
+            "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
           "not_after": {
             "type": [
@@ -1731,6 +1741,14 @@
         "enum": [
           "login",
           "signing"
+        ]
+      },
+      "MatchedVia": {
+        "type": "string",
+        "description": "Whether a key lookup matched the key itself or one of its subkeys (FEAT-041).",
+        "enum": [
+          "primary",
+          "subkey"
         ]
       },
       "MtlsAliases": {

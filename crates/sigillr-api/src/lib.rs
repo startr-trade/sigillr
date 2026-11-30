@@ -13,6 +13,7 @@ pub mod docs;
 mod fresh;
 pub mod grpc;
 pub mod health;
+pub mod key_query;
 mod lookup;
 pub mod registry_git;
 #[cfg(feature = "testing")]

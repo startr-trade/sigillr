@@ -103,6 +103,18 @@ pub struct WebSettings {
     pub csrf_key: sigillr_web::CsrfKey,
     /// How long a key ticket stays open.
     pub key_ticket_ttl: Duration,
+    /// How long a signing-key challenge is accepted (`SIGILLR_KEY_CHALLENGE_TTL`, 10m; FEAT-041).
+    pub key_challenge_ttl: Duration,
+    /// Signing-key challenges per identity per hour (`SIGILLR_KEY_CHALLENGES_PER_HOUR`, 10).
+    pub key_challenges_per_hour: u32,
+    /// Keys one identity may hold (`SIGILLR_MAX_KEYS_PER_IDENTITY`, 20).
+    pub max_keys_per_identity: u32,
+    /// The smallest RSA signing key accepted, in bits (`SIGILLR_KEY_MIN_RSA_BITS`, 3072).
+    pub key_min_rsa_bits: u32,
+    /// The largest public key accepted, in bytes (`SIGILLR_KEY_MAX_BYTES`, 65536).
+    pub key_max_bytes: u32,
+    /// The largest signature accepted, in bytes (`SIGILLR_SIG_MAX_BYTES`, 8192).
+    pub sig_max_bytes: u32,
     /// How long requests in flight get at shutdown.
     pub shutdown_grace: Duration,
 }
@@ -838,6 +850,12 @@ impl Config {
             sigillr_web::CsrfKey::from_base64(t).map_err(|_| "must be 32 bytes in base64".into())
         });
         let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
+        let key_challenge_ttl = raw.duration("SIGILLR_KEY_CHALLENGE_TTL");
+        let key_challenges_per_hour = raw.parse("SIGILLR_KEY_CHALLENGES_PER_HOUR", parse::count);
+        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", parse::count);
+        let key_min_rsa_bits = raw.parse("SIGILLR_KEY_MIN_RSA_BITS", parse::count);
+        let key_max_bytes = raw.parse("SIGILLR_KEY_MAX_BYTES", parse::count);
+        let sig_max_bytes = raw.parse("SIGILLR_SIG_MAX_BYTES", parse::count);
         let shutdown_grace = raw.duration("SIGILLR_SHUTDOWN_GRACE");
         let clients_file = raw.text("SIGILLR_CLIENTS_FILE").map(PathBuf::from);
         let dcr_hashes = match raw.text("SIGILLR_DCR_INITIAL_TOKEN_HASHES") {
@@ -1022,6 +1040,12 @@ impl Config {
                 public_roots_file,
                 csrf_key: csrf_key?,
                 key_ticket_ttl: key_ticket_ttl?,
+                key_challenge_ttl: key_challenge_ttl?,
+                key_challenges_per_hour: key_challenges_per_hour?,
+                max_keys_per_identity: max_keys_per_identity?,
+                key_min_rsa_bits: key_min_rsa_bits?,
+                key_max_bytes: key_max_bytes?,
+                sig_max_bytes: sig_max_bytes?,
                 shutdown_grace: shutdown_grace?,
             },
             public_origin,
