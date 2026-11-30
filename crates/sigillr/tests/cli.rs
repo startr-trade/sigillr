@@ -68,14 +68,15 @@ fn sync_without_signers_exits_78() {
 
 /// FEAT-023 T16: `migrate`, `index prepare` and `index status` read their database addresses as
 /// `serve` does: `<NAME>_FILE` is accepted, both forms set is refused (exit 78), and the value is
-/// never printed. The address in the file is not a valid one, so each command fails at once past
-/// the configuration (exit 1, not 78) without any network.
+/// never printed. The address in the file is well formed (MNT-004 checks it at load) but nothing
+/// listens there, so each command fails at once past the configuration (exit 1, not 78) without
+/// any network.
 #[test]
 fn one_off_commands_read_database_url_file() {
     const SECRET: &str = "s3cr3t-pw";
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("db-url");
-    std::fs::write(&file, format!("not-an-address-{SECRET}\n")).unwrap();
+    std::fs::write(&file, format!("postgres://u:{SECRET}@127.0.0.1:1/x\n")).unwrap();
     let missing = dir.path().join("missing");
     let from = dir.path().to_str().unwrap();
     let cmd = |args: &[&str], vars: &[(&str, &std::path::Path)], plain: Option<&str>| {
@@ -230,4 +231,35 @@ async fn jobs_run_runs_one_job_once() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("writer lock"), "{err}");
+}
+
+/// MNT-004 R-1: `sigillr migrate` with verified TLS and no CA file exits with the configuration
+/// code before any connection, naming the CA file setting and both ways out, never the address.
+#[test]
+fn migrate_without_ca_file_exits_config() {
+    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
+        .arg("migrate")
+        .env_clear()
+        .env(
+            "SIGILLR_PRIVATE_DATABASE_URL",
+            "postgres://u:pw-secret@127.0.0.1:1/x",
+        )
+        .env("SIGILLR_PRIVATE_DATABASE_TLS", "verify-full")
+        .output()
+        .expect("sigillr binary runs");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(78), "{said}");
+    assert!(
+        said.contains(
+            "missing setting SIGILLR_PRIVATE_DATABASE_CA_FILE \
+             (required while SIGILLR_PRIVATE_DATABASE_TLS is verify-full; give the CA file, \
+             or set SIGILLR_PRIVATE_DATABASE_TLS to off for a connection without TLS)"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("pw-secret"), "{said}");
 }

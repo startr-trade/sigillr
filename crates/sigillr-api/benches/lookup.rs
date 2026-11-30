@@ -80,9 +80,10 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
         .expect("register");
     let db = TestDb::new();
     let ix = rt
-        .block_on(Index::connect(IndexConfig::new(SecretString::from(
-            db.url().to_owned(),
-        ))))
+        .block_on(Index::connect(IndexConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        )))
         .expect("connect");
     let reader = tr.registry().reader().clone();
     rt.block_on(ix.ensure(&reader, tr.registry().head()))

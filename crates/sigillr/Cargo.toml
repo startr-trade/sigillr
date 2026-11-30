@@ -21,6 +21,7 @@ sigillr-account = { workspace = true }
 sigillr-api = { workspace = true }
 sigillr-audit = { workspace = true }
 sigillr-index = { workspace = true }
+sigillr-pg = { workspace = true }
 sigillr-model = { workspace = true }
 sigillr-oidc = { workspace = true }
 sigillr-pki = { workspace = true }

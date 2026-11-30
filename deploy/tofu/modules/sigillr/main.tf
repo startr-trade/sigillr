@@ -14,14 +14,31 @@ locals {
   # Each manifest with the IMAGE_TAG sentinel, the namespace and the TLS Secret name filled in.
   raw = {
     for name in concat(["configmap", "pvc", "sync-configmap", "migrate-pvc", "migrate-job", "deployment", "service"], local.dev_files) :
-    name => replace(replace(replace(replace(replace(replace(
+    name => replace(replace(replace(replace(replace(replace(replace(
       file("${local.dir}/${name}.yaml"),
       "IMAGE_TAG", var.image_tag),
       "namespace: sigillr\n", "namespace: ${var.namespace}\n"),
       "secretName: sigillr-tls\n", "secretName: ${var.tls_secret_name}\n"),
       "secretName: sigillr-login-tls\n", "secretName: ${var.login_tls_secret_name}\n"),
       "secretName: sigillr\n", "secretName: ${var.secret_name}\n"),
-    "secretKeyRef: { name: sigillr,", "secretKeyRef: { name: ${var.secret_name},")
+      "secretKeyRef: { name: sigillr,", "secretKeyRef: { name: ${var.secret_name},"),
+      # MNT-004: the database CA ConfigMap the Deployment and the Jobs mount (optional).
+    "name: sigillr-db-ca\n", "name: ${local.database_ca_configmap}\n")
+  }
+
+  database_ca_configmap = var.database_ca_configmap == "" ? "sigillr-db-ca" : var.database_ca_configmap
+
+  # MNT-004: TLS to both databases is one variable. verify-full sets both TLS rows and both CA
+  # file rows (the CA ConfigMap is mounted at /run/sigillr-db-ca); off sets both TLS rows to off
+  # and no CA row, since a CA file is refused while TLS is off.
+  database_tls_rows = var.database_tls == "verify-full" ? {
+    SIGILLR_INDEX_DATABASE_TLS       = "verify-full"
+    SIGILLR_INDEX_DATABASE_CA_FILE   = "/run/sigillr-db-ca/ca.crt"
+    SIGILLR_PRIVATE_DATABASE_TLS     = "verify-full"
+    SIGILLR_PRIVATE_DATABASE_CA_FILE = "/run/sigillr-db-ca/ca.crt"
+    } : {
+    SIGILLR_INDEX_DATABASE_TLS   = "off"
+    SIGILLR_PRIVATE_DATABASE_TLS = "off"
   }
   doc = { for name, text in local.raw : name => yamldecode(text) }
 
@@ -32,7 +49,7 @@ locals {
     data = merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    })
+    }, local.database_tls_rows)
   })
 
   # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the
@@ -82,6 +99,18 @@ resource "kubernetes_manifest" "namespace" {
 resource "kubernetes_manifest" "configmap" {
   manifest   = local.configmap
   depends_on = [kubernetes_manifest.namespace]
+
+  # MNT-004: rules across variables (OpenTofu 1.8 validations see only their own variable).
+  lifecycle {
+    precondition {
+      condition     = var.database_tls != "verify-full" || length(trimspace(var.database_ca_configmap)) > 0
+      error_message = "database_ca_configmap must name the ConfigMap holding the database's CA certificate (key ca.crt) when database_tls is verify-full."
+    }
+    precondition {
+      condition     = !(var.database_tls == "verify-full" && var.dev_postgres)
+      error_message = "database_tls = \"verify-full\" cannot be used with dev_postgres: the development PostgreSQL has no TLS."
+    }
+  }
 }
 
 resource "kubernetes_manifest" "pvc" {

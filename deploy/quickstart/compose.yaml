@@ -22,6 +22,9 @@ services:
       SIGILLR_REGISTRY_SIGNING_KEY_FILE: /run/secrets/sigillr/registry-signing-key
       SIGILLR_INDEX_DATABASE_URL_FILE: /run/secrets/sigillr/database-url
       SIGILLR_PRIVATE_DATABASE_URL_FILE: /run/secrets/sigillr/database-url
+      # MNT-004: the quickstart's PostgreSQL runs on the same machine and internal network; no TLS needed.
+      SIGILLR_INDEX_DATABASE_TLS: "off"
+      SIGILLR_PRIVATE_DATABASE_TLS: "off"
       SIGILLR_PUBLIC_ORIGIN: https://sigillr.localhost:${QS_PORT:?}
       SIGILLR_CERT_ORIGIN: https://login.sigillr.localhost:${QS_PORT:?}
       SIGILLR_LISTEN: 0.0.0.0:8443

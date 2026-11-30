@@ -32,6 +32,10 @@ module "sigillr" {
   tls_secret_name       = var.tls_secret_name
   login_tls_secret_name = var.login_tls_secret_name
 
+  # MNT-004: verified TLS to the operator's PostgreSQL; its CA certificate in this ConfigMap.
+  database_tls          = var.database_tls
+  database_ca_configmap = var.database_ca_configmap
+
   # FTR-008: what the migration Job's sync pins, and its own claim.
   registry_allowed_signers   = var.registry_allowed_signers
   sync_ca_pem                = var.sync_ca_pem

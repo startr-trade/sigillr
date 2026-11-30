@@ -37,9 +37,10 @@ fn rebuild_at_size(c: &mut Criterion) {
         register_n(tr.registry(), n, now);
         let db = TestDb::new();
         let ix = rt
-            .block_on(Index::connect(IndexConfig::new(SecretString::from(
-                db.url().to_owned(),
-            ))))
+            .block_on(Index::connect(IndexConfig::new(
+                SecretString::from(db.url().to_owned()),
+                db.tls(),
+            )))
             .expect("connect");
         let head = tr.registry().head();
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
@@ -65,9 +66,10 @@ fn apply_one_commit(c: &mut Criterion) {
         register_n(tr.registry(), n, now);
         let db = TestDb::new();
         let ix = rt
-            .block_on(Index::connect(IndexConfig::new(SecretString::from(
-                db.url().to_owned(),
-            ))))
+            .block_on(Index::connect(IndexConfig::new(
+                SecretString::from(db.url().to_owned()),
+                db.tls(),
+            )))
             .expect("connect");
         rt.block_on(ix.ensure(tr.registry().reader(), tr.registry().head()))
             .expect("ensure");

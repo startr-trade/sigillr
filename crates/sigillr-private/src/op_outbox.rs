@@ -8,11 +8,11 @@
 //! secret.
 
 use sigillr_model::UserId;
-use sqlx::{PgConnection, PgPool, Row as _};
+use sigillr_pg::{GenericClient, Pool, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 /// A row to queue.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,52 +50,58 @@ pub struct OutboxRow {
 
 /// Inserts `row` inside the caller's transaction `tx`.
 pub(crate) async fn insert_in(
-    tx: &mut PgConnection,
+    tx: &impl GenericClient,
     row: &NewOutboxRow,
 ) -> Result<(), PrivateError> {
-    sqlx::query(
-        "INSERT INTO op_outbox (id, user_id, kind, payload, created_at) VALUES ($1, $2, $3, $4, $5)",
+    let st = tx
+        .prepare_cached(
+            "INSERT INTO op_outbox (id, user_id, kind, payload, created_at) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .await?;
+    tx.execute(
+        &st,
+        &[
+            &row.id,
+            &row.user_id.as_str(),
+            &row.kind,
+            &row.payload,
+            &row.created_at,
+        ],
     )
-    .bind(row.id)
-    .bind(row.user_id.as_str())
-    .bind(&row.kind)
-    .bind(&row.payload)
-    .bind(row.created_at)
-    .execute(tx)
     .await?;
     Ok(())
 }
 
-fn row_of(r: &sqlx::postgres::PgRow) -> Result<OutboxRow, PrivateError> {
-    let user: String = r.try_get("user_id")?;
+fn row_of(r: &Row) -> Result<OutboxRow, PrivateError> {
+    let user: String = col(r, "user_id")?;
     Ok(OutboxRow {
-        id: r.try_get("id")?,
+        id: col(r, "id")?,
         user_id: UserId::from_registry(&user)
             .map_err(|e| PrivateError::Corrupt(format!("user_id {user:?}: {e}")))?,
-        kind: r.try_get("kind")?,
-        payload: r.try_get("payload")?,
-        created_at: r.try_get("created_at")?,
-        committed_at: r.try_get("committed_at")?,
-        attempts: r.try_get("attempts")?,
+        kind: col(r, "kind")?,
+        payload: col(r, "payload")?,
+        created_at: col(r, "created_at")?,
+        committed_at: col(r, "committed_at")?,
+        attempts: col(r, "attempts")?,
     })
 }
 
 /// The op outbox table.
 #[derive(Debug, Clone, Copy)]
 pub struct OpOutbox<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> OpOutbox<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         OpOutbox { pool }
     }
 
     /// Queues `row` on its own (outside any other change); tests and tools only. A change and
     /// its operation are queued together through the change's own transaction.
     pub async fn insert(&self, row: &NewOutboxRow) -> Result<(), PrivateError> {
-        let mut conn = self.pool.acquire().await?;
-        insert_in(&mut conn, row).await
+        let conn = self.pool.get().await?;
+        insert_in(&conn, row).await
     }
 
     /// Up to `limit` rows not yet committed, of `user` or of everyone, oldest first (queue order:
@@ -106,48 +112,51 @@ impl<'a> OpOutbox<'a> {
         user: Option<&UserId>,
         limit: i64,
     ) -> Result<Vec<OutboxRow>, PrivateError> {
-        let rows = sqlx::query(
-            "SELECT id, user_id, kind, payload, created_at, committed_at, attempts FROM op_outbox \
-             WHERE committed_at IS NULL AND ($1::text IS NULL OR user_id = $1) \
-             ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED",
-        )
-        .bind(user.map(UserId::as_str))
-        .bind(limit)
-        .fetch_all(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT id, user_id, kind, payload, created_at, committed_at, attempts FROM op_outbox \
+                 WHERE committed_at IS NULL AND ($1::text IS NULL OR user_id = $1) \
+                 ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED",
+            )
+            .await?;
+        let user: Option<&str> = user.map(UserId::as_str);
+        let rows = c.query(&st, &[&user, &limit]).await?;
         rows.iter().map(row_of).collect()
     }
 
     /// Marks row `id` committed at `now`.
     pub async fn mark_committed(&self, id: Uuid, now: OffsetDateTime) -> Result<(), PrivateError> {
-        sqlx::query(
-            "UPDATE op_outbox SET committed_at = $2 WHERE id = $1 AND committed_at IS NULL",
-        )
-        .bind(id)
-        .bind(now)
-        .execute(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE op_outbox SET committed_at = $2 WHERE id = $1 AND committed_at IS NULL",
+            )
+            .await?;
+        c.execute(&st, &[&id, &now]).await?;
         Ok(())
     }
 
     /// Counts one more failed commit of row `id`.
     pub async fn bump_attempts(&self, id: Uuid) -> Result<(), PrivateError> {
-        sqlx::query("UPDATE op_outbox SET attempts = attempts + 1 WHERE id = $1")
-            .bind(id)
-            .execute(self.pool)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("UPDATE op_outbox SET attempts = attempts + 1 WHERE id = $1")
             .await?;
+        c.execute(&st, &[&id]).await?;
         Ok(())
     }
 
     /// Row `id`, committed or not.
     pub async fn get(&self, id: Uuid) -> Result<Option<OutboxRow>, PrivateError> {
-        let row = sqlx::query(
-            "SELECT id, user_id, kind, payload, created_at, committed_at, attempts FROM op_outbox \
-             WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT id, user_id, kind, payload, created_at, committed_at, attempts FROM op_outbox \
+                 WHERE id = $1",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&id]).await?;
         row.as_ref().map(row_of).transpose()
     }
 }
@@ -183,7 +192,7 @@ mod tests {
     #[ignore = "needs PostgreSQL: make test-pg"]
     async fn op_outbox_flush_commits_in_order_and_retries() {
         let db = TestDb::new();
-        let cfg = || PrivateConfig::new(SecretString::from(db.url().to_owned()));
+        let cfg = || PrivateConfig::new(SecretString::from(db.url().to_owned()), db.tls());
         let s = PrivateStore::connect(cfg()).await.expect("connect");
         s.migrate().await.expect("migrate");
         s.migrate().await.expect("migrations run twice");

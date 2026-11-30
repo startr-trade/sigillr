@@ -9,14 +9,14 @@
 //! the registry writer. Later items add their private tables as `NNNN_<name>.sql` migrations and
 //! a module here.
 
-use std::str::FromStr;
+use std::fmt;
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use sigillr_model::UserId;
-use sqlx::PgPool;
-use sqlx::migrate::{MigrateError, Migrator};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, Row, SearchPath};
 use time::{Duration, OffsetDateTime};
+use tokio_postgres::row::RowIndex;
+use tokio_postgres::types::FromSql;
 
 mod access_tokens;
 mod auth_txns;
@@ -27,6 +27,8 @@ mod grants;
 mod key_tickets;
 mod lock;
 mod logout_outbox;
+#[doc(hidden)]
+pub mod migrate;
 mod oidc_clients;
 mod op_outbox;
 mod passkeys;
@@ -82,14 +84,13 @@ pub const DEFAULT_MAX_CONNECTIONS: u32 = 5;
 /// 2026-11-22 (Q-26).
 pub const DEFAULT_KEEP_ENDED_GRANTS: Duration = Duration::days(30);
 
-/// The migrations embedded in the binary; the migration job (`sigillr migrate`) applies them.
-static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
-
 /// How to reach the private store.
 #[derive(Debug, Clone)]
 pub struct PrivateConfig {
     /// The PostgreSQL URL, from the environment or a Secret file (B-045, B-046).
     pub database_url: SecretString,
+    /// Verified TLS to the database, or none (MNT-004).
+    pub tls: DbTls,
     /// The pool size.
     pub max_connections: u32,
     /// How long an ended (revoked or expired) grant row is kept before `purge` deletes it.
@@ -97,10 +98,12 @@ pub struct PrivateConfig {
 }
 
 impl PrivateConfig {
-    /// A configuration for `database_url` with the default pool size and retention.
-    pub fn new(database_url: SecretString) -> PrivateConfig {
+    /// A configuration for `database_url` under `tls` with the default pool size and
+    /// retention.
+    pub fn new(database_url: SecretString, tls: DbTls) -> PrivateConfig {
         PrivateConfig {
             database_url,
+            tls,
             max_connections: DEFAULT_MAX_CONNECTIONS,
             keep_ended_grants: DEFAULT_KEEP_ENDED_GRANTS,
         }
@@ -112,7 +115,10 @@ impl PrivateConfig {
 pub enum PrivateError {
     /// The database cannot be reached or a statement failed for a reason outside our data.
     #[error("the private store is unavailable: {0}")]
-    Unavailable(#[source] sqlx::Error),
+    Unavailable(#[source] DbError),
+    /// The database URL or TLS setting is refused (no connection was tried).
+    #[error("the private store database setting is refused: {0}")]
+    Config(#[source] DbConfigError),
     /// Embedded migrations that the database has not applied yet.
     #[error("the private store has pending migrations: {pending:?}")]
     NotMigrated {
@@ -128,53 +134,80 @@ pub enum PrivateError {
     Corrupt(String),
 }
 
-impl From<sqlx::Error> for PrivateError {
-    fn from(e: sqlx::Error) -> Self {
-        match e {
-            sqlx::Error::Database(ref d)
-                if d.is_unique_violation() || d.is_foreign_key_violation() =>
-            {
-                PrivateError::Conflict(d.message().to_owned())
-            }
-            sqlx::Error::Decode(ref d) => PrivateError::Corrupt(d.to_string()),
-            sqlx::Error::ColumnDecode {
-                ref index,
-                ref source,
-            } => PrivateError::Corrupt(format!("column {index}: {source}")),
-            other => PrivateError::Unavailable(other),
+impl From<DbError> for PrivateError {
+    fn from(e: DbError) -> Self {
+        if e.is_unique_violation() || e.is_foreign_key_violation() {
+            return PrivateError::Conflict(e.message().unwrap_or_default().to_owned());
         }
+        PrivateError::Unavailable(e)
     }
 }
 
-impl From<MigrateError> for PrivateError {
-    fn from(e: MigrateError) -> Self {
-        match e {
-            MigrateError::Execute(e) => PrivateError::Unavailable(e),
-            other => PrivateError::Conflict(other.to_string()),
-        }
+impl From<tokio_postgres::Error> for PrivateError {
+    fn from(e: tokio_postgres::Error) -> Self {
+        PrivateError::from(DbError::from(e))
     }
+}
+
+impl From<sigillr_pg::PoolError> for PrivateError {
+    fn from(e: sigillr_pg::PoolError) -> Self {
+        PrivateError::from(DbError::from(e))
+    }
+}
+
+/// Column `c` of `row` as a `T`; a value that does not decode is `Corrupt`, as sqlx's
+/// `ColumnDecode` was.
+pub(crate) fn col<'a, I, T>(row: &'a Row, c: I) -> Result<T, PrivateError>
+where
+    I: RowIndex + fmt::Display,
+    T: FromSql<'a>,
+{
+    row.try_get(&c).map_err(|e| {
+        let reason = std::error::Error::source(&e).map_or_else(|| e.to_string(), |s| s.to_string());
+        PrivateError::Corrupt(format!("column {c}: {reason}"))
+    })
 }
 
 /// The private store: a pool on the `sigillr_private` schema. Cheap to clone.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PrivateStore {
-    pool: PgPool,
+    pool: Pool,
     keep_ended_grants: Duration,
+}
+
+/// No pool or configuration detail is printed, so no URL can be (B-031).
+impl fmt::Debug for PrivateStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PrivateStore")
+            .field("keep_ended_grants", &self.keep_ended_grants)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The pool for `cfg`; it makes no connection.
+fn store_pool(cfg: &PrivateConfig) -> Result<Pool, PrivateError> {
+    sigillr_pg::pool(
+        &cfg.database_url,
+        &cfg.tls,
+        PoolOptions {
+            name: "private store",
+            max_size: cfg.max_connections.max(1) as usize,
+            search_path: SearchPath::Startup("sigillr_private,pg_catalog"),
+        },
+    )
+    .map_err(PrivateError::Config)
 }
 
 impl PrivateStore {
     /// Connects, creates the schema if it does not exist, and makes every connection use
     /// `search_path = sigillr_private, pg_catalog`.
     pub async fn connect(cfg: PrivateConfig) -> Result<Self, PrivateError> {
-        let opts = PgConnectOptions::from_str(cfg.database_url.expose_secret())?
-            .options([("search_path", format!("{SCHEMA},pg_catalog"))]);
-        let pool = PgPoolOptions::new()
-            .max_connections(cfg.max_connections.max(1))
-            .connect_with(opts)
+        let pool = store_pool(&cfg)?;
+        let first = sigillr_pg::first_connection(&pool).await?;
+        first
+            .batch_execute("CREATE SCHEMA IF NOT EXISTS sigillr_private")
             .await?;
-        sqlx::query("CREATE SCHEMA IF NOT EXISTS sigillr_private")
-            .execute(&pool)
-            .await?;
+        drop(first);
         Ok(PrivateStore {
             pool,
             keep_ended_grants: cfg.keep_ended_grants,
@@ -183,13 +216,9 @@ impl PrivateStore {
 
     /// Like [`PrivateStore::connect`] (the same pool settings) but makes no connection until
     /// first use, so the service can start while the private store is unreachable. The schema
-    /// is created by [`PrivateStore::migrate`]. Needs a Tokio runtime.
+    /// is created by [`PrivateStore::migrate`].
     pub fn connect_lazy(cfg: PrivateConfig) -> Result<Self, PrivateError> {
-        let opts = PgConnectOptions::from_str(cfg.database_url.expose_secret())?
-            .options([("search_path", format!("{SCHEMA},pg_catalog"))]);
-        let pool = PgPoolOptions::new()
-            .max_connections(cfg.max_connections.max(1))
-            .connect_lazy_with(opts);
+        let pool = store_pool(&cfg)?;
         Ok(PrivateStore {
             pool,
             keep_ended_grants: cfg.keep_ended_grants,
@@ -198,20 +227,15 @@ impl PrivateStore {
 
     /// Applies every embedded migration not yet applied. The migration job calls it.
     pub async fn migrate(&self) -> Result<(), PrivateError> {
-        sqlx::query("CREATE SCHEMA IF NOT EXISTS sigillr_private")
-            .execute(&self.pool)
-            .await?;
-        MIGRATOR.run(&self.pool).await?;
-        Ok(())
+        migrate::run(&self.pool).await
     }
 
     /// At service start: `NotMigrated` naming the versions if any embedded migration is not
     /// applied.
     pub async fn check_migrated(&self) -> Result<(), PrivateError> {
         let applied = self.applied_versions().await?;
-        let pending: Vec<i64> = MIGRATOR
+        let pending: Vec<i64> = migrate::MIGRATIONS
             .iter()
-            .filter(|m| m.migration_type.is_up_migration())
             .map(|m| m.version)
             .filter(|v| !applied.contains(v))
             .collect();
@@ -224,27 +248,23 @@ impl PrivateStore {
 
     /// The versions of every embedded migration, in order.
     pub fn migration_versions() -> Vec<i64> {
-        MIGRATOR
-            .iter()
-            .filter(|m| m.migration_type.is_up_migration())
-            .map(|m| m.version)
-            .collect()
+        migrate::MIGRATIONS.iter().map(|m| m.version).collect()
     }
 
     /// The versions applied successfully, from sqlx's bookkeeping table in our schema.
     async fn applied_versions(&self) -> Result<Vec<i64>, PrivateError> {
-        let exists: Option<String> =
-            sqlx::query_scalar("SELECT to_regclass('sigillr_private._sqlx_migrations')::text")
-                .fetch_one(&self.pool)
-                .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("SELECT to_regclass('sigillr_private._sqlx_migrations')::text")
+            .await?;
+        let exists: Option<String> = col(&c.query_one(&st, &[]).await?, 0)?;
         if exists.is_none() {
             return Ok(Vec::new());
         }
-        Ok(sqlx::query_scalar(
-            "SELECT version FROM _sqlx_migrations WHERE success ORDER BY version",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+        let st = c
+            .prepare_cached("SELECT version FROM _sqlx_migrations WHERE success ORDER BY version")
+            .await?;
+        c.query(&st, &[]).await?.iter().map(|r| col(r, 0)).collect()
     }
 
     /// The grants and their consents.
@@ -280,37 +300,46 @@ impl PrivateStore {
     /// children first by their foreign keys. A later item adds no line here; it gives its table
     /// a `user_id` column, or `ON DELETE CASCADE` from a table that has one.
     pub async fn delete_user(&self, user_id: &UserId) -> Result<u64, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT c.table_name::text FROM information_schema.columns c \
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "SELECT c.table_name::text FROM information_schema.columns c \
              JOIN information_schema.tables t \
                ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
              WHERE c.table_schema = 'sigillr_private' AND c.column_name = 'user_id' \
                AND t.table_type = 'BASE TABLE' ORDER BY 1",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+            )
+            .await?;
+        let tables: Vec<String> = tx
+            .query(&st, &[])
+            .await?
+            .iter()
+            .map(|r| col(r, 0))
+            .collect::<Result<_, _>>()?;
         // (child, parent): child has a foreign key referencing parent.
-        let edges: Vec<(String, String)> = sqlx::query_as(
-            "SELECT ch.relname::text, pa.relname::text FROM pg_constraint k \
+        let st = tx
+            .prepare_cached(
+                "SELECT ch.relname::text, pa.relname::text FROM pg_constraint k \
              JOIN pg_class ch ON ch.oid = k.conrelid \
              JOIN pg_class pa ON pa.oid = k.confrelid \
              JOIN pg_namespace n ON n.oid = ch.relnamespace \
              WHERE k.contype = 'f' AND n.nspname = 'sigillr_private' AND ch.oid <> pa.oid",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+            )
+            .await?;
+        let edges: Vec<(String, String)> = tx
+            .query(&st, &[])
+            .await?
+            .iter()
+            .map(|r| Ok((col(r, 0)?, col(r, 1)?)))
+            .collect::<Result<_, PrivateError>>()?;
         let mut deleted = 0u64;
         for table in children_first(&tables, &edges)? {
             let sql = format!(
                 "DELETE FROM \"{}\" WHERE user_id = $1",
                 table.replace('"', "\"\"")
             );
-            deleted += sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.as_str())
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+            deleted += tx.execute(sql.as_str(), &[&user_id.as_str()]).await?;
         }
         tx.commit().await?;
         tracing::info!(rows = deleted, "deleted a user's private data");
@@ -346,6 +375,7 @@ impl PrivateStore {
     /// pushed authorisation requests (used or not) and replay entries, and access-token rows that expired more than a day before `now`.
     /// Idempotent. Returns how many rows it deleted.
     pub async fn oidc_gc(&self, now: OffsetDateTime) -> Result<u64, PrivateError> {
+        let c = self.pool.get().await?;
         let mut n = 0;
         for sql in [
             "DELETE FROM oidc_codes WHERE expires_at < $1",
@@ -353,17 +383,13 @@ impl PrivateStore {
             "DELETE FROM oauth_replay WHERE expires_at < $1",
             "DELETE FROM oidc_pushed_requests WHERE expires_at < $1",
         ] {
-            n += sqlx::query(sql)
-                .bind(now)
-                .execute(&self.pool)
-                .await?
-                .rows_affected();
+            let st = c.prepare_cached(sql).await?;
+            n += c.execute(&st, &[&now]).await?;
         }
-        n += sqlx::query("DELETE FROM access_tokens WHERE expires_at < $1")
-            .bind(now - Duration::days(1))
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        let st = c
+            .prepare_cached("DELETE FROM access_tokens WHERE expires_at < $1")
+            .await?;
+        n += c.execute(&st, &[&(now - Duration::days(1))]).await?;
         tracing::info!(rows = n, "oidc-gc deleted expired flow rows");
         Ok(n)
     }

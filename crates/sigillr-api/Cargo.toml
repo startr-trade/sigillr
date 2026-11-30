@@ -46,8 +46,9 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["m
 secrecy.workspace = true
 sigillr-client.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
 sigillr-testkit.workspace = true
+# tests/registry_git.rs uses `time::macros` (it came through sqlx's features before MNT-004)
+time = { workspace = true, features = ["macros"] }
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 

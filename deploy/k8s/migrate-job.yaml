@@ -59,6 +59,15 @@ spec:
               value: /var/lib/sigillr-migrate/registry.git
             - name: TMPDIR
               value: /tmp
+            # MNT-004: TLS to each database (off unless ConfigMap sigillr says verify-full) and its CA.
+            - name: SIGILLR_INDEX_DATABASE_TLS
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_TLS, optional: true } }
+            - name: SIGILLR_INDEX_DATABASE_CA_FILE
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_CA_FILE, optional: true } }
+            - name: SIGILLR_PRIVATE_DATABASE_TLS
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_TLS, optional: true } }
+            - name: SIGILLR_PRIVATE_DATABASE_CA_FILE
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_CA_FILE, optional: true } }
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -80,6 +89,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
             - { name: sync, mountPath: /etc/sigillr-sync, readOnly: true }
             - { name: copy, mountPath: /var/lib/sigillr-migrate }
+            - { name: db-ca, mountPath: /run/sigillr-db-ca, readOnly: true }
       volumes:
         # Just the two database addresses of Secret sigillr: no signing key, no TLS key.
         - name: database
@@ -99,3 +109,8 @@ spec:
         - name: copy
           persistentVolumeClaim:
             claimName: sigillr-migrate-copy
+        # MNT-004: the database's CA certificate (public), as the Deployment mounts it.
+        - name: db-ca
+          configMap:
+            name: sigillr-db-ca
+            optional: true

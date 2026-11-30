@@ -67,3 +67,15 @@ variable "migrate_copy_storage_class" {
   type        = string
   default     = ""
 }
+
+variable "database_tls" {
+  description = "TLS to PostgreSQL: \"verify-full\" for a managed or remote database (this example), or \"off\" for one on a network you alone control."
+  type        = string
+  default     = "verify-full"
+}
+
+variable "database_ca_configmap" {
+  description = "The ConfigMap holding the database's CA certificate (key ca.crt), created beforehand; see the README's prerequisites."
+  type        = string
+  default     = "sigillr-db-ca"
+}

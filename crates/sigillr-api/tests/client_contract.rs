@@ -89,7 +89,7 @@ fn round_trips<T: DeserializeOwned + Serialize>(what: &str, body: &Value) -> T {
 async fn client_wire_round_trips_api_answers() {
     let tr = TempRegistry::new();
     let db = TestDb::new();
-    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect");
     let reg = tr.registry();

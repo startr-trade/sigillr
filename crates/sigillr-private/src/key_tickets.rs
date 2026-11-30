@@ -9,12 +9,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use sigillr_model::{Fingerprint, UserId};
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sigillr_pg::{Pool, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 /// Wrong codes against one ticket that void it.
 pub const MAX_CLAIM_ATTEMPTS: i32 = 5;
@@ -155,51 +154,59 @@ pub enum ClaimOutcome {
 /// The key tickets table.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyTickets<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
-fn ticket_from_row(row: &PgRow) -> Result<KeyTicket, PrivateError> {
-    let user: String = row.try_get("user_id")?;
-    let by: String = row.try_get("created_by")?;
-    let fp: Option<String> = row.try_get("claimed_fp")?;
-    let state: String = row.try_get("state")?;
+fn ticket_from_row(row: &Row) -> Result<KeyTicket, PrivateError> {
+    let user: String = col(row, "user_id")?;
+    let by: String = col(row, "created_by")?;
+    let fp: Option<String> = col(row, "claimed_fp")?;
+    let state: String = col(row, "state")?;
     let fingerprint = |s: &str| {
         Fingerprint::from_str(s)
             .map_err(|e| PrivateError::Corrupt(format!("fingerprint {s:?}: {e}")))
     };
     Ok(KeyTicket {
-        id: TicketId(row.try_get("id")?),
+        id: TicketId(col(row, "id")?),
         user_id: UserId::from_registry(&user)
             .map_err(|e| PrivateError::Corrupt(format!("user_id {user:?}: {e}")))?,
         created_by: fingerprint(&by)?,
-        created_at: row.try_get("created_at")?,
-        expires_at: row.try_get("expires_at")?,
-        claim_attempts: row.try_get("claim_attempts")?,
+        created_at: col(row, "created_at")?,
+        expires_at: col(row, "expires_at")?,
+        claim_attempts: col(row, "claim_attempts")?,
         claimed_fp: fp.as_deref().map(fingerprint).transpose()?,
-        claimed_key: row.try_get("claimed_key")?,
+        claimed_key: col(row, "claimed_key")?,
         state: TicketState::parse(&state)
             .ok_or_else(|| PrivateError::Corrupt(format!("unknown ticket state {state:?}")))?,
     })
 }
 
 impl<'a> KeyTickets<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         KeyTickets { pool }
     }
 
     /// Stores a new open ticket. `Conflict` if the id or the code hash is in use.
     pub async fn open(&self, t: &NewTicket) -> Result<(), PrivateError> {
-        sqlx::query(
-            "INSERT INTO key_tickets (id, user_id, code_hash, created_by, created_at, \
-             expires_at, state) VALUES ($1, $2, $3, $4, $5, $6, 'open')",
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO key_tickets (id, user_id, code_hash, created_by, created_at, \
+                 expires_at, state) VALUES ($1, $2, $3, $4, $5, $6, 'open')",
+            )
+            .await?;
+        let created_by = t.created_by.to_string();
+        c.execute(
+            &st,
+            &[
+                &t.id.0,
+                &t.user_id.as_str(),
+                &&t.code_hash[..],
+                &created_by,
+                &t.created_at,
+                &t.expires_at,
+            ],
         )
-        .bind(t.id.0)
-        .bind(t.user_id.as_str())
-        .bind(&t.code_hash[..])
-        .bind(t.created_by.to_string())
-        .bind(t.created_at)
-        .bind(t.expires_at)
-        .execute(self.pool)
         .await?;
         Ok(())
     }
@@ -207,9 +214,8 @@ impl<'a> KeyTickets<'a> {
     /// The ticket with `id`, in any state.
     pub async fn get(&self, id: TicketId) -> Result<Option<KeyTicket>, PrivateError> {
         let sql = format!("SELECT {COLUMNS} FROM key_tickets WHERE id = $1");
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(id.0)
-            .fetch_optional(self.pool)
+        let c = self.pool.get().await?;
+        c.query_opt(sql.as_str(), &[&id.0])
             .await?
             .as_ref()
             .map(ticket_from_row)
@@ -227,49 +233,48 @@ impl<'a> KeyTickets<'a> {
         key_json: &str,
         now: OffsetDateTime,
     ) -> Result<ClaimOutcome, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let row = sqlx::query(
-            "SELECT code_hash, expires_at, claim_attempts, state FROM key_tickets \
-             WHERE id = $1 FOR UPDATE",
-        )
-        .bind(id.0)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "SELECT code_hash, expires_at, claim_attempts, state FROM key_tickets \
+                 WHERE id = $1 FOR UPDATE",
+            )
+            .await?;
+        let row = tx.query_opt(&st, &[&id.0]).await?;
         let Some(row) = row else {
             return Ok(ClaimOutcome::NotOpen);
         };
-        let state: String = row.try_get("state")?;
+        let state: String = col(&row, "state")?;
         if state != TicketState::Open.as_str() {
             return Ok(ClaimOutcome::NotOpen);
         }
-        let expires_at: OffsetDateTime = row.try_get("expires_at")?;
+        let expires_at: OffsetDateTime = col(&row, "expires_at")?;
         if expires_at <= now {
             return Ok(ClaimOutcome::Expired);
         }
-        let stored: Vec<u8> = row.try_get("code_hash")?;
+        let stored: Vec<u8> = col(&row, "code_hash")?;
         let outcome = if stored.as_slice() == code_hash.as_slice() {
-            sqlx::query(
-                "UPDATE key_tickets SET state = 'claimed', claimed_fp = $2, \
-                 claimed_key = $3::jsonb WHERE id = $1",
-            )
-            .bind(id.0)
-            .bind(fp.to_string())
-            .bind(key_json)
-            .execute(&mut *tx)
-            .await?;
+            let st = tx
+                .prepare_cached(
+                    "UPDATE key_tickets SET state = 'claimed', claimed_fp = $2, \
+                     claimed_key = $3::text::jsonb WHERE id = $1",
+                )
+                .await?;
+            let fp = fp.to_string();
+            tx.execute(&st, &[&id.0, &fp, &key_json]).await?;
             ClaimOutcome::Claimed
         } else {
-            let attempts: i32 = row.try_get::<i32, _>("claim_attempts")? + 1;
+            let prior: i32 = col(&row, "claim_attempts")?;
+            let attempts = prior + 1;
             let void = attempts >= MAX_CLAIM_ATTEMPTS;
-            sqlx::query(
-                "UPDATE key_tickets SET claim_attempts = $2, \
-                 state = CASE WHEN $3 THEN 'void' ELSE state END WHERE id = $1",
-            )
-            .bind(id.0)
-            .bind(attempts)
-            .bind(void)
-            .execute(&mut *tx)
-            .await?;
+            let st = tx
+                .prepare_cached(
+                    "UPDATE key_tickets SET claim_attempts = $2, \
+                     state = CASE WHEN $3::boolean THEN 'void' ELSE state END WHERE id = $1",
+                )
+                .await?;
+            tx.execute(&st, &[&id.0, &attempts, &void]).await?;
             if void {
                 ClaimOutcome::Voided
             } else {
@@ -291,10 +296,8 @@ impl<'a> KeyTickets<'a> {
             "SELECT {COLUMNS} FROM key_tickets WHERE user_id = $1 AND state = 'claimed' \
              AND expires_at > $2 ORDER BY created_at, id"
         );
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(user_id.as_str())
-            .bind(now)
-            .fetch_all(self.pool)
+        let c = self.pool.get().await?;
+        c.query(sql.as_str(), &[&user_id.as_str(), &now])
             .await?
             .iter()
             .map(ticket_from_row)
@@ -308,40 +311,39 @@ impl<'a> KeyTickets<'a> {
         id: TicketId,
         user_id: &UserId,
     ) -> Result<bool, PrivateError> {
-        let done = sqlx::query(
-            "UPDATE key_tickets SET state = 'confirmed' \
-             WHERE id = $1 AND user_id = $2 AND state = 'claimed'",
-        )
-        .bind(id.0)
-        .bind(user_id.as_str())
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE key_tickets SET state = 'confirmed' \
+                 WHERE id = $1 AND user_id = $2 AND state = 'claimed'",
+            )
+            .await?;
+        let done = c.execute(&st, &[&id.0, &user_id.as_str()]).await?;
         Ok(done == 1)
     }
 
     /// Sets a confirmed ticket back to `claimed`, after its bind commit failed.
     pub async fn undo_confirm(&self, id: TicketId) -> Result<(), PrivateError> {
-        sqlx::query(
-            "UPDATE key_tickets SET state = 'claimed' WHERE id = $1 AND state = 'confirmed'",
-        )
-        .bind(id.0)
-        .execute(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE key_tickets SET state = 'claimed' WHERE id = $1 AND state = 'confirmed'",
+            )
+            .await?;
+        c.execute(&st, &[&id.0]).await?;
         Ok(())
     }
 
     /// Rejects the user's open or claimed ticket `id`; true when this call did it.
     pub async fn reject(&self, id: TicketId, user_id: &UserId) -> Result<bool, PrivateError> {
-        let done = sqlx::query(
-            "UPDATE key_tickets SET state = 'rejected' \
-             WHERE id = $1 AND user_id = $2 AND state IN ('open', 'claimed')",
-        )
-        .bind(id.0)
-        .bind(user_id.as_str())
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "UPDATE key_tickets SET state = 'rejected' \
+                 WHERE id = $1 AND user_id = $2 AND state IN ('open', 'claimed')",
+            )
+            .await?;
+        let done = c.execute(&st, &[&id.0, &user_id.as_str()]).await?;
         Ok(done == 1)
     }
 }

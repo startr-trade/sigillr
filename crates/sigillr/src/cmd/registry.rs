@@ -19,7 +19,9 @@ use sigillr_store::{AllowedSigners, Reader, Registry, RegistryConfig, StoreError
 use time::OffsetDateTime;
 
 use crate::cli::EXIT_CONFIG;
-use crate::config::{Config, setting_from_env};
+use sigillr_pg::DbTls;
+
+use crate::config::{Config, Database, database_from_env};
 
 /// The private store's address setting.
 const PRIVATE_URL: &str = "SIGILLR_PRIVATE_DATABASE_URL";
@@ -136,21 +138,25 @@ fn init(
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let url = match setting_from_env(PRIVATE_URL) {
-        Ok(u) => u,
+    let db = match database_from_env(Database::Private) {
+        Ok(db) => db,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(EXIT_CONFIG);
         }
     };
     finish(on_runtime(
-        async move { init_with(&cfg, url, if_absent).await },
+        async move { init_with(&cfg, db, if_absent).await },
     ))
 }
 
 /// `init`'s decision (DEF-008's table): the volume, the record, and the flag.
-async fn init_with(cfg: &RegistryConfig, url: String, if_absent: bool) -> Result<String, String> {
-    let private = connect_private(url).await?;
+async fn init_with(
+    cfg: &RegistryConfig,
+    db: (SecretString, DbTls),
+    if_absent: bool,
+) -> Result<String, String> {
+    let private = connect_private(db).await?;
     private.migrate().await.map_err(|e| e.to_string())?;
     let recorded = private
         .registry_head()
@@ -231,11 +237,12 @@ const CONNECT_RETRY_FIRST: Duration = Duration::from_millis(100);
 /// The longest wait between attempts.
 const CONNECT_RETRY_MAX: Duration = Duration::from_secs(10);
 
-/// Connects to the private store at `url`, retrying while it is unreachable.
-async fn connect_private(url: String) -> Result<PrivateStore, String> {
+/// Connects to the private store at `url` under `tls`, retrying while it is unreachable.
+async fn connect_private((url, tls): (SecretString, DbTls)) -> Result<PrivateStore, String> {
     let mut wait = CONNECT_RETRY_FIRST;
     loop {
-        match PrivateStore::connect(PrivateConfig::new(SecretString::from(url.clone()))).await {
+        let cfg = PrivateConfig::new(url.clone(), tls.clone());
+        match PrivateStore::connect(cfg).await {
             Ok(p) => return Ok(p),
             Err(PrivateError::Unavailable(e)) if wait <= CONNECT_RETRY_MAX => {
                 tracing::warn!(error = %e, "private store unavailable; retrying");
@@ -296,9 +303,12 @@ async fn open_for_operator(path: Option<PathBuf>) -> Result<Opened, (u8, String)
         .check_migrated()
         .await
         .map_err(|e| fail(format!("cannot reach the private store: {e}")))?;
-    let index = Index::connect(IndexConfig::new(config.index.database_url.clone()))
-        .await
-        .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
+    let index = Index::connect(IndexConfig::new(
+        config.index.database_url.clone(),
+        config.index.tls.clone(),
+    ))
+    .await
+    .map_err(|e| fail(format!("cannot bring up the index: {e}")))?;
     Ok(Opened {
         cfg,
         registry,
@@ -568,15 +578,15 @@ fn verify(path: Option<PathBuf>, signers: Option<PathBuf>) -> ExitCode {
         println!("recorded head not checked: {PRIVATE_URL} is not set");
         return ExitCode::SUCCESS;
     }
-    let url = match setting_from_env(PRIVATE_URL) {
-        Ok(u) => u,
+    let db = match database_from_env(Database::Private) {
+        Ok(db) => db,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(EXIT_CONFIG);
         }
     };
     finish(on_runtime(async move {
-        let private = connect_private(url).await?;
+        let private = connect_private(db).await?;
         match private
             .registry_head()
             .get()

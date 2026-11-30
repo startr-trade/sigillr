@@ -272,6 +272,16 @@ pub struct ConfigError {
     pub missing: Vec<&'static Setting>,
     /// Settings whose value was refused, with why (never the value of a secret).
     pub invalid: Vec<(&'static Setting, String)>,
+    /// Settings required only while another setting has some value, with that condition
+    /// (MNT-004: a database CA file while its TLS setting is verify-full).
+    pub missing_while: Vec<(&'static Setting, String)>,
+}
+
+impl ConfigError {
+    /// No problem was found.
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.invalid.is_empty() && self.missing_while.is_empty()
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -290,6 +300,13 @@ impl fmt::Display for ConfigError {
             }
             first = false;
             write!(f, "invalid setting {} ({}): {}", s.env, s.name, why)?;
+        }
+        for (s, why) in &self.missing_while {
+            if !first {
+                writeln!(f)?;
+            }
+            first = false;
+            write!(f, "missing setting {} ({})", s.env, why)?;
         }
         Ok(())
     }
@@ -502,6 +519,135 @@ fn read_setting(
     }
 }
 
+/// One of Sigillr's two databases, each with its own TLS and CA file settings (MNT-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Database {
+    /// The index (`SIGILLR_INDEX_DATABASE_*`).
+    Index,
+    /// The private store (`SIGILLR_PRIVATE_DATABASE_*`).
+    Private,
+}
+
+impl Database {
+    /// Its TLS and CA file settings.
+    fn settings(self) -> (&'static str, &'static str) {
+        match self {
+            Database::Index => (
+                "SIGILLR_INDEX_DATABASE_TLS",
+                "SIGILLR_INDEX_DATABASE_CA_FILE",
+            ),
+            Database::Private => (
+                "SIGILLR_PRIVATE_DATABASE_TLS",
+                "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+            ),
+        }
+    }
+}
+
+/// `db`'s TLS from its two settings: exactly `verify-full` (the default) or `off`; the CA file
+/// required, and loaded, while it is verify-full, and refused while it is off.
+fn database_tls(raw: &mut Raw, db: Database) -> Option<sigillr_pg::DbTls> {
+    use sigillr_pg::{DbTls, DbTlsMode};
+    let (tls_env, ca_env) = db.settings();
+    let mode = raw.parse(tls_env, |t| {
+        DbTls::parse_mode(t).map_err(|_| "must be verify-full or off".to_owned())
+    })?;
+    let ca = setting(ca_env).expect("a setting in SETTINGS");
+    match (mode, raw.text(ca_env).is_some()) {
+        (DbTlsMode::VerifyFull, false) => {
+            raw.err.missing_while.push((
+                ca,
+                format!(
+                    "required while {tls_env} is verify-full; give the CA file, or set {tls_env} \
+                     to off for a connection without TLS"
+                ),
+            ));
+            None
+        }
+        (DbTlsMode::VerifyFull, true) => raw.parse(ca_env, |t| {
+            let ca_file = PathBuf::from(t);
+            sigillr_pg::load_ca(&ca_file).map_err(|e| e.to_string())?;
+            Ok(DbTls::VerifyFull { ca_file })
+        }),
+        (DbTlsMode::Off, true) => {
+            raw.err
+                .invalid
+                .push((ca, format!("{ca_env} is set but {tls_env} is off")));
+            None
+        }
+        (DbTlsMode::Off, false) => Some(DbTls::Off),
+    }
+}
+
+/// Refuses, at load, a database URL that conflicts with its TLS setting (`sigillr_pg::check_url`);
+/// the reason never holds the URL.
+fn check_database_url(
+    raw: &mut Raw,
+    url_env: &'static str,
+    url: Option<&SecretString>,
+    tls: Option<&sigillr_pg::DbTls>,
+) {
+    let (Some(url), Some(tls)) = (url, tls) else {
+        return;
+    };
+    if let Err(e) = sigillr_pg::check_url(url, tls_mode(tls)) {
+        let s = setting(url_env).expect("a setting in SETTINGS");
+        raw.err.invalid.push((s, e.to_string()));
+    }
+}
+
+/// The mode of `tls`.
+pub fn tls_mode(tls: &sigillr_pg::DbTls) -> sigillr_pg::DbTlsMode {
+    match tls {
+        sigillr_pg::DbTls::VerifyFull { .. } => sigillr_pg::DbTlsMode::VerifyFull,
+        sigillr_pg::DbTls::Off => sigillr_pg::DbTlsMode::Off,
+    }
+}
+
+/// Reads `db`'s TLS and CA file settings from the process environment with the same rules as
+/// [`Config::from_env`]; the one-off commands (`migrate`, `index`) use it.
+pub fn database_tls_from_env(db: Database) -> Result<sigillr_pg::DbTls, ConfigError> {
+    let (tls_env, ca_env) = db.settings();
+    let mut raw = Raw {
+        values: BTreeMap::new(),
+        err: ConfigError::default(),
+    };
+    for env in [tls_env, ca_env] {
+        let s = setting(env).expect("a setting in SETTINGS");
+        match read_setting(s, |k| std::env::var(k).ok()) {
+            Ok(Some(v)) => {
+                raw.values.insert(s.env, v);
+            }
+            Ok(None) => {}
+            Err(why) => raw.err.invalid.push((s, why)),
+        }
+    }
+    let tls = if raw.err.is_empty() {
+        database_tls(&mut raw, db)
+    } else {
+        None
+    };
+    match tls {
+        Some(tls) if raw.err.is_empty() => Ok(tls),
+        _ => Err(raw.err),
+    }
+}
+
+/// `db`'s URL and TLS from the process environment, as `serve` reads them, with the URL checked
+/// against the TLS setting; for the one-off commands. `Err` is the message for an `EXIT_CONFIG`
+/// refusal, never holding the URL.
+pub fn database_from_env(db: Database) -> Result<(SecretString, sigillr_pg::DbTls), String> {
+    let url_env = match db {
+        Database::Index => "SIGILLR_INDEX_DATABASE_URL",
+        Database::Private => "SIGILLR_PRIVATE_DATABASE_URL",
+    };
+    let url = SecretString::from(setting_from_env(url_env)?);
+    let tls = database_tls_from_env(db).map_err(|e| e.to_string())?;
+    sigillr_pg::check_url(&url, tls_mode(&tls))
+        .map_err(|e| format!("invalid setting {url_env}: {e}"))?;
+    Ok((url, tls))
+}
+
 /// Reads one setting from the process environment the way `serve` does ([`Config::from_env`]):
 /// `<env>_FILE` is accepted for a secret, the plain variable still works, both set is refused.
 /// The one-off commands (`migrate`, `index prepare`, `index status`) use it for their database
@@ -585,7 +731,7 @@ impl Config {
 
         let config = Config::build(&mut raw, unknown);
         // 4. Any problem refuses the whole configuration.
-        if !raw.err.missing.is_empty() || !raw.err.invalid.is_empty() {
+        if !raw.err.is_empty() {
             return Err(raw.err);
         }
         Ok(config.expect("every setting parsed when there are no problems"))
@@ -624,6 +770,20 @@ impl Config {
             parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
         });
         let private_max = raw.parse("SIGILLR_PRIVATE_MAX_CONNECTIONS", parse::count);
+        let index_tls = database_tls(raw, Database::Index);
+        let private_tls = database_tls(raw, Database::Private);
+        check_database_url(
+            raw,
+            "SIGILLR_INDEX_DATABASE_URL",
+            index_url.as_ref(),
+            index_tls.as_ref(),
+        );
+        check_database_url(
+            raw,
+            "SIGILLR_PRIVATE_DATABASE_URL",
+            private_url.as_ref(),
+            private_tls.as_ref(),
+        );
         let keep_ended = raw.duration("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS");
         let lookup = raw.duration("SIGILLR_LOOKUP_CACHE_MAX_AGE");
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
@@ -791,12 +951,14 @@ impl Config {
             },
             index: IndexConfig {
                 database_url: index_url?,
+                tls: index_tls?,
                 max_connections: index_max?,
                 follow_interval: follow?,
                 catchup_timeout: catchup?,
             },
             private: PrivateConfig {
                 database_url: private_url?,
+                tls: private_tls?,
                 max_connections: private_max?,
                 keep_ended_grants: keep_ended?,
             },

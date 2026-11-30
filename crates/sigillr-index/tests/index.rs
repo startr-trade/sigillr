@@ -15,7 +15,7 @@ fn now() -> OffsetDateTime {
 }
 
 async fn index_on(db: &TestDb) -> Index {
-    Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect")
 }
@@ -33,15 +33,13 @@ fn first_key(reg: &Registry, id: &UserId) -> Fingerprint {
 }
 
 async fn drop_live_schema(db: &TestDb) {
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE; DROP SCHEMA IF EXISTS sigillr_index_next CASCADE")
-        .execute(&mut c)
+        .batch_execute(
+            "DROP SCHEMA IF EXISTS sigillr_index CASCADE; DROP SCHEMA IF EXISTS sigillr_index_next CASCADE",
+        )
         .await
         .expect("drop schemas");
-    c.close().await.ok();
 }
 
 /// R-1: an index followed commit by commit and one rebuilt from empty answer identically.
@@ -296,15 +294,11 @@ async fn rebuild_records_state_and_schema_hash() {
     let state = ix.state().await.expect("state");
     assert_eq!((state.commit, state.built_from), (reg.head(), reg.head()));
 
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("UPDATE sigillr_index.index_meta SET schema_hash = 'other'")
-        .execute(&mut c)
+        .batch_execute("UPDATE sigillr_index.index_meta SET schema_hash = 'other'")
         .await
         .expect("update");
-    c.close().await.ok();
     assert!(matches!(
         ix.state().await,
         Err(IndexError::SchemaMismatch { .. })
