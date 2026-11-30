@@ -35,7 +35,7 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down clients
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -180,6 +180,10 @@ css: ## Regenerate the committed crates/sigillr-web/assets/app.css from the temp
 
 public-roots: ## Regenerate the committed public root bundle from CCADB (network; not part of ci).
 	scripts/public-roots.sh
+
+clients: ## Generate the Go, TypeScript and Python transport clients into target/clients and check they build (FTR-017; needs Docker and the network; run under `heavy docker`; not part of ci).
+	scripts/clients/generate.sh target/clients
+	scripts/clients/check-build.sh target/clients
 
 image: ## Build the container image as sigillr:dev (and the ghcr.io name the kind manifests use).
 	$(HEAVY_EXCL) docker build -t sigillr:dev -t $(IMAGE_DEV) .

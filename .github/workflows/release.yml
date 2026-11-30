@@ -278,10 +278,54 @@ jobs:
           path: dist/*.cdx.json
           if-no-files-found: error
 
+  # FTR-017 R-5, R-7: the transport-only clients for Go, TypeScript and Python, generated from the
+  # verifier contract (crates/sigillr-api/openapi-verifier.json) by the generator pinned in
+  # clients/generator.lock and checked to build, and the conformance vectors, attached to the release.
+  # Nothing here is part of the product's build (R-8). A generator failure stops the release.
+  clients:
+    needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: generate the clients
+        run: scripts/clients/generate.sh target/clients
+      - name: the clients build
+        run: scripts/clients/check-build.sh target/clients
+      - name: pack the clients and the vectors
+        run: |
+          mkdir -p dist
+          for lang in go typescript python; do
+            tar -czf "dist/sigillr-client-${lang}.tar.gz" -C target/clients --transform "s,^${lang},sigillr-client-${lang}," "$lang"
+          done
+          tar -czf dist/sigillr-conformance-vectors.tar.gz --transform "s,^conformance,sigillr-conformance-vectors," conformance
+          cd dist
+          for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-go
+          path: dist/sigillr-client-go.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-typescript
+          path: dist/sigillr-client-typescript.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-python
+          path: dist/sigillr-client-python.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-conformance-vectors
+          path: dist/sigillr-conformance-vectors.tar.gz*
+          if-no-files-found: error
+
   # R-5: a fixable high or critical vulnerability in an archive or the SBOM stops the release. It runs in
   # the dry run too, so the dry run before the cut is this job's result.
   artifact-scan:
-    needs: [build, sbom]
+    needs: [build, sbom, clients]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -313,7 +357,7 @@ jobs:
           exit-code: "1"
 
   publish:
-    needs: [build, sbom, artifact-scan, reuse]
+    needs: [build, sbom, artifact-scan, reuse, clients]
     runs-on: ubuntu-24.04
     # MNT-003: the first release of a new crate name can wait about 80 minutes on crates.io's limit.
     timeout-minutes: 150
@@ -340,7 +384,11 @@ jobs:
         run: |
           cd artifacts
           sha256sum -c -- *.sha256
-          test "$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
+          test "$(find . -maxdepth 1 \( -name 'sigillr-[0-9]*.tar.gz' -o -name 'sigillr-[0-9]*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
+          # FTR-017 R-7: the three transport clients and the conformance vectors.
+          for f in sigillr-client-go sigillr-client-typescript sigillr-client-python sigillr-conformance-vectors; do
+            test -f "$f.tar.gz" || { echo "expected $f.tar.gz"; exit 1; }
+          done
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
       # B-015, B-016, MNT-003, DEF-022: every crate the server needs is published from the tag's commit,
       # after one dry run of the crates not yet on crates.io (cargo packages unpublished workspace

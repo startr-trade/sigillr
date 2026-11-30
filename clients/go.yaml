@@ -1,0 +1,5 @@
+# OpenAPI Generator settings for the Go transport client (generator `go`). @VERSION@ is the
+# workspace version, substituted by scripts/clients/generate.sh.
+packageName: sigillrclient
+packageVersion: "@VERSION@"
+enumClassPrefix: true

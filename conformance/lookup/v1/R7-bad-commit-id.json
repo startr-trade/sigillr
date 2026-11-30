@@ -32,10 +32,7 @@
           "not_after": "2027-11-22T00:00:00Z",
           "revoked": null,
           "issuer": "self-signed",
-          "matched_via": null,
-          "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE",
-          "ca_status": null,
-          "ca_checked_at": null,
+          "matched_via": "primary",
           "user_id": "alice",
           "identity": {
             "user_id": "alice",
@@ -48,8 +45,7 @@
           "instance": "https://sigillr.provr.dev",
           "registry_commit": "3F2A9C1E5B7D4F6A8C0E2B4D6F8A1C3E5B7D9F0A",
           "checked_at": "2026-12-01T09:59:58Z",
-          "cache_max_age": 60,
-          "mirror": null
+          "cache_max_age": 60
         }
       },
       "expect": {
