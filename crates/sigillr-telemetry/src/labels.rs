@@ -271,3 +271,63 @@ impl HoldEvent {
         }
     }
 }
+
+/// The kind of signing key bound by a challenge (FEAT-041); `kind` on the key metrics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigningKeyKind {
+    /// An SSH signing key.
+    Ssh,
+}
+
+impl SigningKeyKind {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 1] = [Self::Ssh];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+        }
+    }
+}
+
+/// How a signing-key bind ended (FEAT-041); `outcome` on `sigillr_key_bind_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyBindOutcome {
+    /// The key was bound.
+    Bound,
+    /// The signature did not verify over the challenge.
+    BadSignature,
+    /// The challenge had expired.
+    Expired,
+    /// The challenge was already used.
+    Reused,
+    /// The key is (or was) bound already.
+    AlreadyBound,
+    /// The key itself was refused (type, size, form).
+    RefusedKey,
+}
+
+impl KeyBindOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Bound,
+        Self::BadSignature,
+        Self::Expired,
+        Self::Reused,
+        Self::AlreadyBound,
+        Self::RefusedKey,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bound => "bound",
+            Self::BadSignature => "bad_signature",
+            Self::Expired => "expired",
+            Self::Reused => "reused",
+            Self::AlreadyBound => "already_bound",
+            Self::RefusedKey => "refused_key",
+        }
+    }
+}

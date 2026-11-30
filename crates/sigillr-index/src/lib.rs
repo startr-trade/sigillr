@@ -15,6 +15,7 @@
 mod apply;
 mod core;
 mod dump;
+mod key_alias;
 mod projections;
 mod query;
 pub mod recovery;
@@ -549,6 +550,15 @@ impl Index {
         fp: &sigillr_model::Fingerprint,
     ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
         query::key(&self.pool(), fp).await
+    }
+
+    /// The key that lists `fp` as a subkey (FEAT-041's `key_alias`), with its identity, and the
+    /// commit read at (also when absent).
+    pub async fn key_by_subkey(
+        &self,
+        fp: &sigillr_model::Fingerprint,
+    ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
+        key_alias::key_by_subkey(&self.pool(), fp).await
     }
 
     /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered

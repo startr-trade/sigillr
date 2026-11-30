@@ -8,15 +8,15 @@ pub mod labels;
 mod metrics;
 
 pub use labels::{
-    CheckResult, CheckSource, HoldEvent, KmsOperation, LogoutResult, LookupKey, LookupResult,
-    RecoveryResult, RegistrationOutcome, RevokedBy, TokenKind,
+    CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
+    LookupResult, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
     CA_STATUS_UNKNOWN_KEYS, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION,
-    KMS_ERRORS, LOGOUT_DELIVERIES, LOOKUPS, Metrics, RECOVERIES, REGISTRATIONS,
-    REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED, REVOCATION_CHECKS,
-    REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
+    KEY_BINDS, KEY_CHALLENGES, KMS_ERRORS, LOGOUT_DELIVERIES, LOOKUPS, Metrics, RECOVERIES,
+    REGISTRATIONS, REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED,
+    REVOCATION_CHECKS, REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
 };
 
 use std::fmt::Display;

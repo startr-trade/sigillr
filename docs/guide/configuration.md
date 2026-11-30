@@ -55,6 +55,12 @@ or file). Secrets are printed as `(set)`, never their value.
 | certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
 | form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
 | key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
+| signing-key challenge lifetime | `SIGILLR_KEY_CHALLENGE_TTL` | `10m` | read |
+| signing-key challenges per hour | `SIGILLR_KEY_CHALLENGES_PER_HOUR` | `10` | read |
+| keys per identity | `SIGILLR_MAX_KEYS_PER_IDENTITY` | `20` | read |
+| smallest RSA signing key (bits) | `SIGILLR_KEY_MIN_RSA_BITS` | `3072` | read |
+| largest signing key (bytes) | `SIGILLR_KEY_MAX_BYTES` | `65536` | read |
+| largest key signature (bytes) | `SIGILLR_SIG_MAX_BYTES` | `8192` | read |
 | shutdown grace | `SIGILLR_SHUTDOWN_GRACE` | `25s` | read |
 | log filter | `SIGILLR_LOG` | `info` | read |
 | log format | `SIGILLR_LOG_FORMAT` | json when stdout is not a terminal, else text | read |
@@ -324,3 +330,8 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
+  (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
+  bind by challenge (FEAT-041).
+- `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
+  signing-key challenge issued (FEAT-041).

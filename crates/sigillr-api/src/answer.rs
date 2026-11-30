@@ -29,6 +29,16 @@ pub enum KeyType {
     Openpgp,
 }
 
+/// Whether a key lookup matched the key itself or one of its subkeys (FEAT-041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedVia {
+    /// The key's own fingerprint.
+    Primary,
+    /// A subkey the key lists (OpenPGP).
+    Subkey,
+}
+
 /// What the key is used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -296,6 +306,8 @@ pub struct KeyLookup {
     pub fingerprint: String,
     /// x509, ssh or openpgp.
     pub key_type: KeyType,
+    /// The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041).
+    pub algorithm: String,
     /// login or signing.
     pub usage: KeyUsage,
     /// The status at `checked_at`.
@@ -324,6 +336,8 @@ pub struct KeyLookup {
         skip_serializing_if = "Option::is_none"
     )]
     pub ca_checked_at: Option<OffsetDateTime>,
+    /// Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`).
+    pub matched_via: MatchedVia,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -591,6 +605,8 @@ impl KeyLookup {
         KeyLookup {
             fingerprint: k.fingerprint,
             key_type: k.key_type,
+            algorithm: a.key.algorithm.clone(),
+            matched_via: MatchedVia::Primary,
             usage: k.usage,
             status: k.status,
             not_before: k.not_before,
