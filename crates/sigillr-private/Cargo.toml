@@ -41,5 +41,9 @@ tokio.workspace = true
 name = "rotate"
 harness = false
 
+[[bench]]
+name = "revoke"
+harness = false
+
 [lints]
 workspace = true
