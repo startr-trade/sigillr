@@ -57,7 +57,8 @@ docker compose -f tools/screenshots/docker-compose.yml down    # stop the grid
 
 ## Output
 
-One PNG per screen, the viewport only, light theme, at 1280 pixels wide (800 high) or, for the sign-up, account
+One PNG per screen, the viewport only (the permanence notice is cut to the notice block's band, since the
+whole sign-up page fits the viewport), light theme, at 1280 pixels wide (800 high) or, for the sign-up, account
 and not-registered pages, 390 wide (844 high, as a phone by device metrics). Each is at most 200 KB.
 `manifest.json` lists every image with its page, route, persona, size and SHA-256, and a fingerprint of the
 templates and styles (`pages_sha256`); it holds no timestamp.
@@ -65,7 +66,7 @@ templates and styles (`pages_sha256`); it holds no timestamp.
 | File | Page | Route | Certificate |
 |---|---|---|---|
 | `sign-up-1280.png`, `sign-up-390.png` | sign up | `/signup` | newcomer |
-| `permanence-notice-1280.png` | the notice in the sign-up form | `/signup` | newcomer |
+| `permanence-notice-1280.png` | the notice in the sign-up form, cut to the notice block's band (full width) | `/signup` | newcomer |
 | `account-1280.png`, `account-390.png` | the account page | `/me` | registered |
 | `claim-a-key-1280.png` | claiming a ticket | `/keys/claim` | newcomer |
 | `two-factor-1280.png` | two-factor, not set up | `/me/2fa` | registered |

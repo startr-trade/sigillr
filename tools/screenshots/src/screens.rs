@@ -47,6 +47,9 @@ pub struct Screen {
     pub width: u32,
     /// A CSS selector scrolled to the top of the viewport.
     pub scroll_to: Option<&'static str>,
+    /// A CSS selector the image is cut to: the band of the page from 16 pixels above that element to
+    /// 16 below it, at the full width, so the file keeps the screen's width.
+    pub crop: Option<&'static str>,
     /// Needs `SHOTS_FORMS=on` (read by the tests and by anyone filtering the table).
     #[allow(dead_code)]
     pub forms: bool,
@@ -55,6 +58,10 @@ pub struct Screen {
     /// of another title means the certificate was not presented as the screen assumes.
     pub title: &'static str,
 }
+
+/// The permanence notice's wrapper inside the sign-up form
+/// (`crates/sigillr-web/templates/partials/permanence_notice.html`).
+pub const NOTICE_BLOCK: &str = "form[data-publishes] div.rounded-md";
 
 /// The one address-looking string allowed on screen: the refusal screen's input.
 pub const REFUSED_USER_ID: &str = "someone@example.org";
@@ -74,6 +81,7 @@ const fn load(
         persona,
         width,
         scroll_to: None,
+        crop: None,
         forms: false,
         action: Action::Load,
         title,
@@ -133,7 +141,7 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             "Sign up",
         ),
         Screen {
-            scroll_to: Some("form[data-publishes] div.rounded-md"),
+            crop: Some(NOTICE_BLOCK),
             ..load(
                 "permanence-notice-1280.png",
                 "the permanence notice in the sign-up form",
@@ -301,6 +309,24 @@ mod tests {
             assert!(s.route.starts_with('/'), "{}", s.file);
         }
         assert_eq!(all.iter().filter(|s| s.forms).count(), 2);
+    }
+
+    #[test]
+    fn permanence_notice_is_cropped_to_the_notice_block() {
+        let all = screens(true);
+        let notice = all
+            .iter()
+            .find(|s| s.file == "permanence-notice-1280.png")
+            .unwrap();
+        assert_eq!(notice.crop, Some(NOTICE_BLOCK));
+        assert_eq!(notice.route, "/signup");
+        // The sign-up page fits the viewport: without the crop the two images would be the same.
+        let cropped: Vec<&str> = all
+            .iter()
+            .filter(|s| s.crop.is_some())
+            .map(|s| s.file)
+            .collect();
+        assert_eq!(cropped, ["permanence-notice-1280.png"]);
     }
 
     #[test]

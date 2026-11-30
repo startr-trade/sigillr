@@ -258,6 +258,26 @@ fn manifest_entry_problems(manifest: &str, files: &BTreeMap<String, Vec<u8>>) ->
     problems
 }
 
+/// Two manifest entries with the same hash are the same picture under two names: a screen that shows
+/// nothing of its own (as the permanence notice did before it was cropped to its block).
+fn duplicate_hash_problems(manifest: &str) -> Vec<String> {
+    let images = match parse(manifest) {
+        Ok(i) => i,
+        Err(e) => return vec![e],
+    };
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for e in &images {
+        let (Some(file), Some(hash)) = (e["file"].as_str(), e["sha256"].as_str()) else {
+            continue;
+        };
+        if let Some(first) = seen.insert(hash, file) {
+            problems.push(format!("{file} has the same hash as {first}"));
+        }
+    }
+    problems
+}
+
 /// The README holds at least one manifest image.
 fn readme_problem(manifest: Option<&str>, readme: &str) -> Option<String> {
     let images = manifest.and_then(|m| parse(m).ok()).unwrap_or_default();
@@ -395,6 +415,26 @@ fn manifest_entries_have_files_with_the_listed_hash() {
 
     if let Some(m) = real_manifest() {
         let problems = manifest_entry_problems(&m, &real_files());
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}
+
+#[test]
+fn manifest_images_have_distinct_hashes() {
+    let fixture = read("crates/sigillr-archtest/tests/fixtures/screenshots-manifest.json");
+    assert!(duplicate_hash_problems(&fixture).is_empty());
+    let mut v: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+    let mut twin = v["images"][0].clone();
+    twin["file"] = "sign-up-1280.png".into();
+    v["images"].as_array_mut().unwrap().push(twin);
+    let problems = duplicate_hash_problems(&v.to_string());
+    assert_eq!(
+        problems,
+        ["sign-up-1280.png has the same hash as account-1280.png"]
+    );
+
+    if let Some(m) = real_manifest() {
+        let problems = duplicate_hash_problems(&m);
         assert!(problems.is_empty(), "{problems:#?}");
     }
 }

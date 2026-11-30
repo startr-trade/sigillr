@@ -152,6 +152,42 @@ async fn wait_ready(driver: &WebDriver) -> Result<()> {
     bail!("the page did not finish loading");
 }
 
+/// The id of the transparent band `band_shot` lays over the page.
+const BAND_ID: &str = "sigillr-screenshots-band";
+
+/// An image of the page's band from 16 pixels above the element to 16 below it, at the viewport's
+/// full width: a transparent element of that size is laid over the page, shot as an element (the
+/// browser clips the page to it) and removed again.
+async fn band_shot(driver: &WebDriver, selector: &str) -> Result<Vec<u8>> {
+    driver.find(By::Css(selector)).await?;
+    driver
+        .execute(
+            r#"const r = document.querySelector(arguments[0]).getBoundingClientRect();
+const top = Math.max(0, Math.floor(r.top + window.scrollY) - 16);
+const height = Math.ceil(r.bottom + window.scrollY) + 16 - top;
+const band = document.createElement("div");
+band.id = arguments[1];
+band.style.cssText = "position:absolute;left:0;top:" + top + "px;width:" +
+  document.documentElement.clientWidth + "px;height:" + height +
+  "px;background:transparent;pointer-events:none;z-index:2147483647";
+document.documentElement.appendChild(band);"#,
+            vec![json!(selector), json!(BAND_ID)],
+        )
+        .await?;
+    let png = driver
+        .find(By::Id(BAND_ID))
+        .await?
+        .screenshot_as_png()
+        .await?;
+    driver
+        .execute(
+            "document.getElementById(arguments[0]).remove()",
+            vec![json!(BAND_ID)],
+        )
+        .await?;
+    Ok(png)
+}
+
 async fn capture(
     driver: &WebDriver,
     base: &str,
@@ -261,7 +297,12 @@ async fn capture(
     let title = driver.title().await?;
     let text = driver.find(By::Css("body")).await?.text().await?;
     screens::guard_page_text(s, user_id, &title, &text)?;
-    let png = driver.screenshot_as_png().await?;
+    let png = match s.crop {
+        None => driver.screenshot_as_png().await?,
+        Some(sel) => band_shot(driver, sel)
+            .await
+            .with_context(|| format!("{}: cropping to {sel}", s.file))?,
+    };
     let height = screens::guard_size(s.file, &png, s.width)?;
     std::fs::write(out.join(s.file), &png)?;
     Ok(Entry {
