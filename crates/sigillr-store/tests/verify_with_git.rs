@@ -9,12 +9,13 @@ use sigillr_store::layout;
 use sigillr_store::sign::{AllowedSigners, OP_NAMESPACE, PRINCIPAL, Signer};
 
 fn tool(name: &str) {
-    let ok = run_tool(
+    // the error says whether the tool is missing or did not finish in time (a hang)
+    if let Err(e) = run_tool(
         Command::new(name).arg(if name == "git" { "--version" } else { "-?" }),
         TOOL_TIMEOUT,
-    )
-    .is_ok();
-    assert!(ok, "commits_verify_with_git_cli needs `{name}` on PATH");
+    ) {
+        panic!("commits_verify_with_git_cli needs `{name}` on PATH: {e}");
+    }
 }
 
 fn service_signer(dir: &Path) -> Signer {
