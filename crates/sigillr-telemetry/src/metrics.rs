@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Meter};
+use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KmsOperation, LogoutResult,
-    LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RecoveryResult, RegistrationOutcome,
-    RevokedBy, SOURCE, TokenKind, active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, EVENT, HoldEvent, KEY, KIND,
+    KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME,
+    RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind,
+    TokenKind, active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -42,6 +43,10 @@ pub const CA_HOLD_EVENTS: &str = "sigillr.ca.hold_events";
 pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 /// `sigillr.recoveries` (`sigillr_recoveries_total`).
 pub const RECOVERIES: &str = "sigillr.recoveries";
+/// `sigillr.key.bind` (`sigillr_key_bind_total`), FEAT-041.
+pub const KEY_BINDS: &str = "sigillr.key.bind";
+/// `sigillr.key.challenge` (`sigillr_key_challenge_total`), FEAT-041.
+pub const KEY_CHALLENGES: &str = "sigillr.key.challenge";
 /// `sigillr.audit.spool_bytes` (`sigillr_audit_spool_bytes`), FTR-001.
 pub const AUDIT_SPOOL_BYTES: &str = "sigillr.audit.spool_bytes";
 /// `sigillr.audit.oldest_unuploaded_age` (`sigillr_audit_oldest_unuploaded_age_seconds`), FTR-001.
@@ -53,6 +58,43 @@ pub const REGISTRY_REHASH_DURATION: &str = "sigillr.registry.rehash.duration";
 /// `sigillr.registry.rehash.last_success_timestamp`
 /// (`sigillr_registry_rehash_last_success_timestamp_seconds`, unix seconds), DEF-007.
 pub const REGISTRY_REHASH_LAST_SUCCESS: &str = "sigillr.registry.rehash.last_success_timestamp";
+/// `sigillr.registry.loose_objects` (`sigillr_registry_loose_objects`), DEF-026.
+pub const REGISTRY_LOOSE_OBJECTS: &str = "sigillr.registry.loose_objects";
+/// `sigillr.registry.packs` (`sigillr_registry_packs`), DEF-026.
+pub const REGISTRY_PACKS: &str = "sigillr.registry.packs";
+/// `sigillr.registry.disk_bytes` (`sigillr_registry_disk_bytes`), DEF-026.
+pub const REGISTRY_DISK_BYTES: &str = "sigillr.registry.disk_bytes";
+/// `sigillr.registry.pack.duration` (`sigillr_registry_pack_duration_seconds`), DEF-026.
+pub const REGISTRY_PACK_DURATION: &str = "sigillr.registry.pack.duration";
+/// `sigillr.registry.pack.last_success_timestamp`
+/// (`sigillr_registry_pack_last_success_timestamp_seconds`, unix seconds), DEF-026.
+pub const REGISTRY_PACK_LAST_SUCCESS: &str = "sigillr.registry.pack.last_success_timestamp";
+/// `sigillr.registry.pack.failures` (`sigillr_registry_pack_failures_total`), DEF-026.
+pub const REGISTRY_PACK_FAILURES: &str = "sigillr.registry.pack.failures";
+/// `sigillr.registry.commit.sync_duration` (`sigillr_registry_commit_sync_duration_seconds`,
+/// histogram), DEF-026: the time a registry commit spent inside its syncs.
+pub const REGISTRY_COMMIT_SYNC_DURATION: &str = "sigillr.registry.commit.sync_duration";
+/// The bucket boundaries of [`REGISTRY_COMMIT_SYNC_DURATION`], in seconds.
+pub const REGISTRY_COMMIT_SYNC_BOUNDARIES: [f64; 10] =
+    [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0];
+/// `sigillr.ratelimit.refused` (`sigillr_ratelimit_refused_total`), FEAT-048.
+pub const RATELIMIT_REFUSED: &str = "sigillr.ratelimit.refused";
+/// `sigillr.reports` (`sigillr_reports_total`), FEAT-048.
+pub const REPORTS: &str = "sigillr.reports";
+/// `sigillr.appeals` (`sigillr_appeals_total`), FEAT-048.
+pub const APPEALS: &str = "sigillr.appeals";
+/// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
+pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
+/// DEF-027: the time a registry commit holds the writer.
+pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
+
+/// The bucket boundaries of [`REGISTRY_COMMIT_DURATION`], in seconds: fine steps between 10 and
+/// 100 ms, where local disk, block volumes and packed commits are told apart, and room to 2.5 s
+/// for network file storage.
+pub const REGISTRY_COMMIT_BOUNDARIES: [f64; 14] = [
+    0.0025, 0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5,
+];
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -70,11 +112,25 @@ struct Instruments {
     ca_hold_events: Counter<u64>,
     kms_errors: Counter<u64>,
     recoveries: Counter<u64>,
+    key_binds: Counter<u64>,
+    key_challenges: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
     audit_oldest_age: Gauge<f64>,
     registry_verified: Gauge<u64>,
     rehash_duration: Gauge<f64>,
     rehash_last_success: Gauge<f64>,
+    registry_loose: Gauge<u64>,
+    registry_packs: Gauge<u64>,
+    registry_disk_bytes: Gauge<f64>,
+    pack_duration: Gauge<f64>,
+    pack_last_success: Gauge<f64>,
+    pack_failures: Counter<u64>,
+    commit_sync: opentelemetry::metrics::Histogram<f64>,
+    ratelimit_refused: Counter<u64>,
+    reports: Counter<u64>,
+    appeals: Counter<u64>,
+    reports_open: Gauge<u64>,
+    registry_commit: Histogram<f64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -135,6 +191,21 @@ fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
 
 fn recovery_attrs(result: RecoveryResult) -> [KeyValue; 1] {
     [KeyValue::new(RESULT, result.as_str())]
+}
+
+fn key_bind_attrs(kind: SigningKeyKind, outcome: KeyBindOutcome) -> [KeyValue; 2] {
+    [
+        KeyValue::new(KIND, kind.as_str()),
+        KeyValue::new(OUTCOME, outcome.as_str()),
+    ]
+}
+
+fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
+    [KeyValue::new(KIND, kind.as_str())]
+}
+
+fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
+    [KeyValue::new(CLASS, class.as_str())]
 }
 
 impl Metrics {
@@ -218,6 +289,16 @@ impl Metrics {
                 .with_unit("{recovery}")
                 .with_description("Account recoveries, by stage")
                 .build(),
+            key_binds: meter
+                .u64_counter(KEY_BINDS)
+                .with_unit("{bind}")
+                .with_description("Signing-key binds by challenge, by key kind and outcome")
+                .build(),
+            key_challenges: meter
+                .u64_counter(KEY_CHALLENGES)
+                .with_unit("{challenge}")
+                .with_description("Signing-key challenges issued, by key kind")
+                .build(),
             audit_spool_bytes: meter
                 .f64_gauge(AUDIT_SPOOL_BYTES)
                 .with_unit("By")
@@ -243,6 +324,68 @@ impl Metrics {
                 .f64_gauge(REGISTRY_REHASH_LAST_SUCCESS)
                 .with_unit("s")
                 .with_description("Unix time the last full registry rehash passed")
+                .build(),
+            registry_loose: meter
+                .u64_gauge(REGISTRY_LOOSE_OBJECTS)
+                .with_unit("{object}")
+                .with_description("Loose objects in the registry at the end of the last pass")
+                .build(),
+            registry_packs: meter
+                .u64_gauge(REGISTRY_PACKS)
+                .with_unit("{pack}")
+                .with_description("Packs in the registry at the end of the last pass")
+                .build(),
+            registry_disk_bytes: meter
+                .f64_gauge(REGISTRY_DISK_BYTES)
+                .with_unit("By")
+                .with_description("Bytes the registry's objects take on disk")
+                .build(),
+            pack_duration: meter
+                .f64_gauge(REGISTRY_PACK_DURATION)
+                .with_unit("s")
+                .with_description("Wall time of the last registry packing pass that succeeded")
+                .build(),
+            pack_last_success: meter
+                .f64_gauge(REGISTRY_PACK_LAST_SUCCESS)
+                .with_unit("s")
+                .with_description("Unix time the last registry packing pass succeeded")
+                .build(),
+            pack_failures: meter
+                .u64_counter(REGISTRY_PACK_FAILURES)
+                .with_unit("{pass}")
+                .with_description("Registry packing passes that failed")
+                .build(),
+            commit_sync: meter
+                .f64_histogram(REGISTRY_COMMIT_SYNC_DURATION)
+                .with_unit("s")
+                .with_description("Time a registry commit spent inside its syncs")
+                .with_boundaries(REGISTRY_COMMIT_SYNC_BOUNDARIES.to_vec())
+                .build(),
+            ratelimit_refused: meter
+                .u64_counter(RATELIMIT_REFUSED)
+                .with_unit("{request}")
+                .with_description("Requests refused by a rate limit, by class")
+                .build(),
+            reports: meter
+                .u64_counter(REPORTS)
+                .with_unit("{report}")
+                .with_description("Impersonation reports filed")
+                .build(),
+            appeals: meter
+                .u64_counter(APPEALS)
+                .with_unit("{appeal}")
+                .with_description("Name-refusal appeals filed")
+                .build(),
+            reports_open: meter
+                .u64_gauge(REPORTS_OPEN)
+                .with_unit("{report}")
+                .with_description("Impersonation reports not yet decided")
+                .build(),
+            registry_commit: meter
+                .f64_histogram(REGISTRY_COMMIT_DURATION)
+                .with_unit("s")
+                .with_description("Time a registry commit holds the writer")
+                .with_boundaries(REGISTRY_COMMIT_BOUNDARIES.to_vec())
                 .build(),
         };
         for o in RegistrationOutcome::ALL {
@@ -282,6 +425,12 @@ impl Metrics {
         for r in RecoveryResult::ALL {
             i.recoveries.add(0, &recovery_attrs(r));
         }
+        for k in SigningKeyKind::ALL {
+            for o in KeyBindOutcome::ALL {
+                i.key_binds.add(0, &key_bind_attrs(k, o));
+            }
+            i.key_challenges.add(0, &key_challenge_attrs(k));
+        }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
         i.audit_spool_bytes.record(0.0, &[]);
@@ -289,6 +438,18 @@ impl Metrics {
         i.registry_verified.record(1, &[]);
         i.rehash_duration.record(0.0, &[]);
         i.rehash_last_success.record(0.0, &[]);
+        i.registry_loose.record(0, &[]);
+        i.registry_packs.record(0, &[]);
+        i.registry_disk_bytes.record(0.0, &[]);
+        i.pack_duration.record(0.0, &[]);
+        i.pack_last_success.record(0.0, &[]);
+        i.pack_failures.add(0, &[]);
+        for c in RateClass::ALL {
+            i.ratelimit_refused.add(0, &rate_class_attrs(c));
+        }
+        i.reports.add(0, &[]);
+        i.appeals.add(0, &[]);
+        i.reports_open.record(0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -348,6 +509,43 @@ impl Metrics {
                 .map_or(0.0, |d| d.as_secs_f64());
             i.rehash_duration.record(took.as_secs_f64(), &[]);
             i.rehash_last_success.record(at, &[]);
+        }
+    }
+
+    /// A registry packing pass succeeded (DEF-026): replaces the duration and last-success
+    /// gauges and the loose-object, pack and disk gauges.
+    pub fn registry_pack_finished(
+        &self,
+        took: Duration,
+        finished_at: SystemTime,
+        loose: u64,
+        packs: u64,
+        disk_bytes: u64,
+    ) {
+        if let Some(i) = &self.inner {
+            let at = finished_at
+                .duration_since(UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
+            i.pack_duration.record(took.as_secs_f64(), &[]);
+            i.pack_last_success.record(at, &[]);
+            i.registry_loose.record(loose, &[]);
+            i.registry_packs.record(packs, &[]);
+            i.registry_disk_bytes.record(disk_bytes as f64, &[]);
+        }
+    }
+
+    /// A registry packing pass failed (DEF-026).
+    pub fn registry_pack_failed(&self) {
+        if let Some(i) = &self.inner {
+            i.pack_failures.add(1, &[]);
+        }
+    }
+
+    /// A registry commit that moved the head spent `syncing` inside its syncs (DEF-026; not
+    /// primed: the series appear at the first commit).
+    pub fn registry_commit_sync(&self, syncing: Duration) {
+        if let Some(i) = &self.inner {
+            i.commit_sync.record(syncing.as_secs_f64(), &[]);
         }
     }
 
@@ -420,6 +618,17 @@ impl Metrics {
         }
     }
 
+    /// A registry commit ended after holding the writer for `took` (not primed: the series
+    /// appear at the first commit).
+    pub fn registry_commit(&self, took: Duration, result: CommitResult) {
+        if let Some(i) = &self.inner {
+            i.registry_commit.record(
+                took.as_secs_f64(),
+                &[KeyValue::new(RESULT, result.as_str())],
+            );
+        }
+    }
+
     /// A key-management seal or open failed.
     pub fn kms_error(&self, operation: KmsOperation) {
         if let Some(i) = &self.inner {
@@ -431,6 +640,48 @@ impl Metrics {
     pub fn recovery(&self, result: RecoveryResult) {
         if let Some(i) = &self.inner {
             i.recoveries.add(1, &recovery_attrs(result));
+        }
+    }
+
+    /// A signing-key bind by challenge ended (FEAT-041).
+    pub fn key_bind(&self, kind: SigningKeyKind, outcome: KeyBindOutcome) {
+        if let Some(i) = &self.inner {
+            i.key_binds.add(1, &key_bind_attrs(kind, outcome));
+        }
+    }
+
+    /// A signing-key challenge was issued (FEAT-041).
+    pub fn key_challenge(&self, kind: SigningKeyKind) {
+        if let Some(i) = &self.inner {
+            i.key_challenges.add(1, &key_challenge_attrs(kind));
+        }
+    }
+
+    /// A request was refused by a rate limit of `class` (FEAT-048).
+    pub fn ratelimit_refused(&self, class: RateClass) {
+        if let Some(i) = &self.inner {
+            i.ratelimit_refused.add(1, &rate_class_attrs(class));
+        }
+    }
+
+    /// An impersonation report was filed (FEAT-048).
+    pub fn report_filed(&self) {
+        if let Some(i) = &self.inner {
+            i.reports.add(1, &[]);
+        }
+    }
+
+    /// A name-refusal appeal was filed (FEAT-048).
+    pub fn appeal_filed(&self) {
+        if let Some(i) = &self.inner {
+            i.appeals.add(1, &[]);
+        }
+    }
+
+    /// The number of impersonation reports not yet decided (FEAT-048).
+    pub fn reports_open(&self, n: u64) {
+        if let Some(i) = &self.inner {
+            i.reports_open.record(n, &[]);
         }
     }
 }
@@ -527,6 +778,18 @@ mod tests {
         for r in RecoveryResult::ALL {
             m.recovery(r);
         }
+        for k in SigningKeyKind::ALL {
+            for o in KeyBindOutcome::ALL {
+                m.key_bind(k, o);
+            }
+            m.key_challenge(k);
+        }
+        for c in RateClass::ALL {
+            m.ratelimit_refused(c);
+        }
+        m.report_filed();
+        m.appeal_filed();
+        m.reports_open(4);
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -542,6 +805,9 @@ mod tests {
             .chain(HoldEvent::ALL.iter().map(|v| v.as_str()))
             .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
+            .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
+            .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -573,7 +839,7 @@ mod tests {
             }
         }
         let expected: BTreeSet<String> = [
-            OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION, EVENT,
+            OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION, EVENT, CLASS,
         ]
         .iter()
         .map(|k| k.to_string())
@@ -662,6 +928,97 @@ mod tests {
         assert_eq!(gauge(&rm, REGISTRY_REHASH_LAST_SUCCESS), 1_800_000_000.0);
     }
 
+    fn u64_gauge(rm: &ResourceMetrics, name: &str) -> u64 {
+        let m = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == name)
+            .expect("gauge exported");
+        match m.data() {
+            AggregatedMetrics::U64(MetricData::Gauge(g)) => {
+                g.data_points().last().expect("a point").value()
+            }
+            _ => panic!("{name} is not a u64 gauge"),
+        }
+    }
+
+    fn u64_sum(rm: &ResourceMetrics, name: &str) -> u64 {
+        let m = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == name)
+            .expect("counter exported");
+        match m.data() {
+            AggregatedMetrics::U64(MetricData::Sum(s)) => s.data_points().map(|p| p.value()).sum(),
+            _ => panic!("{name} is not a u64 counter"),
+        }
+    }
+
+    /// DEF-026 (R-5): the packing gauges and counter exist from the first export at 0, and a
+    /// pass that succeeded or failed replaces or counts them.
+    #[test]
+    fn registry_pack_metrics_are_recorded() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, REGISTRY_LOOSE_OBJECTS), 0);
+        assert_eq!(u64_gauge(&rm, REGISTRY_PACKS), 0);
+        assert_eq!(gauge(&rm, REGISTRY_DISK_BYTES), 0.0);
+        assert_eq!(gauge(&rm, REGISTRY_PACK_DURATION), 0.0);
+        assert_eq!(gauge(&rm, REGISTRY_PACK_LAST_SUCCESS), 0.0);
+        assert_eq!(u64_sum(&rm, REGISTRY_PACK_FAILURES), 0);
+        let t = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        m.registry_pack_finished(Duration::from_millis(1500), t, 12, 3, 4096);
+        m.registry_pack_failed();
+        m.registry_pack_failed();
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, REGISTRY_LOOSE_OBJECTS), 12);
+        assert_eq!(u64_gauge(&rm, REGISTRY_PACKS), 3);
+        assert_eq!(gauge(&rm, REGISTRY_DISK_BYTES), 4096.0);
+        assert_eq!(gauge(&rm, REGISTRY_PACK_DURATION), 1.5);
+        assert_eq!(gauge(&rm, REGISTRY_PACK_LAST_SUCCESS), 1_800_000_000.0);
+        assert_eq!(u64_sum(&rm, REGISTRY_PACK_FAILURES), 2);
+    }
+
+    /// DEF-026 (R-5): the commit sync histogram is not primed, then has the boundaries above and
+    /// counts each recorded commit in its bucket.
+    #[test]
+    fn registry_commit_sync_duration_is_recorded() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let find = |rm: &ResourceMetrics| {
+            rm.scope_metrics()
+                .flat_map(|s| s.metrics())
+                .any(|m| m.name() == REGISTRY_COMMIT_SYNC_DURATION)
+        };
+        let rm = last(&provider, &exporter);
+        assert!(!find(&rm), "not primed");
+        m.registry_commit_sync(Duration::from_millis(3));
+        m.registry_commit_sync(Duration::from_millis(40));
+        let rm = last(&provider, &exporter);
+        let metric = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == REGISTRY_COMMIT_SYNC_DURATION)
+            .expect("histogram exported");
+        assert_eq!(metric.unit(), "s");
+        match metric.data() {
+            AggregatedMetrics::F64(MetricData::Histogram(h)) => {
+                let p = h.data_points().next().expect("one point");
+                assert_eq!(p.count(), 2);
+                assert_eq!(
+                    p.bounds().collect::<Vec<_>>(),
+                    REGISTRY_COMMIT_SYNC_BOUNDARIES
+                );
+                let counts: Vec<u64> = p.bucket_counts().collect();
+                assert_eq!(counts[0], 1, "3 ms is in the first bucket");
+                assert_eq!(counts[3], 1, "40 ms is in the (0.02, 0.05] bucket");
+                assert!((p.sum() - 0.043).abs() < 1e-9);
+            }
+            _ => panic!("{REGISTRY_COMMIT_SYNC_DURATION} is not an f64 histogram"),
+        }
+    }
+
     #[test]
     fn noop_records_nothing_and_never_panics() {
         let m = Metrics::noop();
@@ -679,5 +1036,8 @@ mod tests {
         m.hold_event(HoldEvent::Lifted);
         m.kms_error(KmsOperation::Open);
         m.recovery(RecoveryResult::Lapsed);
+        m.registry_pack_finished(Duration::ZERO, UNIX_EPOCH, 0, 0, 0);
+        m.registry_pack_failed();
+        m.registry_commit_sync(Duration::ZERO);
     }
 }

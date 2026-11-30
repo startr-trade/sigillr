@@ -1,0 +1,5 @@
+# OpenAPI Generator settings for the Python transport client (generator `python`). @VERSION@ is
+# the workspace version, substituted by scripts/clients/generate.sh.
+packageName: sigillr_client
+projectName: sigillr-client
+packageVersion: "@VERSION@"

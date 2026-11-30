@@ -7,7 +7,8 @@ pub const OUTCOME: &str = "outcome";
 pub const BY: &str = "by";
 /// The attribute key of [`LookupKey`].
 pub const KEY: &str = "key";
-/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`] and [`RecoveryResult`].
+/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`], [`RecoveryResult`]
+/// and [`CommitResult`].
 pub const RESULT: &str = "result";
 /// The attribute key of an introspection's answer: `"true"` or `"false"`.
 pub const ACTIVE: &str = "active";
@@ -19,6 +20,8 @@ pub const SOURCE: &str = "source";
 pub const OPERATION: &str = "operation";
 /// The attribute key of [`HoldEvent`].
 pub const EVENT: &str = "event";
+/// The attribute key of [`RateClass`] (FEAT-048).
+pub const CLASS: &str = "class";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -218,6 +221,26 @@ impl KmsOperation {
     }
 }
 
+/// How a registry commit ended (DEF-027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitResult {
+    Committed,
+    Failed,
+}
+
+impl CommitResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Committed, Self::Failed];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Committed => "committed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// The stage of an account recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryResult {
@@ -268,6 +291,104 @@ impl HoldEvent {
             Self::Held => "held",
             Self::Lifted => "lifted",
             Self::Final => "final",
+        }
+    }
+}
+
+/// The kind of signing key bound by a challenge (FEAT-041); `kind` on the key metrics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigningKeyKind {
+    /// An SSH signing key.
+    Ssh,
+}
+
+impl SigningKeyKind {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 1] = [Self::Ssh];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+        }
+    }
+}
+
+/// How a signing-key bind ended (FEAT-041); `outcome` on `sigillr_key_bind_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyBindOutcome {
+    /// The key was bound.
+    Bound,
+    /// The signature did not verify over the challenge.
+    BadSignature,
+    /// The challenge had expired.
+    Expired,
+    /// The challenge was already used.
+    Reused,
+    /// The key is (or was) bound already.
+    AlreadyBound,
+    /// The key itself was refused (type, size, form).
+    RefusedKey,
+}
+
+impl KeyBindOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Bound,
+        Self::BadSignature,
+        Self::Expired,
+        Self::Reused,
+        Self::AlreadyBound,
+        Self::RefusedKey,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bound => "bound",
+            Self::BadSignature => "bad_signature",
+            Self::Expired => "expired",
+            Self::Reused => "reused",
+            Self::AlreadyBound => "already_bound",
+            Self::RefusedKey => "refused_key",
+        }
+    }
+}
+
+/// The rate-limit class a refusal was counted under (FEAT-048); `class` on
+/// `sigillr_ratelimit_refused_total`. Never a client address or any other free text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateClass {
+    /// Sign-up attempts.
+    Signup,
+    /// Impersonation reports.
+    Report,
+    /// Refusal appeals.
+    Appeal,
+    /// Organisation invitations.
+    Invite,
+    /// Directory listings.
+    Directory,
+}
+
+impl RateClass {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Signup,
+        Self::Report,
+        Self::Appeal,
+        Self::Invite,
+        Self::Directory,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Signup => "signup",
+            Self::Report => "report",
+            Self::Appeal => "appeal",
+            Self::Invite => "invite",
+            Self::Directory => "directory",
         }
     }
 }

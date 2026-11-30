@@ -93,11 +93,14 @@ pub static SETTINGS: &[Setting] = &[
     s("registry repository location", "SIGILLR_REGISTRY_PATH", Kind::Path, Required, false, "FEAT-011"),
     s("registry signing key", "SIGILLR_REGISTRY_SIGNING_KEY_FILE", Kind::SecretFile, Required, false, "FEAT-011"),
     s("extra trusted registry signers", "SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE", Kind::Path, Unset, false, "FEAT-011"),
-    s("registry housekeeping interval", "SIGILLR_REGISTRY_GC_EVERY", Kind::Count, Value("1000"), false, "FEAT-011"),
+    s("commits between registry packing passes", "SIGILLR_REGISTRY_GC_EVERY", Kind::Count, Value("1000"), false, "FEAT-011"),
+    s("registry pack grace", "SIGILLR_REGISTRY_PACK_GRACE", Kind::Duration, Value("24h"), false, "DEF-026"),
     s("index database", "SIGILLR_INDEX_DATABASE_URL", Kind::SecretUrl, Required, true, "FEAT-012"),
     s("index connections", "SIGILLR_INDEX_MAX_CONNECTIONS", Kind::Count, Value("10"), false, "FEAT-012"),
     s("index follow interval", "SIGILLR_INDEX_FOLLOW_INTERVAL", Kind::Duration, Value("5s"), false, "FEAT-012"),
     s("index catch-up timeout", "SIGILLR_INDEX_CATCHUP_TIMEOUT", Kind::Duration, Value("2s"), false, "FEAT-012"),
+    s("index database TLS", "SIGILLR_INDEX_DATABASE_TLS", Kind::Text, Value("off"), false, "MNT-004"),
+    s("index database CA certificates", "SIGILLR_INDEX_DATABASE_CA_FILE", Kind::Path, Unset, false, "MNT-004"), // required while the TLS row is verify-full
     s("registry clone address", "SIGILLR_SYNC_UPSTREAM", Kind::Url, Unset, false, "FTR-008"),
     s("pinned registry instance", "SIGILLR_SYNC_INSTANCE", Kind::Origin, Unset, false, "FTR-008"),
     s("pinned registry signers", "SIGILLR_SYNC_TRUSTED_SIGNERS", Kind::Path, Unset, false, "FTR-008"),
@@ -111,6 +114,8 @@ pub static SETTINGS: &[Setting] = &[
     s("private store database", "SIGILLR_PRIVATE_DATABASE_URL", Kind::SecretUrl, Required, true, "FEAT-014"),
     s("private store connections", "SIGILLR_PRIVATE_MAX_CONNECTIONS", Kind::Count, Value("5"), false, "FEAT-014"),
     s("ended authorisations kept", "SIGILLR_PRIVATE_KEEP_ENDED_GRANTS", Kind::Duration, Value("30d"), false, "FEAT-014"),
+    s("private store database TLS", "SIGILLR_PRIVATE_DATABASE_TLS", Kind::Text, Value("off"), false, "MNT-004"),
+    s("private store database CA certificates", "SIGILLR_PRIVATE_DATABASE_CA_FILE", Kind::Path, Unset, false, "MNT-004"), // required while the TLS row is verify-full
     s("public origin (OIDC issuer)", "SIGILLR_PUBLIC_ORIGIN", Kind::Origin, Required, false, "FEAT-018"),
     s("listen address", "SIGILLR_LISTEN", Kind::SocketAddr, Value("0.0.0.0:8443"), false, "FEAT-016"),
     s("certificate host origin", "SIGILLR_CERT_ORIGIN", Kind::Origin, Unset, false, "FEAT-016"),
@@ -118,8 +123,16 @@ pub static SETTINGS: &[Setting] = &[
     s("public host TLS key", "SIGILLR_TLS_KEY_FILE", Kind::Path, Required, false, "FEAT-016"),
     s("certificate host TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_CERT_FILE", Kind::Path, Unset, false, "FEAT-016"),
     s("certificate host TLS key", "SIGILLR_CERT_ORIGIN_TLS_KEY_FILE", Kind::Path, Unset, false, "FEAT-016"),
+    s("public host next TLS certificate", "SIGILLR_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
+    s("certificate host next TLS certificate", "SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE", Kind::Path, Unset, false, "FTR-006"),
     s("form token key", "SIGILLR_CSRF_KEY", Kind::Text, Required, true, "FEAT-016"),
     s("key ticket lifetime", "SIGILLR_KEY_TICKET_TTL", Kind::Duration, Value("10m"), false, "FEAT-016"),
+    s("signing-key challenge lifetime", "SIGILLR_KEY_CHALLENGE_TTL", Kind::Duration, Value("10m"), false, "FEAT-041"),
+    s("signing-key challenges per hour", "SIGILLR_KEY_CHALLENGES_PER_HOUR", Kind::Count, Value("10"), false, "FEAT-041"),
+    s("keys per identity", "SIGILLR_MAX_KEYS_PER_IDENTITY", Kind::Count, Value("20"), false, "FEAT-041"),
+    s("smallest RSA signing key (bits)", "SIGILLR_KEY_MIN_RSA_BITS", Kind::Count, Value("3072"), false, "FEAT-041"),
+    s("largest signing key (bytes)", "SIGILLR_KEY_MAX_BYTES", Kind::Count, Value("65536"), false, "FEAT-041"),
+    s("largest key signature (bytes)", "SIGILLR_SIG_MAX_BYTES", Kind::Count, Value("8192"), false, "FEAT-041"),
     s("shutdown grace", "SIGILLR_SHUTDOWN_GRACE", Kind::Duration, Value("25s"), false, "FEAT-016"),
     s("log filter", "SIGILLR_LOG", Kind::Text, Value("info"), false, "FEAT-022"),
     s("log format", "SIGILLR_LOG_FORMAT", Kind::Text, Value(LOG_FORMAT_DEFAULT), false, "FEAT-022"),
@@ -134,6 +147,8 @@ pub static SETTINGS: &[Setting] = &[
     s("client assertion lifetime, at most", "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME", Kind::Duration, Value("5m"), false, "FEAT-019"),
     s("pushed request lifetime", "SIGILLR_PAR_LIFETIME", Kind::Duration, Value("60s"), false, "FTR-009"),
     s("every client must push its requests", "SIGILLR_REQUIRE_PAR", Kind::Text, Value("false"), false, "FTR-009"),
+    s("longest token introspected or revoked (bytes)", "SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", Kind::Count, Value("8192"), false, "FEAT-029"),
+    s("revocation and introspection requests per client per second", "SIGILLR_OIDC_CLIENT_RPS", Kind::Count, Value("50"), false, "FEAT-029"),
     s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),
@@ -188,6 +203,16 @@ pub static SETTINGS: &[Setting] = &[
     s("logout retry waits (seconds)", "SIGILLR_LOGOUT_BACKOFF_SECS", Kind::Text, Value("10,60,300,1800,7200"), false, "FEAT-028"),
     s("logout deliveries in flight", "SIGILLR_LOGOUT_MAX_IN_FLIGHT", Kind::Count, Value("8"), false, "FEAT-028"),
     s("logout deliveries to private addresses", "SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", Kind::Text, Value("false"), false, "FEAT-028"),
+    s("sign-ups per client", "SIGILLR_LIMIT_SIGNUP", Kind::Text, Value("5/3600"), false, "FEAT-048"),
+    s("impersonation reports per client", "SIGILLR_LIMIT_REPORT", Kind::Text, Value("10/86400"), false, "FEAT-048"),
+    s("appeals per client", "SIGILLR_LIMIT_APPEAL", Kind::Text, Value("3/86400"), false, "FEAT-048"),
+    s("directory requests per client", "SIGILLR_LIMIT_DIRECTORY", Kind::Text, Value("120/60"), false, "FEAT-048"),
+    s("IPv4 client prefix (bits)", "SIGILLR_LIMIT_V4_PREFIX", Kind::Count, Value("32"), false, "FEAT-048"),
+    s("IPv6 client prefix (bits)", "SIGILLR_LIMIT_V6_PREFIX", Kind::Count, Value("64"), false, "FEAT-048"),
+    s("rate-limit table size", "SIGILLR_LIMIT_MAX_ENTRIES", Kind::Count, Value("100000"), false, "FEAT-048"),
+    s("decided reports kept (days)", "SIGILLR_REPORT_RETENTION_DAYS", Kind::Count, Value("90"), false, "FEAT-048"),
+    s("decided appeals kept (days)", "SIGILLR_APPEAL_RETENTION_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
+    s("unused name allowances kept (days)", "SIGILLR_ALLOWANCE_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).
@@ -207,4 +232,59 @@ pub const LENGTHEN_ONLY: &[&str] = &["SIGILLR_AUDIT_RETENTION"];
 /// The setting whose variable is `env`.
 pub fn setting(env: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|s| s.env == env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SETTINGS;
+
+    /// Whether `name` has the shape of a variable Kubernetes injects for a Service (`N_SERVICE_HOST`,
+    /// `N_SERVICE_PORT[_<PORTNAME>]`, `N_PORT`, `N_PORT_<n>_<PROTO>[_PROTO|_PORT|_ADDR]`) for some
+    /// Service name `N`.
+    fn has_service_link_shape(name: &str) -> bool {
+        if name.ends_with("_SERVICE_HOST")
+            || name.ends_with("_PORT")
+            || name.contains("_SERVICE_PORT")
+        {
+            return true;
+        }
+        name.match_indices("_PORT_").any(|(at, m)| {
+            let rest = &name[at + m.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            digits > 0
+                && ["_TCP", "_UDP", "_SCTP"]
+                    .iter()
+                    .any(|p| rest[digits..].starts_with(p))
+        })
+    }
+
+    /// DEF-027 R-1 supporting. No setting name, nor a secret's `_FILE` form, has the shape of a
+    /// Kubernetes service variable, so an injected one can never be read as a setting.
+    #[test]
+    fn no_setting_has_a_service_link_shape() {
+        for probe in [
+            "SIGILLR_PORT",
+            "SIGILLR_SERVICE_HOST",
+            "SIGILLR_SERVICE_PORT",
+            "SIGILLR_SERVICE_PORT_HTTPS",
+            "SIGILLR_PORT_443_TCP",
+            "SIGILLR_PORT_443_TCP_ADDR",
+            "SIGILLR_PORT_53_UDP_PROTO",
+            "SIGILLR_PORT_9_SCTP_PORT",
+        ] {
+            assert!(has_service_link_shape(probe), "{probe} not recognised");
+        }
+        for s in SETTINGS {
+            let mut names = vec![s.env.to_string()];
+            if s.secret {
+                names.push(format!("{}_FILE", s.env));
+            }
+            for name in names {
+                assert!(
+                    !has_service_link_shape(&name),
+                    "{name} has the shape of a Kubernetes service variable"
+                );
+            }
+        }
+    }
 }

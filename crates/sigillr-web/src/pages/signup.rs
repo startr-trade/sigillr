@@ -31,9 +31,10 @@ struct SignupPage {
     error: Option<String>,
     /// The full permanence notice and its checkbox (FEAT-037).
     notice: NoticeView,
-    permanence_line: &'static str,
     /// The certificate chains to a public root: the highlighted line above the notice (FTR-012).
     public_ca: bool,
+    /// The appeal form for a refused name (FEAT-048).
+    appeal: Option<&'static str>,
 }
 
 /// Whether `checked` chains to a public root (FTR-012 R-4).
@@ -178,14 +179,40 @@ fn form_page(
     error: Option<String>,
     shown: Shown,
 ) -> Response {
+    form_page_with(st, session, status, user_id, pseudonym, error, shown, None)
+}
+
+/// The appeal form for a refused name, unless its rule is one no appeal overrides (FEAT-048).
+fn appeal_link(n: &sigillr_model::names::Refusal) -> Option<&'static str> {
+    use sigillr_model::names::{Field, Reason};
+    if matches!(n.reason, Reason::Syntax | Reason::HiddenCharacters) {
+        return None;
+    }
+    Some(match n.field {
+        Field::UserId => "/appeal?kind=user_id",
+        Field::Pseudonym => "/appeal?kind=pseudonym",
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn form_page_with(
+    st: &AppState,
+    session: &CertSession,
+    status: StatusCode,
+    user_id: String,
+    pseudonym: String,
+    error: Option<String>,
+    shown: Shown,
+    appeal: Option<&'static str>,
+) -> Response {
     let p = SignupPage {
+        appeal,
         fingerprint: short(&session.key_fingerprint),
         csrf: csrf::issue(&st.csrf, session, FORM, st.clock.now()),
         user_id,
         pseudonym,
         error,
         notice: NoticeView::current(shown.highlight),
-        permanence_line: notice::line(),
         public_ca: shown.public_ca,
     };
     page(status, &p)
@@ -345,13 +372,17 @@ fn refused(
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",
-            "This user_id is taken.".to_owned(),
+            "This User ID is taken.".to_owned(),
         ),
         SignUpError::Name(n) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             n.reason.code(),
             n.to_string(),
         ),
+    };
+    let appeal = match &e {
+        SignUpError::Name(n) => appeal_link(n),
+        _ => None,
     };
     if json {
         (
@@ -360,7 +391,7 @@ fn refused(
         )
             .into_response()
     } else {
-        form_page(
+        form_page_with(
             st,
             session,
             status,
@@ -371,6 +402,47 @@ fn refused(
                 highlight: false,
                 public_ca,
             },
+            appeal,
         )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn rendered() -> String {
+        SignupPage {
+            fingerprint: "ab12".to_owned(),
+            csrf: "t".to_owned(),
+            user_id: String::new(),
+            pseudonym: String::new(),
+            error: None,
+            notice: NoticeView::current(false),
+            public_ca: true,
+            appeal: None,
+        }
+        .render()
+        .unwrap()
+    }
+
+    /// FTR-020 R-1: the notice is its paragraphs, shown once (no short line), below the fields
+    /// and with its checkbox directly over the button.
+    #[test]
+    fn signup_notice_is_paragraphs_and_not_repeated() {
+        let html = rendered();
+        let notice =
+            &html[html.find("<strong>").unwrap()..html.find("name=\"notice_ack\"").unwrap()];
+        assert_eq!(notice.matches("</p>").count(), 2, "{notice}");
+        assert!(!html.contains(sigillr_account::notice::CURRENT.line.trim()));
+        let field = html.find("name=\"user_id\"").unwrap();
+        let pseudonym = html.find("name=\"pseudonym\"").unwrap();
+        let ack = html.find("name=\"notice_ack\"").unwrap();
+        let submit = html.find("type=\"submit\"").unwrap();
+        assert!(
+            field < pseudonym && pseudonym < ack && ack < submit,
+            "{html}"
+        );
+        assert!(html.find("data-public-ca").unwrap() < field);
     }
 }

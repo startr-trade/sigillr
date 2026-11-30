@@ -1,0 +1,326 @@
+//! The public pages' view models (FTR-019), mapped from the lookup API's wire types, so the
+//! templates hold no logic: every word a page shows is chosen here.
+
+use sigillr_api::answer::{
+    CaStatus, Identity, IdentityKind, IdentityLookup, IdentityStatus, Issuer, Key, KeyLookup,
+    KeyStatus, KeyType, KeyUsage, MatchedVia, Proofing, RevokedBy,
+};
+use time::OffsetDateTime;
+use time::macros::format_description;
+
+/// How a key's status badge looks, besides its word: never colour alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Active: a grey border.
+    Plain,
+    /// Expired, not yet valid or on hold: an amber border.
+    Warn,
+    /// Revoked: a red border.
+    Danger,
+}
+
+impl Tone {
+    /// The badge's classes.
+    pub(crate) fn badge(self) -> &'static str {
+        match self {
+            Tone::Plain => "rounded-full border border-gray-300 px-2 text-sm",
+            Tone::Warn => "rounded-full border-2 border-amber-600 px-2 text-sm font-semibold",
+            Tone::Danger => "rounded-full border-2 border-red-700 px-2 text-sm font-semibold",
+        }
+    }
+}
+
+/// A key's status in words, and its tone: a CA hold on a key the registry holds active (or not
+/// yet valid) is shown "On hold", as a suspended key is.
+pub(crate) fn key_status(status: KeyStatus, ca: Option<CaStatus>) -> (&'static str, Tone) {
+    match (status, ca) {
+        (KeyStatus::Revoked, _) => ("Revoked", Tone::Danger),
+        (KeyStatus::Expired, _) => ("Expired", Tone::Warn),
+        (KeyStatus::Suspended, _)
+        | (KeyStatus::Active | KeyStatus::NotYetValid, Some(CaStatus::Held)) => {
+            ("On hold", Tone::Warn)
+        }
+        (KeyStatus::NotYetValid, _) => ("Not yet valid", Tone::Warn),
+        (KeyStatus::Active, _) => ("Active", Tone::Plain),
+    }
+}
+
+/// `2026-06-01`.
+pub(crate) fn day(t: OffsetDateTime) -> String {
+    t.format(format_description!("[year]-[month]-[day]"))
+        .unwrap_or_default()
+}
+
+/// `2026-06-01 12:30 UTC`.
+pub(crate) fn moment(t: OffsetDateTime) -> String {
+    t.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute] UTC"
+        ))
+        .unwrap_or_default()
+}
+
+/// `sha256:3b0c9a1f…e1d2`: the prefix, the first 8 and the last 4 hex digits; any other form is
+/// shown whole.
+pub(crate) fn short_fingerprint(fp: &str) -> String {
+    match fp.split_once(':') {
+        Some((alg, hex)) if hex.len() > 12 && hex.is_ascii() => {
+            format!("{alg}:{}…{}", &hex[..8], &hex[hex.len() - 4..])
+        }
+        _ => fp.to_owned(),
+    }
+}
+
+/// One key, as a card shows it.
+pub(crate) struct KeyCard {
+    /// The full fingerprint: never shortened, so it can be selected and compared.
+    pub(crate) fingerprint: String,
+    /// `X.509`, `SSH` or `OpenPGP`.
+    pub(crate) key_type: &'static str,
+    /// `login` or `signing`.
+    pub(crate) usage: &'static str,
+    /// The algorithm (key page only).
+    pub(crate) algorithm: Option<String>,
+    /// The status word.
+    pub(crate) status: &'static str,
+    /// The badge's classes.
+    pub(crate) badge: &'static str,
+    /// `Valid from … until …` or `Valid from …, no end`.
+    pub(crate) validity: String,
+    /// `Self-signed` or `Issued by <dn>`.
+    pub(crate) issuer: String,
+    /// `Revoked <date> by <who>: <reason>`, when revoked.
+    pub(crate) revocation: Option<String>,
+    /// `CA status: …`, for a CA-issued key.
+    pub(crate) ca_status: Option<String>,
+    /// The lookup matched a subkey of this key (key page only).
+    pub(crate) matched_subkey: bool,
+}
+
+impl KeyCard {
+    /// A key as an identity lookup lists it.
+    pub(crate) fn from_key(k: &Key) -> KeyCard {
+        let (status, tone) = key_status(k.status, k.ca_status);
+        KeyCard {
+            fingerprint: k.fingerprint.clone(),
+            key_type: match k.key_type {
+                KeyType::X509 => "X.509",
+                KeyType::Ssh => "SSH",
+                KeyType::Openpgp => "OpenPGP",
+            },
+            usage: match k.usage {
+                KeyUsage::Login => "login",
+                KeyUsage::Signing => "signing",
+            },
+            algorithm: None,
+            status,
+            badge: tone.badge(),
+            validity: match k.not_after {
+                Some(end) => format!("Valid from {} until {}", day(k.not_before), day(end)),
+                None => format!("Valid from {}, no end", day(k.not_before)),
+            },
+            issuer: match &k.issuer {
+                Issuer::SelfSigned(_) => "Self-signed".to_owned(),
+                Issuer::Ca(ca) => format!("Issued by {}", ca.dn),
+            },
+            revocation: k.revoked.as_ref().map(|r| {
+                let by = match r.by {
+                    RevokedBy::User => "the user",
+                    RevokedBy::Ca => "the issuing CA",
+                    RevokedBy::Service => "the service",
+                };
+                format!("Revoked {} by {by}: {}", day(r.at), r.reason)
+            }),
+            ca_status: k.ca_status.map(|c| match (c, k.ca_checked_at) {
+                (CaStatus::Good, Some(at)) => format!("CA status: good, checked {}", moment(at)),
+                (CaStatus::Good, None) => "CA status: good".to_owned(),
+                (CaStatus::Held, _) => "CA status: held".to_owned(),
+                (CaStatus::Unknown, _) => "CA status: unknown".to_owned(),
+                (CaStatus::Revoked, _) => "CA status: revoked".to_owned(),
+            }),
+            matched_subkey: false,
+        }
+    }
+
+    /// The key a key lookup found, with its algorithm and how it matched.
+    pub(crate) fn from_lookup(k: &KeyLookup) -> KeyCard {
+        let key = Key {
+            fingerprint: k.fingerprint.clone(),
+            key_type: k.key_type,
+            usage: k.usage,
+            status: k.status,
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked.clone(),
+            issuer: k.issuer.clone(),
+            ca_status: k.ca_status,
+            ca_checked_at: k.ca_checked_at,
+        };
+        KeyCard {
+            algorithm: Some(k.algorithm.clone()),
+            matched_subkey: k.matched_via == MatchedVia::Subkey,
+            ..KeyCard::from_key(&key)
+        }
+    }
+}
+
+/// An identity's facts, in words.
+pub(crate) struct IdentityFacts {
+    pub(crate) user_id: String,
+    /// `Person` or `Organisation`.
+    pub(crate) kind: &'static str,
+    /// The pseudonym, or `none`.
+    pub(crate) pseudonym: String,
+    /// `Self-asserted` or `Verified`.
+    pub(crate) proofing: &'static str,
+    /// `Active`, `Being disabled`, `Disabled` or `Retired`.
+    pub(crate) status: &'static str,
+    /// When a pending key recovery takes effect.
+    pub(crate) recovery_after: Option<String>,
+}
+
+impl IdentityFacts {
+    pub(crate) fn from_identity(i: &Identity) -> IdentityFacts {
+        IdentityFacts {
+            user_id: i.user_id.clone(),
+            kind: match i.kind {
+                IdentityKind::Person => "Person",
+                IdentityKind::Organisation => "Organisation",
+            },
+            pseudonym: i.pseudonym.clone().unwrap_or_else(|| "none".to_owned()),
+            proofing: match i.proofing {
+                Proofing::SelfAsserted => "Self-asserted",
+                Proofing::Verified => "Verified",
+            },
+            status: match i.status {
+                IdentityStatus::Active => "Active",
+                IdentityStatus::Disabling => "Being disabled",
+                IdentityStatus::Disabled => "Disabled",
+                IdentityStatus::Retired => "Retired",
+            },
+            recovery_after: i
+                .pending_recovery
+                .as_ref()
+                .map(|p| moment(p.effective_after)),
+        }
+    }
+}
+
+/// Where and when an answer was read: the result's footer.
+pub(crate) struct ReadAt {
+    /// The first 12 hex digits of the registry commit.
+    pub(crate) commit: String,
+    pub(crate) checked_at: String,
+    pub(crate) max_age: u32,
+    /// The same answer as JSON.
+    pub(crate) json: String,
+}
+
+/// The first 12 characters of a commit id.
+pub(crate) fn commit_prefix(commit: &str) -> String {
+    commit.chars().take(12).collect()
+}
+
+impl ReadAt {
+    pub(crate) fn of_identity(a: &IdentityLookup) -> ReadAt {
+        ReadAt {
+            commit: commit_prefix(&a.registry_commit),
+            checked_at: moment(a.checked_at),
+            max_age: a.cache_max_age,
+            json: format!("/v1/identities/{}", a.identity.user_id),
+        }
+    }
+
+    pub(crate) fn of_key(a: &KeyLookup) -> ReadAt {
+        ReadAt {
+            commit: commit_prefix(&a.registry_commit),
+            checked_at: moment(a.checked_at),
+            max_age: a.cache_max_age,
+            json: format!("/v1/keys/{}", a.fingerprint),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_states_are_shown_in_words() {
+        let cases = [
+            (KeyStatus::Active, None, "Active", Tone::Plain),
+            (KeyStatus::NotYetValid, None, "Not yet valid", Tone::Warn),
+            (KeyStatus::Expired, None, "Expired", Tone::Warn),
+            (KeyStatus::Revoked, None, "Revoked", Tone::Danger),
+            (KeyStatus::Suspended, None, "On hold", Tone::Warn),
+            (
+                KeyStatus::Active,
+                Some(CaStatus::Held),
+                "On hold",
+                Tone::Warn,
+            ),
+            (
+                KeyStatus::Active,
+                Some(CaStatus::Good),
+                "Active",
+                Tone::Plain,
+            ),
+            (
+                KeyStatus::Revoked,
+                Some(CaStatus::Held),
+                "Revoked",
+                Tone::Danger,
+            ),
+            (
+                KeyStatus::Expired,
+                Some(CaStatus::Held),
+                "Expired",
+                Tone::Warn,
+            ),
+        ];
+        for (status, ca, word, tone) in cases {
+            assert_eq!(key_status(status, ca), (word, tone), "{status:?} {ca:?}");
+        }
+        assert!(Tone::Danger.badge().contains("border-red-700"));
+        assert!(Tone::Warn.badge().contains("border-amber-600"));
+        assert!(Tone::Plain.badge().contains("border-gray-300"));
+
+        // a revoked key keeps its card, with the revocation in words
+        let at = time::macros::datetime!(2026-05-01 10:00 UTC);
+        let key = Key {
+            fingerprint: format!("sha256:{}", "ab".repeat(32)),
+            key_type: KeyType::X509,
+            usage: KeyUsage::Login,
+            status: KeyStatus::Revoked,
+            not_before: at,
+            not_after: None,
+            revoked: Some(sigillr_api::answer::Revocation {
+                at,
+                by: RevokedBy::Ca,
+                reason: "ca:key_compromise".to_owned(),
+            }),
+            issuer: Issuer::Ca(sigillr_api::answer::CaIssuer {
+                dn: "CN=Example CA".to_owned(),
+            }),
+            ca_status: Some(CaStatus::Revoked),
+            ca_checked_at: None,
+        };
+        let card = KeyCard::from_key(&key);
+        assert_eq!(card.status, "Revoked");
+        assert_eq!(card.fingerprint, key.fingerprint);
+        assert_eq!(card.validity, "Valid from 2026-05-01, no end");
+        assert_eq!(card.issuer, "Issued by CN=Example CA");
+        assert_eq!(
+            card.revocation.as_deref(),
+            Some("Revoked 2026-05-01 by the issuing CA: ca:key_compromise")
+        );
+        assert_eq!(card.ca_status.as_deref(), Some("CA status: revoked"));
+    }
+
+    #[test]
+    fn short_fingerprint_keeps_prefix_head_and_tail() {
+        let fp = format!("sha256:{}", "0123456789abcdef".repeat(4));
+        assert_eq!(short_fingerprint(&fp), "sha256:01234567…cdef");
+        assert_eq!(short_fingerprint("odd"), "odd");
+    }
+}

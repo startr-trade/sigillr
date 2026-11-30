@@ -9,8 +9,10 @@
 </head>
 <body class="bg-white font-sans text-gray-900 antialiased">
 <header class="border-b border-gray-200">
-<div class="mx-auto max-w-3xl px-4 py-3">
-<a href="/"><img src="/assets/sigillr-lockup-light.svg" alt="Sigillr" width="144" height="40" class="h-10 w-auto"></a>
+<div class="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
+<a href="/"><img src="/assets/sigillr-lockup-compact.svg" alt="Sigillr" width="201" height="48" class="h-12 w-auto"></a>
+{#- The navigation slot: the public pages include partials/public_nav.html (FTR-019). -#}
+{% block nav %}{% endblock %}
 </div>
 </header>
 {#- The notices slot: logged-in pages include partials/notices.html (FEAT-033). -#}
@@ -20,9 +22,11 @@
 </main>
 <footer class="border-t border-gray-200">
 <div class="mx-auto max-w-3xl px-4 py-6 text-sm text-muted">
-{#- The footer slot: FEAT-037 fills it with the permanence notice. -#}
-{% block footer %}{% endblock %}
+{#- The footer slot: a page may replace this default (FEAT-037, FTR-020). -#}
+{% block footer %}<p>Sigillr holds no personal data. What is registered is public and permanent.</p><p class="mt-1"><a class="underline" href="https://sigillr.startr.trade">Guide</a> · <a class="underline" href="https://github.com/startr-trade/sigillr">Source</a></p>{% endblock %}
 </div>
 </footer>
+{#- The scripts slot: same-origin scripts only (the CSP forbids inline ones); FTR-020. -#}
+{% block scripts %}{% endblock %}
 </body>
 </html>

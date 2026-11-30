@@ -1,0 +1,126 @@
+# DEF-027: a development Transit engine for kind only (deploy/tofu/envs/kind, dev_transit = true),
+# so two-factor, recovery codes and passkeys work there. Never used by a real instance: there the
+# operator runs the engine (docs/guide/running.md, "The Transit engine").
+# OpenBao (MPL-2.0) in development mode: in memory, so a restart loses the Transit key and every
+# TOTP secret and passkey sealed with it. The root token comes from Secret openbao (key token), and
+# the TLS listener on 8201 serves the certificate the kind environment makes (Secret openbao,
+# tls.crt and tls.key). The development listener stays on the loopback (8210, so that its cluster
+# port 8211 does not take 8201).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: sigillr-dev
+data:
+  listener.hcl: |
+    listener "tcp" {
+      address       = "0.0.0.0:8201"
+      tls_cert_file = "/run/secrets/openbao/tls.crt"
+      tls_key_file  = "/run/secrets/openbao/tls.key"
+    }
+  # Starts the development server, makes the Transit mount and the derived key Sigillr's client
+  # needs (it sends a context), marks the pod ready, then waits on the server.
+  start.sh: |
+    set -eu
+    bao server -dev -dev-listen-address=127.0.0.1:8210 -config=/etc/openbao/listener.hcl &
+    pid=$!
+    export BAO_ADDR=http://127.0.0.1:8210 BAO_TOKEN="$BAO_DEV_ROOT_TOKEN_ID"
+    until bao status >/dev/null 2>&1; do sleep 1; done
+    bao secrets enable transit
+    bao write -f transit/keys/sigillr-totp derived=true type=aes256-gcm96
+    touch /tmp/ready
+    wait "$pid"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openbao
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: sigillr-dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openbao
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: openbao
+          # openbao/openbao 2.7.3 (MPL-2.0), the multi-platform index.
+          image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          command: ["sh", "/etc/openbao/start.sh"]
+          env:
+            - { name: HOME, value: /tmp }
+            - name: BAO_DEV_ROOT_TOKEN_ID
+              valueFrom: { secretKeyRef: { name: openbao, key: token } }
+          ports:
+            - { name: transit, containerPort: 8201 }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 2
+            failureThreshold: 30
+          volumeMounts:
+            - { name: tls, mountPath: /run/secrets/openbao, readOnly: true }
+            - { name: config, mountPath: /etc/openbao, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tls
+          secret:
+            secretName: openbao
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        - name: config
+          configMap:
+            name: openbao
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: sigillr-dev
+spec:
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - { name: transit, port: 8201, targetPort: 8201 }

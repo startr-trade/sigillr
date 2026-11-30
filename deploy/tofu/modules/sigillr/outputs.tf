@@ -15,3 +15,18 @@ output "dns_names" {
     regex("^https://([^:/]+)", var.login_origin)[0],
   ]
 }
+
+output "generated_secret_name" {
+  description = "The Secret holding the keys the module generated; null when nothing is generated."
+  value       = local.generate_any ? var.generated_secret_name : null
+}
+
+output "registry_allowed_signers" {
+  description = "The pinned registry signer lines (public): the generated key's line first, then registry_allowed_signers. Pin the generated key out of band from this."
+  value       = local.signers
+}
+
+output "two_factor_available" {
+  description = "DEF-027: whether a Transit engine is configured (transit_addr, openbao or dev_transit), so two-factor, recovery codes and passkeys can work."
+  value       = local.transit_addr != ""
+}

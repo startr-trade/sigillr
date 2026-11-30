@@ -29,6 +29,7 @@ spec:
         app.kubernetes.io/version: IMAGE_TAG
     spec:
       restartPolicy: Never
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -52,9 +53,14 @@ spec:
                 configMapKeyRef: { name: sigillr, key: SIGILLR_REGISTRY_SIGNING_KEY_FILE }
             - name: SIGILLR_PUBLIC_ORIGIN
               valueFrom:
-                configMapKeyRef: { name: sigillr, key: SIGILLR_PUBLIC_ORIGIN }
+                configMapKeyRef: { name: sigillr, key: SIGILLR_PUBLIC_ORIGIN, optional: true }
             - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
               value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
+            # MNT-004: TLS to the private store as ConfigMap sigillr says (always off with dev_postgres).
+            - name: SIGILLR_PRIVATE_DATABASE_TLS
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_TLS, optional: true } }
+            - name: SIGILLR_PRIVATE_DATABASE_CA_FILE
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_CA_FILE, optional: true } }
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532

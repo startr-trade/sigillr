@@ -90,38 +90,41 @@ fn register_page_has_no_email_address_or_private_key() {
     }
 }
 
-const SHOTS: [&str; 4] = [
-    "01-certificate-prompt.png",
-    "02-sign-up.png",
-    "03-permanence-notice.png",
-    "04-account.png",
+/// The three screenshots on the page: made by the screenshot tool (FTR-021), so they sit in its folder.
+const SHOTS: [&str; 3] = [
+    "sign-up-1280.png",
+    "permanence-notice-1280.png",
+    "account-1280.png",
 ];
 
 fn guide_path(rel: &str) -> std::path::PathBuf {
     sigillr_archtest::repo_root().join("docs/guide").join(rel)
 }
 
-/// DOC-005 R-2: the four screenshots are PNG, 1280 pixels wide, at most 200 kilobytes, and each is
-/// used on the page with an alt text. Until the person has made them and no figure points at them,
-/// the test passes and says so; any partial set, or a figure without its file, fails.
+/// DOC-005 R-2: the three screenshots are PNG, 1280 pixels wide, at most 200 kilobytes, listed in the
+/// screenshot tool's manifest, and each is used on the page with an alt text. Until the tool has made
+/// them and no figure points at them, the test passes and says so; any partial set, or a figure
+/// without its file, fails. (The browser's certificate prompt cannot be captured: the page has a
+/// sentence instead.)
 #[test]
 fn register_page_screenshots_exist_with_alt_text_and_size() {
     let page = read(PAGE);
     let present = SHOTS
         .iter()
-        .filter(|f| guide_path(&format!("images/register/{f}")).exists())
+        .filter(|f| guide_path(&format!("images/screens/{f}")).exists())
         .count();
-    let referenced = page.contains("images/register/");
+    let referenced = page.contains("images/screens/");
     if present == 0 && !referenced {
         eprintln!("media not present");
         return;
     }
+    let manifest = read("docs/guide/images/screens/manifest.json");
     for name in SHOTS {
-        let path = guide_path(&format!("images/register/{name}"));
+        let path = guide_path(&format!("images/screens/{name}"));
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name} is missing: {e}"));
         assert!(
-            bytes.len() <= 200_000,
-            "{name} is {} bytes, over 200 000",
+            bytes.len() <= 204_800,
+            "{name} is {} bytes, over 200 KB",
             bytes.len()
         );
         assert!(
@@ -130,7 +133,11 @@ fn register_page_screenshots_exist_with_alt_text_and_size() {
         );
         let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
         assert_eq!(width, 1280, "{name} is 1280 pixels wide");
-        let target = format!("](images/register/{name})");
+        assert!(
+            manifest.contains(&format!("\"file\": \"{name}\"")),
+            "{name} is not in the screenshot manifest"
+        );
+        let target = format!("](images/screens/{name})");
         let line = page
             .lines()
             .find(|l| l.contains(&target))
@@ -146,6 +153,10 @@ fn register_page_screenshots_exist_with_alt_text_and_size() {
             "{name}: alt text has {n} characters, not 20 to 160"
         );
     }
+    assert!(
+        page.contains("certificate prompt") || page.contains("asks which certificate"),
+        "the page says what the certificate prompt looks like"
+    );
 }
 
 /// DOC-005 R-3: the recording is at most 3 MiB, has a poster and WebVTT captions, and the landing

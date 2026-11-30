@@ -110,6 +110,20 @@ impl Published {
             let m = f.metadata()?;
             Ok((f, m))
         });
+        // a pack a merge replaced is still served, from beside the repository's objects, until
+        // the packer deletes it after the grace (DEF-026)
+        let opened = match (opened, target) {
+            (Err(e), Target::Pack { .. }) if e.kind() == io::ErrorKind::NotFound => {
+                let aside = root
+                    .join(crate::pack::SUPERSEDED_DIR)
+                    .join(file.file_name().unwrap_or_default());
+                std::fs::File::open(aside).and_then(|f| {
+                    let m = f.metadata()?;
+                    Ok((f, m))
+                })
+            }
+            (o, _) => o,
+        };
         match opened {
             Ok((f, m)) if m.is_file() => Ok(Some(Served::File {
                 file: f,
@@ -135,7 +149,8 @@ impl Published {
         }
     }
 
-    /// `objects/info/packs`: one `P pack-<hash>.pack` line per pack, sorted, then a blank line.
+    /// `objects/info/packs`: one `P pack-<hash>.pack` line per complete pack (its `.idx` exists
+    /// too: a pack is installed data first), sorted, then a blank line.
     fn packs(&self) -> Result<Vec<u8>, StoreError> {
         let dir = self.reader.path().join("objects").join("pack");
         let mut names = Vec::new();
@@ -147,6 +162,7 @@ impl Published {
                         .strip_suffix(".pack")
                         .and_then(|s| s.strip_prefix("pack-"))
                         && is_hex(h, 40)
+                        && dir.join(format!("pack-{h}.idx")).is_file()
                     {
                         names.push(name);
                     }
@@ -251,6 +267,100 @@ mod tests {
         );
         assert_eq!(Target::parse(&format!("objects/01/{H38}/extra")), None);
         assert_eq!(Target::parse(&format!("x/objects/01/{H38}")), None);
+    }
+
+    /// DEF-026 (R-3): after a merge, the pack list names only the merged pack, and the packs it
+    /// replaced are still served until a pass after the grace deletes them.
+    #[test]
+    fn superseded_pack_is_served_during_grace() {
+        use std::time::{Duration, SystemTime};
+
+        use crate::PackPolicy;
+        use crate::registry::tests::{add, fresh};
+
+        let (_dir, cfg, reg) = fresh();
+        drop(reg);
+        let mut cfg = cfg;
+        cfg.pack = PackPolicy {
+            grace: Duration::from_secs(3600),
+            merge_min_age: Duration::ZERO,
+            ..PackPolicy::default()
+        };
+        let reg = crate::Registry::open(&cfg).expect("open");
+        let pack_dir = cfg.path.join("objects/pack");
+        let names = || -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(&pack_dir)
+                .expect("pack dir")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".pack"))
+                .collect();
+            v.sort();
+            v
+        };
+        let first = reg.housekeep().expect("first pass");
+        assert_eq!(first.merged, 0, "{first:?}");
+        let sources = names();
+        assert_eq!(sources.len(), 1);
+        add(&reg, "alice-1").expect("alice");
+        let second = reg.housekeep().expect("second pass");
+        assert_eq!(second.merged, 2, "{second:?}");
+        let merged = names();
+        assert_eq!(merged.len(), 1);
+        let sources: Vec<String> = std::fs::read_dir(cfg.path.join(crate::SUPERSEDED_DIR))
+            .expect("superseded dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".pack"))
+            .collect();
+        assert_eq!(sources.len(), 2);
+
+        let published = Published::new(reg.reader().clone());
+        let list = published
+            .read(&Target::InfoPacks)
+            .expect("list")
+            .expect("served");
+        assert_eq!(
+            String::from_utf8(list).expect("utf-8"),
+            format!("P {}\n\n", merged[0])
+        );
+        let target = |name: &str, idx: bool| {
+            let hash = name
+                .strip_prefix("pack-")
+                .and_then(|n| n.strip_suffix(".pack"))
+                .expect("pack name");
+            Target::parse(&format!(
+                "objects/pack/pack-{hash}.{}",
+                if idx { "idx" } else { "pack" }
+            ))
+            .expect("target")
+        };
+        for s in &sources {
+            for idx in [false, true] {
+                assert!(
+                    published.open(&target(s, idx)).expect("open").is_some(),
+                    "{s} ({idx}) is served during the grace"
+                );
+            }
+        }
+
+        // the grace has passed: the next pass deletes them, and they are no longer served
+        let back = SystemTime::now() - Duration::from_secs(2 * 3600);
+        for e in std::fs::read_dir(cfg.path.join(crate::SUPERSEDED_DIR)).expect("dir") {
+            let f = std::fs::File::options()
+                .write(true)
+                .open(e.expect("entry").path())
+                .expect("open");
+            f.set_modified(back).expect("set time");
+        }
+        let third = reg.housekeep().expect("third pass");
+        assert_eq!(third.superseded_deleted, 2, "{third:?}");
+        for s in &sources {
+            for idx in [false, true] {
+                assert!(
+                    published.open(&target(s, idx)).expect("open").is_none(),
+                    "{s} ({idx}) is gone after the grace"
+                );
+            }
+        }
     }
 
     #[test]

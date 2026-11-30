@@ -86,8 +86,21 @@ expect_log() { # <tag> <text> <what>
   job_log "$1" | grep -qF "$2" || fail "the migration Job of $1 does not say \"$2\" ($3)"
 }
 
+# DEF-027 kind_two_factor_is_available: the development OpenBao is the Transit engine, so the
+# server's start says two-factor is available, and never that it is not.
+check_two_factor() {
+  local log
+  log="$(k logs deploy/sigillr 2>/dev/null || true)"
+  grep -qF "two-factor available" <<<"$log" || fail "the server's log does not say \"two-factor available\""
+  if grep -qF "two-factor, recovery codes and passkeys are unavailable" <<<"$log"; then
+    fail "the server's log says two-factor is unavailable"
+  fi
+  echo "kind-smoke: two-factor is available (the development OpenBao seals TOTP secrets)"
+}
+
 check_rollout "$tag"
 check_names
+check_two_factor
 if job_log "$tag" | grep -qF "index pre-build skipped: no instance answered"; then
   echo "kind-smoke: first deploy: the migration Job skipped the pre-build (no instance answered yet)"
 else

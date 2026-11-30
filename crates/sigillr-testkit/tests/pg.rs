@@ -1,15 +1,18 @@
-//! `TestDb`: one database per test, gone after `Drop` (FEAT-012 T1).
+//! `TestDb`: one database per test, gone after `Drop` (FEAT-012 T1); `TlsTestDb`: a database on
+//! a server that speaks only TLS (MNT-004).
 
-use sigillr_testkit::pg::TestDb;
-use sqlx::Connection;
-use sqlx::postgres::PgConnection;
+use secrecy::SecretString;
+use sigillr_pg::{DbTls, PoolOptions, SearchPath};
+use sigillr_testkit::pg::{TestDb, TlsTestDb};
 
-async fn exists(conn: &mut PgConnection, name: &str) -> bool {
-    sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
-        .bind(name)
-        .fetch_one(conn)
-        .await
-        .expect("query pg_database")
+async fn exists(conn: &tokio_postgres::Client, name: &str) -> bool {
+    conn.query_one(
+        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+        &[&name],
+    )
+    .await
+    .expect("query pg_database")
+    .get(0)
 }
 
 #[test]
@@ -23,26 +26,67 @@ fn test_db_gives_each_test_its_own_database() {
         let b = TestDb::new();
         assert_ne!(a.name(), b.name());
 
-        let mut ca = PgConnection::connect(a.url()).await.expect("connect to a");
-        sqlx::raw_sql("CREATE TABLE only_in_a (x int)")
-            .execute(&mut ca)
+        let ca = a.client().await;
+        ca.batch_execute("CREATE TABLE only_in_a (x int)")
             .await
             .expect("create table in a");
-        let mut cb = PgConnection::connect(b.url()).await.expect("connect to b");
-        let seen: Option<String> = sqlx::query_scalar("SELECT to_regclass('only_in_a')::text")
-            .fetch_one(&mut cb)
+        let cb = b.client().await;
+        let seen: Option<String> = cb
+            .query_one("SELECT to_regclass('only_in_a')::text", &[])
             .await
-            .expect("query b");
+            .expect("query b")
+            .get(0);
         assert_eq!(seen, None, "b must not see a's table");
 
-        let mut cw = PgConnection::connect(watcher.url()).await.expect("connect");
+        let cw = watcher.client().await;
         let a_name = a.name().to_string();
-        assert!(exists(&mut cw, &a_name).await);
+        assert!(exists(&cw, &a_name).await);
         // a's connection is still open: Drop forces it closed.
         drop(a);
-        assert!(!exists(&mut cw, &a_name).await, "a's database is dropped");
+        assert!(!exists(&cw, &a_name).await, "a's database is dropped");
         drop(ca);
-        cb.close().await.ok();
-        cw.close().await.ok();
+        drop(cb);
+        drop(cw);
+    });
+}
+
+/// The TLS harness refuses plaintext: a `DbTls::Off` connection is refused by `pg_hba.conf`,
+/// which has no `host` line, while a verified one is served.
+#[test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+fn tls_harness_serves_only_tls() {
+    let db = TlsTestDb::new();
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    rt.block_on(async {
+        let opts = || PoolOptions {
+            name: "test",
+            max_size: 1,
+            search_path: SearchPath::Startup("pg_catalog"),
+        };
+        let url = SecretString::from(db.url().to_owned());
+
+        let plain = sigillr_pg::pool(&url, &DbTls::Off, opts()).expect("a pool");
+        let err = sigillr_pg::first_connection(&plain)
+            .await
+            .expect_err("plaintext must be refused");
+        assert_eq!(
+            err.code(),
+            Some("28000"),
+            "refused by pg_hba (no plaintext line): {err}"
+        );
+
+        let tls = sigillr_pg::pool(&url, &db.tls(), opts()).expect("a pool");
+        let conn = sigillr_pg::first_connection(&tls)
+            .await
+            .expect("verified TLS is served");
+        let ssl: bool = conn
+            .query_one(
+                "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+                &[],
+            )
+            .await
+            .expect("pg_stat_ssl")
+            .get(0);
+        assert!(ssl, "the session is encrypted");
     });
 }

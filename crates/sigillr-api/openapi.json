@@ -32,6 +32,62 @@
         }
       }
     },
+    "/.well-known/sigillr-instance.json": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "The instance document.",
+        "description": "The instance's origin, the pins of its TLS keys (the one in use and the next), the\nregistry's signing keys, where to clone the registry from and the OIDC issuer. Needs no\ncertificate. Compare it with a copy the operator publishes elsewhere before trusting it.",
+        "operationId": "get_instance",
+        "responses": {
+          "200": {
+            "description": "The instance document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceDocument"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`instance_unavailable`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "60"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/keys/claim": {
       "post": {
         "tags": [
@@ -178,6 +234,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NoticeBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/introspect": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/introspect`.",
+        "description": "Token introspection (RFC 7662), for confidential clients only, on the certificate host's alias (`mtls_endpoint_aliases.introspection_endpoint`) over mTLS. A client may introspect its own tokens, and tokens whose audience names it. An active token is answered with exactly `active`, `sub` (the user_id), `client_id`, `scope` and `exp`; anything else (unknown, expired, revoked, its grant or login key revoked, idle, another client's, or not vouched for now) is exactly `{\"active\":false}`. Never cached. Limited per client (`SIGILLR_OIDC_CLIENT_RPS`).",
+        "operationId": "introspect",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentedTokenForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the token is active and, if it is, only `sub`, `client_id`, `scope` and `exp`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntrospectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`, also for a public client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the client's request rate (with `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the private store cannot be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
                 }
               }
             }
@@ -339,6 +467,71 @@
           },
           "503": {
             "description": "`temporarily_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/revoke": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/revoke`.",
+        "description": "Token revocation (RFC 7009). The client authenticates as at the token endpoint: a public client on the public host with `client_id` and a DPoP proof, a confidential client on the certificate host's alias (`mtls_endpoint_aliases.revocation_endpoint`) over mTLS. A refresh token ends the whole authorisation, its access tokens included; an access token is revoked on its own. An unknown, expired or another client's token is answered the same `200` and changes nothing. Limited per client (`SIGILLR_OIDC_CLIENT_RPS`).",
+        "operationId": "revoke",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentedTokenForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked, or nothing to revoke; the body is empty."
+          },
+          "400": {
+            "description": "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the client's request rate (with `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the private store cannot be reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -537,6 +730,158 @@
         }
       }
     },
+    "/v1/appeals": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`POST /v1/appeals`: appeals the refusal of a user_id or pseudonym. The value is typed\nagain; the answer holds a token, shown once, that reads the decision.",
+        "operationId": "file_appeal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameAppealRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded; the token is shown only now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameAppealFiled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_kind`, `too_long` or `note_rejected`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_refused`: the value is accepted; nothing to appeal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_appealable`, with `reason`: `rule_never_overridden` (hidden characters or the user_id grammar), `refused_by_several_rules` (an appeal allows one rule only) or `user_id_never_reused` (the user_id belongs to an identity)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many appeals from this network; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was recorded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/appeals/{appeal_id}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`GET /v1/appeals/{appeal_id}`: the appeal's status, for the holder of its token\n(`Authorization: Bearer <token>`).",
+        "operationId": "appeal_status",
+        "parameters": [
+          {
+            "name": "appeal_id",
+            "in": "path",
+            "description": "The appeal's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`Bearer <token>`: the token the appeal's receipt showed",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The appeal's status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameAppealState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no appeal with this id and token (or it was purged)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -656,7 +1001,7 @@
           {
             "name": "fingerprint",
             "in": "path",
-            "description": "`sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex, case-insensitive",
+            "description": "`sha256:<64 hex>`, `sha256-<64 hex>`, `ssh:<64 hex>`, `ssh-<64 hex>`, bare 64 hex, or OpenSSH's `SHA256:<base64>`; case-insensitive except the base64. 8- and 16-hex key ids and `MD5:` are refused",
             "required": true,
             "schema": {
               "type": "string"
@@ -892,10 +1237,237 @@
           }
         }
       }
+    },
+    "/v1/me/authorisations": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /v1/me/authorisations`.",
+        "description": "The services the certificate's identity signed into with Sigillr (its live authorisations), most recently used first. Needs a bound, valid client certificate on the certificate host.",
+        "operationId": "list_authorisations",
+        "responses": {
+          "200": {
+            "description": "The authorisations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorisationList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No certificate, or one that is not valid or bound to no identity (`error` says which)."
+          },
+          "503": {
+            "description": "The private store cannot be reached."
+          }
+        }
+      }
+    },
+    "/v1/me/authorisations/{client_id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /v1/me/authorisations/{client_id}`.",
+        "description": "Revokes the identity's authorisation of one client: its refresh tokens end at once, its access tokens are marked revoked, and the client asks for consent again at its next sign-in. Needs a bound, valid client certificate on the certificate host; a cross-origin browser request is refused.",
+        "operationId": "revoke_authorisation",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "description": "The client's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked."
+          },
+          "403": {
+            "description": "No certificate, or one that is not valid or bound to no identity (`error` says which), or a cross-origin request (`cross_origin`)."
+          },
+          "404": {
+            "description": "`not_found`: no live authorisation of that client."
+          },
+          "503": {
+            "description": "The private store or the audit sink cannot be reached."
+          }
+        }
+      }
+    },
+    "/v1/reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`POST /v1/reports`: reports a registered identity for impersonation. Nothing about the\nreporter is kept; the report is dated by day only.",
+        "operationId": "file_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbuseReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded for the maintainers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbuseReportFiled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_reason`, or `note_rejected`: the note is too long or holds contact details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no identity has this user_id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many reports from this network; see `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`; nothing was recorded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AbuseReportFiled": {
+        "type": "object",
+        "description": "The `201` body of `POST /v1/reports`.",
+        "required": [
+          "report_id"
+        ],
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The report's id."
+          }
+        }
+      },
+      "AbuseReportRequest": {
+        "type": "object",
+        "description": "The body of `POST /v1/reports`.",
+        "required": [
+          "target",
+          "reason"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the maintainers should know, at most 500 characters, with no contact details."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why: `impersonation`."
+          },
+          "target": {
+            "type": "string",
+            "description": "The reported identity's user_id."
+          }
+        }
+      },
+      "AuthorisationJson": {
+        "type": "object",
+        "description": "One authorisation in the JSON answer.",
+        "required": [
+          "client_id",
+          "client_name",
+          "scopes",
+          "consented_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The client's id."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "The client's name."
+          },
+          "consented_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user consented (RFC 3339)."
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the authorisation was last used (RFC 3339)."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the user approved."
+          }
+        }
+      },
+      "AuthorisationList": {
+        "type": "object",
+        "description": "`GET /v1/me/authorisations`.",
+        "required": [
+          "authorisations"
+        ],
+        "properties": {
+          "authorisations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthorisationJson"
+            },
+            "description": "The live authorisations, most recently used first."
+          }
+        }
+      },
       "CaIssuer": {
         "type": "object",
         "description": "A certificate authority, named by its distinguished name.",
@@ -1092,7 +1664,11 @@
           "backchannel_logout_session_supported",
           "pushed_authorization_request_endpoint",
           "require_pushed_authorization_requests",
-          "end_session_endpoint"
+          "end_session_endpoint",
+          "revocation_endpoint",
+          "revocation_endpoint_auth_methods_supported",
+          "introspection_endpoint",
+          "introspection_endpoint_auth_methods_supported"
         ],
         "properties": {
           "acr_values_supported": {
@@ -1149,6 +1725,17 @@
               "type": "string"
             }
           },
+          "introspection_endpoint": {
+            "type": "string",
+            "description": "Token introspection (RFC 7662, FEAT-029), for confidential clients, which use the mTLS\nalias."
+          },
+          "introspection_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How a client authenticates at introspection: confidential methods only."
+          },
           "issuer": {
             "type": "string"
           },
@@ -1192,6 +1779,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "revocation_endpoint": {
+            "type": "string",
+            "description": "Token revocation (RFC 7009, FEAT-029), on the public host for public clients;\nconfidential clients use the mTLS alias."
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How a client authenticates at revocation: as at the token endpoint."
           },
           "scopes_supported": {
             "type": "array",
@@ -1252,6 +1850,30 @@
               "null"
             ],
             "description": "A human-readable explanation (absent for certificate refusals)."
+          }
+        }
+      },
+      "HostPins": {
+        "type": "object",
+        "description": "One host's pins, each `sha256//<base64 of the SHA-256 of the SubjectPublicKeyInfo>`, the form\n`curl --pinnedpubkey` and `sigillr-client` take.",
+        "required": [
+          "current",
+          "next"
+        ],
+        "properties": {
+          "current": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pin of the key in use."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pin of the next key, when one is configured; empty otherwise."
           }
         }
       },
@@ -1364,6 +1986,103 @@
           "disabled",
           "retired"
         ]
+      },
+      "InstanceDocument": {
+        "type": "object",
+        "description": "The document. Its fields serialise in this order.",
+        "required": [
+          "format",
+          "name",
+          "origin",
+          "oidc_issuer",
+          "registry_clone_url",
+          "tls_pins",
+          "registry_signing_keys"
+        ],
+        "properties": {
+          "certificate_host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`SIGILLR_CERT_ORIGIN`, without a trailing `/`; `null` in single-host mode."
+          },
+          "format": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The document's format: 1.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The instance's name: its origin (it has no separate display name)."
+          },
+          "oidc_issuer": {
+            "type": "string",
+            "description": "The OpenID Connect issuer: the origin."
+          },
+          "origin": {
+            "type": "string",
+            "description": "`SIGILLR_PUBLIC_ORIGIN`, without a trailing `/`; lookup answers carry it as `instance`."
+          },
+          "registry_clone_url": {
+            "type": "string",
+            "description": "Where the registry is cloned from: `<origin>/registry.git`."
+          },
+          "registry_signing_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SigningKey"
+            },
+            "description": "The keys the registry's commits and ops are signed with: the service key first."
+          },
+          "tls_pins": {
+            "$ref": "#/components/schemas/TlsPins",
+            "description": "The pins of each host's TLS keys."
+          }
+        }
+      },
+      "IntrospectionResponse": {
+        "type": "object",
+        "description": "An introspection answer (RFC 7662 §2.2): `active`, and only when it is true `sub`,\n`client_id`, `scope` and `exp`; nothing else (R-2, B-044).",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether the token is active."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client the token was issued to."
+          },
+          "exp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the token stops being active, in Unix seconds."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scopes, space-separated."
+          },
+          "sub": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user_id."
+          }
+        }
       },
       "Issuer": {
         "oneOf": [
@@ -1574,12 +2293,14 @@
         "required": [
           "fingerprint",
           "key_type",
+          "algorithm",
           "usage",
           "status",
           "not_before",
           "not_after",
           "revoked",
           "issuer",
+          "matched_via",
           "user_id",
           "identity",
           "registry_commit",
@@ -1588,6 +2309,10 @@
           "instance"
         ],
         "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041)."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -1637,6 +2362,10 @@
           "key_type": {
             "$ref": "#/components/schemas/KeyType",
             "description": "x509, ssh or openpgp."
+          },
+          "matched_via": {
+            "$ref": "#/components/schemas/MatchedVia",
+            "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
           "not_after": {
             "type": [
@@ -1733,18 +2462,36 @@
           "signing"
         ]
       },
+      "MatchedVia": {
+        "type": "string",
+        "description": "Whether a key lookup matched the key itself or one of its subkeys (FEAT-041).",
+        "enum": [
+          "primary",
+          "subkey"
+        ]
+      },
       "MtlsAliases": {
         "type": "object",
         "description": "The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.",
         "required": [
           "token_endpoint",
           "userinfo_endpoint",
-          "pushed_authorization_request_endpoint"
+          "pushed_authorization_request_endpoint",
+          "revocation_endpoint",
+          "introspection_endpoint"
         ],
         "properties": {
+          "introspection_endpoint": {
+            "type": "string",
+            "description": "The introspection endpoint for clients that authenticate with a certificate (FEAT-029)."
+          },
           "pushed_authorization_request_endpoint": {
             "type": "string",
             "description": "The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009)."
+          },
+          "revocation_endpoint": {
+            "type": "string",
+            "description": "The revocation endpoint for clients that authenticate with a certificate (FEAT-029)."
           },
           "token_endpoint": {
             "type": "string",
@@ -1753,6 +2500,75 @@
           "userinfo_endpoint": {
             "type": "string",
             "description": "The userinfo endpoint for certificate-bound access tokens."
+          }
+        }
+      },
+      "NameAppealFiled": {
+        "type": "object",
+        "description": "The `201` body of `POST /v1/appeals`: the token is shown once.",
+        "required": [
+          "appeal_id",
+          "token",
+          "notice"
+        ],
+        "properties": {
+          "appeal_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The appeal's id."
+          },
+          "notice": {
+            "type": "string",
+            "description": "What to do with the token."
+          },
+          "token": {
+            "type": "string",
+            "description": "The secret that reads the appeal's status; shown only now, so keep it."
+          }
+        }
+      },
+      "NameAppealRequest": {
+        "type": "object",
+        "description": "The body of `POST /v1/appeals`.",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Which value was refused: `user_id` or `pseudonym`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it should be allowed, at most 500 characters, with no contact details."
+          },
+          "value": {
+            "type": "string",
+            "description": "The refused value, typed again."
+          }
+        }
+      },
+      "NameAppealState": {
+        "type": "object",
+        "description": "The `200` body of `GET /v1/appeals/{appeal_id}`.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "decision_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The maintainers' note, once decided."
+          },
+          "status": {
+            "type": "string",
+            "description": "`open`, `upheld` or `rejected`."
           }
         }
       },
@@ -1994,6 +2810,47 @@
           }
         }
       },
+      "PresentedTokenForm": {
+        "type": "object",
+        "description": "The form of a revocation (RFC 7009 §2.1) or an introspection (RFC 7662 §2.1).",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client assertion (`private_key_jwt`)."
+          },
+          "client_assertion_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`)."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client (a public client always sends it; an mTLS client names itself)."
+          },
+          "token": {
+            "type": "string",
+            "description": "The token."
+          },
+          "token_type_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`access_token` or `refresh_token`: which kind to look for first. Any other value is\nignored."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error, as `application/problem+json` (RFC 9457).",
@@ -2021,6 +2878,13 @@
           "detail": {
             "type": "string",
             "description": "What went wrong, for people."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, more precisely than `code`, where a code has several causes (FEAT-048:\n`not_appealable` with `rule_never_overridden`, `refused_by_several_rules` or\n`user_id_never_reused`)."
           },
           "registry_commit": {
             "type": [
@@ -2201,6 +3065,42 @@
           "self-signed"
         ]
       },
+      "SignerRole": {
+        "type": "string",
+        "description": "Which configured key a signing key is.",
+        "enum": [
+          "service",
+          "extra"
+        ]
+      },
+      "SigningKey": {
+        "type": "object",
+        "description": "A registry signing key.",
+        "required": [
+          "role",
+          "key",
+          "fingerprint",
+          "allowed_signers_line"
+        ],
+        "properties": {
+          "allowed_signers_line": {
+            "type": "string",
+            "description": "The line a verifier puts in the `allowed_signers` file `sigillr sync` trusts."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The OpenSSH `SHA256:` fingerprint."
+          },
+          "key": {
+            "type": "string",
+            "description": "The OpenSSH public key line, without comment."
+          },
+          "role": {
+            "$ref": "#/components/schemas/SignerRole",
+            "description": "`service` or `extra`."
+          }
+        }
+      },
       "SignupDone": {
         "type": "object",
         "description": "The `201` body of a JSON sign-up.",
@@ -2267,6 +3167,30 @@
           }
         ],
         "description": "The `422` body of a refused JSON sign-up: a refused name ([`ErrorBody`]) or the notice to\nacknowledge ([`NoticeRequiredBody`], FEAT-037)."
+      },
+      "TlsPins": {
+        "type": "object",
+        "description": "The pins of the TLS keys of both hosts.",
+        "required": [
+          "public_host"
+        ],
+        "properties": {
+          "certificate_host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostPins",
+                "description": "The certificate host; `null` in single-host mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_host": {
+            "$ref": "#/components/schemas/HostPins",
+            "description": "The public host."
+          }
+        }
       },
       "TokenRequest": {
         "type": "object",
@@ -2399,6 +3323,10 @@
     {
       "name": "lookup",
       "description": "Public, anonymous lookups"
+    },
+    {
+      "name": "instance",
+      "description": "The instance's name, TLS key pins and registry signing keys"
     }
   ]
 }

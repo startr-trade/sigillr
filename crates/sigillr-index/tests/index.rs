@@ -15,7 +15,7 @@ fn now() -> OffsetDateTime {
 }
 
 async fn index_on(db: &TestDb) -> Index {
-    Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect")
 }
@@ -33,15 +33,13 @@ fn first_key(reg: &Registry, id: &UserId) -> Fingerprint {
 }
 
 async fn drop_live_schema(db: &TestDb) {
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE; DROP SCHEMA IF EXISTS sigillr_index_next CASCADE")
-        .execute(&mut c)
+        .batch_execute(
+            "DROP SCHEMA IF EXISTS sigillr_index CASCADE; DROP SCHEMA IF EXISTS sigillr_index_next CASCADE",
+        )
         .await
         .expect("drop schemas");
-    c.close().await.ok();
 }
 
 /// R-1: an index followed commit by commit and one rebuilt from empty answer identically.
@@ -296,15 +294,11 @@ async fn rebuild_records_state_and_schema_hash() {
     let state = ix.state().await.expect("state");
     assert_eq!((state.commit, state.built_from), (reg.head(), reg.head()));
 
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("UPDATE sigillr_index.index_meta SET schema_hash = 'other'")
-        .execute(&mut c)
+        .batch_execute("UPDATE sigillr_index.index_meta SET schema_hash = 'other'")
         .await
         .expect("update");
-    c.close().await.ok();
     assert!(matches!(
         ix.state().await,
         Err(IndexError::SchemaMismatch { .. })
@@ -472,4 +466,110 @@ async fn discard_drops_both_schemas() {
     assert_eq!(ix.floor().await.expect("floor"), None);
     assert_eq!(ix.applied(), None);
     assert!(rx.has_changed().expect("sender alive"));
+}
+
+/// DEF-027 R-7: one statement answers every candidate form, as a key and as a subkey: a key's
+/// own fingerprint before any subkey, and the candidates in their order within each; a miss
+/// returns the index's commit. Each answer equals `key`'s or `key_by_subkey`'s.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn key_by_any_answers_every_form_in_one_statement() {
+    use sigillr_index::KeyMatch;
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let (a_id, b_id) = (user_id(1), user_id(2));
+    reg.register(register_request(1, now()), now())
+        .expect("register a");
+    reg.register(register_request(2, now()), now())
+        .expect("register b");
+    let a = first_key(reg, &a_id);
+    let b = first_key(reg, &b_id);
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let fp = |seed: &str| -> Fingerprint {
+        format!(
+            "sha256:{}",
+            hex(&sigillr_model::id::sha256(seed.as_bytes()))
+        )
+        .parse()
+        .expect("fingerprint")
+    };
+    let (s, x, y) = (fp("subkey of b"), fp("x"), fp("y"));
+    // B lists subkey S: the alias row the projection writes for a listed subkey.
+    db.client()
+        .await
+        .execute(
+            "INSERT INTO sigillr_index.key_alias (fingerprint, primary_fingerprint) VALUES ($1, $2)",
+            &[&s.to_string(), &b.to_string()],
+        )
+        .await
+        .expect("alias");
+    let head = reg.head();
+
+    let (found, commit) = ix.key_by_any(&[x, a]).await.expect("[x, A]");
+    let (answer, how) = found.expect("A found");
+    assert_eq!(
+        (answer.key.fingerprint, how, commit),
+        (a, KeyMatch::Primary, head)
+    );
+    assert_eq!(Some(answer), ix.key(&a).await.expect("key A").0);
+
+    let (found, _) = ix.key_by_any(&[s, a]).await.expect("[S, A]");
+    let (answer, how) = found.expect("A found before the subkey");
+    assert_eq!((answer.key.fingerprint, how), (a, KeyMatch::Primary));
+
+    let (found, _) = ix.key_by_any(&[x, s]).await.expect("[x, S]");
+    let (answer, how) = found.expect("B found by its subkey");
+    assert_eq!((answer.key.fingerprint, how), (b, KeyMatch::Subkey));
+    assert_eq!(
+        Some(answer),
+        ix.key_by_subkey(&s).await.expect("subkey S").0
+    );
+
+    let (found, commit) = ix.key_by_any(&[x, y]).await.expect("[x, y]");
+    assert!(found.is_none());
+    assert_eq!(commit, head);
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// DEF-027 R-8: a start with a live index built from this release's migrations applies the
+/// commits since the index's commit and does not rebuild it: the state's commit moves to the new
+/// head while `built_from` and `built_at` stay those of the first build.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn ensure_on_current_index_applies_without_rebuild() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let c1 = reg.head();
+    let first = index_on(&db).await;
+    let built = first.ensure(reg.reader(), c1).await.expect("first ensure");
+    assert_eq!((built.commit, built.built_from), (c1, c1));
+    drop(first);
+
+    reg.register(register_request(2, now()), now())
+        .expect("register");
+    let c2 = reg.head();
+    assert_ne!(c1, c2);
+    // A restart: a new process's index on the same database.
+    let restarted = index_on(&db).await;
+    let state = restarted.ensure(reg.reader(), c2).await.expect("ensure");
+    assert_eq!(state.commit, c2);
+    assert_eq!(state.built_from, c1, "the index was rebuilt");
+    assert_eq!(state.built_at, built.built_at, "the index was rebuilt");
+    assert!(
+        restarted
+            .key(&first_key(reg, &user_id(2)))
+            .await
+            .expect("key")
+            .0
+            .is_some(),
+        "the commit since the index's commit was not applied"
+    );
 }

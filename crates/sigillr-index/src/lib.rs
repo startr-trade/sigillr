@@ -15,20 +15,20 @@
 mod apply;
 mod core;
 mod dump;
+mod key_alias;
 mod projections;
 mod query;
 pub mod recovery;
 mod schema;
 
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
+use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, SearchPath};
 use sigillr_store::{Reader, Registry, StoreError};
 use sigillr_telemetry::Metrics;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use time::OffsetDateTime;
 
 pub use dump::IndexDump;
@@ -39,6 +39,8 @@ pub use recovery::RecoveryId;
 pub struct IndexConfig {
     /// The PostgreSQL URL (it carries a password; never logged).
     pub database_url: SecretString,
+    /// Verified TLS to the database, or none (MNT-004).
+    pub tls: DbTls,
     /// The pool's size (`SIGILLR_INDEX_MAX_CONNECTIONS`, default 10).
     pub max_connections: u32,
     /// How often [`Index::follow`] looks for a new head (`SIGILLR_INDEX_FOLLOW_INTERVAL`, 5 s).
@@ -48,10 +50,12 @@ pub struct IndexConfig {
 }
 
 impl IndexConfig {
-    /// The configuration for `database_url` with every other setting at its default.
-    pub fn new(database_url: SecretString) -> IndexConfig {
+    /// The configuration for `database_url` under `tls` with every other setting at its
+    /// default.
+    pub fn new(database_url: SecretString, tls: DbTls) -> IndexConfig {
         IndexConfig {
             database_url,
+            tls,
             max_connections: 10,
             follow_interval: Duration::from_secs(5),
             catchup_timeout: Duration::from_secs(2),
@@ -118,6 +122,15 @@ pub struct KeyAnswer {
     pub commit: CommitId,
 }
 
+/// How a key lookup matched (DEF-027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyMatch {
+    /// A key's own fingerprint.
+    Primary,
+    /// A subkey the key lists.
+    Subkey,
+}
+
 /// The answer to an identity lookup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IdentityAnswer {
@@ -134,7 +147,10 @@ pub struct IdentityAnswer {
 pub enum IndexError {
     /// The database cannot be reached or refused a statement.
     #[error("the index database is unavailable: {0}")]
-    Unavailable(sqlx::Error),
+    Unavailable(DbError),
+    /// The database URL or TLS setting is refused (no connection was tried).
+    #[error("the index database setting is refused: {0}")]
+    Config(DbConfigError),
     /// The index has never been built.
     #[error("the index is empty: it has never been built")]
     Empty,
@@ -180,15 +196,25 @@ fn refuse_not_verified(reader: &Reader) -> Result<(), IndexError> {
     }
 }
 
-impl From<sqlx::Error> for IndexError {
-    fn from(e: sqlx::Error) -> Self {
+impl From<DbError> for IndexError {
+    fn from(e: DbError) -> Self {
         // A missing schema or table means nothing was ever built there.
-        if let sqlx::Error::Database(d) = &e
-            && matches!(d.code().as_deref(), Some("42P01" | "3F000"))
-        {
+        if matches!(e.code(), Some("42P01" | "3F000")) {
             return IndexError::Empty;
         }
         IndexError::Unavailable(e)
+    }
+}
+
+impl From<tokio_postgres::Error> for IndexError {
+    fn from(e: tokio_postgres::Error) -> Self {
+        IndexError::from(DbError::from(e))
+    }
+}
+
+impl From<sigillr_pg::PoolError> for IndexError {
+    fn from(e: sigillr_pg::PoolError) -> Self {
+        IndexError::from(DbError::from(e))
     }
 }
 
@@ -205,9 +231,9 @@ pub struct Index {
 }
 
 struct Inner {
+    /// The inputs `reopen` makes a fresh pool from (URL, TLS, size).
     cfg: IndexConfig,
-    options: PgConnectOptions,
-    pool: RwLock<PgPool>,
+    pool: RwLock<Pool>,
     apply: tokio::sync::Mutex<()>,
     applied: tokio::sync::watch::Sender<Option<CommitId>>,
     metrics: Mutex<Metrics>,
@@ -233,13 +259,10 @@ impl Index {
     /// Opens the pool (every connection selects `sigillr_index`); no schema work. Retries
     /// with backoff from 100 ms, doubling, while the wait stays within 10 s.
     pub async fn connect(cfg: IndexConfig) -> Result<Index, IndexError> {
-        let options = PgConnectOptions::from_str(cfg.database_url.expose_secret())
-            .map_err(IndexError::Unavailable)?;
-        let pool = open_pool(&cfg, &options).await?;
+        let pool = open_pool(&cfg).await?;
         Ok(Index {
             inner: Arc::new(Inner {
                 cfg,
-                options,
                 pool: RwLock::new(pool),
                 apply: tokio::sync::Mutex::new(()),
                 applied: tokio::sync::watch::Sender::new(None),
@@ -266,7 +289,7 @@ impl Index {
     }
 
     /// The pool in use now.
-    pub(crate) fn pool(&self) -> PgPool {
+    pub(crate) fn pool(&self) -> Pool {
         self.inner
             .pool
             .read()
@@ -276,12 +299,13 @@ impl Index {
 
     /// Replaces the pool after a swap, so no connection holds plans on the old tables.
     pub(crate) async fn reopen(&self) -> Result<(), IndexError> {
-        let fresh = open_pool(&self.inner.cfg, &self.inner.options).await?;
+        let fresh = open_pool(&self.inner.cfg).await?;
         let old = {
             let mut slot = self.inner.pool.write().unwrap_or_else(|p| p.into_inner());
             std::mem::replace(&mut *slot, fresh)
         };
-        old.close().await;
+        // Idle connections close now; the rest close as they come back.
+        old.close();
         Ok(())
     }
 
@@ -307,16 +331,15 @@ impl Index {
     /// (DEF-008: the index never goes back past it).
     pub async fn floor(&self) -> Result<Option<CommitId>, IndexError> {
         let sql = format!("SELECT commit FROM {}.index_meta", schema::LIVE);
-        match sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
-            .fetch_optional(&self.pool())
-            .await
-        {
+        let read = async {
+            let c = self.pool().get().await?;
+            let row = c.query_opt(sql.as_str(), &[]).await?;
+            Ok::<_, IndexError>(row.map(|r| r.try_get::<_, String>(0)).transpose()?)
+        };
+        match read.await {
             Ok(Some(c)) => Ok(Some(schema::commit_id(c)?)),
-            Ok(None) => Ok(None),
-            Err(e) => match IndexError::from(e) {
-                IndexError::Empty => Ok(None),
-                other => Err(other),
-            },
+            Ok(None) | Err(IndexError::Empty) => Ok(None),
+            Err(other) => Err(other),
         }
     }
 
@@ -330,9 +353,7 @@ impl Index {
             schema::LIVE,
             schema::NEXT
         );
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-            .execute(&self.pool())
-            .await?;
+        self.pool().get().await?.batch_execute(&sql).await?;
         self.inner.applied.send_if_modified(|v| v.take().is_some());
         self.reopen().await?;
         tracing::warn!("index discarded; it is rebuilt at the next start");
@@ -540,6 +561,25 @@ impl Index {
         query::key(&self.pool(), fp).await
     }
 
+    /// The key that lists `fp` as a subkey (FEAT-041's `key_alias`), with its identity, and the
+    /// commit read at (also when absent).
+    pub async fn key_by_subkey(
+        &self,
+        fp: &sigillr_model::Fingerprint,
+    ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
+        key_alias::key_by_subkey(&self.pool(), fp).await
+    }
+
+    /// The first key any of `candidates` names, as a key's own fingerprint before any subkey and
+    /// in the candidates' order within each, with its identity, and the commit read at (also when
+    /// absent). One statement (DEF-027). An empty `candidates` is a caller error: not found.
+    pub async fn key_by_any(
+        &self,
+        candidates: &[Fingerprint],
+    ) -> Result<(Option<(KeyAnswer, KeyMatch)>, CommitId), IndexError> {
+        key_alias::key_by_any(&self.pool(), candidates).await
+    }
+
     /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered
     /// by fingerprint (for the revocation sweep).
     pub async fn active_ca_keys(&self) -> Result<Vec<(UserId, Fingerprint)>, IndexError> {
@@ -565,24 +605,24 @@ impl Index {
 }
 
 /// A pool whose connections select `sigillr_index`, retrying the first connection with
-/// backoff.
-async fn open_pool(cfg: &IndexConfig, options: &PgConnectOptions) -> Result<PgPool, IndexError> {
+/// backoff. A refused setting is not retried, and neither is a TLS refusal: a certificate that
+/// does not verify does not heal by waiting.
+async fn open_pool(cfg: &IndexConfig) -> Result<Pool, IndexError> {
+    let pool = sigillr_pg::pool(
+        &cfg.database_url,
+        &cfg.tls,
+        PoolOptions {
+            name: "index",
+            max_size: cfg.max_connections as usize,
+            search_path: SearchPath::AfterConnect("SET search_path = sigillr_index, pg_catalog"),
+        },
+    )
+    .map_err(IndexError::Config)?;
     let mut wait = RETRY_FIRST;
     loop {
-        let attempt = PgPoolOptions::new()
-            .max_connections(cfg.max_connections)
-            .after_connect(|conn, _meta| {
-                Box::pin(async move {
-                    sqlx::raw_sql("SET search_path = sigillr_index, pg_catalog")
-                        .execute(&mut *conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect_with(options.clone())
-            .await;
-        match attempt {
-            Ok(pool) => return Ok(pool),
+        match sigillr_pg::first_connection(&pool).await {
+            Ok(_first) => return Ok(pool),
+            Err(e) if e.is_tls_refusal() => return Err(IndexError::Unavailable(e)),
             Err(e) if wait <= RETRY_MAX => {
                 tracing::warn!(error = %e, "index database unreachable; retrying");
                 tokio::time::sleep(wait).await;

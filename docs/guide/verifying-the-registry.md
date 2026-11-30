@@ -20,6 +20,12 @@ git verify-commit HEAD
 git log --show-signature
 ```
 
+The instance serves the repository over git's plain ("dumb") HTTP protocol and packs it as it
+grows. git's client reads the instance's list of packs once per clone. A clone that runs longer
+than the instance's pack grace (`SIGILLR_REGISTRY_PACK_GRACE`, 24 hours by default) can therefore
+ask for an object that has meanwhile moved into a newer pack, and fail with `fetch failed`. Run
+the clone again: a new clone reads the current list. `sigillr sync` reads the list again by itself.
+
 `.sigillr/allowed_signers` lists the service's public key. For a stricter check, take that file from the root commit (`git show $(git rev-list --max-parents=0 HEAD):.sigillr/allowed_signers`) or from a source you already trust, because a later commit could change the copy at head.
 
 ## Check one operation

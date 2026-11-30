@@ -92,6 +92,12 @@ pub struct WebSettings {
     /// The certificate host's server certificate: `Some` when both files are given, which is
     /// required when `cert_origin` is set.
     pub cert_origin_tls: Option<TlsFiles>,
+    /// `SIGILLR_TLS_NEXT_CERT_FILE`: the public host's next certificate, read for its pin only
+    /// (FTR-006).
+    pub tls_next: Option<PathBuf>,
+    /// `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE`: the certificate host's next certificate, read for
+    /// its pin only; valid only while `SIGILLR_CERT_ORIGIN` is set.
+    pub cert_origin_tls_next: Option<PathBuf>,
     /// A PEM bundle of the accepted certificate issuers; `None` accepts self-signed only.
     pub accepted_issuers: Option<PathBuf>,
     /// Whether certificates from public CAs are accepted (`SIGILLR_PUBLIC_ROOTS`, true; FTR-012).
@@ -103,6 +109,18 @@ pub struct WebSettings {
     pub csrf_key: sigillr_web::CsrfKey,
     /// How long a key ticket stays open.
     pub key_ticket_ttl: Duration,
+    /// How long a signing-key challenge is accepted (`SIGILLR_KEY_CHALLENGE_TTL`, 10m; FEAT-041).
+    pub key_challenge_ttl: Duration,
+    /// Signing-key challenges per identity per hour (`SIGILLR_KEY_CHALLENGES_PER_HOUR`, 10).
+    pub key_challenges_per_hour: u32,
+    /// Keys one identity may hold (`SIGILLR_MAX_KEYS_PER_IDENTITY`, 20).
+    pub max_keys_per_identity: u32,
+    /// The smallest RSA signing key accepted, in bits (`SIGILLR_KEY_MIN_RSA_BITS`, 3072).
+    pub key_min_rsa_bits: u32,
+    /// The largest public key accepted, in bytes (`SIGILLR_KEY_MAX_BYTES`, 65536).
+    pub key_max_bytes: u32,
+    /// The largest signature accepted, in bytes (`SIGILLR_SIG_MAX_BYTES`, 8192).
+    pub sig_max_bytes: u32,
     /// How long requests in flight get at shutdown.
     pub shutdown_grace: Duration,
 }
@@ -148,6 +166,12 @@ pub struct OidcSettings {
     /// Whether every client must push its authorisation requests (`SIGILLR_REQUIRE_PAR`,
     /// false; FTR-009).
     pub require_par: bool,
+    /// The longest token the revocation and introspection endpoints parse
+    /// (`SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES`, 8192; FEAT-029).
+    pub introspection_max_token_bytes: u32,
+    /// Revocation and introspection requests each client may make a second, per replica
+    /// (`SIGILLR_OIDC_CLIENT_RPS`, 50; FEAT-029).
+    pub client_rps: u32,
 }
 
 /// Parses `SIGILLR_DCR_INITIAL_TOKEN_HASHES`: comma-separated SHA-256 hashes in hex.
@@ -259,6 +283,10 @@ pub struct Config {
     /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
     /// logged (development only).
     pub audit: Option<sigillr_audit::AuditConfig>,
+    /// The rate limits (FEAT-048).
+    pub limits: sigillr_api::ratelimit::RateLimitConfig,
+    /// How long reports, appeals and allowances are kept (FEAT-048).
+    pub moderation: sigillr_account::moderation::ModerationConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -272,6 +300,16 @@ pub struct ConfigError {
     pub missing: Vec<&'static Setting>,
     /// Settings whose value was refused, with why (never the value of a secret).
     pub invalid: Vec<(&'static Setting, String)>,
+    /// Settings required only while another setting has some value, with that condition
+    /// (MNT-004: a database CA file while its TLS setting is verify-full).
+    pub missing_while: Vec<(&'static Setting, String)>,
+}
+
+impl ConfigError {
+    /// No problem was found.
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.invalid.is_empty() && self.missing_while.is_empty()
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -290,6 +328,13 @@ impl fmt::Display for ConfigError {
             }
             first = false;
             write!(f, "invalid setting {} ({}): {}", s.env, s.name, why)?;
+        }
+        for (s, why) in &self.missing_while {
+            if !first {
+                writeln!(f)?;
+            }
+            first = false;
+            write!(f, "missing setting {} ({})", s.env, why)?;
         }
         Ok(())
     }
@@ -347,6 +392,59 @@ impl Raw {
         }
         Some(d)
     }
+}
+
+/// The organisation-invite limit until its own setting (FEAT-046) sets it: 50 a day.
+const INVITE_LIMIT: sigillr_api::ratelimit::Limit = sigillr_api::ratelimit::Limit {
+    max: 50,
+    window: Duration::from_secs(86_400),
+};
+
+fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
+    use sigillr_api::ratelimit::{Class, RateLimitConfig, parse_limit};
+    let limit =
+        |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
+    let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let report = limit(raw, "SIGILLR_LIMIT_REPORT");
+    let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
+    let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
+    let prefix = |raw: &mut Raw, env: &str, max: u32| {
+        raw.parse(env, |t| {
+            let n = parse::count(t)?;
+            if n > max {
+                return Err(format!("must be at most {max}"));
+            }
+            u8::try_from(n).map_err(|_| format!("must be at most {max}"))
+        })
+    };
+    let v4 = prefix(raw, "SIGILLR_LIMIT_V4_PREFIX", 32);
+    let v6 = prefix(raw, "SIGILLR_LIMIT_V6_PREFIX", 128);
+    let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
+    Some(RateLimitConfig {
+        limits: [
+            (Class::Signup, signup?),
+            (Class::Report, report?),
+            (Class::Appeal, appeal?),
+            (Class::Directory, directory?),
+            (Class::Invite, INVITE_LIMIT),
+        ]
+        .into_iter()
+        .collect(),
+        v4_prefix: v4?,
+        v6_prefix: v6?,
+        max_entries: usize::try_from(max_entries?).unwrap_or(usize::MAX),
+    })
+}
+
+fn moderation(raw: &mut Raw) -> Option<sigillr_account::moderation::ModerationConfig> {
+    let reports = raw.parse("SIGILLR_REPORT_RETENTION_DAYS", parse::count);
+    let appeals = raw.parse("SIGILLR_APPEAL_RETENTION_DAYS", parse::count);
+    let allowances = raw.parse("SIGILLR_ALLOWANCE_DAYS", parse::count);
+    Some(sigillr_account::moderation::ModerationConfig {
+        report_retention_days: reports?,
+        appeal_retention_days: appeals?,
+        allowance_days: allowances?,
+    })
 }
 
 /// The second factor's settings: the Transit engine when `SIGILLR_TRANSIT_ADDR` is set (its
@@ -502,6 +600,135 @@ fn read_setting(
     }
 }
 
+/// One of Sigillr's two databases, each with its own TLS and CA file settings (MNT-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Database {
+    /// The index (`SIGILLR_INDEX_DATABASE_*`).
+    Index,
+    /// The private store (`SIGILLR_PRIVATE_DATABASE_*`).
+    Private,
+}
+
+impl Database {
+    /// Its TLS and CA file settings.
+    fn settings(self) -> (&'static str, &'static str) {
+        match self {
+            Database::Index => (
+                "SIGILLR_INDEX_DATABASE_TLS",
+                "SIGILLR_INDEX_DATABASE_CA_FILE",
+            ),
+            Database::Private => (
+                "SIGILLR_PRIVATE_DATABASE_TLS",
+                "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+            ),
+        }
+    }
+}
+
+/// `db`'s TLS from its two settings: exactly `verify-full` (the default) or `off`; the CA file
+/// required, and loaded, while it is verify-full, and refused while it is off.
+fn database_tls(raw: &mut Raw, db: Database) -> Option<sigillr_pg::DbTls> {
+    use sigillr_pg::{DbTls, DbTlsMode};
+    let (tls_env, ca_env) = db.settings();
+    let mode = raw.parse(tls_env, |t| {
+        DbTls::parse_mode(t).map_err(|_| "must be verify-full or off".to_owned())
+    })?;
+    let ca = setting(ca_env).expect("a setting in SETTINGS");
+    match (mode, raw.text(ca_env).is_some()) {
+        (DbTlsMode::VerifyFull, false) => {
+            raw.err.missing_while.push((
+                ca,
+                format!(
+                    "required while {tls_env} is verify-full; give the CA file, or set {tls_env} \
+                     to off for a connection without TLS"
+                ),
+            ));
+            None
+        }
+        (DbTlsMode::VerifyFull, true) => raw.parse(ca_env, |t| {
+            let ca_file = PathBuf::from(t);
+            sigillr_pg::load_ca(&ca_file).map_err(|e| e.to_string())?;
+            Ok(DbTls::VerifyFull { ca_file })
+        }),
+        (DbTlsMode::Off, true) => {
+            raw.err
+                .invalid
+                .push((ca, format!("{ca_env} is set but {tls_env} is off")));
+            None
+        }
+        (DbTlsMode::Off, false) => Some(DbTls::Off),
+    }
+}
+
+/// Refuses, at load, a database URL that conflicts with its TLS setting (`sigillr_pg::check_url`);
+/// the reason never holds the URL.
+fn check_database_url(
+    raw: &mut Raw,
+    url_env: &'static str,
+    url: Option<&SecretString>,
+    tls: Option<&sigillr_pg::DbTls>,
+) {
+    let (Some(url), Some(tls)) = (url, tls) else {
+        return;
+    };
+    if let Err(e) = sigillr_pg::check_url(url, tls_mode(tls)) {
+        let s = setting(url_env).expect("a setting in SETTINGS");
+        raw.err.invalid.push((s, e.to_string()));
+    }
+}
+
+/// The mode of `tls`.
+pub fn tls_mode(tls: &sigillr_pg::DbTls) -> sigillr_pg::DbTlsMode {
+    match tls {
+        sigillr_pg::DbTls::VerifyFull { .. } => sigillr_pg::DbTlsMode::VerifyFull,
+        sigillr_pg::DbTls::Off => sigillr_pg::DbTlsMode::Off,
+    }
+}
+
+/// Reads `db`'s TLS and CA file settings from the process environment with the same rules as
+/// [`Config::from_env`]; the one-off commands (`migrate`, `index`) use it.
+pub fn database_tls_from_env(db: Database) -> Result<sigillr_pg::DbTls, ConfigError> {
+    let (tls_env, ca_env) = db.settings();
+    let mut raw = Raw {
+        values: BTreeMap::new(),
+        err: ConfigError::default(),
+    };
+    for env in [tls_env, ca_env] {
+        let s = setting(env).expect("a setting in SETTINGS");
+        match read_setting(s, |k| std::env::var(k).ok()) {
+            Ok(Some(v)) => {
+                raw.values.insert(s.env, v);
+            }
+            Ok(None) => {}
+            Err(why) => raw.err.invalid.push((s, why)),
+        }
+    }
+    let tls = if raw.err.is_empty() {
+        database_tls(&mut raw, db)
+    } else {
+        None
+    };
+    match tls {
+        Some(tls) if raw.err.is_empty() => Ok(tls),
+        _ => Err(raw.err),
+    }
+}
+
+/// `db`'s URL and TLS from the process environment, as `serve` reads them, with the URL checked
+/// against the TLS setting; for the one-off commands. `Err` is the message for an `EXIT_CONFIG`
+/// refusal, never holding the URL.
+pub fn database_from_env(db: Database) -> Result<(SecretString, sigillr_pg::DbTls), String> {
+    let url_env = match db {
+        Database::Index => "SIGILLR_INDEX_DATABASE_URL",
+        Database::Private => "SIGILLR_PRIVATE_DATABASE_URL",
+    };
+    let url = SecretString::from(setting_from_env(url_env)?);
+    let tls = database_tls_from_env(db).map_err(|e| e.to_string())?;
+    sigillr_pg::check_url(&url, tls_mode(&tls))
+        .map_err(|e| format!("invalid setting {url_env}: {e}"))?;
+    Ok((url, tls))
+}
+
 /// Reads one setting from the process environment the way `serve` does ([`Config::from_env`]):
 /// `<env>_FILE` is accepted for a secret, the plain variable still works, both set is refused.
 /// The one-off commands (`migrate`, `index prepare`, `index status`) use it for their database
@@ -585,7 +812,7 @@ impl Config {
 
         let config = Config::build(&mut raw, unknown);
         // 4. Any problem refuses the whole configuration.
-        if !raw.err.missing.is_empty() || !raw.err.invalid.is_empty() {
+        if !raw.err.is_empty() {
             return Err(raw.err);
         }
         Ok(config.expect("every setting parsed when there are no problems"))
@@ -614,6 +841,8 @@ impl Config {
             }),
         };
         let gc_every = raw.parse("SIGILLR_REGISTRY_GC_EVERY", parse::count);
+        // zero is allowed: loose copies go at the next pass (the quickstart test uses it)
+        let pack_grace = raw.parse("SIGILLR_REGISTRY_PACK_GRACE", parse::duration_or_zero);
         let index_url = raw.parse("SIGILLR_INDEX_DATABASE_URL", |t| {
             parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
         });
@@ -624,6 +853,20 @@ impl Config {
             parse::postgres_url(t).map(|()| SecretString::from(t.to_owned()))
         });
         let private_max = raw.parse("SIGILLR_PRIVATE_MAX_CONNECTIONS", parse::count);
+        let index_tls = database_tls(raw, Database::Index);
+        let private_tls = database_tls(raw, Database::Private);
+        check_database_url(
+            raw,
+            "SIGILLR_INDEX_DATABASE_URL",
+            index_url.as_ref(),
+            index_tls.as_ref(),
+        );
+        check_database_url(
+            raw,
+            "SIGILLR_PRIVATE_DATABASE_URL",
+            private_url.as_ref(),
+            private_tls.as_ref(),
+        );
         let keep_ended = raw.duration("SIGILLR_PRIVATE_KEEP_ENDED_GRANTS");
         let lookup = raw.duration("SIGILLR_LOOKUP_CACHE_MAX_AGE");
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
@@ -664,6 +907,18 @@ impl Config {
                 }
             }
         }
+        let tls_next = raw.text("SIGILLR_TLS_NEXT_CERT_FILE").map(PathBuf::from);
+        let cert_origin_tls_next = raw
+            .text("SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE")
+            .map(PathBuf::from);
+        if cert_origin_tls_next.is_some() && raw.text("SIGILLR_CERT_ORIGIN").is_none() {
+            raw.err.missing_while.push((
+                setting("SIGILLR_CERT_ORIGIN").expect("in SETTINGS"),
+                "required while SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE is set; set the certificate \
+                 host's origin, or unset the next certificate"
+                    .into(),
+            ));
+        }
         let cert_origin_tls = match (cert_origin_cert, cert_origin_key) {
             (Some(cert_file), Some(key_file)) => Some(TlsFiles {
                 cert_file,
@@ -678,6 +933,12 @@ impl Config {
             sigillr_web::CsrfKey::from_base64(t).map_err(|_| "must be 32 bytes in base64".into())
         });
         let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
+        let key_challenge_ttl = raw.duration("SIGILLR_KEY_CHALLENGE_TTL");
+        let key_challenges_per_hour = raw.parse("SIGILLR_KEY_CHALLENGES_PER_HOUR", parse::count);
+        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", parse::count);
+        let key_min_rsa_bits = raw.parse("SIGILLR_KEY_MIN_RSA_BITS", parse::count);
+        let key_max_bytes = raw.parse("SIGILLR_KEY_MAX_BYTES", parse::count);
+        let sig_max_bytes = raw.parse("SIGILLR_SIG_MAX_BYTES", parse::count);
         let shutdown_grace = raw.duration("SIGILLR_SHUTDOWN_GRACE");
         let clients_file = raw.text("SIGILLR_CLIENTS_FILE").map(PathBuf::from);
         let dcr_hashes = match raw.text("SIGILLR_DCR_INITIAL_TOKEN_HASHES") {
@@ -715,6 +976,9 @@ impl Config {
             }
         });
         let require_par = raw.parse("SIGILLR_REQUIRE_PAR", parse::boolean);
+        let introspection_max_token_bytes =
+            raw.parse("SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", parse::count);
+        let client_rps = raw.parse("SIGILLR_OIDC_CLIENT_RPS", parse::count);
         let rsa_bits = raw.parse("SIGILLR_OIDC_RSA_BITS", |t| {
             let n = parse::count(t)?;
             if n < 2048 {
@@ -746,6 +1010,8 @@ impl Config {
         });
         let logout_in_flight = raw.parse("SIGILLR_LOGOUT_MAX_IN_FLIGHT", parse::count);
         let logout_private = raw.parse("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", parse::boolean);
+        let limits = limits(raw);
+        let moderation = moderation(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -788,15 +1054,21 @@ impl Config {
                 origin,
                 committer_host,
                 gc_every: gc_every?,
+                pack: sigillr_store::PackPolicy {
+                    grace: pack_grace?,
+                    ..sigillr_store::PackPolicy::default()
+                },
             },
             index: IndexConfig {
                 database_url: index_url?,
+                tls: index_tls?,
                 max_connections: index_max?,
                 follow_interval: follow?,
                 catchup_timeout: catchup?,
             },
             private: PrivateConfig {
                 database_url: private_url?,
+                tls: private_tls?,
                 max_connections: private_max?,
                 keep_ended_grants: keep_ended?,
             },
@@ -825,6 +1097,8 @@ impl Config {
                 client_assertion_max_lifetime: assertion_max?,
                 par_lifetime: par_lifetime?,
                 require_par: require_par?,
+                introspection_max_token_bytes: introspection_max_token_bytes?,
+                client_rps: client_rps?,
             },
             second_factor: second_factor?,
             revocation: RevocationSettings {
@@ -855,13 +1129,23 @@ impl Config {
                     key_file: tls_key?,
                 },
                 cert_origin_tls,
+                tls_next,
+                cert_origin_tls_next,
                 accepted_issuers,
                 public_roots: public_roots?,
                 public_roots_file,
                 csrf_key: csrf_key?,
                 key_ticket_ttl: key_ticket_ttl?,
+                key_challenge_ttl: key_challenge_ttl?,
+                key_challenges_per_hour: key_challenges_per_hour?,
+                max_keys_per_identity: max_keys_per_identity?,
+                key_min_rsa_bits: key_min_rsa_bits?,
+                key_max_bytes: key_max_bytes?,
+                sig_max_bytes: sig_max_bytes?,
                 shutdown_grace: shutdown_grace?,
             },
+            limits: limits?,
+            moderation: moderation?,
             public_origin,
             unknown,
             sources,

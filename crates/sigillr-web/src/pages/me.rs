@@ -21,6 +21,8 @@ use crate::pages::page;
 /// One key as `/me` lists it.
 pub(crate) struct KeyRow {
     pub(crate) fingerprint: String,
+    /// The full fingerprint, shown on request and copied whole (FTR-020).
+    pub(crate) full: String,
     pub(crate) kind: String,
     pub(crate) not_before: String,
     pub(crate) not_after: String,
@@ -53,6 +55,8 @@ struct MePage {
     /// acknowledged the current version (FEAT-037).
     notice: Option<NoticeView>,
     permanence_line: &'static str,
+    /// The identity's public page (FTR-019): how others see it.
+    public_page: String,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -109,6 +113,7 @@ pub(crate) async fn render(
         .iter()
         .map(|k| KeyRow {
             fingerprint: short(&k.fingerprint),
+            full: k.fingerprint.to_string(),
             kind: match &k.issuer {
                 Issuer::SelfSigned => "self-signed".to_owned(),
                 Issuer::Ca { dn } => format!("issued by {dn}"),
@@ -147,6 +152,7 @@ pub(crate) async fn render(
             }),
             notice: shown,
             permanence_line: notice::line(),
+            public_page: format!("{}/id/{}", st.origins.public, record.user_id.as_str()),
         },
     )
 }

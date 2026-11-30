@@ -11,11 +11,11 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sigillr_pg::{GenericClient, Pool};
 use time::{Duration, OffsetDateTime};
 
-use crate::PrivateError;
 use crate::grants::{GRANT_COLUMNS, Grant, GrantId, RevokeReason, end_grants, grant_from_row};
+use crate::{PrivateError, col};
 
 /// The prefix every refresh token starts with.
 pub const TOKEN_PREFIX: &str = "srt_";
@@ -148,12 +148,14 @@ pub enum RotateOutcome {
     Unknown,
 }
 
-async fn insert_row(conn: &mut sqlx::PgConnection, row: &NewTokenRow) -> Result<(), PrivateError> {
-    sqlx::query("INSERT INTO refresh_tokens (hash, grant_id, issued_at) VALUES ($1, $2, $3)")
-        .bind(&row.hash.as_bytes()[..])
-        .bind(row.grant_id.as_uuid())
-        .bind(row.issued_at)
-        .execute(&mut *conn)
+async fn insert_row(conn: &impl GenericClient, row: &NewTokenRow) -> Result<(), PrivateError> {
+    let st = conn
+        .prepare_cached(
+            "INSERT INTO refresh_tokens (hash, grant_id, issued_at) VALUES ($1, $2, $3)",
+        )
+        .await?;
+    let hash: &[u8] = &row.hash.as_bytes()[..];
+    conn.execute(&st, &[&hash, &row.grant_id.as_uuid(), &row.issued_at])
         .await?;
     Ok(())
 }
@@ -161,11 +163,11 @@ async fn insert_row(conn: &mut sqlx::PgConnection, row: &NewTokenRow) -> Result<
 /// The refresh tokens table.
 #[derive(Debug, Clone, Copy)]
 pub struct RefreshTokens<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> RefreshTokens<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         RefreshTokens { pool }
     }
 
@@ -176,19 +178,21 @@ impl<'a> RefreshTokens<'a> {
         grant: GrantId,
         now: OffsetDateTime,
     ) -> Result<RefreshToken, PrivateError> {
-        let mut tx = self.pool.begin().await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
         let sql = format!("SELECT {GRANT_COLUMNS} FROM grants WHERE id = $1 FOR SHARE");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(grant.as_uuid())
-            .fetch_optional(&mut *tx)
-            .await?;
+        let row = tx
+            .query(sql.as_str(), &[&grant.as_uuid()])
+            .await?
+            .into_iter()
+            .next();
         let g = match row.as_ref().map(grant_from_row).transpose()? {
             Some(g) if g.is_live(now) => g,
             Some(_) => return Err(PrivateError::Conflict(format!("grant {grant} has ended"))),
             None => return Err(PrivateError::Conflict(format!("no grant {grant}"))),
         };
         let token = RefreshToken::generate();
-        insert_row(&mut tx, &NewTokenRow::new(&token, g.id, now)).await?;
+        insert_row(&tx, &NewTokenRow::new(&token, g.id, now)).await?;
         tx.commit().await?;
         tracing::info!(grant_id = %g.id, "refresh token issued");
         Ok(token)
@@ -202,10 +206,9 @@ impl<'a> RefreshTokens<'a> {
             "SELECT {GRANT_COLUMNS} FROM refresh_tokens t JOIN grants g ON g.id = t.grant_id \
              WHERE t.hash = $1"
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(&hash.as_bytes()[..])
-            .fetch_optional(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let hash: &[u8] = &hash.as_bytes()[..];
+        let row = c.query(sql.as_str(), &[&hash]).await?.into_iter().next();
         row.as_ref().map(grant_from_row).transpose()
     }
 
@@ -218,23 +221,26 @@ impl<'a> RefreshTokens<'a> {
         now: OffsetDateTime,
     ) -> Result<RotateOutcome, PrivateError> {
         let hash = TokenHash::of(presented);
-        let mut tx = self.pool.begin().await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
         let sql = format!(
             "SELECT t.used_at AS token_used_at, {GRANT_COLUMNS} FROM refresh_tokens t \
              JOIN grants g ON g.id = t.grant_id WHERE t.hash = $1 FOR UPDATE OF t, g"
         );
-        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(&hash.as_bytes()[..])
-            .fetch_optional(&mut *tx)
+        let hash_bytes: &[u8] = &hash.as_bytes()[..];
+        let Some(row) = tx
+            .query(sql.as_str(), &[&hash_bytes])
             .await?
+            .into_iter()
+            .next()
         else {
             return Ok(RotateOutcome::Unknown);
         };
-        let used_at: Option<OffsetDateTime> = sqlx::Row::try_get(&row, "token_used_at")?;
+        let used_at: Option<OffsetDateTime> = col(&row, "token_used_at")?;
         let grant = grant_from_row(&row)?;
 
         if used_at.is_some() {
-            let ended = end_grants(&mut tx, &[grant.id], RevokeReason::TokenReuse, now).await?;
+            let ended = end_grants(&tx, &[grant.id], RevokeReason::TokenReuse, now).await?;
             tx.commit().await?;
             tracing::warn!(grant_id = %grant.id, "refresh token reused; grant revoked");
             let grant = ended.into_iter().next().unwrap_or(grant);
@@ -253,7 +259,7 @@ impl<'a> RefreshTokens<'a> {
             });
         }
         if now - grant.last_used_at >= policy.idle {
-            let ended = end_grants(&mut tx, &[grant.id], RevokeReason::Idle, now).await?;
+            let ended = end_grants(&tx, &[grant.id], RevokeReason::Idle, now).await?;
             tx.commit().await?;
             let grant = ended.into_iter().next().unwrap_or(grant);
             return Ok(RotateOutcome::Refused {
@@ -264,19 +270,18 @@ impl<'a> RefreshTokens<'a> {
 
         let token = RefreshToken::generate();
         let next = NewTokenRow::new(&token, grant.id, now);
-        sqlx::query("UPDATE refresh_tokens SET used_at = $2, replaced_by = $3 WHERE hash = $1")
-            .bind(&hash.as_bytes()[..])
-            .bind(now)
-            .bind(&next.hash.as_bytes()[..])
-            .execute(&mut *tx)
+        let st = tx
+            .prepare_cached(
+                "UPDATE refresh_tokens SET used_at = $2, replaced_by = $3 WHERE hash = $1",
+            )
             .await?;
-        insert_row(&mut tx, &next).await?;
+        let next_hash: &[u8] = &next.hash.as_bytes()[..];
+        tx.execute(&st, &[&hash_bytes, &now, &next_hash]).await?;
+        insert_row(&tx, &next).await?;
         let sql =
             format!("UPDATE grants SET last_used_at = $2 WHERE id = $1 RETURNING {GRANT_COLUMNS}");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(grant.id.as_uuid())
-            .bind(now)
-            .fetch_one(&mut *tx)
+        let row = tx
+            .query_one(sql.as_str(), &[&grant.id.as_uuid(), &now])
             .await?;
         let grant = grant_from_row(&row)?;
         tx.commit().await?;

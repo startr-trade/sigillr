@@ -14,11 +14,12 @@ serde.workspace = true
 serde_json.workspace = true
 sigillr-model.workspace = true
 sigillr-store.workspace = true
+sigillr-pg.workspace = true
 sigillr-telemetry.workspace = true
-sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-postgres.workspace = true
 tracing.workspace = true
 
 [build-dependencies]

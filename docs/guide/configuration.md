@@ -24,11 +24,14 @@ or file). Secrets are printed as `(set)`, never their value.
 | registry repository location | `SIGILLR_REGISTRY_PATH` | required | read |
 | registry signing key | `SIGILLR_REGISTRY_SIGNING_KEY_FILE` | required | read |
 | extra trusted registry signers | `SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE` | unset | read |
-| registry housekeeping interval | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| commits between registry packing passes | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| registry pack grace | `SIGILLR_REGISTRY_PACK_GRACE` | `24h` | read |
 | index database (*secret*) | `SIGILLR_INDEX_DATABASE_URL` | required | read |
 | index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
 | index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
 | index catch-up timeout | `SIGILLR_INDEX_CATCHUP_TIMEOUT` | `2s` | read |
+| index database TLS | `SIGILLR_INDEX_DATABASE_TLS` | `off` | read |
+| index database CA certificates | `SIGILLR_INDEX_DATABASE_CA_FILE` | unset | read |
 | registry clone address | `SIGILLR_SYNC_UPSTREAM` | unset | read |
 | pinned registry instance | `SIGILLR_SYNC_INSTANCE` | unset | read |
 | pinned registry signers | `SIGILLR_SYNC_TRUSTED_SIGNERS` | unset | read |
@@ -42,6 +45,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
 | private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
 | ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
+| private store database TLS | `SIGILLR_PRIVATE_DATABASE_TLS` | `off` | read |
+| private store database CA certificates | `SIGILLR_PRIVATE_DATABASE_CA_FILE` | unset | read |
 | public origin (OIDC issuer) | `SIGILLR_PUBLIC_ORIGIN` | required | read |
 | listen address | `SIGILLR_LISTEN` | `0.0.0.0:8443` | read |
 | certificate host origin | `SIGILLR_CERT_ORIGIN` | unset | read |
@@ -49,8 +54,16 @@ or file). Secrets are printed as `(set)`, never their value.
 | public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
 | certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
 | certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| public host next TLS certificate | `SIGILLR_TLS_NEXT_CERT_FILE` | unset | read |
+| certificate host next TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` | unset | read |
 | form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
 | key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
+| signing-key challenge lifetime | `SIGILLR_KEY_CHALLENGE_TTL` | `10m` | read |
+| signing-key challenges per hour | `SIGILLR_KEY_CHALLENGES_PER_HOUR` | `10` | read |
+| keys per identity | `SIGILLR_MAX_KEYS_PER_IDENTITY` | `20` | read |
+| smallest RSA signing key (bits) | `SIGILLR_KEY_MIN_RSA_BITS` | `3072` | read |
+| largest signing key (bytes) | `SIGILLR_KEY_MAX_BYTES` | `65536` | read |
+| largest key signature (bytes) | `SIGILLR_SIG_MAX_BYTES` | `8192` | read |
 | shutdown grace | `SIGILLR_SHUTDOWN_GRACE` | `25s` | read |
 | log filter | `SIGILLR_LOG` | `info` | read |
 | log format | `SIGILLR_LOG_FORMAT` | json when stdout is not a terminal, else text | read |
@@ -65,6 +78,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
 | pushed request lifetime | `SIGILLR_PAR_LIFETIME` | `60s` | read |
 | every client must push its requests | `SIGILLR_REQUIRE_PAR` | `false` | read |
+| longest token introspected or revoked (bytes) | `SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES` | `8192` | read |
+| revocation and introspection requests per client per second | `SIGILLR_OIDC_CLIENT_RPS` | `50` | read |
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
@@ -119,6 +134,16 @@ or file). Secrets are printed as `(set)`, never their value.
 | logout retry waits (seconds) | `SIGILLR_LOGOUT_BACKOFF_SECS` | `10,60,300,1800,7200` | read |
 | logout deliveries in flight | `SIGILLR_LOGOUT_MAX_IN_FLIGHT` | `8` | read |
 | logout deliveries to private addresses | `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS` | `false` | read |
+| sign-ups per client | `SIGILLR_LIMIT_SIGNUP` | `5/3600` | read |
+| impersonation reports per client | `SIGILLR_LIMIT_REPORT` | `10/86400` | read |
+| appeals per client | `SIGILLR_LIMIT_APPEAL` | `3/86400` | read |
+| directory requests per client | `SIGILLR_LIMIT_DIRECTORY` | `120/60` | read |
+| IPv4 client prefix (bits) | `SIGILLR_LIMIT_V4_PREFIX` | `32` | read |
+| IPv6 client prefix (bits) | `SIGILLR_LIMIT_V6_PREFIX` | `64` | read |
+| rate-limit table size | `SIGILLR_LIMIT_MAX_ENTRIES` | `100000` | read |
+| decided reports kept (days) | `SIGILLR_REPORT_RETENTION_DAYS` | `90` | read |
+| decided appeals kept (days) | `SIGILLR_APPEAL_RETENTION_DAYS` | `30` | read |
+| unused name allowances kept (days) | `SIGILLR_ALLOWANCE_DAYS` | `30` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
@@ -140,6 +165,13 @@ Receivers must be `https` with a certificate from a public CA, on a public addre
 `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS=true` also allows internal addresses and loopback `http`,
 for tests and local clusters only.
 
+Rate limits are written `<requests>/<seconds>`: `5/3600` allows five in an hour. A client is its
+connection's address, grouped by the first `SIGILLR_LIMIT_V4_PREFIX` bits of an IPv4 address and
+`SIGILLR_LIMIT_V6_PREFIX` bits of an IPv6 one; no forwarded-for header is read. The counters are
+kept in memory, per replica, and never stored or logged. A client over a limit is answered `429`
+with `Retry-After` until its window ends. Past `SIGILLR_LIMIT_MAX_ENTRIES` live windows, a new
+client is refused for its window.
+
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
 OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The
 token file is re-read when it changes. Without a Transit engine, setting up two-factor answers
@@ -157,6 +189,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - **The registry signing key** is the path of an OpenSSH Ed25519 private key file. Its content is
   never printed.
 - **The log format** is `json` or `text`.
+- **The log filter** (`SIGILLR_LOG`): a successful run of a scheduled job whose interval is under
+  five minutes, and that took under a second, is logged at DEBUG (logout delivery, the operation
+  outbox, the recovery finaliser); `SIGILLR_LOG=info,sigillr_account::jobs=debug` brings those lines
+  back.
 
 ## Notes
 
@@ -221,6 +257,11 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
   certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
   without a restart.
+- `SIGILLR_TLS_NEXT_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` name the certificate
+  each host will change to next. They are read only for its pin, which the instance document
+  lists beside the one in use so clients can pin it before the change; the listener never serves
+  them. The second is valid only with `SIGILLR_CERT_ORIGIN` set. A file that is not a
+  certificate makes the instance document unavailable until it is fixed.
 - `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
   signs the form tokens.
 - `SIGILLR_SEALER` is `local`, the only sealer so far: the OIDC signing keys are sealed at rest
@@ -260,6 +301,51 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   never logged. An unparsable endpoint or interval stops the server, naming the variable. On
   shutdown the last metrics are flushed (at most five seconds).
 
+## TLS to PostgreSQL
+
+Each database has its own TLS setting and CA file: `SIGILLR_INDEX_DATABASE_TLS` with
+`SIGILLR_INDEX_DATABASE_CA_FILE`, and `SIGILLR_PRIVATE_DATABASE_TLS` with
+`SIGILLR_PRIVATE_DATABASE_CA_FILE`. A TLS setting is exactly `off` (the default) or `verify-full`;
+any other value is refused.
+
+- `off`: no TLS, as in 0.2.0. A CA file is then refused, so no one believes TLS is on when it is
+  not. Each process logs a warning at start: `database connection mode: not encrypted (TLS off)`.
+- `verify-full`: the connection is encrypted, the server's certificate must chain to a certificate
+  in the CA file, and its name (or IP address) must match the URL's host. The CA file is required
+  and is read at start; it is the only trust: there are no built-in roots. Without it the start is
+  refused: `missing setting SIGILLR_…_CA_FILE (required while SIGILLR_…_TLS is verify-full; give
+  the CA file, or set SIGILLR_…_TLS to off for a connection without TLS)`.
+
+**When `off` is acceptable.** The database runs on the same node as Sigillr, or on a network you
+alone control (the instance's own cluster namespace), with the NetworkPolicy limiting who reaches
+port 5432 and SCRAM-SHA-256 passwords. `off` to a remote database is your responsibility: Sigillr
+does not check where the database is.
+
+**When TLS is required.** Use `verify-full` for any database reached over a network you do not
+control, a managed or remote database in particular, with the provider's CA bundle in the CA file
+setting. Use the endpoint host name the certificate names, never an IP address it does not list.
+
+**Turning it on.** By hand, for each database: `SIGILLR_…_DATABASE_TLS=verify-full` and
+`SIGILLR_…_DATABASE_CA_FILE=<path of the CA certificate>`. On Kubernetes, put the CA certificate in
+ConfigMap `sigillr-db-ca` (key `ca.crt`), which the Deployment and the Jobs mount at
+`/run/sigillr-db-ca`, and add the four rows to ConfigMap `sigillr` as its comment shows. With the
+OpenTofu module it is one variable: `database_tls = "verify-full"` with `database_ca_configmap`
+naming that ConfigMap; the module sets the rows and refuses verify-full with `dev_postgres`.
+
+- A provider whose server certificates chain to public CAs may point the setting at the image's
+  system bundle, `/etc/ssl/certs/ca-certificates.crt`.
+- A provider whose certificate does not carry the connection host name cannot pass verification.
+  Use its DNS-name certificate mode or its proxy.
+
+**Upgrading from 0.2.0.** Nothing to do: the default is `off`, as 0.2.0 connected, so an
+instance starts with its 0.2.0 environment. Turn verified TLS on when you are ready, as above.
+
+Sigillr has no unverified mode. A URL may say `sslmode=verify-full` with TLS on, or
+`sslmode=disable` with TLS off, so one URL can serve `pg_dump`. Any other `sslmode`, and any other
+`ssl…` parameter in the URL (`sslrootcert`, `sslcert`, …), is refused at start. Each process logs
+its choice once per database: `database connection mode database="index" tls="verify-full"
+ca_file="/run/sigillr-db-ca/ca.crt"`, or the warning above for `off`.
+
 ## Metrics
 
 Every label value is from a closed list; no metric carries a user id, key or certificate detail.
@@ -275,3 +361,10 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
+  (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
+  bind by challenge (FEAT-041).
+- `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
+  signing-key challenge issued (FEAT-041).
+- `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
+  label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

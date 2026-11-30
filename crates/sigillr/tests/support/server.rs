@@ -59,6 +59,8 @@ pub struct Options {
     /// Skip the harness's first record of the registry head (DEF-008): the private store then
     /// records nothing, as for a registry made by `Registry::init` alone.
     pub unrecorded: bool,
+    /// The rate limiter's monotonic clock (FEAT-048); `None`: `Instant::now`.
+    pub monotonic: Option<Arc<dyn sigillr_api::ratelimit::MonotonicClock>>,
 }
 
 /// What servers are started from: the settings, the temporary registry (kept alive here; its
@@ -139,6 +141,7 @@ impl Default for Setup {
 pub async fn private_store(url: &str) -> sigillr_private::PrivateStore {
     let p = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
         secrecy::SecretString::from(url.to_owned()),
+        sigillr_pg::DbTls::Off,
     ))
     .await
     .expect("connect the private store");
@@ -181,6 +184,12 @@ fn default_vars(registry: &TempRegistry, db: &TestDb) -> BTreeMap<String, String
         ),
         ("SIGILLR_CSRF_KEY", data_encoding::BASE64.encode(&CSRF_KEY)),
         ("SIGILLR_SEAL_KEY", data_encoding::BASE64.encode(&SEAL_KEY)),
+        // FEAT-048: every test client is 127.0.0.1, so the rate limits are out of the way
+        // unless a test sets its own.
+        ("SIGILLR_LIMIT_SIGNUP", "1000000/3600".to_owned()),
+        ("SIGILLR_LIMIT_REPORT", "1000000/3600".to_owned()),
+        ("SIGILLR_LIMIT_APPEAL", "1000000/3600".to_owned()),
+        ("SIGILLR_LIMIT_DIRECTORY", "1000000/3600".to_owned()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
@@ -203,6 +212,7 @@ async fn launch(
     start.metrics = opts.metrics.clone();
     start.audit = opts.audit.clone();
     start.rehash = opts.rehash;
+    start.monotonic = opts.monotonic.clone();
     let service = Service::start_with(config, start).await?;
     service
         .private
@@ -394,6 +404,11 @@ impl TestServer {
     /// A client presenting fixture `identity`, or no certificate.
     pub fn client(&self, identity: Option<&str>) -> CertClient {
         CertClient::new(self.addr, identity)
+    }
+
+    /// A client presenting fixture `identity` (or none), connecting from `source` (FEAT-048).
+    pub fn client_from(&self, identity: Option<&str>, source: std::net::IpAddr) -> CertClient {
+        CertClient::from_source(self.addr, identity, source)
     }
 
     /// Runs the CA revocation sweep once, as `sigillr jobs run ca-revocation-sweep` does.

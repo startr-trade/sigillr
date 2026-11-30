@@ -1,10 +1,9 @@
 //! `sigillr-client` keeps a small normal dependency tree (FTR-004): no async runtime, no HTTP
 //! stack beyond ureq, no C crypto, and no workspace crate.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::process::Command;
 
-use serde_json::Value;
 use sigillr_archtest::repo_root;
 
 /// The normal tree's crate count measured at FTR-004 T6, `sigillr-client` itself not counted.
@@ -22,92 +21,46 @@ const FORBIDDEN: [&str; 7] = [
     "tonic",
 ];
 
-/// Whether `parent` (a package and its resolved node) really turns on its normal dependency
-/// `dep`. `cargo metadata` also lists an optional dependency that only a weak feature
-/// (`dep?/feature`) names, which is not built (rustls-webpki's `ring`, ureq's `cookie_store`);
-/// such an edge counts only when an enabled feature names `dep:<dep>` or `<dep>/<feature>`.
-fn activates(parent: &Value, node: &Value, dep: &str) -> bool {
-    let entries: Vec<&Value> = parent["dependencies"]
-        .as_array()
-        .expect("dependencies")
-        .iter()
-        .filter(|d| d["kind"].is_null())
-        .filter(|d| d["name"] == dep || d["rename"] == dep)
-        .collect();
-    if entries.iter().any(|d| d["optional"] == false) {
-        return true;
-    }
-    let keys: Vec<&str> = entries
-        .iter()
-        .map(|d| d["rename"].as_str().or(d["name"].as_str()).expect("name"))
-        .collect();
-    let defs = &parent["features"];
-    node["features"]
-        .as_array()
-        .expect("features")
-        .iter()
-        .filter_map(|f| defs[f.as_str().expect("feature")].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .any(|v| {
-            keys.iter()
-                .any(|k| v == format!("dep:{k}") || v.starts_with(&format!("{k}/")))
-        })
-}
-
 /// The names of the crates reachable from `sigillr-client` by normal dependencies (any target),
-/// one per package (two versions of a crate count twice). Features are as `cargo metadata`
-/// resolves them for the whole workspace.
+/// one per package (two versions of a crate count twice), `sigillr-client` itself not included.
+///
+/// This is the client's own tree, as `cargo tree -p sigillr-client -e normal` builds it. The
+/// workspace-wide resolve of `cargo metadata` is not used: it unifies features with crates the
+/// client does not depend on (MNT-004's tokio-postgres turned on features of crates the client
+/// shares), so its count grew while the client's tree did not.
 fn normal_tree() -> Vec<String> {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["metadata", "--format-version", "1", "--locked"])
+        .args([
+            "tree",
+            "--locked",
+            "-p",
+            "sigillr-client",
+            "-e",
+            "normal",
+            "--target",
+            "all",
+            "--prefix",
+            "none",
+            "--no-dedupe",
+        ])
         .current_dir(repo_root())
         .output()
-        .expect("cannot run cargo metadata");
+        .expect("cannot run cargo tree");
     assert!(
         out.status.success(),
-        "cargo metadata failed:\n{}",
+        "cargo tree failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let meta: Value = serde_json::from_slice(&out.stdout).expect("cargo metadata JSON");
-    let packages: BTreeMap<&str, &Value> = meta["packages"]
-        .as_array()
-        .expect("packages")
-        .iter()
-        .map(|p| (p["id"].as_str().expect("id"), p))
+    let text = String::from_utf8_lossy(&out.stdout);
+    let packages: BTreeSet<(String, String)> = text
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((f.next()?.to_owned(), f.next()?.to_owned()))
+        })
+        .filter(|(name, _)| name != "sigillr-client")
         .collect();
-    let names: BTreeMap<&str, &str> = packages
-        .iter()
-        .map(|(id, p)| (*id, p["name"].as_str().expect("name")))
-        .collect();
-    let nodes: BTreeMap<&str, &Value> = meta["resolve"]["nodes"]
-        .as_array()
-        .expect("resolve.nodes")
-        .iter()
-        .map(|n| (n["id"].as_str().expect("id"), n))
-        .collect();
-    let root = names
-        .iter()
-        .find(|(_, n)| **n == "sigillr-client")
-        .map(|(id, _)| *id)
-        .expect("sigillr-client is a workspace member");
-
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        for dep in nodes[id]["deps"].as_array().expect("deps") {
-            let normal = dep["dep_kinds"]
-                .as_array()
-                .expect("dep_kinds")
-                .iter()
-                .any(|k| k["kind"].is_null());
-            let pkg = dep["pkg"].as_str().expect("pkg");
-            if normal && activates(packages[id], nodes[id], names[pkg]) && seen.insert(pkg) {
-                stack.push(pkg);
-            }
-        }
-    }
-    seen.into_iter().map(|id| names[id].to_owned()).collect()
+    packages.into_iter().map(|(name, _)| name).collect()
 }
 
 #[test]

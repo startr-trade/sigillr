@@ -146,6 +146,72 @@ impl Signer {
     }
 }
 
+/// Which configured key a [`PublishedSigner`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignerRole {
+    /// The service's own signing key.
+    Service,
+    /// A key of the extra signers file.
+    Extra,
+}
+
+/// A registry signing key as the instance document publishes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedSigner {
+    /// Service key or extra signer.
+    pub role: SignerRole,
+    /// The OpenSSH public key line, without comment.
+    pub key: String,
+    /// The OpenSSH `SHA256:` fingerprint.
+    pub fingerprint: String,
+    /// The line a verifier puts in its `allowed_signers` file, without the trailing newline.
+    pub allowed_signers_line: String,
+}
+
+impl PublishedSigner {
+    fn of(role: SignerRole, entry: AllowedSigner) -> PublishedSigner {
+        let mut key = entry.key.clone();
+        key.set_comment("");
+        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let line = AllowedSigners {
+            entries: vec![entry],
+        }
+        .to_file();
+        PublishedSigner {
+            role,
+            key: key.to_openssh().unwrap_or_default().trim_end().to_owned(),
+            fingerprint,
+            allowed_signers_line: line.trim_end().to_owned(),
+        }
+    }
+}
+
+/// The registry's signing keys as published: the public key of the service key file, then each
+/// key of the extra signers file in file order. The private key is read only to derive the
+/// public one. Reads no registry.
+pub fn published_signers(
+    signing_key: &Path,
+    extra: Option<&Path>,
+) -> Result<Vec<PublishedSigner>, crate::StoreError> {
+    let signer = Signer::load(signing_key).map_err(|e| match e {
+        SignError::Io(io) => crate::StoreError::Io(io),
+        other => crate::StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            other.to_string(),
+        )),
+    })?;
+    let mut out = vec![PublishedSigner::of(
+        SignerRole::Service,
+        AllowedSigner::service(signer.public_key()),
+    )];
+    if let Some(path) = extra {
+        for entry in AllowedSigners::read(path)?.entries {
+            out.push(PublishedSigner::of(SignerRole::Extra, entry));
+        }
+    }
+    Ok(out)
+}
+
 /// One trusted key, with the namespaces it may sign in (`None`: any).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedSigner {
@@ -543,5 +609,65 @@ register 7c3f2a\n";
     #[test]
     fn signer_debug_is_redacted() {
         assert_eq!(format!("{:?}", signer()), "Signer(<redacted>)");
+    }
+
+    #[test]
+    fn published_signers_lists_service_then_extra_keys() {
+        let service = key_file(70);
+        let extra_a = PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[8u8; 32]));
+        let extra_b = PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[9u8; 32]));
+        let pub_a = extra_a.public_key().to_openssh().unwrap();
+        let pub_b = extra_b.public_key().to_openssh().unwrap();
+        let extra = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            extra.path(),
+            format!("# extra\nalice {pub_a}\nbob namespaces=\"git\" {pub_b} bob@laptop\n"),
+        )
+        .unwrap();
+
+        let only = published_signers(service.path(), None).unwrap();
+        assert_eq!(only.len(), 1);
+        let got = published_signers(service.path(), Some(extra.path())).unwrap();
+        let roles: Vec<SignerRole> = got.iter().map(|s| s.role).collect();
+        assert_eq!(
+            roles,
+            [SignerRole::Service, SignerRole::Extra, SignerRole::Extra]
+        );
+        assert_eq!(got[0], only[0]);
+        let want = signer().public_key();
+        assert_eq!(got[0].key, want.to_openssh().unwrap());
+        assert_eq!(
+            got[0].allowed_signers_line,
+            format!("sigillr namespaces=\"git,sigillr-op\" {}", got[0].key)
+        );
+        assert_eq!(got[1].key, pub_a);
+        assert_eq!(got[2].key, pub_b);
+        assert!(!got[2].key.contains("bob@laptop"));
+        for s in &got {
+            let fp = s.fingerprint.strip_prefix("SHA256:").expect("SHA256: form");
+            assert_eq!(fp.len(), 43, "unpadded base64 of 32 bytes: {fp}");
+            let parsed = AllowedSigners::parse(&s.allowed_signers_line).unwrap();
+            assert_eq!(parsed.entries().len(), 1);
+            assert_eq!(
+                parsed.entries()[0].key.key_data(),
+                PublicKey::from_openssh(&s.key).unwrap().key_data()
+            );
+        }
+        // The fingerprint is the one `ssh-keygen -lf` prints, where ssh-keygen is installed.
+        let pubfile = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(pubfile.path(), format!("{}\n", got[1].key)).unwrap();
+        if let Ok(out) = std::process::Command::new("ssh-keygen")
+            .arg("-lf")
+            .arg(pubfile.path())
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(
+                text.split_whitespace().nth(1),
+                Some(got[1].fingerprint.as_str())
+            );
+        }
+        assert!(published_signers(extra.path(), None).is_err());
     }
 }

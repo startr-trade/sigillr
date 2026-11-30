@@ -1,9 +1,12 @@
 //! The provider's routes. On the public host: `/oauth2/register` (Dynamic Client Registration,
 //! [`crate::dcr`]), and `/.well-known/openid-configuration` and `/oauth2/jwks.json`, both `Cache-Control: public, max-age=3600` and
 //! `Access-Control-Allow-Origin: *` (ADR-0023); `/oauth2/token` and `/oauth2/userinfo`
-//! (FEAT-019); `/oauth2/par` (FTR-009). On the certificate host: `/oauth2/authorize` with its
-//! decision, `/oauth2/logout` with its decision (RP-Initiated Logout, FTR-009), and the mTLS
-//! aliases of the token, PAR and userinfo endpoints.
+//! (FEAT-019); `/oauth2/par` (FTR-009); `/oauth2/revoke` and `/oauth2/introspect` (FEAT-029). On
+//! the certificate host: `/oauth2/authorize` with its decision, `/oauth2/logout` with its
+//! decision (RP-Initiated Logout, FTR-009), and the mTLS aliases of the token, PAR, userinfo,
+//! revocation and introspection endpoints; the user's authorisations (FEAT-027):
+//! `/me/authorisations` with its revoke confirmation and `POST`, and `GET /v1/me/authorisations`
+//! and `DELETE /v1/me/authorisations/{client_id}`.
 
 use std::sync::Arc;
 
@@ -11,12 +14,13 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use http::StatusCode;
 use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, HeaderValue};
 
-use sigillr_web::{AppState, csrf};
+use sigillr_web::{AppState, audit_gate, csrf};
 
+use crate::authorisations;
 use crate::authorize::{self, CertState};
 use crate::end_session;
 use crate::{Discovery, Provider};
@@ -46,6 +50,8 @@ pub fn public_routes(p: Arc<Provider>) -> Router {
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
         .route("/oauth2/par", par_route())
+        .route("/oauth2/revoke", post(crate::revoke::revoke))
+        .route("/oauth2/introspect", post(crate::introspect::introspect))
         .with_state(Arc::clone(&p));
     Router::new()
         .route("/.well-known/openid-configuration", get(discovery_doc))
@@ -69,12 +75,35 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
             get(crate::userinfo::userinfo_get).post(crate::userinfo::userinfo_post),
         )
         .route("/oauth2/par", par_route())
+        .route("/oauth2/revoke", post(crate::revoke::revoke))
+        .route("/oauth2/introspect", post(crate::introspect::introspect))
         .with_state(Arc::clone(&p));
     let state = CertState { app, provider: p };
     let decision = Router::new()
         .route("/oauth2/authorize/decision", post(authorize::decision))
         .route("/oauth2/logout/decision", post(end_session::decision))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard));
+    // FEAT-027: the user's authorisations. The state-changing routes carry the same-origin guard
+    // and the audit gate (these routes are mounted outside the web router's gate).
+    let audit = Arc::clone(&state.provider.account.audit);
+    let authorisations_write = Router::new()
+        .route(
+            "/me/authorisations/{client_id}/revoke",
+            post(authorisations::revoke_post),
+        )
+        .route(
+            "/v1/me/authorisations/{client_id}",
+            delete(authorisations::api_revoke),
+        )
+        .layer(axum::middleware::from_fn(csrf::same_origin_guard))
+        .layer(axum::middleware::from_fn_with_state(audit, audit_gate));
+    let authorisations_read = Router::new()
+        .route("/me/authorisations", get(authorisations::list_get))
+        .route(
+            "/me/authorisations/{client_id}/revoke",
+            get(authorisations::confirm_get),
+        )
+        .route("/v1/me/authorisations", get(authorisations::api_list));
     Router::new()
         .route(
             "/oauth2/authorize",
@@ -85,6 +114,8 @@ pub fn cert_host_routes(p: Arc<Provider>, app: AppState) -> Router {
             get(end_session::end_session_get).post(end_session::end_session_post),
         )
         .merge(decision)
+        .merge(authorisations_read)
+        .merge(authorisations_write)
         .layer(axum::middleware::from_fn(csrf::security_headers))
         .with_state(state)
         .merge(aliases)

@@ -25,6 +25,7 @@ spec:
         app.kubernetes.io/component: server
         app.kubernetes.io/version: IMAGE_TAG
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -102,6 +103,9 @@ spec:
             - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
             - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
             - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }
+            - { name: db-ca, mountPath: /run/sigillr-db-ca, readOnly: true }
+            - { name: transit, mountPath: /run/secrets/sigillr-transit, readOnly: true }
+            - { name: transit-ca, mountPath: /run/sigillr-transit-ca, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: registry
@@ -128,5 +132,27 @@ spec:
             optional: true
             items:
               - { key: secret-access-key, path: secret-access-key }
+        # MNT-004: the database's CA certificate (public), read when SIGILLR_*_DATABASE_TLS is
+        # verify-full. Optional: while TLS is on and it is absent, start-up fails naming the CA
+        # file setting.
+        - name: db-ca
+          configMap:
+            name: sigillr-db-ca
+            optional: true
+        # DEF-027: the Transit engine's token (kept fresh by the operator; the service re-reads it)
+        # and its CA certificate (public). Both optional: without them two-factor, recovery codes
+        # and passkeys answer "not available", and the start says so.
+        - name: transit
+          secret:
+            secretName: sigillr-transit
+            optional: true
+            items:
+              - { key: token, path: token }
+        - name: transit-ca
+          configMap:
+            name: sigillr-transit-ca
+            optional: true
+            items:
+              - { key: ca.crt, path: ca.crt }
         - name: tmp
           emptyDir: {}

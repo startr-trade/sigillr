@@ -4,9 +4,8 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sigillr_model::{Bound, Fingerprint, IdentityRecord, KeyRecord, OpSeq, Pseudonym, UserId};
+use sigillr_pg::{GenericClient, Row};
 use sigillr_store::IdentityDir;
-use sqlx::Row;
-use sqlx::postgres::{PgConnection, PgRow};
 use time::OffsetDateTime;
 
 use crate::{IdentityView, IndexError};
@@ -25,21 +24,24 @@ pub(crate) const KEY_COLS: &str = "k.fingerprint AS k_fingerprint, k.user_id AS 
      k.bound_at AS k_bound_at, k.bound_op AS k_bound_op, k.revoked AS k_revoked";
 
 /// Deletes the identities `ids` (their keys cascade).
-pub(crate) async fn delete(tx: &mut PgConnection, ids: &[UserId]) -> Result<(), IndexError> {
+pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
     if ids.is_empty() {
         return Ok(());
     }
     let ids: Vec<&str> = ids.iter().map(UserId::as_str).collect();
-    sqlx::query("DELETE FROM identities WHERE user_id = ANY($1::text[])")
-        .bind(ids)
-        .execute(&mut *tx)
+    let st = tx
+        .prepare_cached("DELETE FROM identities WHERE user_id = ANY($1::text[])")
         .await?;
+    tx.execute(&st, &[&ids]).await?;
     Ok(())
 }
 
 /// Inserts the identities and keys of `dirs`, one statement each, via UNNEST arrays. Array
 /// columns travel as JSON text, since PostgreSQL arrays cannot be ragged.
-pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Result<(), IndexError> {
+pub(crate) async fn insert(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
     if dirs.is_empty() {
         return Ok(());
     }
@@ -67,7 +69,8 @@ pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Resul
         members.push(json_text(&m)?);
         created.push(r.created);
     }
-    sqlx::query(
+    let st = tx
+        .prepare_cached(
         "INSERT INTO identities (user_id, kind, pseudonym, nip05_pubkey, tags, proofing, status, \
          nip05, members, created, pending_recovery) \
          SELECT u, k, p, n, ARRAY(SELECT jsonb_array_elements_text(t::jsonb)), pr, st, n5, \
@@ -75,17 +78,22 @@ pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Resul
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
          $7::text[], $8::bool[], $9::text[], $10::timestamptz[]) AS x(u, k, p, n, t, pr, st, n5, mb, c)",
     )
-    .bind(user_id)
-    .bind(kind)
-    .bind(pseudonym)
-    .bind(nip05_pubkey)
-    .bind(tags)
-    .bind(proofing)
-    .bind(status)
-    .bind(nip05)
-    .bind(members)
-    .bind(created)
-    .execute(&mut *tx)
+    .await?;
+    tx.execute(
+        &st,
+        &[
+            &user_id,
+            &kind,
+            &pseudonym,
+            &nip05_pubkey,
+            &tags,
+            &proofing,
+            &status,
+            &nip05,
+            &members,
+            &created,
+        ],
+    )
     .await?;
 
     let mut fingerprint = Vec::new();
@@ -124,8 +132,9 @@ pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Resul
     if fingerprint.is_empty() {
         return Ok(());
     }
-    sqlx::query(
-        "INSERT INTO keys (fingerprint, user_id, key_type, usage, algorithm, public_key, \
+    let st = tx
+        .prepare_cached(
+            "INSERT INTO keys (fingerprint, user_id, key_type, usage, algorithm, public_key, \
          not_before, not_after, subkeys, issuer, status, bound_at, bound_op, revoked) \
          SELECT f, u, kt, us, al, pk, nb, na, ARRAY(SELECT jsonb_array_elements_text(sk::jsonb)), \
          iss, st, ba, bo, rv \
@@ -133,28 +142,33 @@ pub(crate) async fn insert(tx: &mut PgConnection, dirs: &[IdentityDir]) -> Resul
          $7::timestamptz[], $8::timestamptz[], $9::text[], $10::jsonb[], $11::text[], \
          $12::timestamptz[], $13::int4[], $14::jsonb[]) \
          AS x(f, u, kt, us, al, pk, nb, na, sk, iss, st, ba, bo, rv)",
+        )
+        .await?;
+    tx.execute(
+        &st,
+        &[
+            &fingerprint,
+            &owner,
+            &key_type,
+            &usage,
+            &algorithm,
+            &public_key,
+            &not_before,
+            &not_after,
+            &subkeys,
+            &issuer,
+            &kstatus,
+            &bound_at,
+            &bound_op,
+            &revoked,
+        ],
     )
-    .bind(fingerprint)
-    .bind(owner)
-    .bind(key_type)
-    .bind(usage)
-    .bind(algorithm)
-    .bind(public_key)
-    .bind(not_before)
-    .bind(not_after)
-    .bind(subkeys)
-    .bind(issuer)
-    .bind(kstatus)
-    .bind(bound_at)
-    .bind(bound_op)
-    .bind(revoked)
-    .execute(&mut *tx)
     .await?;
     Ok(())
 }
 
 /// The identity in the `i_*` columns of `row`.
-pub(crate) fn identity_from_row(row: &PgRow) -> Result<IdentityView, IndexError> {
+pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
     let tags: Vec<String> = row.try_get("i_tags")?;
     let members: Vec<String> = row.try_get("i_members")?;
     let pseudonym: Option<String> = row.try_get("i_pseudonym")?;
@@ -179,7 +193,7 @@ pub(crate) fn identity_from_row(row: &PgRow) -> Result<IdentityView, IndexError>
 }
 
 /// The key in the `k_*` columns of `row`, with the user_id it is bound to.
-pub(crate) fn key_from_row(row: &PgRow) -> Result<(UserId, KeyRecord), IndexError> {
+pub(crate) fn key_from_row(row: &Row) -> Result<(UserId, KeyRecord), IndexError> {
     let subkeys: Vec<String> = row.try_get("k_subkeys")?;
     let revoked: Option<serde_json::Value> = row.try_get("k_revoked")?;
     let key = KeyRecord {

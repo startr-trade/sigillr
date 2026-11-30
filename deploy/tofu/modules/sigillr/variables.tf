@@ -25,6 +25,22 @@ variable "dev_postgres" {
   default     = false
 }
 
+variable "database_tls" {
+  description = "TLS to both PostgreSQL databases (MNT-004): \"off\" (default; a database on the same node or a network you alone control) or \"verify-full\" (the server's certificate is verified against database_ca_configmap; required for a managed or remote database). verify-full is refused with dev_postgres."
+  type        = string
+  default     = "off"
+  validation {
+    condition     = contains(["off", "verify-full"], var.database_tls)
+    error_message = "database_tls must be \"off\" or \"verify-full\"."
+  }
+}
+
+variable "database_ca_configmap" {
+  description = "With database_tls = \"verify-full\": the ConfigMap in the namespace holding the database's CA certificate under key ca.crt (shape: deploy/k8s/secrets.example.yaml), mounted at /run/sigillr-db-ca. Required then; unused with off."
+  type        = string
+  default     = ""
+}
+
 variable "database_pod_labels" {
   description = "Labels of the operator's own PostgreSQL pods, when they run in this namespace: the NetworkPolicy deploy/k8s/networkpolicy.yaml then admits only Sigillr's pods to them. Empty: with dev_postgres the development PostgreSQL's label, otherwise no policy (a database outside the namespace is restricted by the operator's own means)."
   type        = map(string)
@@ -68,12 +84,43 @@ variable "login_tls_secret_name" {
 }
 
 variable "registry_allowed_signers" {
-  description = "The pinned registry signers the migration Job's sync verifies against (FTR-008): OpenSSH allowed_signers lines for the registry signing key, taken out of band. Public; never a Secret."
+  description = "The pinned registry signers the migration Job's sync verifies against (FTR-008): OpenSSH allowed_signers lines for the registry signing key, taken out of band. Public; never a Secret. Empty only when generate_registry_signing_key is on (the generated key's line is pinned); then lines given here are added after it (for example a rotated key's old line)."
   type        = string
+  default     = ""
   validation {
-    condition     = length(trimspace(var.registry_allowed_signers)) > 0 && startswith(var.registry_allowed_signers, "sigillr namespaces=\"git,sigillr-op\" ")
-    error_message = "registry_allowed_signers must be allowed_signers lines starting `sigillr namespaces=\"git,sigillr-op\" `."
+    condition     = trimspace(var.registry_allowed_signers) == "" || startswith(var.registry_allowed_signers, "sigillr namespaces=\"git,sigillr-op\" ")
+    error_message = "registry_allowed_signers must be empty or allowed_signers lines starting `sigillr namespaces=\"git,sigillr-op\" `."
   }
+}
+
+variable "generate_secrets" {
+  description = "Make the form-token key (SIGILLR_CSRF_KEY) in the module, into Secret generated_secret_name. Off by default: the operator creates it in Secret secret_name. The value is then in the OpenTofu state."
+  type        = bool
+  default     = false
+}
+
+variable "generate_seal_key" {
+  description = "Make the sealing key (SIGILLR_SEAL_KEY) in the module. Off by default. Needs state_encryption_configured: the value is written to the state, and whoever reads the state could unseal every stored OIDC signing key and TOTP secret."
+  type        = bool
+  default     = false
+}
+
+variable "generate_registry_signing_key" {
+  description = "Make the registry signing key (an Ed25519 key) in the module. Off by default. Needs state_encryption_configured: the private half is written to the state, and whoever reads the state could sign registry commits that verifiers accept."
+  type        = bool
+  default     = false
+}
+
+variable "state_encryption_configured" {
+  description = "The operator's statement that the root module configures OpenTofu state encryption with enforced = true for state and plan (envs/example shows the block). A module cannot read the root's encryption block, so this is an assertion; generate_seal_key and generate_registry_signing_key are refused without it."
+  type        = bool
+  default     = false
+}
+
+variable "generated_secret_name" {
+  description = "Secret the module makes to hold the keys it generates (only those); the Deployment reads them from it. Unused when nothing is generated."
+  type        = string
+  default     = "sigillr-generated"
 }
 
 variable "sync_ca_pem" {
@@ -96,4 +143,90 @@ variable "migrate_copy_storage_class" {
   description = "Storage class of sigillr-migrate-copy; empty means the cluster default."
   type        = string
   default     = ""
+}
+
+variable "node_selector" {
+  description = "Labels a node must carry for Sigillr's pods: the server, the migration Job, with dev_postgres the registry-init Job, and with openbao OpenBao's StatefulSet (a Kubernetes nodeSelector). Empty means any node: the image runs on linux/amd64 and linux/arm64. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
+  type        = map(string)
+  default     = {}
+}
+
+variable "transit_addr" {
+  description = "DEF-027: the Transit engine's https:// address (OpenBao or Vault), which seals TOTP secrets and passkeys. Empty means none: two-factor, recovery codes and passkeys answer \"not available\" (a plan-time warning says so). The token comes from Secret transit_secret_name (key token)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.transit_addr == "" || startswith(var.transit_addr, "https://")
+    error_message = "transit_addr must be an https address (the service refuses any other)."
+  }
+}
+
+variable "transit_secret_name" {
+  description = "DEF-027: the Secret holding the Transit token (key token), mounted at /run/secrets/sigillr-transit. The operator keeps the token fresh in it."
+  type        = string
+  default     = "sigillr-transit"
+}
+
+variable "transit_ca_configmap" {
+  description = "DEF-027: a ConfigMap holding the Transit engine's CA certificate (key ca.crt), mounted at /run/sigillr-transit-ca. Empty means the engine's certificate chains to a public CA."
+  type        = string
+  default     = ""
+}
+
+variable "dev_transit" {
+  description = "DEF-027, development only (kind, never a real instance): also run the in-memory development OpenBao of deploy/k8s/dev/openbao.yaml and use it as the Transit engine (https://openbao.<namespace>.svc:8201). Its Secrets openbao and sigillr-transit come from the environment. Needs dev_postgres."
+  type        = bool
+  default     = false
+}
+
+variable "openbao" {
+  description = "DEF-027 T13: also run OpenBao in the namespace as the Transit engine (deploy/k8s/openbao), unsealed by Oracle's key service through the kms-oci plugin with instance-principal authentication. With transit_addr empty, Sigillr uses it (https://openbao.<namespace>.svc:8200). Initialise it once by hand (docs/guide/running.md). Not with dev_transit."
+  type        = bool
+  default     = false
+}
+
+variable "openbao_oci_kms_key_id" {
+  description = "With openbao: the OCI KMS key's OCID that seals OpenBao's root key."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_crypto_endpoint" {
+  description = "With openbao: the vault's cryptographic endpoint (https://<id>-crypto.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_management_endpoint" {
+  description = "With openbao: the vault's management endpoint (https://<id>-management.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_platform" {
+  description = "With openbao: the nodes' platform, which picks the kms-oci plugin binary's pinned SHA-256: linux/arm64 (default) or linux/amd64."
+  type        = string
+  default     = "linux/arm64"
+  validation {
+    condition     = contains(["linux/arm64", "linux/amd64"], var.openbao_platform)
+    error_message = "openbao_platform must be linux/arm64 or linux/amd64 (the platforms whose plugin digest is pinned)."
+  }
+}
+
+variable "openbao_storage_class" {
+  description = "With openbao: the storage class of its raft volume (a block volume); empty means the cluster's default."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_storage_size" {
+  description = "With openbao: the size of its raft volume (50Gi is the smallest OCI block volume)."
+  type        = string
+  default     = "50Gi"
+}
+
+variable "openbao_tls_secret" {
+  description = "With openbao: the TLS Secret (tls.crt, tls.key) of its listener, for the name openbao.<namespace>.svc; its CA goes in ConfigMap transit_ca_configmap."
+  type        = string
+  default     = "openbao-tls"
 }

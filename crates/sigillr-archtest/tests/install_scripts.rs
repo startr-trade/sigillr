@@ -18,6 +18,7 @@ mod unix {
         };
         match (uname("-s").as_str(), uname("-m").as_str()) {
             ("Linux", "x86_64" | "amd64") => "x86_64-unknown-linux-gnu",
+            ("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-gnu",
             ("Darwin", "x86_64") => "x86_64-apple-darwin",
             ("Darwin", "arm64") => "aarch64-apple-darwin",
             other => panic!("unsupported host for the install test: {other:?}"),
@@ -124,5 +125,23 @@ fn install_scripts_verify_checksum() {
     assert!(
         refusal.contains("checksum mismatch") && refusal.contains("exit 1"),
         "install.ps1 does not refuse (exit 1) before extracting"
+    );
+}
+
+/// FTR-023 R-3. `install.sh` installs the Linux arm64 archive on a Linux aarch64 (or arm64)
+/// machine, and the install test knows that host, so it runs on the arm64 runner too.
+#[test]
+fn install_sh_picks_the_linux_arm64_archive() {
+    let script = read("scripts/install.sh");
+    assert!(
+        script
+            .lines()
+            .any(|l| l.trim() == "Linux/aarch64|Linux/arm64) TARGET=aarch64-unknown-linux-gnu ;;"),
+        "install.sh maps Linux/aarch64 and Linux/arm64 to aarch64-unknown-linux-gnu"
+    );
+    let this = read("crates/sigillr-archtest/tests/install_scripts.rs");
+    assert!(
+        this.contains(r#"("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-gnu","#),
+        "host_target() knows Linux aarch64"
     );
 }

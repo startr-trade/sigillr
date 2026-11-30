@@ -3,14 +3,13 @@
 
 use async_trait::async_trait;
 use sigillr_model::Fingerprint;
+use sigillr_pg::{Pool, Row};
 use sigillr_pki::revocation::{
     CaStatusRow, CrlReason, RowStatus, SharedStatus, SharedStatusError, Source,
 };
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 /// What a lookup reports about a key's CA (FTR-013): the last answer if still fresh, and whether
 /// the key is suspended by a hold (a `ca_holds` row), whatever that answer's freshness.
@@ -26,11 +25,11 @@ pub struct CaKeyState {
 /// `Arc<dyn SharedStatus>`.
 #[derive(Debug, Clone)]
 pub struct CaStatusTable {
-    pool: PgPool,
+    pool: Pool,
 }
 
 impl CaStatusTable {
-    pub(crate) fn new(pool: PgPool) -> Self {
+    pub(crate) fn new(pool: Pool) -> Self {
         CaStatusTable { pool }
     }
 
@@ -54,18 +53,19 @@ impl CaStatusTable {
         fp: &Fingerprint,
         now: OffsetDateTime,
     ) -> Result<CaKeyState, PrivateError> {
-        let row = sqlx::query(
-            "SELECT s.status, s.source, s.checked_at, s.fresh_until, s.revoked_at, s.reason, \
-             s.serial, (h.fingerprint IS NOT NULL) AS suspended \
-             FROM (SELECT $1::text AS fingerprint) k \
-             LEFT JOIN ca_status s ON s.fingerprint = k.fingerprint \
-             LEFT JOIN ca_holds h ON h.fingerprint = k.fingerprint",
-        )
-        .bind(fp.to_string())
-        .fetch_one(&self.pool)
-        .await?;
-        let suspended: bool = row.try_get("suspended")?;
-        let status: Option<String> = row.try_get("status")?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT s.status, s.source, s.checked_at, s.fresh_until, s.revoked_at, s.reason, \
+                 s.serial, (h.fingerprint IS NOT NULL) AS suspended \
+                 FROM (SELECT $1::text AS fingerprint) k \
+                 LEFT JOIN ca_status s ON s.fingerprint = k.fingerprint \
+                 LEFT JOIN ca_holds h ON h.fingerprint = k.fingerprint",
+            )
+            .await?;
+        let row = c.query_one(&st, &[&fp.to_string()]).await?;
+        let suspended: bool = col(&row, "suspended")?;
+        let status: Option<String> = col(&row, "status")?;
         let fresh = match status {
             None => None,
             Some(status) => Some(row_from(&row, &status)?)
@@ -76,56 +76,69 @@ impl CaStatusTable {
 
     /// The last answer recorded for `fp`.
     pub async fn get(&self, fp: &Fingerprint) -> Result<Option<CaStatusRow>, PrivateError> {
-        let row = sqlx::query(
-            "SELECT status, source, checked_at, fresh_until, revoked_at, reason, serial \
-             FROM ca_status WHERE fingerprint = $1",
-        )
-        .bind(fp.to_string())
-        .fetch_optional(&self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT status, source, checked_at, fresh_until, revoked_at, reason, serial \
+                 FROM ca_status WHERE fingerprint = $1",
+            )
+            .await?;
+        let row = c.query_opt(&st, &[&fp.to_string()]).await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let status: String = row.try_get("status")?;
+        let status: String = col(&row, "status")?;
         row_from(&row, &status).map(Some)
     }
 
     /// Deletes the row for `fp`, if any (FTR-011: a renewal moves the key to a new certificate,
     /// so the old certificate's answer goes). Returns whether a row was deleted.
     pub async fn delete(&self, fp: &Fingerprint) -> Result<bool, PrivateError> {
-        let done = sqlx::query("DELETE FROM ca_status WHERE fingerprint = $1")
-            .bind(fp.to_string())
-            .execute(&self.pool)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM ca_status WHERE fingerprint = $1")
             .await?;
-        Ok(done.rows_affected() > 0)
+        let done = c.execute(&st, &[&fp.to_string()]).await?;
+        Ok(done > 0)
     }
 
     /// Records the last answer for `fp`, replacing the earlier one. The row's `user_id` is the
     /// one in `revocation_inputs`; a key with no inputs row (a certificate checked before it is
     /// bound, at sign-up) gets no row, and `Ok(false)` says so.
     pub async fn put(&self, fp: &Fingerprint, row: &CaStatusRow) -> Result<bool, PrivateError> {
-        let written = sqlx::query(
-            "INSERT INTO ca_status (fingerprint, user_id, status, source, checked_at, \
-             fresh_until, revoked_at, reason, serial) \
-             SELECT fingerprint, user_id, $2, $3, $4, $5, $6, $7, $8 \
-             FROM revocation_inputs WHERE fingerprint = $1 \
-             ON CONFLICT (fingerprint) DO UPDATE SET user_id = EXCLUDED.user_id, \
-             status = EXCLUDED.status, source = EXCLUDED.source, \
-             checked_at = EXCLUDED.checked_at, fresh_until = EXCLUDED.fresh_until, \
-             revoked_at = EXCLUDED.revoked_at, reason = EXCLUDED.reason, \
-             serial = EXCLUDED.serial",
-        )
-        .bind(fp.to_string())
-        .bind(row.status.name())
-        .bind(row.source.as_ref().map(Source::name))
-        .bind(row.checked_at)
-        .bind(row.fresh_until)
-        .bind(row.revoked_at)
-        .bind(row.reason.as_ref().map(CrlReason::name))
-        .bind(row.serial.as_deref())
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO ca_status (fingerprint, user_id, status, source, checked_at, \
+                 fresh_until, revoked_at, reason, serial) \
+                 SELECT fingerprint, user_id, $2::text, $3::text, $4::timestamptz, \
+                 $5::timestamptz, $6::timestamptz, $7::text, $8::bytea \
+                 FROM revocation_inputs WHERE fingerprint = $1 \
+                 ON CONFLICT (fingerprint) DO UPDATE SET user_id = EXCLUDED.user_id, \
+                 status = EXCLUDED.status, source = EXCLUDED.source, \
+                 checked_at = EXCLUDED.checked_at, fresh_until = EXCLUDED.fresh_until, \
+                 revoked_at = EXCLUDED.revoked_at, reason = EXCLUDED.reason, \
+                 serial = EXCLUDED.serial",
+            )
+            .await?;
+        let source: Option<&str> = row.source.as_ref().map(Source::name);
+        let reason: Option<&str> = row.reason.as_ref().map(CrlReason::name);
+        let serial: Option<&[u8]> = row.serial.as_deref();
+        let written = c
+            .execute(
+                &st,
+                &[
+                    &fp.to_string(),
+                    &row.status.name(),
+                    &source,
+                    &row.checked_at,
+                    &row.fresh_until,
+                    &row.revoked_at,
+                    &reason,
+                    &serial,
+                ],
+            )
+            .await?;
         Ok(written > 0)
     }
 }
@@ -150,9 +163,9 @@ impl SharedStatus for CaStatusTable {
     }
 }
 
-fn row_from(row: &PgRow, status: &str) -> Result<CaStatusRow, PrivateError> {
-    let source: Option<String> = row.try_get("source")?;
-    let reason: Option<String> = row.try_get("reason")?;
+fn row_from(row: &Row, status: &str) -> Result<CaStatusRow, PrivateError> {
+    let source: Option<String> = col(row, "source")?;
+    let reason: Option<String> = col(row, "reason")?;
     Ok(CaStatusRow {
         status: RowStatus::from_name(status)
             .ok_or_else(|| PrivateError::Corrupt(format!("ca_status status {status:?}")))?,
@@ -162,15 +175,15 @@ fn row_from(row: &PgRow, status: &str) -> Result<CaStatusRow, PrivateError> {
                     .ok_or_else(|| PrivateError::Corrupt(format!("ca_status source {s:?}")))
             })
             .transpose()?,
-        checked_at: row.try_get("checked_at")?,
-        fresh_until: row.try_get("fresh_until")?,
-        revoked_at: row.try_get("revoked_at")?,
+        checked_at: col(row, "checked_at")?,
+        fresh_until: col(row, "fresh_until")?,
+        revoked_at: col(row, "revoked_at")?,
         reason: reason
             .map(|r| {
                 CrlReason::from_name(&r)
                     .ok_or_else(|| PrivateError::Corrupt(format!("ca_status reason {r:?}")))
             })
             .transpose()?,
-        serial: row.try_get("serial")?,
+        serial: col(row, "serial")?,
     })
 }

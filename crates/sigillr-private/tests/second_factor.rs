@@ -16,9 +16,12 @@ fn now() -> OffsetDateTime {
 }
 
 async fn store(db: &TestDb) -> PrivateStore {
-    let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-        .await
-        .expect("connect");
+    let s = PrivateStore::connect(PrivateConfig::new(
+        SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .expect("connect");
     s.migrate().await.expect("migrate");
     s
 }

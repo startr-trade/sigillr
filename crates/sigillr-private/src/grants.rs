@@ -8,12 +8,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use sigillr_model::{Fingerprint, UserId};
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sigillr_pg::{GenericClient, Pool, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 /// The columns of a grant row, in the order [`grant_from_row`] reads them.
 pub(crate) const GRANT_COLUMNS: &str = "id, user_id, client_id, scopes, login_key, consented_at, \
@@ -171,11 +170,11 @@ impl Grant {
 }
 
 /// Reads a row selected with [`GRANT_COLUMNS`].
-pub(crate) fn grant_from_row(row: &PgRow) -> Result<Grant, PrivateError> {
-    let user: String = row.try_get("user_id")?;
-    let key: String = row.try_get("login_key")?;
-    let revoked_at: Option<OffsetDateTime> = row.try_get("revoked_at")?;
-    let reason: Option<String> = row.try_get("revoked_reason")?;
+pub(crate) fn grant_from_row(row: &Row) -> Result<Grant, PrivateError> {
+    let user: String = col(row, "user_id")?;
+    let key: String = col(row, "login_key")?;
+    let revoked_at: Option<OffsetDateTime> = col(row, "revoked_at")?;
+    let reason: Option<String> = col(row, "revoked_reason")?;
     let revoked = match (revoked_at, reason) {
         (None, _) => None,
         (Some(at), Some(r)) => Some((
@@ -190,19 +189,19 @@ pub(crate) fn grant_from_row(row: &PgRow) -> Result<Grant, PrivateError> {
         }
     };
     Ok(Grant {
-        id: GrantId(row.try_get("id")?),
+        id: GrantId(col(row, "id")?),
         user_id: UserId::from_registry(&user)
             .map_err(|e| PrivateError::Corrupt(format!("user_id {user:?}: {e}")))?,
-        client_id: row.try_get("client_id")?,
-        scopes: row.try_get("scopes")?,
+        client_id: col(row, "client_id")?,
+        scopes: col(row, "scopes")?,
         login_key: Fingerprint::from_str(&key)
             .map_err(|e| PrivateError::Corrupt(format!("login_key {key:?}: {e}")))?,
-        consented_at: row.try_get("consented_at")?,
-        last_used_at: row.try_get("last_used_at")?,
-        expires_at: row.try_get("expires_at")?,
+        consented_at: col(row, "consented_at")?,
+        last_used_at: col(row, "last_used_at")?,
+        expires_at: col(row, "expires_at")?,
         revoked,
-        dpop_jkt: row.try_get("dpop_jkt")?,
-        resource: row.try_get("resource")?,
+        dpop_jkt: col(row, "dpop_jkt")?,
+        resource: col(row, "resource")?,
     })
 }
 
@@ -213,7 +212,7 @@ pub(crate) fn grant_from_row(row: &PgRow) -> Result<Grant, PrivateError> {
 /// Later items add statements here, in the same transaction: FEAT-027 marks the grants' access
 /// tokens revoked, FEAT-028 enqueues back-channel logout rows.
 pub(crate) async fn end_grants(
-    tx: &mut PgConnection,
+    tx: &impl GenericClient,
     ids: &[GrantId],
     why: RevokeReason,
     now: OffsetDateTime,
@@ -226,16 +225,22 @@ pub(crate) async fn end_grants(
         "UPDATE grants SET revoked_at = $2, revoked_reason = $3 \
          WHERE id = ANY($1) AND revoked_at IS NULL RETURNING {GRANT_COLUMNS}"
     );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(&uuids)
-        .bind(now)
-        .bind(why.as_str())
-        .fetch_all(&mut *tx)
+    let rows = tx
+        .query(sql.as_str(), &[&uuids, &now, &why.as_str()])
         .await?;
-    sqlx::query("DELETE FROM refresh_tokens WHERE grant_id = ANY($1)")
-        .bind(&uuids)
-        .execute(&mut *tx)
+    let st = tx
+        .prepare_cached("DELETE FROM refresh_tokens WHERE grant_id = ANY($1)")
         .await?;
+    tx.execute(&st, &[&uuids]).await?;
+    // FEAT-027: the grants' access tokens are marked revoked in the same transaction. They are
+    // refused already through the grant join; the mark is on the rows themselves.
+    let st = tx
+        .prepare_cached(
+            "UPDATE access_tokens SET revoked_at = $2 \
+             WHERE grant_id = ANY($1) AND revoked_at IS NULL",
+        )
+        .await?;
+    tx.execute(&st, &[&uuids, &now]).await?;
     let ended = rows
         .iter()
         .map(grant_from_row)
@@ -245,73 +250,84 @@ pub(crate) async fn end_grants(
     }
     // FEAT-028: the clients are told in the same transaction, so a logout is queued if and
     // only if the grant was revoked.
-    crate::logout_outbox::enqueue_in(&mut *tx, &ended, why, now).await?;
+    crate::logout_outbox::enqueue_in(tx, &ended, why, now).await?;
     Ok(ended)
 }
 
 /// Creates a grant in the caller's transaction, revoking any live grant of the same (user,
 /// client) as `Superseded` (Q-8). [`Grants::create`] and the code exchange (FEAT-019) use it.
 pub(crate) async fn create_grant(
-    tx: &mut PgConnection,
+    tx: &impl GenericClient,
     g: NewGrant,
     now: OffsetDateTime,
 ) -> Result<Grant, PrivateError> {
     // Serialise concurrent logins of the same person to the same client.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('grant:' || $1 || ':' || $2))")
-        .bind(g.user_id.as_str())
-        .bind(&g.client_id)
-        .execute(&mut *tx)
+    let st = tx
+        .prepare_cached(
+            "SELECT pg_advisory_xact_lock(hashtext('grant:' || $1::text || ':' || $2::text))",
+        )
         .await?;
-    let earlier: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
-         AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
-    )
-    .bind(g.user_id.as_str())
-    .bind(&g.client_id)
-    .bind(now)
-    .fetch_all(&mut *tx)
-    .await?;
-    let earlier: Vec<GrantId> = earlier.into_iter().map(GrantId).collect();
-    end_grants(&mut *tx, &earlier, RevokeReason::Superseded, now).await?;
+    tx.execute(&st, &[&g.user_id.as_str(), &g.client_id])
+        .await?;
+    let st = tx
+        .prepare_cached(
+            "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
+             AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
+        )
+        .await?;
+    let earlier = tx
+        .query(&st, &[&g.user_id.as_str(), &g.client_id, &now])
+        .await?
+        .iter()
+        .map(|row| col(row, 0).map(GrantId))
+        .collect::<Result<Vec<_>, _>>()?;
+    end_grants(tx, &earlier, RevokeReason::Superseded, now).await?;
     let sql = format!(
         "INSERT INTO grants (id, user_id, client_id, scopes, login_key, consented_at, \
          last_used_at, expires_at, resource) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8) \
          RETURNING {GRANT_COLUMNS}"
     );
-    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(Uuid::new_v4())
-        .bind(g.user_id.as_str())
-        .bind(&g.client_id)
-        .bind(&g.scopes)
-        .bind(g.login_key.to_string())
-        .bind(now)
-        .bind(g.expires_at)
-        .bind(&g.resource)
-        .fetch_one(&mut *tx)
+    let id = Uuid::new_v4();
+    let login_key = g.login_key.to_string();
+    let row = tx
+        .query_one(
+            sql.as_str(),
+            &[
+                &id,
+                &g.user_id.as_str(),
+                &g.client_id,
+                &g.scopes,
+                &login_key,
+                &now,
+                &g.expires_at,
+                &g.resource,
+            ],
+        )
         .await?;
     grant_from_row(&row)
 }
 
 /// Locks the live grants matching `filter` (a SQL condition over `$1`) and ends them.
 async fn end_matching(
-    pool: &PgPool,
+    pool: &Pool,
     filter: &str,
     value: &str,
     why: RevokeReason,
     now: OffsetDateTime,
 ) -> Result<Vec<Grant>, PrivateError> {
-    let mut tx = pool.begin().await?;
+    let mut c = pool.get().await?;
+    let tx = c.transaction().await?;
     let sql = format!(
         "SELECT id FROM grants WHERE {filter} AND revoked_at IS NULL AND expires_at > $2 \
          FOR UPDATE"
     );
-    let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(value)
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await?;
-    let ids: Vec<GrantId> = ids.into_iter().map(GrantId).collect();
-    let ended = end_grants(&mut tx, &ids, why, now).await?;
+    let ids = tx
+        .query(sql.as_str(), &[&value, &now])
+        .await?
+        .iter()
+        .map(|row| col(row, 0).map(GrantId))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ended = end_grants(&tx, &ids, why, now).await?;
     tx.commit().await?;
     Ok(ended)
 }
@@ -319,19 +335,20 @@ async fn end_matching(
 /// The grants table.
 #[derive(Debug, Clone, Copy)]
 pub struct Grants<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> Grants<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         Grants { pool }
     }
 
     /// Creates a grant at consent. Any live grant of the same (user, client) is revoked as
     /// `Superseded` in the same transaction, so at most one is live (Q-8).
     pub async fn create(&self, g: NewGrant, now: OffsetDateTime) -> Result<Grant, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let grant = create_grant(&mut tx, g, now).await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let grant = create_grant(&tx, g, now).await?;
         tx.commit().await?;
         tracing::info!(grant_id = %grant.id, "grant created");
         Ok(grant)
@@ -340,10 +357,8 @@ impl<'a> Grants<'a> {
     /// The grant with this id, live or ended.
     pub async fn get(&self, id: GrantId) -> Result<Option<Grant>, PrivateError> {
         let sql = format!("SELECT {GRANT_COLUMNS} FROM grants WHERE id = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(id.as_uuid())
-            .fetch_optional(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let row = c.query_opt(sql.as_str(), &[&id.as_uuid()]).await?;
         row.as_ref().map(grant_from_row).transpose()
     }
 
@@ -358,11 +373,9 @@ impl<'a> Grants<'a> {
             "SELECT {GRANT_COLUMNS} FROM grants WHERE user_id = $1 AND client_id = $2 \
              AND revoked_at IS NULL AND expires_at > $3 ORDER BY consented_at DESC LIMIT 1"
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(user.as_str())
-            .bind(client_id)
-            .bind(now)
-            .fetch_optional(self.pool)
+        let c = self.pool.get().await?;
+        let row = c
+            .query_opt(sql.as_str(), &[&user.as_str(), &client_id, &now])
             .await?;
         row.as_ref().map(grant_from_row).transpose()
     }
@@ -373,10 +386,8 @@ impl<'a> Grants<'a> {
             "SELECT {GRANT_COLUMNS} FROM grants WHERE user_id = $1 \
              ORDER BY consented_at DESC, id"
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(user.as_str())
-            .fetch_all(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let rows = c.query(sql.as_str(), &[&user.as_str()]).await?;
         rows.iter().map(grant_from_row).collect()
     }
 
@@ -387,8 +398,9 @@ impl<'a> Grants<'a> {
         why: RevokeReason,
         now: OffsetDateTime,
     ) -> Result<bool, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let ended = end_grants(&mut tx, &[id], why, now).await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let ended = end_grants(&tx, &[id], why, now).await?;
         tx.commit().await?;
         Ok(!ended.is_empty())
     }
@@ -397,12 +409,12 @@ impl<'a> Grants<'a> {
     /// tokens are accepted only with a proof from that key (FEAT-020). `Conflict` if there is no
     /// such grant.
     pub async fn set_dpop_jkt(&self, id: GrantId, jkt: &str) -> Result<(), PrivateError> {
-        let done = sqlx::query("UPDATE grants SET dpop_jkt = $2 WHERE id = $1")
-            .bind(id.as_uuid())
-            .bind(jkt)
-            .execute(self.pool)
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("UPDATE grants SET dpop_jkt = $2 WHERE id = $1")
             .await?;
-        if done.rows_affected() == 0 {
+        let done = c.execute(&st, &[&id.as_uuid(), &jkt]).await?;
+        if done == 0 {
             return Err(PrivateError::Conflict(format!("no grant {id}")));
         }
         Ok(())
@@ -427,18 +439,21 @@ impl<'a> Grants<'a> {
         why: RevokeReason,
         now: OffsetDateTime,
     ) -> Result<Vec<Grant>, PrivateError> {
-        let mut tx = self.pool.begin().await?;
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
-             AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
-        )
-        .bind(user.as_str())
-        .bind(client_id)
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await?;
-        let ids: Vec<GrantId> = ids.into_iter().map(GrantId).collect();
-        let ended = end_grants(&mut tx, &ids, why, now).await?;
+        let mut c = self.pool.get().await?;
+        let tx = c.transaction().await?;
+        let st = tx
+            .prepare_cached(
+                "SELECT id FROM grants WHERE user_id = $1 AND client_id = $2 \
+                 AND revoked_at IS NULL AND expires_at > $3 FOR UPDATE",
+            )
+            .await?;
+        let ids = tx
+            .query(&st, &[&user.as_str(), &client_id, &now])
+            .await?
+            .iter()
+            .map(|row| col(row, 0).map(GrantId))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ended = end_grants(&tx, &ids, why, now).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -451,5 +466,153 @@ impl<'a> Grants<'a> {
         now: OffsetDateTime,
     ) -> Result<Vec<Grant>, PrivateError> {
         end_matching(self.pool, "user_id = $1", user.as_str(), why, now).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use secrecy::SecretString;
+    use sigillr_model::Fingerprint;
+    use sigillr_testkit::pg::TestDb;
+    use time::Duration;
+
+    use super::*;
+    use crate::{NewAccessToken, PrivateConfig, PrivateStore};
+
+    fn now() -> OffsetDateTime {
+        let t = OffsetDateTime::now_utc();
+        t.replace_nanosecond(t.nanosecond() / 1000 * 1000)
+            .expect("a valid nanosecond")
+    }
+
+    async fn store(db: &TestDb) -> PrivateStore {
+        let s = PrivateStore::connect(PrivateConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        ))
+        .await
+        .expect("connect");
+        s.migrate().await.expect("migrate");
+        s
+    }
+
+    /// A live grant of (`user`, `client`) with one refresh token and one access token.
+    async fn grant_with_tokens(
+        s: &PrivateStore,
+        user: &UserId,
+        client: &str,
+        jti: &str,
+        t: OffsetDateTime,
+    ) -> Grant {
+        let g = s
+            .grants()
+            .create(
+                NewGrant {
+                    user_id: user.clone(),
+                    client_id: client.to_owned(),
+                    scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
+                    login_key: Fingerprint::from_str(&format!("sha256:{}", "cd".repeat(32)))
+                        .expect("a fingerprint"),
+                    expires_at: t + Duration::days(30),
+                    resource: None,
+                },
+                t,
+            )
+            .await
+            .expect("create");
+        s.refresh_tokens().issue(g.id, t).await.expect("issue");
+        s.access_tokens()
+            .insert(
+                g.id,
+                &NewAccessToken {
+                    jti: jti.to_owned(),
+                    client_id: client.to_owned(),
+                    kid: "k1".to_owned(),
+                    issued_at: t,
+                    expires_at: t + Duration::minutes(10),
+                },
+            )
+            .await
+            .expect("access token");
+        g
+    }
+
+    /// (grant revoked_at, refresh-token rows, access-token revoked_at) of one grant.
+    async fn state(
+        s: &PrivateStore,
+        g: GrantId,
+    ) -> (Option<OffsetDateTime>, i64, Option<OffsetDateTime>) {
+        let c = s.pool.get().await.expect("connection");
+        let row = c
+            .query_one(
+                "SELECT (SELECT revoked_at FROM grants WHERE id = $1), \
+                 (SELECT count(*) FROM refresh_tokens WHERE grant_id = $1), \
+                 (SELECT revoked_at FROM access_tokens WHERE grant_id = $1)",
+                &[&g.as_uuid()],
+            )
+            .await
+            .expect("state");
+        (row.get(0), row.get(1), row.get(2))
+    }
+
+    /// R-2 support: revoking a user's grants of one client changes the grant, its refresh
+    /// tokens and its access-token rows together; a failure later in the same transaction
+    /// leaves all three as they were; another client's grant is untouched.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn revoke_authorisation_is_one_transaction() {
+        let db = TestDb::new();
+        let s = store(&db).await;
+        let t = now();
+        let user = UserId::from_registry("txn-alice").expect("a user id");
+        let a = grant_with_tokens(&s, &user, "client-a", "jti-a", t).await;
+        let b = grant_with_tokens(&s, &user, "client-b", "jti-b", t).await;
+        assert_eq!(state(&s, a.id).await, (None, 1, None));
+
+        // A forced failure after end_grants rolls everything back.
+        {
+            let mut c = s.pool.get().await.expect("connection");
+            let tx = c.transaction().await.expect("begin");
+            let ended = end_grants(&tx, &[a.id], RevokeReason::User, t)
+                .await
+                .expect("end");
+            assert_eq!(ended.len(), 1);
+            assert!(
+                tx.execute("SELECT 1 / 0", &[]).await.is_err(),
+                "the forced failure"
+            );
+            drop(tx);
+        }
+        assert_eq!(
+            state(&s, a.id).await,
+            (None, 1, None),
+            "a failed transaction changes nothing"
+        );
+
+        let later = t + Duration::seconds(1);
+        let ended = s
+            .grants()
+            .revoke_for_client(&user, "client-a", RevokeReason::User, later)
+            .await
+            .expect("revoke");
+        assert_eq!(ended.iter().map(|g| g.id).collect::<Vec<_>>(), [a.id]);
+        assert_eq!(
+            state(&s, a.id).await,
+            (Some(later), 0, Some(later)),
+            "grant, refresh tokens and access tokens change together"
+        );
+        let got = s.grants().get(a.id).await.expect("get").expect("a row");
+        assert_eq!(
+            got.revoked.map(|r| r.1),
+            Some(RevokeReason::User),
+            "revoked with reason user"
+        );
+        assert_eq!(
+            state(&s, b.id).await,
+            (None, 1, None),
+            "another client is untouched"
+        );
     }
 }

@@ -1,11 +1,18 @@
 name: CodeQL
 
-# Static analysis of the Rust code, once per release: on the release branch, so its result exists
-# for the release's main stage; and on demand.
+# Static analysis of the Rust code on every push to main, so the release's main stage finds a result
+# for the commit it moves main to; weekly, so a new finding in unchanged code appears; and on demand.
+# Only main is pushed, so no `release/**` trigger.
 on:
   workflow_dispatch:
   push:
-    branches: ["release/**"]
+    branches: [main]
+  schedule:
+    - cron: "29 4 * * 1"
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

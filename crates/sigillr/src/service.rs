@@ -122,6 +122,8 @@ pub struct StartOptions {
     /// The full-rehash schedule (DEF-007), a test hook; `None`: once 10 minutes after start,
     /// then every 24 hours.
     pub rehash: Option<RehashSchedule>,
+    /// The rate limiter's monotonic clock (FEAT-048); `None`: `Instant::now`.
+    pub monotonic: Option<Arc<dyn sigillr_api::ratelimit::MonotonicClock>>,
 }
 
 /// Which audit sink the service writes to.
@@ -155,6 +157,8 @@ pub struct Service {
     pub metrics: Metrics,
     /// The audit sink `account.audit` writes to.
     pub audit: AuditSinkKind,
+    /// The one rate limiter of the process (FEAT-048), shared by both hosts' limited routes.
+    pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
 }
 
 impl Service {
@@ -230,8 +234,17 @@ impl Service {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let fetch = opts.fetch;
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
+        let monotonic: Arc<dyn sigillr_api::ratelimit::MonotonicClock> = opts
+            .monotonic
+            .unwrap_or_else(|| Arc::new(sigillr_api::ratelimit::SystemMonotonic));
+        let limiter = Arc::new(sigillr_api::ratelimit::RateLimiter::new(
+            config.limits.clone(),
+            monotonic,
+            metrics.clone(),
+        ));
         let index_cfg = sigillr_index::IndexConfig {
             database_url: config.index.database_url.clone(),
+            tls: config.index.tls.clone(),
             max_connections: config.index.max_connections,
             follow_interval: config.index.follow_interval,
             catchup_timeout: config.index.catchup_timeout,
@@ -278,6 +291,9 @@ impl Service {
                 }
                 StartError::Registry(e)
             })?;
+        // the registry records its packing and commit metrics (DEF-026) through the service's
+        let mut registry = registry;
+        registry.set_metrics(metrics.clone());
         let registry = Arc::new(registry);
 
         // 5. the index at the head
@@ -359,6 +375,19 @@ impl Service {
                 tracing::error!(error = %e, "the TOTP key service cannot be used; two-factor is unavailable");
                 None
             });
+        // DEF-027: say once at start which way two-factor went (the engine's host only, never the
+        // token or its file's contents).
+        match (&transit, &sf.transit) {
+            (Some(_), Some(tc)) => tracing::info!(
+                host = %tc.addr.host_str().unwrap_or(""),
+                mount = %tc.mount,
+                key = %tc.key,
+                "two-factor available: TOTP secrets and passkeys are sealed by the Transit engine"
+            ),
+            _ => tracing::warn!(
+                "two-factor, recovery codes and passkeys are unavailable: no Transit engine (set SIGILLR_TRANSIT_ADDR)"
+            ),
+        }
         let (sealer, key_ref): (Arc<dyn sigillr_pki::Sealer>, String) = match transit {
             Some(transit) => {
                 let key_ref = transit.key_ref().to_owned();
@@ -446,6 +475,8 @@ impl Service {
                     per_hour: config.second_factor.renew_per_hour,
                 },
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
+                signing_keys: signing_keys_config(&config.web, &config.public_origin),
+                moderation: config.moderation.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -470,6 +501,8 @@ impl Service {
                 every: REHASH_EVERY,
             }),
         );
+        // packs what is loose at start, such as a registry an earlier release left unpacked
+        registry.housekeep_in_background();
 
         Ok(Service {
             config: Arc::new(config),
@@ -480,6 +513,7 @@ impl Service {
             account,
             metrics,
             audit: audit_kind,
+            limiter,
         })
     }
 
@@ -803,6 +837,26 @@ fn rethrow(e: tokio::task::JoinError) -> ! {
 /// `/me/passkeys` (`SIGILLR_CERT_ORIGIN`; in single-host mode `SIGILLR_PUBLIC_ORIGIN`). The RP
 /// ID is its host name and the origin its ASCII serialisation, compared exactly. No setting of
 /// its own: renaming the certificate host orphans every passkey.
+/// The signing-key settings (FEAT-041); the challenge names the public origin as its instance.
+fn signing_keys_config(
+    web: &crate::config::WebSettings,
+    public_origin: &url::Url,
+) -> sigillr_account::signing_keys::SigningKeysConfig {
+    use sigillr_account::signing_keys::{DEFAULT_CHALLENGE_TTL, KeyPolicy, SigningKeysConfig};
+    SigningKeysConfig {
+        instance: public_origin.origin().ascii_serialization(),
+        challenge_ttl: time::Duration::try_from(web.key_challenge_ttl)
+            .unwrap_or(DEFAULT_CHALLENGE_TTL),
+        challenges_per_hour: web.key_challenges_per_hour,
+        max_keys: web.max_keys_per_identity as usize,
+        policy: KeyPolicy {
+            min_rsa_bits: web.key_min_rsa_bits,
+            max_key_bytes: web.key_max_bytes as usize,
+            max_sig_bytes: web.sig_max_bytes as usize,
+        },
+    }
+}
+
 fn passkey_config(
     cert_origin: Option<&url::Url>,
     public_origin: &url::Url,

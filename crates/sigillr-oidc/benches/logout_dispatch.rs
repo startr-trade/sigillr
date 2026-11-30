@@ -74,9 +74,12 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 async fn run() {
     sigillr_pki::provider::install_default_provider();
     let db = TestDb::new();
-    let store = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-        .await
-        .expect("connect");
+    let store = PrivateStore::connect(PrivateConfig::new(
+        SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .expect("connect");
     store.migrate().await.expect("migrate");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let sealer = Arc::new(

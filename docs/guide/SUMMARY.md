@@ -15,12 +15,16 @@
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
+- [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
+- [Reporting and appeals](reporting.md)
 - [OpenID Connect](oidc.md)
 
 # Check
 
 - [The client library](client-library.md)
+- [Write a verifier in any language](write-a-verifier.md)
+- [The instance document](instance-document.md)
 - [Verifying the registry](verifying-the-registry.md)
 - [Threat model](threat-model.md)
 - [How Sigillr compares](comparison.md)

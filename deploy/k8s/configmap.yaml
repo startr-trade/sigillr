@@ -1,5 +1,6 @@
 # Non-secret settings (FEAT-022 names). Secrets are in Secret sigillr (secrets.example.yaml).
-# The OpenTofu module writes SIGILLR_PUBLIC_ORIGIN and SIGILLR_CERT_ORIGIN from its inputs.
+# The OpenTofu module writes SIGILLR_PUBLIC_ORIGIN and SIGILLR_CERT_ORIGIN from its inputs; applying this
+# file by hand, add both rows (https://host[:port]).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,8 +18,23 @@ data:
   # secret is in the container's environment.
   SIGILLR_INDEX_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_INDEX_DATABASE_URL"
   SIGILLR_PRIVATE_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_PRIVATE_DATABASE_URL"
+  # MNT-004: PostgreSQL is reached without TLS by default (SIGILLR_*_DATABASE_TLS=off), which is
+  # for a database on the same node or a network you alone control. For a managed or remote
+  # database, turn verified TLS on: put its CA certificate in ConfigMap sigillr-db-ca (key ca.crt,
+  # shape in secrets.example.yaml; the Deployment and the Jobs mount it) and add, per database:
+  #   SIGILLR_INDEX_DATABASE_TLS: "verify-full"
+  #   SIGILLR_INDEX_DATABASE_CA_FILE: "/run/sigillr-db-ca/ca.crt"
+  #   SIGILLR_PRIVATE_DATABASE_TLS: "verify-full"
+  #   SIGILLR_PRIVATE_DATABASE_CA_FILE: "/run/sigillr-db-ca/ca.crt"
+  # (the OpenTofu module does this with database_tls = "verify-full").
   SIGILLR_CSRF_KEY_FILE: "/run/secrets/sigillr/SIGILLR_CSRF_KEY"
   SIGILLR_SEAL_KEY_FILE: "/run/secrets/sigillr/SIGILLR_SEAL_KEY"
+  # DEF-027: two-factor, recovery codes and passkeys need a Transit engine (docs/guide/running.md,
+  # "The Transit engine"). The OpenTofu module does this with transit_addr; applying this file by
+  # hand, add these rows (the CA row only when the engine's certificate is not from a public CA):
+  #   SIGILLR_TRANSIT_ADDR: "https://openbao.example.org:8200"
+  #   SIGILLR_TRANSIT_TOKEN_FILE: "/run/secrets/sigillr-transit/token"
+  #   SIGILLR_TRANSIT_CA_FILE: "/run/sigillr-transit-ca/ca.crt"
   SIGILLR_TLS_CERT_FILE: "/run/secrets/sigillr-tls/tls.crt"
   SIGILLR_TLS_KEY_FILE: "/run/secrets/sigillr-tls/tls.key"
   SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: "/run/secrets/sigillr-login-tls/tls.crt"

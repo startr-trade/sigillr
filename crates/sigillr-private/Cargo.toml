@@ -17,13 +17,14 @@ getrandom.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 sigillr-model.workspace = true
+sigillr-pg.workspace = true
 sigillr-pki.workspace = true
-sqlx = { workspace = true, features = ["migrate", "macros", "uuid"] }
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+tokio-postgres.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
@@ -38,6 +39,10 @@ tokio.workspace = true
 
 [[bench]]
 name = "rotate"
+harness = false
+
+[[bench]]
+name = "revoke"
 harness = false
 
 [lints]

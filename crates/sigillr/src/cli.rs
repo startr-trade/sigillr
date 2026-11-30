@@ -24,6 +24,14 @@ enum Command {
     Serve,
     /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
+    /// Print the verifier contract (the key and identity lookups and the instance document)
+    /// (OpenAPI 3.1 JSON), the file transport clients for other languages are generated from.
+    OpenapiVerifier,
+    /// Print the instance document (its origin, TLS key pins and registry signing keys) as
+    /// `/.well-known/sigillr-instance.json` serves it, from the configuration read from the
+    /// environment, to publish through a second channel. Opens no database and no connection.
+    /// Exit 78 for a configuration error, 1 when a certificate or key file cannot be read.
+    Instance,
     /// Inspect the configuration read from the environment.
     Config {
         #[command(subcommand)]
@@ -58,6 +66,11 @@ enum Command {
     },
     /// The migration job: apply the private-store migrations, then prepare the index.
     Migrate,
+    /// Review impersonation reports and name-refusal appeals, and record decisions.
+    Moderation {
+        #[command(subcommand)]
+        command: crate::cmd::moderation::ModerationCommand,
+    },
     /// Fetch a registry from an instance's clone address, verify its signed history against
     /// pinned signers and the pinned origin, and advance a local copy fast-forward only. Exit
     /// codes: 0 ok, 1 local I/O, 2 no answer, 3 refused, 4 busy, 5 transfer, 6 copy invalid,
@@ -76,11 +89,32 @@ const PLANNED: &str = "Commands arrive in later releases: lookup (check a key or
 /// The exit code for a refused configuration (EX_CONFIG).
 pub const EXIT_CONFIG: u8 = 78;
 
+/// The exit code for a processor the TLS library cannot use (EX_UNAVAILABLE).
+pub const EXIT_UNAVAILABLE: u8 = 69;
+
+/// Turns a failed CPU check into the refusal at start: the message on standard error and exit 69.
+fn refuse_unsupported_cpu(
+    check: Result<(), sigillr_pki::cpu::MissingCpuFeatures>,
+) -> Option<ExitCode> {
+    match check {
+        Ok(()) => None,
+        Err(e) => {
+            eprintln!("{e}");
+            Some(ExitCode::from(EXIT_UNAVAILABLE))
+        }
+    }
+}
+
 /// Parses the command line and runs the chosen command.
 ///
 /// clap handles `--version`, `--help` and argument errors itself (exit 0 or 2).
 pub fn run() -> ExitCode {
     let cli = <Cli as clap::Parser>::parse();
+    // Every command may open TLS: refuse a processor graviola cannot use before anything is
+    // read, opened or bound (after parse, so --help and --version still answer).
+    if let Some(code) = refuse_unsupported_cpu(sigillr_pki::cpu::check()) {
+        return code;
+    }
     match cli.command {
         None => ExitCode::SUCCESS,
         Some(Command::Serve) => serve(),
@@ -88,6 +122,11 @@ pub fn run() -> ExitCode {
             print!("{}", crate::contract::openapi_json());
             ExitCode::SUCCESS
         }
+        Some(Command::OpenapiVerifier) => {
+            print!("{}", sigillr_api::openapi_json());
+            ExitCode::SUCCESS
+        }
+        Some(Command::Instance) => instance(),
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => config_show(),
@@ -98,6 +137,7 @@ pub fn run() -> ExitCode {
         Some(Command::Audit { command }) => crate::cmd::audit::run(command),
         Some(Command::Jobs { command }) => crate::cmd::jobs::run(command),
         Some(Command::Migrate) => crate::cmd::migrate::run(),
+        Some(Command::Moderation { command }) => crate::cmd::moderation::run(command),
         Some(Command::Sync(args)) => crate::cmd::sync::run(args),
     }
 }
@@ -114,6 +154,26 @@ fn config_show() -> ExitCode {
         Err(e) => {
             eprintln!("{e}");
             ExitCode::from(EXIT_CONFIG)
+        }
+    }
+}
+
+fn instance() -> ExitCode {
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
+    match crate::instance::build(&config) {
+        Ok(doc) => {
+            print!("{}", doc.to_json());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -205,5 +265,37 @@ pub(crate) fn init_logging(log: &crate::config::LogConfig) {
     };
     if let Err(e) = result {
         eprintln!("cannot initialise logging: {e}");
+    }
+}
+
+/// The command line's clap definition, for the guide check.
+#[cfg(test)]
+pub(crate) fn command() -> clap::Command {
+    <Cli as clap::CommandFactory>::command()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_refuses_a_processor_without_tls_features() {
+        let refused = refuse_unsupported_cpu(Err(sigillr_pki::cpu::MissingCpuFeatures {
+            missing: vec!["aes"],
+        }));
+        assert_eq!(refused, Some(ExitCode::from(EXIT_UNAVAILABLE)));
+        assert_eq!(EXIT_UNAVAILABLE, 69);
+        assert_eq!(refuse_unsupported_cpu(Ok(())), None);
+
+        // The check runs in run() before its match on the command.
+        let src = include_str!("cli.rs");
+        let body = &src[src.find("pub fn run() -> ExitCode {").expect("run()")..];
+        let call = body
+            .find("refuse_unsupported_cpu(sigillr_pki::cpu::check())")
+            .expect("run() calls the CPU check");
+        let dispatch = body
+            .find("match cli.command")
+            .expect("run() matches the command");
+        assert!(call < dispatch, "the CPU check comes before the match");
     }
 }

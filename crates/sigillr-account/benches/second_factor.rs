@@ -92,16 +92,17 @@ fn bench_renewal(c: &mut Criterion) {
     let db = TestDb::new();
     let clock = FixedClock::new(now);
     let d = rt.block_on(async {
-        let index = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let index = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("index");
         index
             .ensure(registry.reader(), registry.head())
             .await
             .expect("ensure");
-        let private = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url())))
-            .await
-            .expect("private");
+        let private =
+            PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url()), db.tls()))
+                .await
+                .expect("private");
         private.migrate().await.expect("migrate");
         let mut req = register_request(1, now);
         req.notice_version = Some(sigillr_account::notice::CURRENT.version);

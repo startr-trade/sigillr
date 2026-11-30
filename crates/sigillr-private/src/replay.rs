@@ -2,7 +2,6 @@
 //! key, and a client assertion's `jti` per client. Kept in the private store so a replay is
 //! caught across replicas.
 
-use sqlx::PgPool;
 use time::OffsetDateTime;
 
 use crate::PrivateError;
@@ -29,11 +28,11 @@ impl ReplayKind {
 /// The `oauth_replay` table.
 #[derive(Debug, Clone, Copy)]
 pub struct Replay<'a> {
-    pool: &'a PgPool,
+    pool: &'a sigillr_pg::Pool,
 }
 
 impl<'a> Replay<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a sigillr_pg::Pool) -> Self {
         Replay { pool }
     }
 
@@ -47,19 +46,17 @@ impl<'a> Replay<'a> {
         expires_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<bool, PrivateError> {
-        let n = sqlx::query(
-            "INSERT INTO oauth_replay (kind, key, jti, expires_at) VALUES ($1, $2, $3, $4) \
-             ON CONFLICT (kind, key, jti) DO UPDATE SET expires_at = EXCLUDED.expires_at \
-             WHERE oauth_replay.expires_at <= $5",
-        )
-        .bind(kind.as_str())
-        .bind(key)
-        .bind(jti)
-        .bind(expires_at)
-        .bind(now)
-        .execute(self.pool)
-        .await?
-        .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO oauth_replay (kind, key, jti, expires_at) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (kind, key, jti) DO UPDATE SET expires_at = EXCLUDED.expires_at \
+                 WHERE oauth_replay.expires_at <= $5",
+            )
+            .await?;
+        let n = c
+            .execute(&st, &[&kind.as_str(), &key, &jti, &expires_at, &now])
+            .await?;
         Ok(n == 1)
     }
 }

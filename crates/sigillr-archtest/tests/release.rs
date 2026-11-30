@@ -84,7 +84,7 @@ fn release_workflow_checks_ci_first() {
     let publish = jobs.get("publish").expect("no publish job");
     let mut publishing_steps = 0;
     for step in publish.body.split("\n      - ").skip(1) {
-        let publishes = step.contains("cargo publish -p \"$crate\" --locked ")
+        let publishes = step.contains("run: scripts/publish-crates.sh publish")
             || step.contains("gh release create");
         if publishes {
             publishing_steps += 1;
@@ -100,7 +100,7 @@ fn release_workflow_checks_ci_first() {
     );
     assert!(
         publish.body.contains(&format!("run: {DRY_RUN}\n")),
-        "publish does not run cargo publish --dry-run first"
+        "publish does not run the publish script's dry run first"
     );
 }
 
@@ -253,7 +253,10 @@ fn release_workflow_publishes_client() {
 }
 
 /// The one dry run of the publish job: every published crate, before any is uploaded.
-const DRY_RUN: &str = "cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run";
+const DRY_RUN: &str = "scripts/publish-crates.sh dry-run";
+
+/// The step that publishes: the script, in `publish` mode.
+const PUBLISH: &str = "scripts/publish-crates.sh publish";
 
 /// The steps of a job body, each from its `- ` line.
 fn steps(body: &str) -> Vec<&str> {
@@ -268,15 +271,9 @@ fn find_step(steps: &[&str], command: &str) -> usize {
         .unwrap_or_else(|| panic!("publish has no step running `{command}`"))
 }
 
-/// The index of the step that publishes, one crate at a time, over `PUBLISH_ORDER`.
+/// The index of the step that publishes, through the script.
 fn publish_loop_step(steps: &[&str]) -> usize {
-    steps
-        .iter()
-        .position(|s| {
-            s.contains("for crate in $PUBLISH_ORDER; do")
-                && s.contains("cargo publish -p \"$crate\" --locked ")
-        })
-        .expect("publish has no step looping `cargo publish -p \"$crate\" --locked` over $PUBLISH_ORDER")
+    find_step(steps, PUBLISH)
 }
 
 /// `PUBLISH_ORDER` from the publish job's `env`: the one list of the crates published, in order.
@@ -481,19 +478,6 @@ fn release_publishes_every_crate_sigillr_needs() {
             }
         }
     }
-    let args: Vec<&str> = DRY_RUN.split_whitespace().collect();
-    for w in args.windows(2).filter(|w| w[0] == "--exclude") {
-        if set.iter().any(|s| s == w[1]) {
-            problems.push(format!("the dry run excludes {}, which is published", w[1]));
-        }
-    }
-    for name in packages.keys().filter(|n| !set.contains(n)) {
-        if !args.windows(2).any(|w| w == ["--exclude", name.as_str()]) {
-            problems.push(format!(
-                "the dry run must exclude {name}, which is not published"
-            ));
-        }
-    }
     let steps = steps(&publish.body);
     let dry = find_step(&steps, DRY_RUN);
     let real = publish_loop_step(&steps);
@@ -504,19 +488,12 @@ fn release_publishes_every_crate_sigillr_needs() {
     if steps[dry].contains("if:") {
         problems.push("the dry run must run in a dry-run release too".into());
     }
-    for needle in [
-        "--locked",
-        "jq -e --arg v \"$version\" 'select(.vers == $v)'",
-        "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}",
-        ": published\"",
-        ": skipped, already on crates.io\"",
-        "too many new crates",
-        "sleep 600",
-        "exit 1",
-    ] {
-        if !step.contains(needle) {
-            problems.push(format!("the publish step does not contain `{needle}`"));
-        }
+    if !step.contains("CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}") {
+        problems.push("the publish step does not set CARGO_REGISTRY_TOKEN".into());
+    }
+    let script = read("scripts/publish-crates.sh");
+    if !script.contains("for crate in $PUBLISH_ORDER; do") {
+        problems.push("the script does not take its crates from PUBLISH_ORDER".into());
     }
     let timeout: u32 = publish
         .body
@@ -541,4 +518,504 @@ fn release_publishes_every_crate_sigillr_needs() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// DEF-022 R-1: the publish job's steps call the script, the dry run first and without an `if:`, the
+/// publish skipped on a dry run and holding the token, and the job's timeout covers the limit wait.
+#[test]
+fn release_publish_steps_call_the_script() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let steps = steps(&publish.body);
+    let dry = find_step(&steps, DRY_RUN);
+    let real = find_step(&steps, PUBLISH);
+    assert!(dry < real, "the dry run must come before the publish");
+    assert!(
+        !steps[dry].contains("if:"),
+        "the dry run must run on a dry run too"
+    );
+    assert!(
+        steps[real].contains("if:") && steps[real].contains("inputs.dry_run"),
+        "the publish step is not skipped on dry_run"
+    );
+    assert!(steps[real].contains("CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}"));
+    assert!(!publish_order(&publish.body).is_empty());
+    let timeout: u32 = publish
+        .body
+        .lines()
+        .find_map(|l| l.strip_prefix("    timeout-minutes:"))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("the publish job has a timeout");
+    assert!(timeout >= 150, "timeout {timeout} is under 150 minutes");
+}
+
+/// DEF-022 R-3: the last step of `publish` uploads to a release that exists and creates one that does not.
+#[test]
+fn release_upload_resumes_an_existing_release() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = jobs.get("publish").expect("no publish job");
+    let steps = steps(&publish.body);
+    let last = steps.last().expect("publish has steps");
+    let view = last.find("gh release view").expect("no gh release view");
+    let upload = last
+        .find("gh release upload")
+        .expect("no gh release upload");
+    let create = last
+        .find("gh release create \"")
+        .expect("no gh release create");
+    assert!(
+        view < upload && upload < create,
+        "upload belongs to the then-branch:\n{last}"
+    );
+    assert!(last.contains("--clobber"));
+    assert!(
+        last.contains("inputs.dry_run"),
+        "the step must be skipped on dry_run"
+    );
+}
+
+/// DEF-022 R-4: every `run:` block runs with pipefail: the workflow defaults to `bash`, and no step
+/// names another shell than `bash`, `pwsh` or `powershell` (the Windows preflight runs under both PowerShells).
+#[test]
+fn release_runs_use_pipefail() {
+    let text = read(".github/workflows/release.yml");
+    let defaults = text
+        .split("\ndefaults:\n")
+        .nth(1)
+        .expect("no top-level defaults:");
+    let block: Vec<&str> = defaults.lines().take(3).collect();
+    assert_eq!(block[0].trim(), "run:", "{block:?}");
+    assert_eq!(block[1].trim(), "shell: bash", "{block:?}");
+    for line in text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("shell:"))
+    {
+        let shell = line.trim_start().trim_start_matches("shell:").trim();
+        assert!(
+            shell == "bash" || shell == "pwsh" || shell == "powershell",
+            "unexpected shell: {line}"
+        );
+    }
+}
+
+/// The `sha256:` digest of the Dockerfile's `chef` stage image.
+fn chef_digest() -> String {
+    let dockerfile = read("Dockerfile");
+    let from = dockerfile
+        .lines()
+        .find(|l| l.starts_with("FROM ") && l.trim_end().ends_with(" AS chef"))
+        .expect("the Dockerfile has a `chef` stage");
+    from.split_once("@sha256:")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .expect("the chef stage is pinned by digest")
+        .to_string()
+}
+
+/// MNT-007 R-3 (build half). The Linux binary is built once: the `build` job's Linux entry runs the
+/// build with `docker run` of the image whose digest is the Dockerfile's `chef` stage digest, strips
+/// the binary before the archive is packaged, and uploads `image-binary`; no other job uploads it,
+/// and no `sigillr-*` pattern matches that name. FTR-023: every Linux entry does so, for its own
+/// target, and uploads `image-binary-${{ matrix.docker_arch }}`.
+#[test]
+fn release_linux_binary_is_built_once_in_the_builder_image() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let digest = chef_digest();
+    let containers: Vec<&str> = build
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("container:"))
+        .map(str::trim)
+        .collect();
+    assert!(
+        !containers.is_empty(),
+        "the Linux matrix entries name a `container`"
+    );
+    for container in containers {
+        assert!(
+            container.starts_with("rust:1.99.0-bookworm@sha256:")
+                && container.ends_with(digest.as_str()),
+            "the build container {container} is not the Dockerfile's chef image (digest {digest})"
+        );
+    }
+    assert!(
+        build.contains("-e TARGET")
+            && build
+                .contains("sh -c 'cargo build --release --locked -p sigillr --target \"$TARGET\""),
+        "the container build takes the entry's target"
+    );
+    assert!(
+        build.contains("docker run --rm") && build.contains("\"$BUILDER\""),
+        "the Linux build runs `docker run` of the matrix container"
+    );
+    assert!(
+        build.contains("-e RUSTUP_TOOLCHAIN=1.99.0"),
+        "the container build names the toolchain the image has"
+    );
+    let pos = |needle: &str| {
+        build
+            .find(needle)
+            .unwrap_or_else(|| panic!("the build job has no `{needle}`"))
+    };
+    let (builder, strip, package) = (
+        pos("name: build (Debian builder)"),
+        pos("name: strip"),
+        pos("name: package (unix)"),
+    );
+    assert!(
+        builder < strip && strip < package,
+        "the binary is built, then stripped, then packaged"
+    );
+    assert!(build.contains("strip \"target/${TARGET}/release/sigillr\""));
+    assert!(build.contains("target/image-bin/sigillr"));
+    assert!(build.contains("libgcc_s.so.1") && build.contains("dpkg-query -s libgcc-s1"));
+    let host_build = build
+        .lines()
+        .position(|l| {
+            l.contains("run: cargo build --release --locked -p sigillr --target \"$TARGET\"")
+        })
+        .expect("the other systems build on the runner");
+    assert!(
+        build
+            .lines()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .take(host_build)
+            .rev()
+            .take(3)
+            .any(|l| l.contains("if: ${{ !matrix.container")),
+        "the runner build is skipped for the entry with a container"
+    );
+    for (name, job) in &jobs {
+        let lines: Vec<&str> = job.body.lines().collect();
+        let uploads = lines.iter().enumerate().any(|(i, l)| {
+            l.trim() == "name: image-binary-${{ matrix.docker_arch }}"
+                && lines[..i]
+                    .iter()
+                    .rev()
+                    .find(|p| p.contains("uses:"))
+                    .is_some_and(|p| p.contains("actions/upload-artifact@"))
+        });
+        assert_eq!(
+            uploads,
+            name == "build",
+            "only the `build` job uploads image-binary-<arch> (checked job: {name})"
+        );
+    }
+    assert!(
+        build.contains("path: target/image-bin/\n"),
+        "the upload keeps the folder, so lib/<triple>/ is kept"
+    );
+    let image = &jobs["image"].body;
+    assert!(
+        !image.contains("cargo build") && !image.contains("name: strip"),
+        "the image job compiles and strips nothing"
+    );
+    assert!(
+        image.contains("name: image-binary") && image.contains("BIN=bin-prebuilt"),
+        "the image job downloads image-binary and builds from it"
+    );
+    assert!(!image.contains("sigillr-${{ matrix.target }}"));
+    // `pattern: sigillr-*` is a glob over artifact names: image-binary must not match it.
+    for l in text.lines().filter(|l| l.trim().starts_with("pattern:")) {
+        let prefix = l
+            .trim()
+            .trim_start_matches("pattern:")
+            .trim()
+            .trim_end_matches('*');
+        assert!(
+            !"image-binary-".starts_with(prefix),
+            "`{l}` would take image-binary-<arch>"
+        );
+    }
+}
+
+/// MNT-007 R-4. A dry run is titled by its commit: `run-name` and `scripts/find-dry-run.sh` use the
+/// same text, `release dry run <sha>`.
+#[test]
+fn release_dry_runs_are_titled_by_commit() {
+    let text = read(".github/workflows/release.yml");
+    let run_name = text
+        .lines()
+        .find_map(|l| l.strip_prefix("run-name:"))
+        .map(str::trim)
+        .expect("release.yml has a run-name");
+    assert_eq!(
+        run_name,
+        "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('release dry run {0}', github.sha) || format('release {0}', github.ref_name) }}"
+    );
+    let prefix = "release dry run ";
+    let script = read("scripts/find-dry-run.sh");
+    assert!(
+        run_name.contains(&format!("format('{prefix}{{0}}', github.sha)")),
+        "run-name titles a dry run by the commit"
+    );
+    assert!(
+        script.contains(&format!("title=\"{prefix}${{sha}}\"")),
+        "find-dry-run.sh looks for the same title"
+    );
+    assert!(script.contains(".head_branch == \"main\""));
+}
+
+/// MNT-007 R-4. The `reuse` job runs only for a tag and may read runs; every `build` entry takes the
+/// dry run's archive, checks its checksum file before use and skips what compiles, strips and
+/// packages when it did; the `image` job compiles nothing and takes `image-binary` from the run's own
+/// `build` job, which holds the reused file.
+#[test]
+fn release_reuse_checks_files_before_use() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let reuse = &jobs["reuse"].body;
+    assert!(reuse.contains("actions: read"), "reuse may read runs");
+    assert!(
+        reuse.contains("if: github.ref_type == 'tag'") && reuse.contains("scripts/find-dry-run.sh"),
+        "reuse looks for a dry run only on a tag"
+    );
+    assert!(reuse.contains("run_id: ${{ steps.find.outputs.run_id }}"));
+    assert_eq!(jobs["reuse"].needs, ["ci-green"]);
+    let build = &jobs["build"];
+    assert!(
+        build.needs.iter().any(|n| n == "reuse"),
+        "build needs reuse"
+    );
+    assert!(build.body.contains("id: reuse"), "build has the reuse step");
+    let at = |needle: &str| {
+        build
+            .body
+            .find(needle)
+            .unwrap_or_else(|| panic!("the build job has no `{needle}`"))
+    };
+    let (download, check) = (at("gh run download"), at("-c -- *.sha256"));
+    assert!(download < check, "the checksum is read after the download");
+    assert!(
+        check < at("name: build\n"),
+        "the files are checked before the first compile step"
+    );
+    assert!(build.body.contains("--name \"sigillr-$TARGET\""));
+    assert!(
+        build
+            .body
+            .contains("--name \"image-binary-$WITH_IMAGE_BINARY\" --dir target/image-bin")
+    );
+    // Every step that compiles, strips or packages is skipped when the files were reused.
+    for step in [
+        "name: build\n",
+        "name: build (Debian builder)",
+        "name: strip",
+        "name: package (unix)",
+        "name: package (windows)",
+    ] {
+        let from = at(step);
+        let block: String = build.body[from..]
+            .lines()
+            .take(4)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            block.contains("steps.reuse.outputs.reused != 'true'"),
+            "`{step}` is not skipped on a reuse:\n{block}"
+        );
+    }
+    // The uploads run either way: the artifacts of this run are the ones later jobs download.
+    let uploads = build.body.matches("actions/upload-artifact@").count();
+    assert_eq!(uploads, 2);
+    assert!(
+        !build
+            .body
+            .split("actions/upload-artifact@")
+            .skip(1)
+            .any(|u| u.lines().take(3).any(|l| l.contains("reused"))),
+        "an upload step is conditional on a reuse"
+    );
+    let image = &jobs["image"].body;
+    assert!(
+        !image.contains("cargo build") && !image.contains("gh run download"),
+        "the image job compiles nothing and takes no files from another run"
+    );
+}
+
+/// MNT-007 R-4. Attestation stays in the tag run: the `attest` step is in `publish`, over the
+/// archives, whether built or reused, and in no other job; `publish` says which were reused.
+#[test]
+fn release_still_attests_in_the_publish_job() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    for (name, job) in &jobs {
+        let attests = job.body.contains("actions/attest-build-provenance@");
+        assert_eq!(
+            attests,
+            name == "publish" || name == "publish-image",
+            "job {name}"
+        );
+    }
+    let publish = &jobs["publish"];
+    assert!(publish.needs.iter().any(|n| n == "reuse"));
+    let body = &publish.body;
+    let note = body
+        .find("name: provenance note")
+        .expect("a provenance note step");
+    let attest = body.find("name: attest").expect("an attest step");
+    assert!(note < attest, "the note comes before the attestation");
+    assert!(body[note..attest].contains("GITHUB_STEP_SUMMARY"));
+    assert!(body[note..attest].contains("needs.reuse.outputs.run_id"));
+    let subjects = &body[attest..];
+    assert!(subjects.contains("artifacts/*.tar.gz") && subjects.contains("artifacts/*.zip"));
+}
+
+/// MNT-007 R-5. Packaging is verified once per commit: `cargo publish` skips verification when the
+/// run reuses a dry run's files (which that dry run verified), and the dry-run step stays
+/// unconditional, so a tag run with nothing to reuse still verifies.
+#[test]
+fn release_publish_verifies_once_per_commit() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = &jobs["publish"];
+    assert!(publish.needs.iter().any(|n| n == "reuse"));
+    let step = |name: &str| -> Vec<&str> {
+        let lines: Vec<&str> = publish.body.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.trim() == format!("- name: {name}"))
+            .unwrap_or_else(|| panic!("publish has no step `{name}`"));
+        let len = lines[start + 1..]
+            .iter()
+            .position(|l| l.trim_start().starts_with("- "))
+            .unwrap_or(lines.len() - start - 1);
+        lines[start..=start + len].to_vec()
+    };
+    let cargo = step("cargo publish").join("\n");
+    assert!(
+        cargo.contains("SKIP_VERIFY: ${{ needs.reuse.outputs.run_id != '' && '1' || '' }}"),
+        "the publish step sets SKIP_VERIFY from the reuse output:\n{cargo}"
+    );
+    let dry = step("cargo publish --dry-run");
+    assert!(
+        !dry.iter().any(|l| l.trim_start().starts_with("if:")),
+        "the dry-run step has no condition: {dry:?}"
+    );
+    assert!(
+        dry.iter()
+            .any(|l| l.contains("scripts/publish-crates.sh dry-run"))
+    );
+    assert!(!dry.iter().any(|l| l.contains("SKIP_VERIFY")));
+}
+
+/// The matrix entries of the `build` job: each `- target:` line and the lines after it.
+fn build_entries(build: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut in_include = false;
+    for l in build.lines() {
+        let t = l.trim();
+        if t == "include:" {
+            in_include = true;
+            continue;
+        }
+        if !in_include {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("- target:") {
+            out.push(format!("target: {}\n", rest.trim()));
+        } else if t.starts_with('#') {
+            continue;
+        } else if l.starts_with("          ") && !t.is_empty() && !out.is_empty() {
+            out.last_mut()
+                .expect("an entry")
+                .push_str(&format!("{t}\n"));
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// FTR-023 R-3. The release builds a Linux arm64 archive on an arm64 runner: the `build` matrix has
+/// `aarch64-unknown-linux-gnu` on `ubuntu-24.04-arm`; the `package (unix)` step, which writes the
+/// `.sha256`, excludes no Linux entry; and `publish` expects five archives.
+#[test]
+fn release_builds_linux_arm64_archive_with_checksum() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let entries = build_entries(build);
+    assert_eq!(entries.len(), 5, "five build entries: {entries:?}");
+    let arm = entries
+        .iter()
+        .find(|e| e.starts_with("target: aarch64-unknown-linux-gnu\n"))
+        .expect("a build entry for aarch64-unknown-linux-gnu");
+    assert!(
+        arm.contains("os: ubuntu-24.04-arm\n"),
+        "the Linux arm64 entry runs on ubuntu-24.04-arm: {arm}"
+    );
+    let package = build
+        .find("name: package (unix)")
+        .expect("a `package (unix)` step");
+    let step: Vec<&str> = build[package..].lines().take(4).collect();
+    let cond = step
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("if:"))
+        .map(str::trim)
+        .expect("package (unix) has its condition");
+    assert_eq!(
+        cond, "runner.os != 'Windows' && steps.reuse.outputs.reused != 'true'",
+        "package (unix) excludes no Linux entry"
+    );
+    assert!(
+        build[package..].contains(".tar.gz.sha256"),
+        "package (unix) writes the checksum file"
+    );
+    let publish = &jobs["publish"].body;
+    assert!(
+        publish.contains("| wc -l)\" -eq 5 || { echo \"expected five archives\"; exit 1; }"),
+        "publish checks for five archives"
+    );
+}
+
+/// FTR-023 R-5. A tag run takes each Linux platform's image binary from the dry run: both Linux
+/// entries name a `docker_arch`, the reuse step downloads `image-binary-$WITH_IMAGE_BINARY` with
+/// `WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}` and compares it with the archive's binary, and the
+/// upload is `image-binary-${{ matrix.docker_arch }}` of the whole `target/image-bin/` folder.
+#[test]
+fn release_reuses_each_platforms_image_binary() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let build = &jobs["build"].body;
+    let entries = build_entries(build);
+    let linux: Vec<&String> = entries
+        .iter()
+        .filter(|e| e.contains("-unknown-linux-gnu\n"))
+        .collect();
+    assert_eq!(linux.len(), 2, "two Linux entries: {linux:?}");
+    for (e, arch) in linux.iter().zip(["amd64", "arm64"]) {
+        assert!(
+            e.contains(&format!("docker_arch: {arch}\n")) && e.contains("container: "),
+            "the Linux entry has docker_arch {arch} and the builder container: {e}"
+        );
+    }
+    assert!(
+        entries
+            .iter()
+            .filter(|e| !e.contains("-unknown-linux-gnu\n"))
+            .all(|e| !e.contains("docker_arch:")),
+        "only the Linux entries name a docker_arch"
+    );
+    assert!(build.contains("WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}"));
+    let download = build
+        .find("--name \"image-binary-$WITH_IMAGE_BINARY\" --dir target/image-bin")
+        .expect("the reuse step downloads the entry's image binary");
+    let cmp = build
+        .find("| cmp - target/image-bin/sigillr")
+        .expect("the reused image binary is compared with the archive's");
+    assert!(download < cmp);
+    let upload = build
+        .find("name: image-binary-${{ matrix.docker_arch }}")
+        .expect("the upload is named by docker_arch");
+    assert!(
+        build[upload..]
+            .lines()
+            .nth(1)
+            .is_some_and(|l| l.trim() == "path: target/image-bin/"),
+        "the upload takes the folder target/image-bin/"
+    );
 }

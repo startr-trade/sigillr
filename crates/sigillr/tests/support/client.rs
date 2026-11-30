@@ -2,7 +2,7 @@
 //! trusts only the test root, resolves the test hosts to the server's port, uses Sigillr's own
 //! crypto provider, and never follows redirects.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
@@ -51,6 +51,16 @@ pub struct CertClient {
 impl CertClient {
     /// A client of the server at `addr` presenting fixture `identity`'s chain, or no certificate.
     pub fn new(addr: SocketAddr, identity: Option<&str>) -> CertClient {
+        CertClient::with_source(addr, identity, None)
+    }
+
+    /// [`CertClient::new`], connecting from the local address `source` (FEAT-048: on Linux the
+    /// whole of `127.0.0.0/8` is local, so `127.0.0.2` is a second client).
+    pub fn from_source(addr: SocketAddr, identity: Option<&str>, source: IpAddr) -> CertClient {
+        CertClient::with_source(addr, identity, Some(source))
+    }
+
+    fn with_source(addr: SocketAddr, identity: Option<&str>, source: Option<IpAddr>) -> CertClient {
         let mut roots = RootCertStore::empty();
         roots.add(TestCa::root()).expect("root");
         let builder = ClientConfig::builder_with_provider(sigillr_pki::provider::provider())
@@ -68,6 +78,7 @@ impl CertClient {
             .resolve(PUBLIC_HOST, addr)
             .resolve(CERT_HOST, addr)
             .redirect(reqwest::redirect::Policy::none())
+            .local_address(source)
             .build()
             .expect("client");
         CertClient {
@@ -157,6 +168,37 @@ impl CertClient {
             req = req.header(ACCEPT, "application/json");
         }
         self.send(req).await
+    }
+
+    /// `DELETE path`, asking for JSON, with `headers` (none: a command-line client).
+    pub async fn delete_with(&self, path: &str, headers: &[(&str, &str)]) -> Answer {
+        let mut req = self
+            .http
+            .delete(self.url(path))
+            .header(ACCEPT, "application/json");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        self.send(req).await
+    }
+
+    /// This client's origin, `https://<certificate host>:<port>`, as a browser names it.
+    pub fn origin(&self) -> &str {
+        &self.base
+    }
+
+    /// `POST path` with an urlencoded form body (already encoded) and the headers a browser
+    /// sends with a same-origin form post: `Sec-Fetch-Site: same-origin` and `Origin: origin`.
+    pub async fn post_form_from(&self, path: &str, form: &str, origin: &str) -> Answer {
+        self.send(
+            self.http
+                .post(self.url(path))
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("sec-fetch-site", "same-origin")
+                .header("origin", origin)
+                .body(form.to_owned()),
+        )
+        .await
     }
 }
 

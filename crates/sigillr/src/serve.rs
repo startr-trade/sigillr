@@ -26,7 +26,7 @@ use sigillr_pki::revocation::{CrlReason, RowStatus};
 use sigillr_pki::{AnchorOrigin, LocalSealer, Sealer, TrustAnchors, TrustError};
 use sigillr_private::CaStatusTable;
 use sigillr_telemetry::{Metrics, Telemetry, TelemetryConfig, TelemetryError};
-use sigillr_web::{AppState, CertFiles, TlsSettings};
+use sigillr_web::{AppState, CertFiles, Origins, PublicState, TlsSettings};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -93,7 +93,24 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
         metrics: service.metrics.clone(),
+        limiter: Arc::clone(&service.limiter),
+        origins: origins(&service.config),
     })
+}
+
+/// The two hosts' origins for the pages (FTR-019): `SIGILLR_PUBLIC_ORIGIN` and
+/// `SIGILLR_CERT_ORIGIN` (the public origin when unset), each without a trailing `/`.
+pub fn origins(config: &Config) -> Origins {
+    let text = |u: &url::Url| u.as_str().trim_end_matches('/').to_owned();
+    let public = text(&config.public_origin);
+    Origins {
+        cert: config
+            .web
+            .cert_origin
+            .as_ref()
+            .map_or_else(|| public.clone(), text),
+        public,
+    }
 }
 
 /// The lookup API's CA status over the private `ca_status` table (FEAT-017 T10): a fresh row's
@@ -204,6 +221,9 @@ pub fn flow_config(config: &Config) -> Result<FlowConfig, ServeError> {
         )?,
         par_lifetime: d("SIGILLR_PAR_LIFETIME", o.par_lifetime)?,
         require_par: o.require_par,
+        introspection_max_token_bytes: usize::try_from(o.introspection_max_token_bytes)
+            .unwrap_or(usize::MAX),
+        client_rps: o.client_rps,
     })
 }
 
@@ -241,6 +261,43 @@ pub fn purge_job(service: &Service) -> sigillr_account::Job {
     }
 }
 
+/// The name of the registry packing job (`sigillr jobs run registry-pack`), DEF-026.
+pub const REGISTRY_PACK_JOB: &str = "registry-pack";
+
+/// How often the registry packing job runs.
+pub const REGISTRY_PACK_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// One registry packing pass ([`sigillr_store::Registry::housekeep`]) on a blocking thread. A
+/// pass already running (`busy`) is success; an error is logged at `warn` and returned.
+pub fn registry_pack_job(service: &Service) -> sigillr_account::Job {
+    let registry = Arc::clone(&service.registry);
+    sigillr_account::Job {
+        name: REGISTRY_PACK_JOB,
+        every: REGISTRY_PACK_EVERY,
+        run: Arc::new(move || {
+            let registry = Arc::clone(&registry);
+            Box::pin(async move {
+                let pass = tokio::task::spawn_blocking(move || registry.housekeep()).await;
+                match pass {
+                    Ok(Ok(_)) => Ok(()),
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, "registry packing pass failed");
+                        Err(sigillr_account::JobError::Failed(format!(
+                            "registry-pack: {e}"
+                        )))
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "registry packing pass did not finish");
+                        Err(sigillr_account::JobError::Failed(format!(
+                            "registry-pack: {e}"
+                        )))
+                    }
+                }
+            })
+        }),
+    }
+}
+
 /// The one scheduler of every periodic job, as `serve` runs it and `sigillr jobs run` runs one
 /// of its jobs: the CA revocation sweep, key rotation, `oidc-gc`, the recovery finaliser, logout
 /// dispatch, the operation outbox and the daily purge.
@@ -268,6 +325,20 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         &service.account,
     )));
     jobs.add(purge_job(service));
+    // Packs the registry's loose objects in-process (DEF-026), under `job:registry-pack`.
+    jobs.add(registry_pack_job(service));
+    // Reports, appeals and allowances (FEAT-048): the hourly purge, and the audit of decisions
+    // the moderation CLI recorded, within a minute.
+    jobs.add(sigillr_account::moderation::purge_job(
+        Arc::new(sigillr_account::moderation::ModerationDeps::from(
+            service.account.as_ref(),
+        )),
+        std::time::Duration::from_secs(3600),
+    ));
+    jobs.add(sigillr_account::moderation::audit_job(
+        Arc::clone(&service.account),
+        std::time::Duration::from_secs(60),
+    ));
     jobs
 }
 
@@ -338,6 +409,7 @@ pub fn oidc_provider(
             .unwrap_or_else(|| config.public_origin.clone()),
         flow: flow_config(config)?,
     };
+    let limiter = Arc::new(sigillr_oidc::ClientLimiter::new(cfg.flow.client_rps));
     Ok(Arc::new(Provider {
         cfg: Arc::new(cfg),
         keys: Arc::new(keys),
@@ -345,6 +417,7 @@ pub fn oidc_provider(
         account: Arc::clone(&service.account),
         client_trust: Arc::clone(client),
         person_trust: Arc::clone(person),
+        limiter,
     }))
 }
 
@@ -425,7 +498,14 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 /// The CA status source stays unset until the revocation item (FEAT-017) provides it.
 // The read-only `/registry.git` route (the store item) is merged in here.
 pub fn public_routes(service: &Service) -> axum::Router {
-    let api = sigillr_api::router(sigillr_api::ApiState {
+    let api = sigillr_api::router(api_state(service));
+    crate::contract::contract_router().fallback_service(api)
+}
+
+/// The lookup API's state over the service; the public pages (FTR-019) share it, so a page
+/// answers as its JSON does.
+pub fn api_state(service: &Service) -> sigillr_api::ApiState {
+    sigillr_api::ApiState {
         index: service.index.clone(),
         reader: service.registry.reader().clone(),
         cache_max_age: service.config.lookup_cache_max_age,
@@ -433,8 +513,11 @@ pub fn public_routes(service: &Service) -> axum::Router {
         metrics: service.metrics.clone(),
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
-    });
-    crate::contract::contract_router().fallback_service(api)
+        limiter: service.limiter.clone(),
+        instance: Arc::new(crate::instance::FileInstanceSource::new(
+            service.config.clone(),
+        )),
+    }
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
@@ -452,7 +535,12 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let provider = oidc_provider(service, &person, &client)?;
     bootstrap_keys(service, &provider).await;
-    let public = public_routes(service).merge(sigillr_oidc::public_routes(Arc::clone(&provider)));
+    let public = public_routes(service)
+        .merge(sigillr_oidc::public_routes(Arc::clone(&provider)))
+        .merge(sigillr_web::public_page_routes(PublicState {
+            api: api_state(service),
+            origins: state.origins.clone(),
+        }));
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());
@@ -560,4 +648,18 @@ pub async fn shutdown_signal() {
         () = term => {},
     }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use sigillr_account::jobs::ROUTINE_BELOW;
+
+    /// DEF-027 R-5 supporting: the shipped jobs that run every few seconds are routine (their
+    /// successful runs log at DEBUG); the daily purge is not.
+    #[test]
+    fn shipped_frequent_jobs_are_routine() {
+        assert!(sigillr_oidc::logout::LogoutConfig::default().poll_every < ROUTINE_BELOW);
+        assert!(sigillr_account::renewal::OUTBOX_EVERY < ROUTINE_BELOW);
+        assert!(super::PURGE_EVERY >= ROUTINE_BELOW);
+    }
 }

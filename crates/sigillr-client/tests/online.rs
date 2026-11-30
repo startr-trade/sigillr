@@ -59,7 +59,7 @@ fn client_lookup_returns_identity_and_commit() {
     let reader = tr.registry().reader().clone();
     let head = reader.head().expect("head");
     let index = rt.block_on(async {
-        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+        let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
             .await
             .expect("connect");
         ix.ensure(&reader, head).await.expect("ensure");
@@ -73,6 +73,8 @@ fn client_lookup_returns_identity_and_commit() {
         metrics: Metrics::noop(),
         readiness: Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
 
     let client = Client::builder(TEST_ORIGIN)

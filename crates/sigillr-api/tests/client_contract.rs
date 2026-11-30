@@ -89,7 +89,7 @@ fn round_trips<T: DeserializeOwned + Serialize>(what: &str, body: &Value) -> T {
 async fn client_wire_round_trips_api_answers() {
     let tr = TempRegistry::new();
     let db = TestDb::new();
-    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect");
     let reg = tr.registry();
@@ -102,6 +102,8 @@ async fn client_wire_round_trips_api_answers() {
         metrics: Metrics::noop(),
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
 
     // alice: a P-256 login key, then an OpenPGP signing key with one subkey.

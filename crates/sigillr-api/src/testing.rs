@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use http::{StatusCode, header};
 use tokio::sync::oneshot;
 
+pub use crate::instance::NoInstance;
 use crate::{ApiState, router};
 
 /// [`router`] on `127.0.0.1:<free port>`, run by its own tokio runtime on its own thread.

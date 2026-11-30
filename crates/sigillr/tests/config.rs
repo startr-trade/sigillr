@@ -338,6 +338,29 @@ fn par_lifetime_may_only_be_shortened() {
     );
 }
 
+/// FEAT-029 support: the introspection token cap and the per-client rate are read, with their
+/// defaults 8192 and 50, and must be whole numbers of at least 1.
+#[test]
+fn token_endpoint_settings_are_read() {
+    let mut vars = required();
+    let c = Config::from_map(&vars).expect("the defaults");
+    assert_eq!(c.oidc.introspection_max_token_bytes, 8192);
+    assert_eq!(c.oidc.client_rps, 50);
+
+    vars.insert(
+        "SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES".into(),
+        "4096".into(),
+    );
+    vars.insert("SIGILLR_OIDC_CLIENT_RPS".into(), "200".into());
+    let c = Config::from_map(&vars).expect("set");
+    assert_eq!(c.oidc.introspection_max_token_bytes, 4096);
+    assert_eq!(c.oidc.client_rps, 200);
+
+    vars.insert("SIGILLR_OIDC_CLIENT_RPS".into(), "0".into());
+    let text = Config::from_map(&vars).unwrap_err().to_string();
+    assert!(text.contains("SIGILLR_OIDC_CLIENT_RPS"), "{text}");
+}
+
 /// An unknown `SIGILLR_*` variable is reported for a warning, and is not an error.
 #[test]
 fn unknown_sigillr_variable_warns() {
@@ -577,6 +600,7 @@ async fn service_with(
     // the index's TestDb, migrated, with the first head recorded as the test server does.
     let private = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
         secrecy::SecretString::from(db.url().to_owned()),
+        db.tls(),
     ))
     .await
     .expect("connect the private store");
@@ -689,4 +713,273 @@ async fn public_roots_defaults_on_with_builtin_bundle() {
     assert!(n >= 100, "{line}");
     assert_eq!(person.count(sigillr_pki::AnchorOrigin::Public), n);
     assert_eq!(client.count(sigillr_pki::AnchorOrigin::Public), 0);
+}
+
+/// A CA certificate file: the test PKI's root.
+fn ca_file() -> String {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pki/root.cert.pem")
+        .to_str()
+        .expect("utf-8")
+        .to_owned()
+}
+
+/// The required settings with both TLS rows at verify-full.
+fn verify_full() -> BTreeMap<String, String> {
+    let mut v = required();
+    v.insert("SIGILLR_INDEX_DATABASE_TLS".into(), "verify-full".into());
+    v.insert("SIGILLR_PRIVATE_DATABASE_TLS".into(), "verify-full".into());
+    v
+}
+
+fn with_ca(mut v: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    v.insert("SIGILLR_INDEX_DATABASE_CA_FILE".into(), ca_file());
+    v.insert("SIGILLR_PRIVATE_DATABASE_CA_FILE".into(), ca_file());
+    v
+}
+
+/// MNT-004 (decided 2026-11-30): with no TLS row set, neither database uses TLS, so a 0.2.0
+/// environment still starts; verify-full with a CA file turns verified TLS on, per database.
+#[test]
+fn database_tls_defaults_to_off() {
+    for env in ["SIGILLR_INDEX_DATABASE_TLS", "SIGILLR_PRIVATE_DATABASE_TLS"] {
+        assert_eq!(
+            setting(env).expect("in SETTINGS").default,
+            Default::Value("off")
+        );
+    }
+    let c = Config::from_map(&required()).expect("config");
+    assert_eq!(c.index.tls, sigillr_pg::DbTls::Off);
+    assert_eq!(c.private.tls, sigillr_pg::DbTls::Off);
+
+    let c = Config::from_map(&with_ca(verify_full())).expect("config");
+    let want = sigillr_pg::DbTls::VerifyFull {
+        ca_file: ca_file().into(),
+    };
+    assert_eq!(c.index.tls, want);
+    assert_eq!(c.private.tls, want);
+
+    let mut one = required();
+    one.insert("SIGILLR_PRIVATE_DATABASE_TLS".into(), "verify-full".into());
+    one.insert("SIGILLR_PRIVATE_DATABASE_CA_FILE".into(), ca_file());
+    let c = Config::from_map(&one).expect("config");
+    assert_eq!(
+        c.index.tls,
+        sigillr_pg::DbTls::Off,
+        "each database on its own"
+    );
+    assert_eq!(c.private.tls, want);
+}
+
+/// MNT-004 R-2: a TLS row is exactly verify-full or off; no unverified mode can be spelled.
+#[test]
+fn database_tls_rejects_other_values() {
+    for env in ["SIGILLR_INDEX_DATABASE_TLS", "SIGILLR_PRIVATE_DATABASE_TLS"] {
+        for bad in [
+            "require",
+            "prefer",
+            "disable",
+            "allow",
+            "verify-ca",
+            "on",
+            "true",
+            "VERIFY-FULL",
+            "Off",
+        ] {
+            let mut v = with_ca(verify_full());
+            v.insert(env.into(), bad.into());
+            let e = Config::from_map(&v).expect_err(bad);
+            assert!(
+                e.invalid
+                    .iter()
+                    .any(|(s, why)| s.env == env && why == "must be verify-full or off"),
+                "{env}={bad}: {e}"
+            );
+            assert!(
+                e.to_string().contains(&format!("invalid setting {env}")),
+                "{e}"
+            );
+        }
+    }
+}
+
+/// MNT-004 R-1: while a TLS row is verify-full its CA file is required, and it must hold a CA
+/// certificate.
+#[test]
+fn database_ca_file_required_when_tls_on() {
+    let e = Config::from_map(&verify_full()).expect_err("no CA file");
+    let text = e.to_string();
+    for (ca, tls) in [
+        (
+            "SIGILLR_INDEX_DATABASE_CA_FILE",
+            "SIGILLR_INDEX_DATABASE_TLS",
+        ),
+        (
+            "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+            "SIGILLR_PRIVATE_DATABASE_TLS",
+        ),
+    ] {
+        assert!(
+            text.contains(&format!(
+                "missing setting {ca} (required while {tls} is verify-full; give the CA file, \
+                 or set {tls} to off for a connection without TLS)"
+            )),
+            "{text}"
+        );
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let junk = dir.path().join("junk.pem");
+    std::fs::write(&junk, "not a certificate\n").expect("write");
+    for bad in [dir.path().join("absent.pem"), junk] {
+        let mut v = with_ca(verify_full());
+        v.insert(
+            "SIGILLR_INDEX_DATABASE_CA_FILE".into(),
+            bad.to_str().expect("utf-8").into(),
+        );
+        let e = Config::from_map(&v).expect_err("a bad CA file");
+        assert!(
+            e.invalid
+                .iter()
+                .any(|(s, _)| s.env == "SIGILLR_INDEX_DATABASE_CA_FILE"),
+            "{e}"
+        );
+    }
+}
+
+/// MNT-004 R-2: a CA file while TLS is off is refused, so no one believes TLS is on.
+#[test]
+fn database_ca_file_refused_when_tls_off() {
+    let e = Config::from_map(&with_ca(required())).expect_err("CA files while TLS is off");
+    let text = e.to_string();
+    for (ca, tls) in [
+        (
+            "SIGILLR_INDEX_DATABASE_CA_FILE",
+            "SIGILLR_INDEX_DATABASE_TLS",
+        ),
+        (
+            "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+            "SIGILLR_PRIVATE_DATABASE_TLS",
+        ),
+    ] {
+        assert!(
+            text.contains(&format!("{ca} is set but {tls} is off")),
+            "{text}"
+        );
+    }
+}
+
+/// MNT-004 R-2: a URL whose sslmode or ssl parameters disagree with the TLS row is refused at
+/// load, naming the setting and never the URL.
+#[test]
+fn database_url_sslmode_conflict_refused() {
+    let refused = |v: &BTreeMap<String, String>, env: &str| {
+        let e = Config::from_map(v).expect_err("refused");
+        assert!(e.invalid.iter().any(|(s, _)| s.env == env), "{e}");
+        let text = e.to_string();
+        assert!(
+            !text.contains("index-pw") && !text.contains("private-pw"),
+            "{text}"
+        );
+    };
+    // TLS off (required()): only sslmode=disable is accepted
+    for mode in ["require", "prefer", "verify-full", "verify-ca"] {
+        let mut v = required();
+        v.insert(
+            "SIGILLR_INDEX_DATABASE_URL".into(),
+            format!("{INDEX_URL}?sslmode={mode}"),
+        );
+        refused(&v, "SIGILLR_INDEX_DATABASE_URL");
+    }
+    let mut v = required();
+    v.insert(
+        "SIGILLR_PRIVATE_DATABASE_URL".into(),
+        format!("{PRIVATE_URL}?sslmode=disable"),
+    );
+    Config::from_map(&v).expect("sslmode=disable with TLS off");
+    // TLS verify-full: only sslmode=verify-full, and no other ssl parameter
+    for query in ["sslmode=disable", "sslmode=require", "sslrootcert=/ca.crt"] {
+        let mut v = with_ca(verify_full());
+        v.insert(
+            "SIGILLR_PRIVATE_DATABASE_URL".into(),
+            format!("{PRIVATE_URL}?{query}"),
+        );
+        refused(&v, "SIGILLR_PRIVATE_DATABASE_URL");
+    }
+    let mut v = with_ca(verify_full());
+    v.insert(
+        "SIGILLR_INDEX_DATABASE_URL".into(),
+        format!("{INDEX_URL}?sslmode=verify-full"),
+    );
+    Config::from_map(&v).expect("sslmode=verify-full with TLS verify-full");
+}
+
+/// FEAT-048 R-1 support: the rate limits are read as `<max>/<seconds>`, with their documented
+/// defaults, and a malformed limit or prefix is refused by name.
+#[test]
+fn limit_spec_parses() {
+    use sigillr_api::ratelimit::{Class, Limit, parse_limit};
+
+    assert_eq!(
+        parse_limit("5/3600"),
+        Ok(Limit {
+            max: 5,
+            window: Duration::from_secs(3600)
+        })
+    );
+    assert_eq!(
+        parse_limit(" 120 / 60 ").map(|l| (l.max, l.window.as_secs())),
+        Ok((120, 60))
+    );
+    for bad in [
+        "", "5", "5/", "/60", "0/60", "5/0", "-1/60", "5/1h", "a/b", "5/60/1",
+    ] {
+        assert!(parse_limit(bad).is_err(), "{bad:?} accepted");
+    }
+
+    let c = Config::from_map(&required()).expect("defaults");
+    let l = &c.limits;
+    let at = |class| {
+        l.limits
+            .get(&class)
+            .map(|l: &Limit| (l.max, l.window.as_secs()))
+    };
+    assert_eq!(at(Class::Signup), Some((5, 3600)));
+    assert_eq!(at(Class::Report), Some((10, 86_400)));
+    assert_eq!(at(Class::Appeal), Some((3, 86_400)));
+    assert_eq!(at(Class::Directory), Some((120, 60)));
+    assert_eq!(at(Class::Invite), Some((50, 86_400)));
+    assert_eq!((l.v4_prefix, l.v6_prefix, l.max_entries), (32, 64, 100_000));
+    let m = &c.moderation;
+    assert_eq!(
+        (
+            m.report_retention_days,
+            m.appeal_retention_days,
+            m.allowance_days
+        ),
+        (90, 30, 30)
+    );
+
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP".into(), "2/60".into());
+    vars.insert("SIGILLR_LIMIT_V6_PREFIX".into(), "48".into());
+    let c = Config::from_map(&vars).expect("valid limits");
+    assert_eq!(
+        c.limits
+            .limits
+            .get(&Class::Signup)
+            .map(|l| (l.max, l.window.as_secs())),
+        Some((2, 60))
+    );
+    assert_eq!(c.limits.v6_prefix, 48);
+
+    vars.insert("SIGILLR_LIMIT_SIGNUP".into(), "five an hour".into());
+    vars.insert("SIGILLR_LIMIT_V4_PREFIX".into(), "33".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert_eq!(e.invalid.len(), 2, "{text}");
+    assert!(text.contains("SIGILLR_LIMIT_SIGNUP"), "{text}");
+    assert!(
+        text.contains("SIGILLR_LIMIT_V4_PREFIX") && text.contains("at most 32"),
+        "{text}"
+    );
 }

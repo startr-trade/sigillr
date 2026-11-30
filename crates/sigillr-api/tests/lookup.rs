@@ -70,7 +70,7 @@ async fn env() -> Env {
 async fn env_with(metrics: Metrics) -> Env {
     let tr = TempRegistry::new();
     let db = TestDb::new();
-    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url())))
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
         .await
         .expect("connect");
     let reader = tr.registry().reader().clone();
@@ -85,6 +85,8 @@ async fn env_with(metrics: Metrics) -> Env {
         metrics,
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
     Env {
         tr,
@@ -377,15 +379,11 @@ async fn answers_carry_cache_lifetime() {
 }
 
 async fn drop_live_schema(db: &TestDb) {
-    use sqlx::Connection;
-    let mut c = sqlx::postgres::PgConnection::connect(db.url())
+    db.client()
         .await
-        .expect("connect");
-    sqlx::raw_sql("DROP SCHEMA IF EXISTS sigillr_index CASCADE")
-        .execute(&mut c)
+        .batch_execute("DROP SCHEMA IF EXISTS sigillr_index CASCADE")
         .await
         .expect("drop schema");
-    c.close().await.ok();
 }
 
 /// Malformed inputs are 400 with a stable code, before any query.
@@ -543,6 +541,8 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
     serde_json::json!({
         "fingerprint": k.fingerprint,
         "key_type": k.key_type,
+        "algorithm": k.algorithm,
+        "matched_via": k.matched_via,
         "usage": k.usage,
         "status": k.status,
         "not_before": pb_time(&k.not_before),

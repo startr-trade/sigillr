@@ -1,5 +1,8 @@
 name: release
 
+# A dry run is titled by its commit, so the run on the tag finds it (scripts/find-dry-run.sh).
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('release dry run {0}', github.sha) || format('release {0}', github.ref_name) }}
+
 # A tag vX.Y.Z publishes the crates and the binaries. A manual run (workflow_dispatch) does everything
 # up to publishing and, with dry_run (the default), publishes nothing: run it once before the cut.
 on:
@@ -23,6 +26,11 @@ concurrency:
 
 permissions:
   contents: read
+
+# DEF-022: every `run:` block runs as `bash -eo pipefail`, so a failing command in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
 
 env:
   CARGO_TERM_COLOR: always
@@ -67,14 +75,48 @@ jobs:
           echo "newest completed no-c run on main: ${conclusion:-none}"
           test "$conclusion" = "success" || { echo "::error::the newest no-c.yml run on main did not succeed"; exit 1; }
 
-  build:
+  # MNT-007: a tag run takes the archives of the successful dry run of the same commit on main instead
+  # of compiling them again. The run id is empty in a dry run, when no such run exists, and when the
+  # lookup fails: a reuse never fails a release.
+  reuse:
     needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: find the dry run of this commit
+        id: find
+        if: github.ref_type == 'tag'
+        run: |
+          run_id="$(scripts/find-dry-run.sh "$GITHUB_SHA")" || { echo "::warning::the dry run lookup failed; building as usual"; run_id=""; }
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+          echo "release dry run of ${GITHUB_SHA}: ${run_id:-none}"
+
+  build:
+    needs: [ci-green, reuse]
     strategy:
       fail-fast: true
       matrix:
         include:
+          # MNT-007: the Linux binary is built once, in the image the Dockerfile's builder uses
+          # (the digest of its `chef` stage), and shared by the archive and the container image.
+          # FTR-023: one such entry per image platform, each on a runner of its own processor;
+          # `docker_arch` names the platform's image binary.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
+            container: rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
+            docker_arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            container: rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
+            docker_arch: arm64
           - target: x86_64-apple-darwin
             os: macos-15
           - target: aarch64-apple-darwin
@@ -85,17 +127,51 @@ jobs:
     timeout-minutes: 40
     env:
       TARGET: ${{ matrix.target }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
         shell: bash
         run: rustup show
+      # The tag run takes the dry run's archive (and the Linux binary the image is built from), checks
+      # the checksum file before using it, and compiles nothing. A download that fails (the files
+      # expired) builds as usual; a checksum that does not match fails the job.
+      - name: reuse the files of the release dry run
+        id: reuse
+        shell: bash
+        env:
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
+          WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}
+        run: |
+          reused=false
+          if [ -n "$RUN_ID" ]; then
+            if gh run download "$RUN_ID" --name "sigillr-$TARGET" --dir dist \
+              && { [ -z "$WITH_IMAGE_BINARY" ] || gh run download "$RUN_ID" --name "image-binary-$WITH_IMAGE_BINARY" --dir target/image-bin; }; then
+              reused=true
+            else
+              echo "::notice::the files of release dry run $RUN_ID could not be downloaded; building as usual"
+              rm -rf dist target/image-bin
+            fi
+          fi
+          if [ "$reused" = true ]; then
+            (cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -- *.sha256; else shasum -a 256 -c -- *.sha256; fi)
+            if [ -n "$WITH_IMAGE_BINARY" ]; then
+              # The image is built from the same binary the archive holds.
+              archive="$(ls dist/*.tar.gz)"
+              tar -xzOf "$archive" --wildcards '*/sigillr' | cmp - target/image-bin/sigillr
+            fi
+            echo "reused from release dry run $RUN_ID"
+          fi
+          echo "reused=$reused" >> "$GITHUB_OUTPUT"
       # Reads main's cache only: a release run never writes one.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.reuse.outputs.reused != 'true'
         with:
-          key: release-${{ matrix.target }}
+          # The Linux binary is built on Debian, so its cache is never read by a build on another system.
+          key: release-${{ matrix.target }}${{ matrix.container && '-debian12' || '' }}
           save-if: false
       - name: add target
+        if: steps.reuse.outputs.reused != 'true'
         shell: bash
         run: rustup target add "$TARGET"
       - name: version
@@ -109,10 +185,37 @@ jobs:
           fi
           echo "VERSION=${version}" >> "$GITHUB_ENV"
       - name: build
+        if: ${{ !matrix.container && steps.reuse.outputs.reused != 'true' }}
         shell: bash
         run: cargo build --release --locked -p sigillr --target "$TARGET"
+      # A bind-mounted run, not a `container:` job, so the job's actions (checkout, cache, upload) run
+      # on the runner. It runs as the runner's user so the files it writes stay removable. The run
+      # also copies libgcc_s.so.1 and its package record out of the builder, for the image: the
+      # builder runs on the runner's own processor, so `gcc -print-multiarch` names that platform's
+      # library folder and dpkg-query prints that platform's record.
+      - name: build (Debian builder)
+        if: ${{ matrix.container && steps.reuse.outputs.reused != 'true' }}
+        shell: bash
+        env:
+          BUILDER: ${{ matrix.container }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
+            -e HOME=/tmp -e CARGO_HOME=/tmp/cargo-home -e CARGO_INCREMENTAL=0 \
+            -e RUSTUP_TOOLCHAIN=1.99.0 -e CARGO_TERM_COLOR=always -e TARGET \
+            "$BUILDER" sh -c 'cargo build --release --locked -p sigillr --target "$TARGET" \
+              && triple="$(gcc -print-multiarch)" \
+              && mkdir -p "target/image-bin/lib/$triple" \
+              && cp "/lib/$triple/libgcc_s.so.1" "target/image-bin/lib/$triple/" \
+              && dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status'
+      # The archive and the image hold the same stripped file.
+      - name: strip
+        if: ${{ matrix.container && steps.reuse.outputs.reused != 'true' }}
+        shell: bash
+        run: |
+          strip "target/${TARGET}/release/sigillr"
+          cp "target/${TARGET}/release/sigillr" target/image-bin/sigillr
       - name: package (unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: bash
         run: |
           name="sigillr-${VERSION}-${TARGET}"
@@ -126,7 +229,7 @@ jobs:
           if command -v sha256sum >/dev/null 2>&1; then sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
           else shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256"; fi
       - name: package (windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: pwsh
         run: |
           $name = "sigillr-$env:VERSION-$env:TARGET"
@@ -142,6 +245,13 @@ jobs:
         with:
           name: sigillr-${{ matrix.target }}
           path: dist/*
+          if-no-files-found: error
+      # Named so that no `sigillr-*` pattern takes it: artifact-scan and publish never see it (DEF-020).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.container }}
+        with:
+          name: image-binary-${{ matrix.docker_arch }}
+          path: target/image-bin/
           if-no-files-found: error
 
   # B-027: the CycloneDX SBOM is attached to every release.
@@ -178,10 +288,54 @@ jobs:
           path: dist/*.cdx.json
           if-no-files-found: error
 
+  # FTR-017 R-5, R-7: the transport-only clients for Go, TypeScript and Python, generated from the
+  # verifier contract (crates/sigillr-api/openapi-verifier.json) by the generator pinned in
+  # clients/generator.lock and checked to build, and the conformance vectors, attached to the release.
+  # Nothing here is part of the product's build (R-8). A generator failure stops the release.
+  clients:
+    needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: generate the clients
+        run: scripts/clients/generate.sh target/clients
+      - name: the clients build
+        run: scripts/clients/check-build.sh target/clients
+      - name: pack the clients and the vectors
+        run: |
+          mkdir -p dist
+          for lang in go typescript python; do
+            tar -czf "dist/sigillr-client-${lang}.tar.gz" -C target/clients --transform "s,^${lang},sigillr-client-${lang}," "$lang"
+          done
+          tar -czf dist/sigillr-conformance-vectors.tar.gz --transform "s,^conformance,sigillr-conformance-vectors," conformance
+          cd dist
+          for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-go
+          path: dist/sigillr-client-go.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-typescript
+          path: dist/sigillr-client-typescript.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-client-python
+          path: dist/sigillr-client-python.tar.gz*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigillr-conformance-vectors
+          path: dist/sigillr-conformance-vectors.tar.gz*
+          if-no-files-found: error
+
   # R-5: a fixable high or critical vulnerability in an archive or the SBOM stops the release. It runs in
   # the dry run too, so the dry run before the cut is this job's result.
   artifact-scan:
-    needs: [build, sbom]
+    needs: [build, sbom, clients]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -213,7 +367,7 @@ jobs:
           exit-code: "1"
 
   publish:
-    needs: [build, sbom, artifact-scan]
+    needs: [build, sbom, artifact-scan, reuse, clients]
     runs-on: ubuntu-24.04
     # MNT-003: the first release of a new crate name can wait about 80 minutes on crates.io's limit.
     timeout-minutes: 150
@@ -225,7 +379,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       # The one list of the crates published, in dependency order (release_publishes_every_crate_sigillr_needs).
-      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-account sigillr-api sigillr-web sigillr-oidc sigillr
+      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-pg sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-account sigillr-api sigillr-web sigillr-oidc sigillr
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
@@ -240,52 +394,40 @@ jobs:
         run: |
           cd artifacts
           sha256sum -c -- *.sha256
-          test "$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
+          test "$(find . -maxdepth 1 \( -name 'sigillr-[0-9]*.tar.gz' -o -name 'sigillr-[0-9]*.zip' \) | wc -l)" -eq 5 || { echo "expected five archives"; exit 1; }
+          # FTR-017 R-7: the three transport clients and the conformance vectors.
+          for f in sigillr-client-go sigillr-client-typescript sigillr-client-python sigillr-conformance-vectors; do
+            test -f "$f.tar.gz" || { echo "expected $f.tar.gz"; exit 1; }
+          done
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
-      # B-015, B-016, MNT-003: every crate the server needs is published from the tag's commit, after one
-      # dry run of the whole set (cargo packages unpublished workspace dependencies locally for it).
+      # B-015, B-016, MNT-003, DEF-022: every crate the server needs is published from the tag's commit,
+      # after one dry run of the crates not yet on crates.io (cargo packages unpublished workspace
+      # dependencies locally for it).
       - name: cargo publish --dry-run
-        run: cargo publish --workspace --exclude sigillr-archtest --exclude sigillr-testkit --locked --dry-run
-      # One crate at a time, in PUBLISH_ORDER. A crate whose exact version is already on crates.io is
-      # skipped, so a re-run resumes where a stopped run left off. crates.io allows 5 new crate names
-      # at once and then one every 10 minutes: on that refusal the step waits and retries. Any other
-      # failure stops the job.
+        run: scripts/publish-crates.sh dry-run
+      # scripts/publish-crates.sh publishes one crate at a time, in PUBLISH_ORDER. A crate whose exact
+      # version is already on crates.io is skipped, so a re-run resumes where a stopped run left off.
+      # crates.io allows 5 new crate names at once and then one every 10 minutes: on that refusal the
+      # script waits and retries. Any other failure stops the job, and afterwards every crate must be
+      # in the index at its version.
       - name: cargo publish
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          # MNT-007: a dry run of this commit already built every package, so the tag run does not
+          # build them again; with no dry run to reuse, cargo verifies as before.
+          SKIP_VERIFY: ${{ needs.reuse.outputs.run_id != '' && '1' || '' }}
+        run: scripts/publish-crates.sh publish
+      # MNT-007: the archives are attested below by this run whether it built or reused them; say which.
+      - name: provenance note
+        env:
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
         run: |
-          meta="$(cargo metadata --no-deps --format-version 1 --locked)"
-          for crate in $PUBLISH_ORDER; do
-            version="$(jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version' <<<"$meta")"
-            test -n "$version" || { echo "$crate: not a workspace crate"; exit 1; }
-            if curl -fsS "https://index.crates.io/${crate:0:2}/${crate:2:2}/${crate}" 2>/dev/null \
-              | jq -e --arg v "$version" 'select(.vers == $v)' >/dev/null; then
-              echo "$crate $version: skipped, already on crates.io"
-              continue
-            fi
-            unindexed=0
-            while :; do
-              if cargo publish -p "$crate" --locked 2>&1 | tee publish.log; then
-                echo "$crate $version: published"
-                break
-              elif grep -q "already exists on crates.io index" publish.log; then
-                echo "$crate $version: skipped, already on crates.io"
-                break
-              elif grep -q "too many new crates" publish.log; then
-                echo "$crate $version: waited 10 minutes on crates.io's limit for new crate names"
-                sleep 600
-              elif grep -q -e "failed to select a version" -e "no matching package named" publish.log \
-                && [ "$unindexed" -lt 10 ]; then
-                unindexed=$((unindexed + 1))
-                echo "$crate $version: waited 1 minute for crates.io to index a dependency"
-                sleep 60
-              else
-                echo "$crate $version: failed; stopping here, a re-run resumes at this crate"
-                exit 1
-              fi
-            done
-          done
+          if [ -n "$RUN_ID" ]; then
+            echo "The archives were reused from release dry run $RUN_ID of this commit ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID), their checksums checked, and are attested by this run." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The archives were built by this run and are attested by it." >> "$GITHUB_STEP_SUMMARY"
+          fi
       # R-6: build provenance for every archive.
       - name: attest
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -295,13 +437,16 @@ jobs:
             artifacts/*.tar.gz
             artifacts/*.zip
       # The notes kanbanr drafted, never a commit list.
-      - name: gh release create
+      - name: gh release create or upload
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
-            --notes-file "docs/guide/releases/${GITHUB_REF_NAME}.md" \
-            artifacts/* \
-            scripts/install.sh scripts/install.ps1
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber artifacts/* scripts/install.sh scripts/install.ps1
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+              --notes-file "docs/guide/releases/${GITHUB_REF_NAME}.md" \
+              artifacts/* scripts/install.sh scripts/install.ps1
+          fi
 
   # FEAT-024 R-1: the two dashboards are validated and attached to the release as
   # sigillr-<version>-service-health.json and sigillr-<version>-release-view.json. Applying them
@@ -350,12 +495,29 @@ jobs:
           done
   # FEAT-023 R-1: the container image, built from the tag commit once CI is green (B-020). The output is
   # an OCI archive: the bytes scanned and smoke-tested are the bytes publish-image pushes.
+  # FTR-023: one image index for linux/amd64 and linux/arm64. Each platform's binary was compiled on a
+  # runner of its own processor; no stage the build uses has a RUN, so nothing of either platform is
+  # executed here and no emulator is set up.
   image:
-    needs: ci-green
+    needs: [ci-green, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      index_digest: ${{ steps.digests.outputs.index }}
+      amd64_digest: ${{ steps.digests.outputs.amd64 }}
+      arm64_digest: ${{ steps.digests.outputs.arm64 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # MNT-007: the binary the build job made for the archive, stripped, with libgcc_s.so.1 and its
+      # package record; the Dockerfile's `bin-prebuilt` stage copies them from prebuilt/<arch>/.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-binary-amd64
+          path: prebuilt/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-binary-arm64
+          path: prebuilt/arm64
       - name: version
         shell: bash
         run: |
@@ -367,7 +529,7 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ghcr.io/startr-trade/sigillr:${{ env.VERSION }}
           outputs: type=oci,dest=sigillr-image.tar
           cache-from: type=gha,scope=sigillr-image
@@ -375,9 +537,14 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
+            BIN=bin-prebuilt
             VERSION=${{ env.VERSION }}
             REVISION=${{ github.sha }}
             CREATED=${{ env.CREATED }}
+      # The index digest and each platform's image digest, for the scans and the attestations.
+      - name: digests
+        id: digests
+        run: scripts/image-digests.sh sigillr-image.tar >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-oci
@@ -386,8 +553,13 @@ jobs:
 
   # FEAT-023 R-2: a fixable high or critical finding without a recorded exception stops the release. It
   # runs in the dry run too, so the dry run before the cut is this job's result (B-051).
+  # FTR-023: each platform's image is scanned on its own (a scan reads files, so both on ubuntu-24.04).
   image-scan:
     needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -396,8 +568,10 @@ jobs:
         with:
           name: image-oci
       # DEF-019: the image job writes an OCI archive, which Trivy reads only as an unpacked folder.
-      - name: unpack the OCI archive (Trivy reads an OCI layout as a folder)
-        run: mkdir sigillr-image-oci && tar -xf sigillr-image.tar -C sigillr-image-oci
+      - name: take the linux/${{ matrix.arch }} image out of the OCI archive (Trivy reads one image as a folder)
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: skopeo copy --preserve-digests --override-os linux --override-arch "$ARCH" oci-archive:sigillr-image.tar oci:sigillr-image-oci
       - name: trivy image over the image archive
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -415,9 +589,12 @@ jobs:
           input: sigillr-image-oci
           format: cyclonedx
           output: sigillr-image.cdx.json
+      # The package record of this platform's libgcc_s.so.1 is in the image.
+      - name: the SBOM lists libgcc-s1
+        run: jq -e '[.components[] | select(.name == "libgcc-s1")] | length == 1' sigillr-image.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-sbom
+          name: image-sbom-${{ matrix.arch }}
           path: sigillr-image.cdx.json
           if-no-files-found: error
 
@@ -432,10 +609,17 @@ jobs:
       - name: the scan gate stops a vulnerable image
         run: scripts/image-scan-selftest.sh
 
-  # FEAT-023 R-1: the image starts from environment configuration only and reports ready.
+  # FEAT-023 R-1: the image starts from environment configuration only and reports ready. FTR-023: each
+  # platform's image on a runner of that platform.
   image-smoke:
     needs: image
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     services:
       postgres:
@@ -456,30 +640,80 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image-oci
-      - name: load the image
-        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: skopeo
+        run: command -v skopeo || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+      - name: load the linux/${{ matrix.arch }} image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          skopeo copy --override-os linux --override-arch "$ARCH" oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+          test "$(docker image inspect sigillr:ci --format '{{.Architecture}}')" = "$ARCH"
       - name: smoke test
         run: scripts/image-smoke.sh sigillr:ci
 
-  # FTR-003 R-1, R-2: the quickstart registers and looks up, and stays local.
+  # FTR-003 R-1, R-2: the quickstart registers and looks up, and stays local. FTR-023: per platform.
   quickstart:
     needs: image
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image-oci
-      - name: load the image
-        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: skopeo
+        run: command -v skopeo || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+      - name: load the linux/${{ matrix.arch }} image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          skopeo copy --override-os linux --override-arch "$ARCH" oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+          test "$(docker image inspect sigillr:ci --format '{{.Architecture}}')" = "$ARCH"
       - name: quickstart test
         run: scripts/quickstart-test.sh sigillr:ci
+
+  # FTR-014 R-1, R-2: the PowerShell quickstart passes the same container test under PowerShell 7.
+  quickstart-powershell:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: PowerShell version
+        run: pwsh --version
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-oci
+      - name: load the image
+        run: skopeo copy oci-archive:sigillr-image.tar docker-daemon:sigillr:ci
+      - name: quickstart test (PowerShell)
+        run: SIGILLR_QUICKSTART_TEST_SHELL=pwsh scripts/quickstart-test.sh sigillr:ci
+
+  # FTR-014: what differs on Windows (parsing under Windows PowerShell 5.1, Git for Windows' tools, exit 69
+  # without Docker, the help text). No container runs here: the quickstart's services are Linux images.
+  quickstart-windows-preflight:
+    needs: ci-green
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: preflight (PowerShell 7)
+        shell: pwsh
+        run: scripts/quickstart-windows-check.ps1
+      - name: preflight (Windows PowerShell 5.1)
+        shell: powershell
+        run: scripts/quickstart-windows-check.ps1
 
   # FEAT-023 R-1: the scanned bytes are pushed, so the published digest is the scanned one; provenance is
   # attested in the registry (B-050). Skipped in a dry run. Idempotent: rerunnable alone.
   publish-image:
-    needs: [image, image-scan, image-smoke, quickstart, artifact-scan, publish]
+    needs: [image, image-scan, image-smoke, quickstart, quickstart-powershell, quickstart-windows-preflight, artifact-scan, publish]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -498,35 +732,61 @@ jobs:
           name: image-oci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: image-sbom
+          name: image-sbom-amd64
+          path: sbom-amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-sbom-arm64
+          path: sbom-arm64
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # B-072: a release tag and its major.minor; no latest tag.
+      # B-072: a release tag and its major.minor; no latest tag. FTR-023: `--all` pushes the index and
+      # both platform images with their digests; the pushed index must hash to the scanned one.
       - name: push the scanned image
         shell: bash
+        env:
+          DIGEST: ${{ needs.image.outputs.index_digest }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           minor="${version%.*}"
-          skopeo copy --preserve-digests --digestfile digest.txt oci-archive:sigillr-image.tar "docker://${IMAGE}:${version}"
-          skopeo copy --preserve-digests oci-archive:sigillr-image.tar "docker://${IMAGE}:${minor}"
-          echo "DIGEST=$(cat digest.txt)" >> "$GITHUB_ENV"
+          skopeo copy --all --preserve-digests oci-archive:sigillr-image.tar "docker://${IMAGE}:${version}"
+          skopeo copy --all --preserve-digests oci-archive:sigillr-image.tar "docker://${IMAGE}:${minor}"
+          pushed="sha256:$(skopeo inspect --raw "docker://${IMAGE}:${version}" | sha256sum | cut -d' ' -f1)"
+          if [ "$pushed" != "$DIGEST" ]; then
+            echo "the pushed index is ${pushed}, not the scanned ${DIGEST}"
+            exit 1
+          fi
+          echo "DIGEST=${DIGEST}" >> "$GITHUB_ENV"
           echo "VERSION=${version}" >> "$GITHUB_ENV"
-      - name: attest
+      - name: attest (index)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/startr-trade/sigillr
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ needs.image.outputs.index_digest }}
+          push-to-registry: true
+      - name: attest (linux/amd64)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/startr-trade/sigillr
+          subject-digest: ${{ needs.image.outputs.amd64_digest }}
+          push-to-registry: true
+      - name: attest (linux/arm64)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/startr-trade/sigillr
+          subject-digest: ${{ needs.image.outputs.arm64_digest }}
           push-to-registry: true
       # B-049: the notes name the image by digest; the SBOM and digest are release assets.
       - name: attach the SBOM and digest to the release
         shell: bash
         run: |
-          cp sigillr-image.cdx.json "sigillr-${VERSION}-image.cdx.json"
+          cp sbom-amd64/sigillr-image.cdx.json "sigillr-${VERSION}-image-linux-amd64.cdx.json"
+          cp sbom-arm64/sigillr-image.cdx.json "sigillr-${VERSION}-image-linux-arm64.cdx.json"
           echo "${IMAGE}@${DIGEST}" > "sigillr-${VERSION}-image-digest.txt"
-          gh release upload "$GITHUB_REF_NAME" --clobber "sigillr-${VERSION}-image.cdx.json" "sigillr-${VERSION}-image-digest.txt"
+          gh release upload "$GITHUB_REF_NAME" --clobber "sigillr-${VERSION}-image-linux-amd64.cdx.json" "sigillr-${VERSION}-image-linux-arm64.cdx.json" "sigillr-${VERSION}-image-digest.txt"
           gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
           if ! grep -qF "${IMAGE}@${DIGEST}" notes.md; then
             tick='`'

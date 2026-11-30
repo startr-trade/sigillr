@@ -20,6 +20,7 @@ pub mod factor_policy;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
+pub mod moderation;
 pub mod notice;
 pub mod passkey;
 pub mod publish;
@@ -28,6 +29,7 @@ pub mod register;
 pub mod renew;
 pub mod renewal;
 pub mod second_factor;
+pub mod signing_keys;
 pub mod totp;
 pub mod webauthn;
 
@@ -46,7 +48,7 @@ pub use login::{
 };
 pub use notice::{NoticeAck, NoticeRequired};
 pub use passkey::{PasskeyConfig, PasskeyError};
-pub use publish::{PublishError, PublishTarget, publish, publish_new};
+pub use publish::{PublishError, PublishTarget, publish, publish_new, publish_new_with};
 pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
     RecoveryRequest, finaliser_job, recovery_allowed,
@@ -73,6 +75,10 @@ pub struct AccountConfig {
     pub renewal: RenewalConfig,
     /// The passkeys' relying party (FTR-010), derived from the certificate origin.
     pub passkey: PasskeyConfig,
+    /// The signing-key settings (FEAT-041).
+    pub signing_keys: signing_keys::SigningKeysConfig,
+    /// How long reports, appeals and allowances are kept (FEAT-048).
+    pub moderation: moderation::ModerationConfig,
 }
 
 impl Default for AccountConfig {
@@ -83,6 +89,8 @@ impl Default for AccountConfig {
             recovery: RecoveryConfig::default(),
             renewal: RenewalConfig::default(),
             passkey: PasskeyConfig::default(),
+            signing_keys: signing_keys::SigningKeysConfig::default(),
+            moderation: moderation::ModerationConfig::default(),
         }
     }
 }

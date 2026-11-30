@@ -1,6 +1,7 @@
 //! The certificate host's pages: home (`/`), sign-up (`/signup`), the account page (`/me`) and
 //! adding a key (`/me/keys/tickets`, `/keys/claim`), two-factor (`/me/2fa`) and recovery
-//! (`/recover`, `/me/recoveries/{id}/cancel`), and passkeys (`/me/passkeys`, FTR-010).
+//! (`/recover`, `/me/recoveries/{id}/cancel`), passkeys (`/me/passkeys`, FTR-010) and signing
+//! keys (`/me/signing-keys`, FEAT-041).
 
 use std::sync::Arc;
 
@@ -12,14 +13,17 @@ use sigillr_pki::PresentedChain;
 
 use crate::conn::ConnInfo;
 
+pub mod authorisations;
 pub mod authorize;
 pub mod end_session;
 pub mod home;
 pub mod keys;
 pub mod me;
+pub mod moderation;
 pub mod notice;
 pub mod passkeys;
 pub mod recover;
+pub mod signing_keys;
 pub mod signup;
 pub mod two_factor;
 

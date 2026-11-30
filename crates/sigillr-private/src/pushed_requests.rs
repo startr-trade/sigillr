@@ -3,11 +3,10 @@
 //! browser brings that reference to the authorisation endpoint once, before it expires. A row
 //! names no person: nobody is logged in when a request is pushed.
 
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sigillr_pg::Row;
 use time::OffsetDateTime;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 const COLUMNS: &str = "ref_hash, client_id, params, created_at, expires_at, used_at";
 
@@ -28,43 +27,50 @@ pub struct PushedRequest {
     pub used_at: Option<OffsetDateTime>,
 }
 
-fn from_row(r: &PgRow) -> Result<PushedRequest, PrivateError> {
-    let hash: Vec<u8> = r.try_get("ref_hash")?;
+fn from_row(r: &Row) -> Result<PushedRequest, PrivateError> {
+    let hash: Vec<u8> = col(r, "ref_hash")?;
     Ok(PushedRequest {
         ref_hash: hash
             .try_into()
             .map_err(|_| PrivateError::Corrupt("ref_hash is not 32 bytes".into()))?,
-        client_id: r.try_get("client_id")?,
-        params: r.try_get("params")?,
-        created_at: r.try_get("created_at")?,
-        expires_at: r.try_get("expires_at")?,
-        used_at: r.try_get("used_at")?,
+        client_id: col(r, "client_id")?,
+        params: col(r, "params")?,
+        created_at: col(r, "created_at")?,
+        expires_at: col(r, "expires_at")?,
+        used_at: col(r, "used_at")?,
     })
 }
 
 /// The `oidc_pushed_requests` table.
 #[derive(Debug, Clone, Copy)]
 pub struct PushedRequests<'a> {
-    pool: &'a PgPool,
+    pool: &'a sigillr_pg::Pool,
 }
 
 impl<'a> PushedRequests<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a sigillr_pg::Pool) -> Self {
         PushedRequests { pool }
     }
 
     /// Stores a new row (`used_at` is ignored). `Conflict` on a duplicate hash.
     pub async fn insert(&self, r: &PushedRequest) -> Result<(), PrivateError> {
-        sqlx::query(
-            "INSERT INTO oidc_pushed_requests (ref_hash, client_id, params, created_at, \
-             expires_at, used_at) VALUES ($1, $2, $3, $4, $5, NULL)",
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached(
+                "INSERT INTO oidc_pushed_requests (ref_hash, client_id, params, created_at, \
+                 expires_at, used_at) VALUES ($1, $2, $3, $4, $5, NULL)",
+            )
+            .await?;
+        conn.execute(
+            &st,
+            &[
+                &r.ref_hash.as_slice(),
+                &r.client_id,
+                &r.params,
+                &r.created_at,
+                &r.expires_at,
+            ],
         )
-        .bind(r.ref_hash.as_slice())
-        .bind(&r.client_id)
-        .bind(&r.params)
-        .bind(r.created_at)
-        .bind(r.expires_at)
-        .execute(self.pool)
         .await?;
         Ok(())
     }
@@ -81,11 +87,9 @@ impl<'a> PushedRequests<'a> {
             "UPDATE oidc_pushed_requests SET used_at = $3 WHERE ref_hash = $1 \
              AND client_id = $2 AND used_at IS NULL AND expires_at > $3 RETURNING {COLUMNS}"
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(ref_hash.as_slice())
-            .bind(client_id)
-            .bind(now)
-            .fetch_optional(self.pool)
+        let conn = self.pool.get().await?;
+        let row = conn
+            .query_opt(sql.as_str(), &[&ref_hash.as_slice(), &client_id, &now])
             .await?;
         row.as_ref().map(from_row).transpose()
     }
@@ -96,14 +100,15 @@ impl<'a> PushedRequests<'a> {
         client_id: &str,
         now: OffsetDateTime,
     ) -> Result<i64, PrivateError> {
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM oidc_pushed_requests WHERE client_id = $1 \
-             AND used_at IS NULL AND expires_at > $2",
-        )
-        .bind(client_id)
-        .bind(now)
-        .fetch_one(self.pool)
-        .await?;
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached(
+                "SELECT count(*) FROM oidc_pushed_requests WHERE client_id = $1 \
+                 AND used_at IS NULL AND expires_at > $2",
+            )
+            .await?;
+        let row = conn.query_one(&st, &[&client_id, &now]).await?;
+        let n: i64 = col(&row, 0)?;
         Ok(n)
     }
 }

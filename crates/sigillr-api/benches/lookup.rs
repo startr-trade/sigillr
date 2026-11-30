@@ -80,9 +80,10 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
         .expect("register");
     let db = TestDb::new();
     let ix = rt
-        .block_on(Index::connect(IndexConfig::new(SecretString::from(
-            db.url().to_owned(),
-        ))))
+        .block_on(Index::connect(IndexConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        )))
         .expect("connect");
     let reader = tr.registry().reader().clone();
     rt.block_on(ix.ensure(&reader, tr.registry().head()))
@@ -109,6 +110,8 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
         metrics: Metrics::noop(),
         readiness: Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
     let samples = keys.min(1000);
     let step = (keys / samples).max(1);
@@ -189,6 +192,17 @@ fn lookup_p95(c: &mut Criterion) {
         b.iter(|| {
             i += 1;
             rt.block_on(get(&f.app, &f.identity_paths[i % f.identity_paths.len()]))
+        })
+    });
+    // DEF-027: a key that is not found, as a bare 64-digit digest (three candidate forms, each
+    // as key and as subkey), costs one statement, as a found key does.
+    let missing: Vec<String> = (0..1000u32)
+        .map(|n| format!("/v1/keys/{}", hex(&Sha256::digest(format!("missing{n}")))))
+        .collect();
+    c.bench_function("lookup_not_found_bare_digest", |b| {
+        b.iter(|| {
+            i += 1;
+            rt.block_on(get(&f.app, &missing[i % missing.len()]))
         })
     });
 

@@ -62,6 +62,7 @@ impl TempRegistry {
             origin: TEST_ORIGIN.to_owned(),
             committer_host: TEST_HOST.to_owned(),
             gc_every: 1000,
+            pack: sigillr_store::PackPolicy::default(),
         };
         let root = Registry::init(&config).expect("Registry::init");
         let registry = Registry::open(&config).expect("Registry::open");

@@ -111,7 +111,8 @@ fn dockerfile_is_hardened() {
             !image.to_ascii_lowercase().contains(":latest"),
             "`{l}` uses a latest tag"
         );
-        if !stages.iter().any(|s| s == image) {
+        // `${BIN}` names one of the stages, chosen by a build argument.
+        if !stages.iter().any(|s| s == image) && *image != "scratch" && *image != "${BIN}" {
             assert!(is_sha256_pin(image), "`{l}` is not pinned by @sha256:");
         }
         if let Some(pos) = words.iter().position(|w| w.eq_ignore_ascii_case("AS")) {
@@ -180,6 +181,47 @@ fn release_workflow_builds_image_from_tag_commit() {
 /// run; `publish-image` needs the scan and the smoke test, is skipped unless a tag was pushed,
 /// pushes the scanned archive and attests it; every image job has a timeout; image-scan.yml scans
 /// the published image weekly and on a Dockerfile, lockfile or exception change.
+/// FTR-014 R-2: the release runs the PowerShell quickstart on the built image, on Windows runs the
+/// preflight under both PowerShells, and `publish-image` waits for both.
+#[test]
+fn release_runs_powershell_quickstart() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let ps = job(&jobs, "quickstart-powershell");
+    assert!(
+        ps.needs.iter().any(|n| n == "image"),
+        "quickstart-powershell does not need image"
+    );
+    assert!(
+        ps.body
+            .contains("SIGILLR_QUICKSTART_TEST_SHELL=pwsh scripts/quickstart-test.sh sigillr:ci"),
+        "quickstart-powershell does not run the quickstart test under pwsh"
+    );
+    assert!(
+        ps.body.contains("pwsh --version"),
+        "quickstart-powershell does not print the PowerShell version first"
+    );
+    let windows = job(&jobs, "quickstart-windows-preflight");
+    for needle in [
+        "runs-on: windows-2025",
+        "shell: pwsh",
+        "shell: powershell",
+        "scripts/quickstart-windows-check.ps1",
+    ] {
+        assert!(
+            windows.body.contains(needle),
+            "quickstart-windows-preflight lacks `{needle}`"
+        );
+    }
+    let publish = job(&jobs, "publish-image");
+    for need in ["quickstart-powershell", "quickstart-windows-preflight"] {
+        assert!(
+            publish.needs.iter().any(|n| n == need),
+            "publish-image does not need {need}"
+        );
+    }
+}
+
 #[test]
 fn release_workflow_scans_image_before_push() {
     let text = read(".github/workflows/release.yml");
@@ -201,7 +243,13 @@ fn release_workflow_scans_image_before_push() {
         "image-scan must run in a dry run too"
     );
     let publish = job(&jobs, "publish-image");
-    for need in ["image-scan", "image-smoke", "quickstart"] {
+    for need in [
+        "image-scan",
+        "image-smoke",
+        "quickstart",
+        "quickstart-powershell",
+        "quickstart-windows-preflight",
+    ] {
         assert!(
             publish.needs.iter().any(|n| n == need),
             "publish-image does not need {need}"
@@ -435,9 +483,11 @@ fn k8s_manifests_meet_baseline() {
                         "{what} does not use the IMAGE_TAG sentinel"
                     );
                 } else {
+                    // DEF-027 T13: the public instance's OpenBao is the other foreign image.
                     assert!(
-                        path.starts_with("deploy/k8s/dev/"),
-                        "{what} runs a foreign image outside dev/"
+                        path.starts_with("deploy/k8s/dev/")
+                            || path.starts_with("deploy/k8s/openbao/"),
+                        "{what} runs a foreign image outside dev/ and openbao/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -477,7 +527,11 @@ fn k8s_manifests_meet_baseline() {
     // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
     let policies: Vec<&(String, String)> = docs
         .iter()
-        .filter(|(_, d)| kind_of(d) == Some("NetworkPolicy"))
+        // DEF-027 T13: the public OpenBao's own policy (deploy/k8s/openbao) guards OpenBao, not
+        // PostgreSQL.
+        .filter(|(p, d)| {
+            kind_of(d) == Some("NetworkPolicy") && !p.starts_with("deploy/k8s/openbao/")
+        })
         .collect();
     assert_eq!(
         policies.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
@@ -648,22 +702,67 @@ fn k8s_manifests_meet_baseline() {
         !migrate.contains("secretKeyRef"),
         "the migration Job reads a Secret into env"
     );
-    let map_refs: Vec<&str> = migrate
+    // MNT-004: exactly the four database TLS keys come from ConfigMap sigillr, where the operator
+    // (or the OpenTofu module) sets TLS once for every process; each optional, as they are
+    // unset while TLS is off. Every other key comes from sigillr-sync.
+    const TLS_KEYS: [&str; 4] = [
+        "SIGILLR_INDEX_DATABASE_TLS",
+        "SIGILLR_INDEX_DATABASE_CA_FILE",
+        "SIGILLR_PRIVATE_DATABASE_TLS",
+        "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+    ];
+    let map_refs: Vec<(&str, &str)> = migrate
         .lines()
         .filter_map(|l| l.split_once("configMapKeyRef: { name: "))
-        .map(|(_, r)| r.split([',', ' ']).next().unwrap_or(""))
+        .map(|(_, r)| {
+            let name = r.split([',', ' ']).next().unwrap_or("");
+            let key = r
+                .split_once("key: ")
+                .map_or("", |(_, k)| k.split([',', ' ', '}']).next().unwrap_or(""));
+            (name, key)
+        })
         .collect();
     assert_eq!(map_refs.len(), migrate.matches("configMapKeyRef").count());
-    assert!(
-        map_refs.iter().all(|n| *n == "sigillr-sync"),
-        "configMapKeyRef names a ConfigMap other than sigillr-sync: {map_refs:?}"
-    );
+    for (name, key) in &map_refs {
+        assert!(
+            *name == "sigillr-sync" || (*name == "sigillr" && TLS_KEYS.contains(key)),
+            "configMapKeyRef names a ConfigMap other than sigillr-sync: {name} {key}"
+        );
+    }
+    let from_sigillr: Vec<&str> = map_refs
+        .iter()
+        .filter(|(n, _)| *n == "sigillr")
+        .map(|(_, k)| *k)
+        .collect();
+    assert_eq!(from_sigillr, TLS_KEYS, "the four MNT-004 keys, each once");
+    for line in migrate
+        .lines()
+        .filter(|l| l.contains("configMapKeyRef: { name: sigillr,"))
+    {
+        assert!(
+            line.contains("optional: true"),
+            "an MNT-004 key that is not optional: {line}"
+        );
+    }
     let map_vols: Vec<&str> = volumes
         .split("configMap:")
         .skip(1)
         .filter_map(|v| v.lines().find_map(|l| l.trim().strip_prefix("name: ")))
         .collect();
-    assert_eq!(map_vols, ["sigillr-sync"], "the Job's configMap volumes");
+    // MNT-004: and the database's CA certificate (public), optional, read only with verify-full.
+    assert_eq!(
+        map_vols,
+        ["sigillr-sync", "sigillr-db-ca"],
+        "the Job's configMap volumes"
+    );
+    let db_ca = volumes
+        .split("configMap:")
+        .find(|v| v.contains("name: sigillr-db-ca"))
+        .expect("the CA volume");
+    assert!(
+        db_ca.lines().take(3).any(|l| l.trim() == "optional: true"),
+        "the CA ConfigMap volume is optional"
+    );
     for needle in [
         "runAsNonRoot: true",
         "runAsUser: 65532",
@@ -1134,7 +1233,8 @@ fn audit_sink_manifests_name_secret_settings_and_spool() {
 
 /// DEF-019 R-1. The release's `image-scan` job unpacks the OCI archive into a folder before the
 /// first Trivy step, and every Trivy step reads that folder: Trivy takes a `.tar` as a
-/// `docker save` archive and cannot open an OCI archive.
+/// `docker save` archive and cannot open an OCI archive. FTR-023: the folder is made by
+/// `skopeo copy … oci:sigillr-image-oci`, which takes the leg's platform out of the index.
 #[test]
 fn release_image_scan_reads_unpacked_oci_archive() {
     let text = read(".github/workflows/release.yml");
@@ -1142,8 +1242,21 @@ fn release_image_scan_reads_unpacked_oci_archive() {
     let scan = job(&jobs, "image-scan");
     let unpack = scan
         .body
-        .find("tar -xf sigillr-image.tar -C sigillr-image-oci")
-        .expect("image-scan unpacks sigillr-image.tar into sigillr-image-oci");
+        .lines()
+        .position(|l| {
+            let t = l.trim();
+            t.starts_with("run: skopeo copy ")
+                && t.contains(" oci-archive:sigillr-image.tar ")
+                && t.ends_with(" oci:sigillr-image-oci")
+        })
+        .map(|i| {
+            scan.body
+                .lines()
+                .take(i)
+                .map(|l| l.len() + 1)
+                .sum::<usize>()
+        })
+        .expect("image-scan makes sigillr-image-oci out of sigillr-image.tar");
     let first_trivy = scan
         .body
         .find("aquasecurity/trivy-action@")
@@ -1181,8 +1294,8 @@ fn release_image_scan_reads_unpacked_oci_archive() {
 
 /// DEF-019 R-2. The runtime stage is built on the distroless base without OpenSSL; the one library
 /// the binary loads beyond the C library, `libgcc_s.so.1`, is copied from the builder with its
-/// Debian package record, so the scan checks it; and the release builds for linux/amd64 only, which
-/// the copied path assumes.
+/// Debian package record, so the scan checks it. FTR-023: the library lands at the built platform's
+/// own library path (`COPY --from=bin /out/lib/ /lib/`), so no platform is assumed.
 #[test]
 fn runtime_image_has_no_openssl_and_records_libgcc() {
     let ins = instructions(&read("Dockerfile"));
@@ -1197,36 +1310,181 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         runtime[0]
     );
     for copy in [
-        "COPY --from=builder /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "COPY --from=builder /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
+        "COPY --from=bin /out/lib/ /lib/",
+        "COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
     ] {
         assert!(
             runtime.iter().any(|l| l == copy),
             "the runtime stage lacks `{copy}`"
         );
     }
+    // MNT-007: the runtime stage's source is `${BIN}`, which defaults to the stage that builds.
     let builder = ins[..last_from].join("\n");
     assert!(
-        builder.contains("cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1")
+        builder.contains(r#"cp "/lib/$triple/libgcc_s.so.1" "/out/lib/$triple/""#)
             && builder.contains("dpkg-query -s libgcc-s1 > /out/libgcc-s1.status"),
         "the builder stage writes the library and its package record to /out"
     );
-    let release = read(".github/workflows/release.yml");
-    let platforms: Vec<&str> = release
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| l.strip_prefix("platforms:"))
-        .map(str::trim)
-        .collect();
+}
+
+/// The instructions of the Dockerfile stage named `name` (its `FROM` line first), up to the next
+/// `FROM`.
+fn stage<'a>(ins: &'a [String], name: &str) -> &'a [String] {
+    let start = ins
+        .iter()
+        .position(|l| l.starts_with("FROM ") && l.ends_with(&format!(" AS {name}")))
+        .unwrap_or_else(|| panic!("the Dockerfile has no `{name}` stage"));
+    let end = ins[start + 1..]
+        .iter()
+        .position(|l| l.starts_with("FROM "))
+        .map_or(ins.len(), |e| start + 1 + e);
+    &ins[start..end]
+}
+
+/// FTR-023 R-4. Each platform's image takes `libgcc_s.so.1` and its package record from that
+/// platform's own builder, at that platform's library path: the builder and the release's Debian
+/// build ask `gcc -print-multiarch` for the folder, the runtime stage copies the whole `lib/` tree,
+/// and the Dockerfile names no processor anywhere.
+#[test]
+fn runtime_image_takes_libgcc_from_the_built_platform() {
+    let text = read("Dockerfile");
+    let ins = instructions(&text);
+    let builder = stage(&ins, "builder").join("\n");
     assert!(
-        !platforms.is_empty() && platforms.iter().all(|p| *p == "linux/amd64"),
-        "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
+        builder.contains(r#"triple="$(gcc -print-multiarch)""#)
+            && builder.contains(r#"mkdir -p "/out/lib/$triple""#)
+            && builder.contains(r#"cp "/lib/$triple/libgcc_s.so.1" "/out/lib/$triple/""#),
+        "the builder copies libgcc_s.so.1 from its own multiarch folder"
+    );
+    assert!(
+        stage(&ins, "runtime")
+            .iter()
+            .any(|l| l == "COPY --from=bin /out/lib/ /lib/"),
+        "the runtime stage copies /out/lib/ into /lib/"
+    );
+    for (i, line) in text.lines().enumerate() {
+        for word in ["x86_64-linux-gnu", "aarch64-linux-gnu", "amd64", "arm64"] {
+            assert!(
+                !line.contains(word),
+                "Dockerfile line {} names `{word}`: {line}",
+                i + 1
+            );
+        }
+    }
+    let release = read(".github/workflows/release.yml");
+    let jobs = jobs(&release);
+    let build = &job(&jobs, "build").body;
+    let step = build
+        .find("name: build (Debian builder)")
+        .expect("the build job has the `build (Debian builder)` step");
+    let rest = &build[step..];
+    let end = rest[1..].find("- name:").map_or(rest.len(), |e| e + 1);
+    assert!(
+        rest[..end].contains(r#"triple="$(gcc -print-multiarch)""#)
+            && rest[..end].contains(r#"cp "/lib/$triple/libgcc_s.so.1""#)
+            && rest[..end].contains("dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status"),
+        "the release's Debian build takes the library from its own multiarch folder"
+    );
+}
+
+/// FTR-023 R-1. Assembling the image runs no instruction of any platform: the stages
+/// `bin-prebuilt`, `bin` and `runtime` hold no `RUN`, and `bin-prebuilt` takes the platform's
+/// folder by `TARGETARCH`, so a multi-platform build on one processor needs no emulator.
+#[test]
+fn image_assembly_runs_no_instruction() {
+    let ins = instructions(&read("Dockerfile"));
+    for name in ["bin-prebuilt", "bin", "runtime"] {
+        let runs: Vec<&String> = stage(&ins, name)
+            .iter()
+            .filter(|l| l.starts_with("RUN "))
+            .collect();
+        assert!(runs.is_empty(), "stage `{name}` runs {runs:?}");
+    }
+    assert_eq!(
+        &stage(&ins, "bin-prebuilt")[1..],
+        ["ARG TARGETARCH", "COPY prebuilt/${TARGETARCH}/ /out/"],
+        "bin-prebuilt takes prebuilt/<TARGETARCH>/"
+    );
+}
+
+/// MNT-007 R-3 (image half). The runtime stage copies the binary, the library and its package
+/// record from `${BIN}`; `BIN` defaults to `bin-source` (the builder, so `docker build .` compiles as
+/// before); `bin-prebuilt` takes them from `prebuilt/`; and the release's `image` job passes
+/// `BIN=bin-prebuilt` and compiles nothing.
+#[test]
+fn image_copies_the_prebuilt_binary() {
+    let ins = instructions(&read("Dockerfile"));
+    let first_from = ins
+        .iter()
+        .position(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    assert!(
+        ins[..first_from].iter().any(|l| l == "ARG BIN=bin-source"),
+        "a global `ARG BIN=bin-source` precedes the first FROM"
+    );
+    assert!(
+        ins.iter().any(|l| l == "FROM builder AS bin-source"),
+        "`bin-source` names the existing builder"
+    );
+    let prebuilt = ins
+        .iter()
+        .position(|l| l == "FROM scratch AS bin-prebuilt")
+        .expect("a `bin-prebuilt` stage");
+    // FTR-023: one folder per platform, chosen by TARGETARCH.
+    assert_eq!(ins[prebuilt + 1], "ARG TARGETARCH");
+    assert_eq!(ins[prebuilt + 2], "COPY prebuilt/${TARGETARCH}/ /out/");
+    let last_from = ins.iter().rposition(|l| l.starts_with("FROM ")).unwrap();
+    assert!(
+        prebuilt < last_from,
+        "bin-prebuilt comes before the runtime stage"
+    );
+    let runtime = &ins[last_from..];
+    assert!(
+        ins.iter().any(|l| l == "FROM ${BIN} AS bin"),
+        "a `bin` stage names the chosen source, as `COPY --from` takes no variable"
+    );
+    let from_bin: Vec<&String> = runtime
+        .iter()
+        .filter(|l| l.starts_with("COPY --from=bin /out/"))
+        .collect();
+    assert_eq!(
+        from_bin.len(),
+        3,
+        "three runtime COPYs take from the bin stage: {from_bin:?}"
+    );
+    assert!(
+        !runtime.iter().any(|l| l.starts_with("COPY --from=builder")),
+        "no runtime COPY names the builder directly"
+    );
+    let release = read(".github/workflows/release.yml");
+    let jobs = jobs(&release);
+    let image = job(&jobs, "image");
+    assert!(
+        image.body.contains("BIN=bin-prebuilt"),
+        "the image job passes BIN=bin-prebuilt"
+    );
+    // FTR-023: one download per platform, into that platform's folder.
+    for arch in ["amd64", "arm64"] {
+        assert!(
+            image.body.contains(&format!(
+                "          name: image-binary-{arch}\n          path: prebuilt/{arch}\n"
+            )),
+            "the image job downloads image-binary-{arch} into prebuilt/{arch}"
+        );
+    }
+    assert!(
+        !image.body.contains("cargo build") && !image.body.contains("rustup"),
+        "the image job compiles nothing"
+    );
+    assert!(
+        image.needs.iter().any(|n| n == "build"),
+        "the image job needs the build job"
     );
 }
 
 /// DEF-020 R-1. Every artifact download in the release workflow names what it takes; the
-/// `artifact-scan` and `publish` jobs take `sigillr-*`, and only the `build` and `sbom` jobs upload
-/// under that prefix, so the image's artifacts cannot reach the archive scan or the release's assets.
+/// `artifact-scan` and `publish` jobs take `sigillr-*`, and only the `build`, `sbom` and (FTR-017)
+/// `clients` jobs upload under that prefix, so the image's artifacts cannot reach the archive scan or the release's assets.
 #[test]
 fn release_downloads_name_what_they_take() {
     let text = read(".github/workflows/release.yml");
@@ -1271,10 +1529,586 @@ fn release_downloads_name_what_they_take() {
                 .expect("an upload names its artifact");
             if uploaded.starts_with("sigillr-") {
                 assert!(
-                    job_name == "build" || job_name == "sbom",
+                    // FTR-017: `clients` uploads the transport clients and the vectors.
+                    job_name == "build" || job_name == "sbom" || job_name == "clients",
                     "the {job_name} job uploads `{uploaded}`, which `pattern: sigillr-*` would take"
                 );
             }
         }
     }
+}
+
+/// The body of `resource "<kind>" "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
+fn tf_resource<'a>(text: &'a str, kind: &str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("resource \"{kind}\" \"{name}\" {{"))?;
+    let body = &text[start..];
+    let end = body.find("\n}").map_or(body.len(), |e| e + 2);
+    Some(&body[..end])
+}
+
+/// FTR-016 R-1. The form-token key is made by the module only when `generate_secrets` is on (off
+/// by default), and the example Secret still lists the key for an operator who brings it.
+#[test]
+fn module_generates_form_token_key_only_when_asked() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let body = tf_variable(&vars, "generate_secrets").expect("variable generate_secrets");
+    assert!(
+        body.contains("default     = false"),
+        "generate_secrets must default to false"
+    );
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    let res = tf_resource(&secrets, "random_bytes", "csrf_key").expect("random_bytes csrf_key");
+    assert!(
+        res.contains("count  = var.generate_secrets ? 1 : 0"),
+        "random_bytes.csrf_key is not counted on generate_secrets"
+    );
+    assert!(res.contains("length = 32"));
+    let example = read("deploy/k8s/secrets.example.yaml");
+    assert!(
+        example.contains("\n  SIGILLR_CSRF_KEY: \"\""),
+        "secrets.example.yaml no longer lists SIGILLR_CSRF_KEY"
+    );
+}
+
+/// FTR-016 R-2 (supporting). The two high-value keys and the encryption assertion default to
+/// false, and each key's resource refuses to plan without the assertion.
+#[test]
+fn high_value_keys_have_preconditions_and_default_off() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    for name in [
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("variable {name}"));
+        assert!(body.contains("type        = bool"), "{name} is not a bool");
+        assert!(
+            body.contains("default     = false"),
+            "{name} must default to false"
+        );
+    }
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    for (kind, name, switch) in [
+        ("random_bytes", "seal_key", "generate_seal_key"),
+        (
+            "tls_private_key",
+            "registry_signing",
+            "generate_registry_signing_key",
+        ),
+    ] {
+        let res = tf_resource(&secrets, kind, name).unwrap_or_else(|| panic!("{kind}.{name}"));
+        assert!(
+            res.contains(&format!("count     = var.{switch} ? 1 : 0"))
+                || res.contains(&format!("count  = var.{switch} ? 1 : 0"))
+        );
+        assert!(
+            res.contains("precondition {"),
+            "{kind}.{name} has no precondition"
+        );
+        assert!(
+            res.contains("condition     = var.state_encryption_configured"),
+            "{kind}.{name}: the precondition does not test var.state_encryption_configured"
+        );
+        assert!(
+            res.contains("state encryption"),
+            "{kind}.{name}: the message must name state encryption"
+        );
+    }
+    let seal = tf_resource(&secrets, "random_bytes", "seal_key").expect("seal_key");
+    assert!(
+        seal.contains("prevent_destroy = true"),
+        "the sealing key must not be replaceable by a plan (no re-seal command)"
+    );
+    let refuse = tf_resource(&secrets, "terraform_data", "refuse_unusable_combinations")
+        .expect("refuse_unusable_combinations");
+    assert!(
+        refuse.contains("local.signers != \"\"") && refuse.contains("registry_allowed_signers")
+    );
+}
+
+/// FTR-016 R-3. The module makes no certificate, no audit credential and no database address; its
+/// only `tls_private_key` is the registry signing key.
+#[test]
+fn module_generates_no_certificates_or_audit_credentials() {
+    for file in ["secrets.tf", "main.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        for bad in [
+            "tls_self_signed_cert",
+            "tls_locally_signed_cert",
+            "tls_cert_request",
+            "SIGILLR_AUDIT_S3",
+            "_DATABASE_URL",
+        ] {
+            assert!(!text.contains(bad), "{file} contains {bad}");
+        }
+    }
+    let mut keys = vec![];
+    for file in ["secrets.tf", "main.tf", "outputs.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        keys.extend(
+            text.lines()
+                .filter(|l| l.starts_with("resource \"tls_private_key\""))
+                .map(str::to_owned),
+        );
+    }
+    assert_eq!(
+        keys,
+        ["resource \"tls_private_key\" \"registry_signing\" {"],
+        "the module's only tls_private_key is registry_signing"
+    );
+}
+
+/// FTR-016 R-4 (supporting). Every text anchor the module replaces is present exactly once in the
+/// manifest it edits, and the module names the same anchor.
+#[test]
+fn generated_secret_wiring_anchors_exist() {
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let init = read("deploy/k8s/dev/registry-init.yaml");
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    // (manifest text, the anchor in it, the anchor as the module writes it).
+    let mut anchors: Vec<(&str, String, String)> = vec![];
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        let a = format!("              - {{ key: {k}, path: {k} }}\n");
+        anchors.push((&deployment, a.clone(), a));
+    }
+    for a in [
+        "        - name: audit\n          secret:\n",
+        "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
+    ] {
+        anchors.push((&deployment, a.to_owned(), a.to_owned()));
+    }
+    anchors.push((
+        &init,
+        "        - name: signing-key\n          secret:\n            secretName: sigillr\n".to_owned(),
+        "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n".to_owned(),
+    ));
+    let mount =
+        "            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }\n";
+    anchors.push((&init, mount.to_owned(), mount.to_owned()));
+    for (text, in_yaml, in_module) in anchors {
+        assert_eq!(
+            text.matches(&in_yaml).count(),
+            1,
+            "manifest anchor is not present exactly once: {in_yaml:?}"
+        );
+        let escaped = in_module.replace('\n', "\\n");
+        assert!(
+            main.contains(&escaped),
+            "main.tf does not name the anchor {escaped:?}"
+        );
+    }
+    // The three keys the module can generate are keys of the example Secret.
+    let example = read("deploy/k8s/secrets.example.yaml");
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        assert!(
+            example.contains(&format!("\n  {k}: \"\"")),
+            "secrets.example.yaml lacks {k}"
+        );
+    }
+}
+
+/// FTR-016 R-5 (supporting). The example environment ties the module's encryption assertion to a
+/// real block: the `encryption` block (commented, ready to uncomment) enforces encryption of state
+/// and plan with a passphrase of at least 16 characters; the assertion is passed through from a
+/// variable that defaults to false and is never a literal `true` in `main.tf`; every generation
+/// switch defaults to false and is shown false in the tfvars example.
+#[test]
+fn example_env_ties_state_encryption_to_the_module_assertion() {
+    let main = read("deploy/tofu/envs/example/main.tf");
+    let vars = read("deploy/tofu/envs/example/variables.tf");
+    let tfvars = read("deploy/tofu/envs/example/terraform.tfvars.example");
+    // The block with its leading comment marks removed, as an operator would uncomment it.
+    let uncommented: String = main
+        .lines()
+        .map(|l| l.trim_start().strip_prefix("# ").unwrap_or(l.trim_start()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in [
+        "encryption {",
+        "key_provider \"pbkdf2\" \"state\" {",
+        "passphrase = var.state_passphrase",
+        "method \"aes_gcm\" \"state\" {",
+        "variable \"state_passphrase\" {",
+        "sensitive   = true",
+        "length(var.state_passphrase) >= 16",
+    ] {
+        assert!(
+            uncommented.contains(needle),
+            "envs/example/main.tf lacks `{needle}`"
+        );
+    }
+    for block in ["state {", "plan {"] {
+        let at = uncommented
+            .find(&format!("\n  {block}"))
+            .unwrap_or_else(|| panic!("the encryption block has no `{block}`"));
+        let body = &uncommented[at..];
+        let body = &body[..body.find('}').unwrap_or(body.len())];
+        assert!(
+            body.contains("enforced = true"),
+            "`{block}` of the encryption block is not enforced"
+        );
+    }
+    assert!(
+        main.contains("KMS") || main.contains("kms"),
+        "the block's comment names no KMS provider"
+    );
+    assert!(
+        main.contains("state_encryption_configured   = var.state_encryption_configured"),
+        "the assertion must be passed through from a variable"
+    );
+    for l in main.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        assert!(
+            !(l.contains("state_encryption_configured") && l.contains("= true")),
+            "envs/example/main.tf sets the encryption assertion to a literal true: {l}"
+        );
+    }
+    for name in [
+        "generate_secrets",
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("envs/example lacks {name}"));
+        assert!(
+            body.contains("default     = false"),
+            "envs/example: {name} must default to false"
+        );
+        assert!(
+            tfvars.contains(name)
+                && tfvars
+                    .lines()
+                    .any(|l| l.starts_with(name) && l.trim_end().ends_with("= false")),
+            "terraform.tfvars.example does not show {name} = false"
+        );
+    }
+}
+
+/// FTR-016 R-2. With `tofu` on PATH (skipped otherwise, like `tofu_module_validates`): in a copy of
+/// `deploy/`, a targeted plan of each high-value key with `state_encryption_configured` false
+/// exits non-zero and names state encryption; with it true the plan gets past the precondition. A
+/// targeted plan of the module's `refuse_unusable_combinations` fails when no signer is pinned and
+/// passes with the signing key generated. Targeted plans need no cluster.
+#[test]
+fn module_refuses_high_value_keys_without_state_encryption() {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if std::process::Command::new(&tofu)
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        println!(
+            "module_refuses_high_value_keys_without_state_encryption: skipped, `{tofu}` is not on PATH"
+        );
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-refuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{home}/.cache/sigillr-tofu-plugins")
+    });
+    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    let dir = work.join("tofu/envs/example");
+    // The plugin cache is shared with the other tofu tests, which run at the same time: a provider
+    // binary still being written is "text file busy"; try again.
+    let run = |args: &[&str]| {
+        let mut out;
+        let mut tries = 0;
+        loop {
+            out = std::process::Command::new(&tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", &cache)
+                .env("TF_IN_AUTOMATION", "1")
+                .output()
+                .expect("run tofu");
+            tries += 1;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.success() || !text.contains("text file busy") || tries >= 5 {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+    };
+    let init = run(&["init", "-backend=false", "-input=false", "-no-color"]);
+    assert!(init.status.success(), "tofu init failed");
+    let plan = |target: &str, vars: &[&str]| {
+        let mut args = vec![
+            "plan",
+            "-no-color",
+            "-input=false",
+            "-var=image_tag=0.2.0",
+            "-var=public_origin=https://sigillr.example.org",
+            "-var=login_origin=https://login.sigillr.example.org",
+            "-var=database_url_secret=sigillr",
+            "-var=tls_secret_name=sigillr-tls",
+            "-var=login_tls_secret_name=sigillr-login-tls",
+            "-var=kubeconfig_path=/nonexistent/kubeconfig",
+        ];
+        args.extend(vars.iter().copied());
+        let target = format!("-target=module.sigillr.{target}");
+        args.push(&target);
+        let out = run(&args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+    for (switch, target) in [
+        ("generate_seal_key", "random_bytes.seal_key"),
+        (
+            "generate_registry_signing_key",
+            "tls_private_key.registry_signing",
+        ),
+    ] {
+        let on = format!("-var={switch}=true");
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=false"]);
+        assert!(!ok, "{switch} without state encryption planned:\n{text}");
+        assert!(
+            text.replace('\n', " ").contains("state encryption")
+                || text
+                    .replace('\n', " ")
+                    .contains("OpenTofu state encryption"),
+            "{switch}: the refusal does not name state encryption:\n{text}"
+        );
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=true"]);
+        assert!(ok, "{switch} with state encryption did not plan:\n{text}");
+    }
+    let (ok, text) = plan("terraform_data.refuse_unusable_combinations", &[]);
+    assert!(!ok, "no signer and no generated key planned:\n{text}");
+    assert!(text.contains("registry_allowed_signers") || text.contains("signer"));
+    let (ok, text) = plan(
+        "terraform_data.refuse_unusable_combinations",
+        &[
+            "-var=generate_registry_signing_key=true",
+            "-var=state_encryption_configured=true",
+        ],
+    );
+    assert!(
+        ok,
+        "a generated signing key did not satisfy the signer rule:\n{text}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The `metadata.name` of a manifest document (its first `  name: ` line).
+fn doc_name(doc: &str) -> &str {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("  name: "))
+        .unwrap_or("?")
+        .trim()
+}
+
+/// DEF-027 R-1. Every workload document under `deploy/k8s` switches service links off once, so a
+/// Service named `sigillr` injects no `SIGILLR_*` variables into its pods.
+#[test]
+fn k8s_pods_disable_service_links() {
+    let mut workloads = 0;
+    for (path, doc) in k8s_docs() {
+        let Some(kind) = kind_of(&doc) else { continue };
+        if !matches!(
+            kind,
+            "Deployment" | "Job" | "StatefulSet" | "DaemonSet" | "Pod"
+        ) {
+            continue;
+        }
+        workloads += 1;
+        let n = doc
+            .lines()
+            .filter(|l| *l == "      enableServiceLinks: false")
+            .count();
+        assert_eq!(
+            n,
+            1,
+            "{path}: {kind} {} must set `enableServiceLinks: false` once in its pod spec",
+            doc_name(&doc)
+        );
+    }
+    assert!(
+        workloads >= 4,
+        "found only {workloads} workloads under deploy/k8s"
+    );
+}
+
+/// The `(name, key, optional)` of every flow-style `configMapKeyRef: { … }` in a document.
+fn configmap_key_refs(doc: &str) -> Vec<(String, String, bool)> {
+    let mut out = vec![];
+    for line in doc.lines() {
+        let Some(rest) = line.split("configMapKeyRef:").nth(1) else {
+            continue;
+        };
+        let body = rest
+            .trim()
+            .trim_start_matches('{')
+            .split('}')
+            .next()
+            .unwrap_or("");
+        let mut name = String::new();
+        let mut key = String::new();
+        let mut optional = false;
+        for field in body.split(',') {
+            let Some((k, v)) = field.split_once(':') else {
+                continue;
+            };
+            let v = v.trim().trim_matches('"').to_string();
+            match k.trim() {
+                "name" => name = v,
+                "key" => key = v,
+                "optional" => optional = v == "true",
+                _ => {}
+            }
+        }
+        assert!(
+            !name.is_empty() && !key.is_empty(),
+            "a configMapKeyRef is not in the one-line form this test reads: `{}`",
+            line.trim()
+        );
+        out.push((name, key, optional));
+    }
+    out
+}
+
+/// DEF-027 R-4. Every reference to a key of ConfigMap `sigillr` names a key that the shipped
+/// `configmap.yaml` holds, or is optional: a missing required key stops the kubelet before the
+/// container starts, with nothing in its log.
+#[test]
+fn configmap_key_refs_resolve_or_are_optional() {
+    let cm = read("deploy/k8s/configmap.yaml");
+    let data = cm
+        .split("\ndata:\n")
+        .nth(1)
+        .expect("configmap.yaml has data");
+    let keys: Vec<&str> = data
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.trim().split_once(':').map(|(k, _)| k.trim()))
+        .collect();
+    assert!(
+        keys.contains(&"SIGILLR_LISTEN"),
+        "read no keys from configmap.yaml"
+    );
+    let mut refs = 0;
+    for (path, doc) in k8s_docs() {
+        for (name, key, optional) in configmap_key_refs(&doc) {
+            if name != "sigillr" {
+                continue;
+            }
+            refs += 1;
+            assert!(
+                optional || keys.contains(&key.as_str()),
+                "{path}: {} reads key {key} of ConfigMap sigillr, which configmap.yaml does not hold; \
+                 add the row or mark the reference `optional: true`",
+                doc_name(&doc)
+            );
+        }
+    }
+    assert!(refs > 0, "found no configMapKeyRef to ConfigMap sigillr");
+}
+
+/// DEF-027 R-2. The module takes a Transit engine: `transit_addr` (default empty, https only),
+/// `transit_secret_name` and `transit_ca_configmap`; it writes the Transit rows only from the
+/// engine's address, warns at plan time without one (a `check`), and outputs
+/// `two_factor_available`; the Deployment mounts the optional token Secret where the token row
+/// points; the Secrets example shows Secret `sigillr-transit` with an empty `token`.
+#[test]
+fn tofu_module_wires_transit() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let addr = tf_variable(&vars, "transit_addr").expect("variable transit_addr");
+    assert!(
+        addr.contains("default     = \"\""),
+        "transit_addr must default to empty"
+    );
+    assert!(
+        addr.contains("startswith(var.transit_addr, \"https://\")")
+            && addr.contains("transit_addr must be an https address"),
+        "transit_addr must be validated as https"
+    );
+    for name in ["transit_secret_name", "transit_ca_configmap"] {
+        assert!(
+            tf_variable(&vars, name).is_some(),
+            "the module lacks {name}"
+        );
+    }
+
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    let rows_at = main.find("transit_rows = ").expect("local transit_rows");
+    let rows = &main[rows_at
+        ..main[rows_at..]
+            .find("\n\n")
+            .map_or(main.len(), |e| rows_at + e)];
+    assert!(
+        rows.contains("local.transit_addr == \"\" ? {} :"),
+        "transit_rows must be empty without an engine: {rows}"
+    );
+    for row in [
+        "SIGILLR_TRANSIT_ADDR       = local.transit_addr",
+        "SIGILLR_TRANSIT_TOKEN_FILE = \"/run/secrets/sigillr-transit/token\"",
+        "SIGILLR_TRANSIT_CA_FILE = \"/run/sigillr-transit-ca/ca.crt\"",
+    ] {
+        assert!(rows.contains(row), "transit_rows lacks `{row}`");
+    }
+    assert!(
+        main.contains("local.database_tls_rows), local.transit_rows)"),
+        "the ConfigMap does not take transit_rows"
+    );
+    let check = main
+        .split("check \"two_factor\" {")
+        .nth(1)
+        .expect("a check block for two-factor");
+    assert!(
+        check.contains("transit_addr"),
+        "the check must name transit_addr"
+    );
+
+    let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
+    assert!(
+        outputs.contains("output \"two_factor_available\""),
+        "outputs.tf lacks two_factor_available"
+    );
+
+    let deployment = read("deploy/k8s/deployment.yaml");
+    assert!(
+        deployment.contains(
+            "            - { name: transit, mountPath: /run/secrets/sigillr-transit, readOnly: true }"
+        ),
+        "the Deployment does not mount the token where SIGILLR_TRANSIT_TOKEN_FILE points"
+    );
+    let volume = deployment
+        .split("        - name: transit\n")
+        .nth(1)
+        .expect("volume transit");
+    let volume: String = volume.lines().take(4).collect::<Vec<_>>().join("\n");
+    assert!(
+        volume.contains("secretName: sigillr-transit") && volume.contains("optional: true"),
+        "volume transit must be the optional Secret sigillr-transit: {volume}"
+    );
+
+    let example = read("deploy/k8s/secrets.example.yaml");
+    let secret = example
+        .split("\n---\n")
+        .find(|d| d.contains("  name: sigillr-transit\n"))
+        .expect("secrets.example.yaml shows Secret sigillr-transit");
+    assert!(
+        secret.contains("kind: Secret"),
+        "sigillr-transit must be a Secret"
+    );
+    assert!(
+        secret.contains("  token: \"\""),
+        "Secret sigillr-transit must show key token with no value"
+    );
 }

@@ -159,9 +159,10 @@ fn backup(server: &TestServer, dir: &Path, name: &str) -> PathBuf {
 
 /// Drops the index's live and next schemas on the database at `url`.
 async fn drop_index(url: &str) {
-    Index::connect(IndexConfig::new(secrecy::SecretString::from(
-        url.to_owned(),
-    )))
+    Index::connect(IndexConfig::new(
+        secrecy::SecretString::from(url.to_owned()),
+        sigillr_pg::DbTls::Off,
+    ))
     .await
     .expect("index")
     .discard()
@@ -543,9 +544,10 @@ async fn restore_to_older_head_needs_explicit_command() {
         .expect("a record");
     assert_eq!(rec.head, n);
     assert_eq!(rec.pending, Some(HeadEvent::Restored { from: c3, to: c1 }));
-    let index = Index::connect(IndexConfig::new(secrecy::SecretString::from(
-        vars["SIGILLR_INDEX_DATABASE_URL"].clone(),
-    )))
+    let index = Index::connect(IndexConfig::new(
+        secrecy::SecretString::from(vars["SIGILLR_INDEX_DATABASE_URL"].clone()),
+        sigillr_pg::DbTls::Off,
+    ))
     .await
     .expect("index");
     assert_eq!(index.floor().await.expect("floor"), None);

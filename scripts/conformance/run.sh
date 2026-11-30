@@ -127,6 +127,7 @@ docker run -d --label "$RUN" --network "$NET" --name "$RUN-sigillr" \
   -e SIGILLR_REGISTRY_SIGNING_KEY_FILE=/etc/sigillr/registry_signing_key \
   -e SIGILLR_INDEX_DATABASE_URL="$DB/sigillr_index" \
   -e SIGILLR_PRIVATE_DATABASE_URL="$DB/sigillr_private" \
+  -e SIGILLR_INDEX_DATABASE_TLS=off -e SIGILLR_PRIVATE_DATABASE_TLS=off \
   -e SIGILLR_PUBLIC_ORIGIN="$ISSUER" \
   -e SIGILLR_CERT_ORIGIN="$CERT_ORIGIN" \
   -e SIGILLR_TLS_CERT_FILE=/etc/sigillr/public.pem \

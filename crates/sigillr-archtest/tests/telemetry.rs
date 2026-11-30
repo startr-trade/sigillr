@@ -14,6 +14,8 @@ const ALLOWED_KEYS: &[&str] = &[
     "source",
     "operation",
     "event",
+    // FEAT-048: the closed RateClass label of the rate-limit counter.
+    "class",
 ];
 
 /// Types that could carry free text into a metric.
@@ -126,14 +128,35 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_registry_rehash_last_success_timestamp_seconds",
     // FTR-013
     "sigillr_ca_held_keys",
+    // DEF-026
+    "sigillr_registry_loose_objects",
+    "sigillr_registry_packs",
+    "sigillr_registry_disk_bytes",
+    // DEF-027
+    "sigillr_registry_commit_duration_seconds_bucket",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.
 const RESOURCE_LABELS: &[&str] = &["service_version", "service_instance_id"];
 
+/// A histogram's bucket bound, which a quantile groups by (DEF-027).
+const BUCKET_LABEL: &str = "le";
+
 /// PromQL words the dashboards may use, and the `up` helper.
 const PROMQL_WORDS: &[&str] = &[
-    "sum", "count", "max", "min", "avg", "rate", "increase", "by", "without", "time", "up",
+    "sum",
+    "count",
+    "max",
+    "min",
+    "avg",
+    "rate",
+    "increase",
+    "by",
+    "without",
+    "time",
+    "up",
+    // DEF-027
+    "histogram_quantile",
 ];
 
 /// Every `expr` string anywhere under `v`.
@@ -190,6 +213,7 @@ fn dashboards_query_only_known_metrics() {
                 let known = KNOWN_METRICS.contains(&id.as_str())
                     || ALLOWED_KEYS.contains(&id.as_str())
                     || RESOURCE_LABELS.contains(&id.as_str())
+                    || id == BUCKET_LABEL
                     || PROMQL_WORDS.contains(&id.as_str());
                 assert!(
                     known,

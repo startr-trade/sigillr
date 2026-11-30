@@ -136,3 +136,69 @@ fn release_index_has_no_stale_text() {
         "releases/README.md still says there is no release yet"
     );
 }
+
+/// FEAT-048 R-3: the guide's "Use" part links the page on reporting and appeals.
+#[test]
+fn guide_lists_reporting_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    assert!(
+        link_targets(use_part).iter().any(|t| t == "reporting.md"),
+        "the \"Use\" part of SUMMARY.md does not link reporting.md"
+    );
+    let page = read("docs/guide/reporting.md");
+    assert!(page.starts_with("# Reporting and appeals"));
+    for must in ["/report", "/appeal", "token", "sigillr moderation"] {
+        assert!(page.contains(must), "reporting.md does not mention {must}");
+    }
+}
+
+/// DEF-027 R-9. The running page says what a deployment on Kubernetes must provide (a table that
+/// names PostgreSQL, the registry volume, the TLS certificates, the load balancer, the Transit
+/// engine, the audit bucket and the OTLP collector), what the Transit engine needs (a derived
+/// key, given to the module as `transit_addr`), and the index build's duration at 100,000 and
+/// 1,000,000 identities.
+#[test]
+fn guide_running_page_names_what_kubernetes_must_provide() {
+    let page = read("docs/guide/running.md");
+    let section = |heading: &str| -> String {
+        let start = page
+            .find(&format!("\n### {heading}\n"))
+            .unwrap_or_else(|| panic!("running.md lacks the heading \"{heading}\""));
+        let body = &page[start + heading.len() + 6..];
+        body[..body.find("\n#").unwrap_or(body.len())].to_string()
+    };
+    let provide = section("What the cluster must provide");
+    for what in [
+        "PostgreSQL",
+        "registry",
+        "TLS certificates",
+        "load balancer",
+        "Transit engine",
+        "bucket",
+        "OTLP collector",
+    ] {
+        assert!(
+            provide
+                .lines()
+                .any(|l| l.starts_with('|') && l.contains(what)),
+            "the requirements table does not name {what}"
+        );
+    }
+    let transit = section("The Transit engine");
+    for needle in ["derived=true", "transit_addr"] {
+        assert!(
+            transit.contains(needle),
+            "The Transit engine lacks `{needle}`"
+        );
+    }
+    for figure in ["100,000 identities", "1,000,000"] {
+        assert!(
+            page.contains(figure),
+            "running.md does not state the index build at {figure}"
+        );
+    }
+}
