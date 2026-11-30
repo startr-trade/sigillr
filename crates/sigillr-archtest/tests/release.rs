@@ -676,7 +676,15 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
         "the runner build is skipped for the entry with a container"
     );
     for (name, job) in &jobs {
-        let uploads = job.body.contains("name: image-binary");
+        let lines: Vec<&str> = job.body.lines().collect();
+        let uploads = lines.iter().enumerate().any(|(i, l)| {
+            l.trim() == "name: image-binary"
+                && lines[..i]
+                    .iter()
+                    .rev()
+                    .find(|p| p.contains("uses:"))
+                    .is_some_and(|p| p.contains("actions/upload-artifact@"))
+        });
         assert_eq!(
             uploads,
             name == "build",
