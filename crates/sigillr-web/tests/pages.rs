@@ -287,3 +287,25 @@ async fn signup_form_shows_name_refusal() {
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(res).await.contains("at least 3 characters"));
 }
+
+/// FTR-019 R-8: the account page links to the identity's own public page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn account_page_links_to_the_public_page() {
+    let site = Site::new().await;
+    let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
+    let res = site
+        .send(Some("s2"), req, Body::from(ack_json("carol-3")))
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    let res = site.get(Some("s2"), "/me").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = text(res).await;
+    assert!(
+        html.contains(&format!(
+            r#"href="{PUBLIC_ORIGIN}/id/carol-3">How others see you</a>"#
+        )),
+        "{html}"
+    );
+}
