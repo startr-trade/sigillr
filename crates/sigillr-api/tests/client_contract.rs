@@ -103,6 +103,7 @@ async fn client_wire_round_trips_api_answers() {
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
         limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
 
     // alice: a P-256 login key, then an OpenPGP signing key with one subkey.

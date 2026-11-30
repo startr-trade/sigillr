@@ -74,6 +74,7 @@ fn client_lookup_returns_identity_and_commit() {
         readiness: Arc::new(Ready),
         ca_status: None,
         limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
     });
 
     let client = Client::builder(TEST_ORIGIN)
