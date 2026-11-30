@@ -106,7 +106,7 @@ fn answer(p: &Provider, body: Option<Value>) -> Response {
                    revoked, its grant or login key revoked, idle, another client's, or not \
                    vouched for now) is exactly `{\"active\":false}`. Never cached. Limited per \
                    client (`SIGILLR_OIDC_CLIENT_RPS`).",
-    request_body(content = crate::revoke::TokenForm, content_type = "application/x-www-form-urlencoded"),
+    request_body(content = crate::revoke::PresentedTokenForm, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Whether the token is active and, if it is, only `sub`, `client_id`, `scope` and `exp`.", body = IntrospectionResponse),
         (status = 400, description = "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`", body = crate::token::OAuthError),

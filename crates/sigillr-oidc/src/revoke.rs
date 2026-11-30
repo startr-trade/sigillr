@@ -26,7 +26,7 @@ use crate::token_lookup::{PresentedToken, TokenTypeHint, classify};
 
 /// The form of a revocation (RFC 7009 §2.1) or an introspection (RFC 7662 §2.1).
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
-pub struct TokenForm {
+pub struct PresentedTokenForm {
     /// The token.
     pub token: String,
     /// `access_token` or `refresh_token`: which kind to look for first. Any other value is
@@ -140,7 +140,7 @@ fn done() -> Response {
                    revoked on its own. An unknown, expired or another client's token is \
                    answered the same `200` and changes nothing. Limited per client \
                    (`SIGILLR_OIDC_CLIENT_RPS`).",
-    request_body(content = TokenForm, content_type = "application/x-www-form-urlencoded"),
+    request_body(content = PresentedTokenForm, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Revoked, or nothing to revoke; the body is empty."),
         (status = 400, description = "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`", body = crate::token::OAuthError),
