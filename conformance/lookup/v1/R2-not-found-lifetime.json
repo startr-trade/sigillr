@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "id": "R2-not-found-lifetime",
+  "rule": "R2-lifetime",
+  "title": "A not-found answer is cached for the problem's cache_max_age",
+  "client": {
+    "instance": "https://sigillr.provr.dev",
+    "max_lifetime_s": 60
+  },
+  "start": "2026-12-01T10:00:00Z",
+  "steps": [
+    {
+      "at_s": 0,
+      "call": {
+        "op": "identity",
+        "query": "bob"
+      },
+      "network": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "cache-control": "max-age=30"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "code": "identity_not_found",
+          "detail": "No identity with this user_id is registered.",
+          "cache_max_age": 30,
+          "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a"
+        }
+      },
+      "expect": {
+        "outcome": "not_found",
+        "from_cache": false,
+        "requests_total": 1,
+        "lifetime_s": 30
+      }
+    },
+    {
+      "at_s": 29,
+      "call": {
+        "op": "identity",
+        "query": "bob"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "not_found",
+        "from_cache": true,
+        "requests_total": 1,
+        "lifetime_s": 30
+      }
+    },
+    {
+      "at_s": 30,
+      "call": {
+        "op": "identity",
+        "query": "bob"
+      },
+      "network": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "cache-control": "max-age=30"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "code": "identity_not_found",
+          "detail": "No identity with this user_id is registered.",
+          "cache_max_age": 30,
+          "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a"
+        }
+      },
+      "expect": {
+        "outcome": "not_found",
+        "from_cache": false,
+        "requests_total": 2,
+        "lifetime_s": 30
+      }
+    }
+  ]
+}

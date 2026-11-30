@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "id": "R1-instance-trailing-slash",
+  "rule": "R1-instance",
+  "title": "A trailing slash on the answer's instance is ignored",
+  "client": {
+    "instance": "https://sigillr.provr.dev",
+    "max_lifetime_s": 60
+  },
+  "start": "2026-12-01T10:00:00Z",
+  "steps": [
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "network": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "max-age=60",
+          "sigillr-registry-commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a"
+        },
+        "body": {
+          "fingerprint": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "key_type": "x509",
+          "algorithm": "ecdsa-p256",
+          "usage": "login",
+          "status": "active",
+          "not_before": "2026-11-22T00:00:00Z",
+          "not_after": "2027-11-22T00:00:00Z",
+          "revoked": null,
+          "issuer": "self-signed",
+          "matched_via": null,
+          "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE",
+          "ca_status": null,
+          "ca_checked_at": null,
+          "user_id": "alice",
+          "identity": {
+            "user_id": "alice",
+            "kind": "person",
+            "pseudonym": "Alice",
+            "proofing": "self-asserted",
+            "status": "active",
+            "pending_recovery": null
+          },
+          "instance": "https://sigillr.provr.dev/",
+          "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
+          "checked_at": "2026-12-01T09:59:58Z",
+          "cache_max_age": 60,
+          "mirror": null
+        }
+      },
+      "expect": {
+        "outcome": "found",
+        "from_cache": false,
+        "requests_total": 1,
+        "lifetime_s": 60,
+        "valid_at_at_s": true,
+        "status_at_at_s": "active"
+      }
+    }
+  ]
+}
