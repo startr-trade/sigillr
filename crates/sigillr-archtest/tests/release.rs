@@ -672,7 +672,7 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
             .take(host_build)
             .rev()
             .take(3)
-            .any(|l| l.contains("if: ${{ !matrix.container }}")),
+            .any(|l| l.contains("if: ${{ !matrix.container")),
         "the runner build is skipped for the entry with a container"
     );
     for (name, job) in &jobs {

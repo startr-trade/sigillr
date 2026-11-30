@@ -111,7 +111,8 @@ fn dockerfile_is_hardened() {
             !image.to_ascii_lowercase().contains(":latest"),
             "`{l}` uses a latest tag"
         );
-        if !stages.iter().any(|s| s == image) && *image != "scratch" {
+        // `${BIN}` names one of the stages, chosen by a build argument.
+        if !stages.iter().any(|s| s == image) && *image != "scratch" && *image != "${BIN}" {
             assert!(is_sha256_pin(image), "`{l}` is not pinned by @sha256:");
         }
         if let Some(pos) = words.iter().position(|w| w.eq_ignore_ascii_case("AS")) {
