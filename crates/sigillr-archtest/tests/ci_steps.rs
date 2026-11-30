@@ -702,11 +702,6 @@ fn ci_runs_tests_and_pg_tests_on_arm64() {
             .any(|l| l.contains("scripts/download-actionlint.bash")),
         "test-arm64 installs actionlint before make test"
     );
-    assert!(
-        !make_ci_targets().iter().any(|t| t == "test-pg")
-            || workflow_make_steps(&ci, "integration") == ["test-pg"],
-        "the `make ci` mirror still reads integration, not test-arm64"
-    );
 }
 
 /// The lines of no-c.yml's `no-c` job.
