@@ -683,6 +683,16 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
             "only the `build` job uploads image-binary (checked job: {name})"
         );
     }
+    let image = &jobs["image"].body;
+    assert!(
+        !image.contains("cargo build") && !image.contains("strip"),
+        "the image job compiles and strips nothing"
+    );
+    assert!(
+        image.contains("name: image-binary") && image.contains("BIN=bin-prebuilt"),
+        "the image job downloads image-binary and builds from it"
+    );
+    assert!(!image.contains("sigillr-${{ matrix.target }}"));
     // `pattern: sigillr-*` is a glob over artifact names: image-binary must not match it.
     for l in text.lines().filter(|l| l.trim().starts_with("pattern:")) {
         let prefix = l

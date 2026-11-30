@@ -2,6 +2,12 @@
 # sigillr container image (FEAT-023). Build: docker build -t sigillr:dev .
 # Both bases are pinned by digest (B-039); the weekly image scan (image-scan.yml) catches a stale one.
 
+# MNT-007: where the runtime stage takes the binary from. `bin-source` (the default) compiles it in the
+# builder below; `bin-prebuilt` takes the release's already built, stripped binary from prebuilt/
+# (`docker build --build-arg BIN=bin-prebuilt`), so the release compiles it once for the archive and
+# the image. Both put sigillr, libgcc_s.so.1 and libgcc-s1.status in /out.
+ARG BIN=bin-source
+
 FROM rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6 AS chef
 ENV CARGO_INCREMENTAL=0 \
     CARGO_PROFILE_RELEASE_DEBUG=0
@@ -30,10 +36,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1 \
     && dpkg-query -s libgcc-s1 > /out/libgcc-s1.status
 
+FROM builder AS bin-source
+
+FROM scratch AS bin-prebuilt
+COPY prebuilt/sigillr prebuilt/libgcc_s.so.1 prebuilt/libgcc-s1.status /out/
+
 # DEF-019: the base without OpenSSL, which sigillr never loads. The binary needs the C library (in
 # the base) and libgcc_s.so.1, copied below from the builder (the same Debian release) together with
 # its package record, so the image scan and the SBOM list and check it. linux/amd64 only.
 FROM gcr.io/distroless/base-nossl-debian12:nonroot@sha256:be40c00dfabd86576d92666e87e406714d5618342de1a0c213ad232de255172e AS runtime
+ARG BIN
 ARG VERSION=0.0.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
@@ -44,9 +56,9 @@ LABEL org.opencontainers.image.title="sigillr" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.created="${CREATED}"
-COPY --from=builder /out/sigillr /sigillr
-COPY --from=builder /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1
-COPY --from=builder /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
+COPY --from=${BIN} /out/sigillr /sigillr
+COPY --from=${BIN} /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1
+COPY --from=${BIN} /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 USER 65532:65532
 EXPOSE 8443

@@ -365,11 +365,17 @@ jobs:
   # FEAT-023 R-1: the container image, built from the tag commit once CI is green (B-020). The output is
   # an OCI archive: the bytes scanned and smoke-tested are the bytes publish-image pushes.
   image:
-    needs: ci-green
+    needs: [ci-green, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # MNT-007: the binary the build job made for the archive, stripped, with libgcc_s.so.1 and its
+      # package record; the Dockerfile's `bin-prebuilt` stage copies them from prebuilt/.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-binary
+          path: prebuilt
       - name: version
         shell: bash
         run: |
@@ -389,6 +395,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
+            BIN=bin-prebuilt
             VERSION=${{ env.VERSION }}
             REVISION=${{ github.sha }}
             CREATED=${{ env.CREATED }}

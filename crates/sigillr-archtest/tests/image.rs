@@ -111,7 +111,7 @@ fn dockerfile_is_hardened() {
             !image.to_ascii_lowercase().contains(":latest"),
             "`{l}` uses a latest tag"
         );
-        if !stages.iter().any(|s| s == image) {
+        if !stages.iter().any(|s| s == image) && *image != "scratch" {
             assert!(is_sha256_pin(image), "`{l}` is not pinned by @sha256:");
         }
         if let Some(pos) = words.iter().position(|w| w.eq_ignore_ascii_case("AS")) {
@@ -1242,14 +1242,15 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         runtime[0]
     );
     for copy in [
-        "COPY --from=builder /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "COPY --from=builder /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
+        "COPY --from=${BIN} /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
+        "COPY --from=${BIN} /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
     ] {
         assert!(
             runtime.iter().any(|l| l == copy),
             "the runtime stage lacks `{copy}`"
         );
     }
+    // MNT-007: the runtime stage's source is `${BIN}`, which defaults to the stage that builds.
     let builder = ins[..last_from].join("\n");
     assert!(
         builder.contains("cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1")
@@ -1266,6 +1267,77 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
     assert!(
         !platforms.is_empty() && platforms.iter().all(|p| *p == "linux/amd64"),
         "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
+    );
+}
+
+/// MNT-007 R-3 (image half). The runtime stage copies the binary, the library and its package
+/// record from `${BIN}`; `BIN` defaults to `bin-source` (the builder, so `docker build .` compiles as
+/// before); `bin-prebuilt` takes them from `prebuilt/`; and the release's `image` job passes
+/// `BIN=bin-prebuilt` and compiles nothing.
+#[test]
+fn image_copies_the_prebuilt_binary() {
+    let ins = instructions(&read("Dockerfile"));
+    let first_from = ins
+        .iter()
+        .position(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    assert!(
+        ins[..first_from].iter().any(|l| l == "ARG BIN=bin-source"),
+        "a global `ARG BIN=bin-source` precedes the first FROM"
+    );
+    assert!(
+        ins.iter().any(|l| l == "FROM builder AS bin-source"),
+        "`bin-source` names the existing builder"
+    );
+    let prebuilt = ins
+        .iter()
+        .position(|l| l == "FROM scratch AS bin-prebuilt")
+        .expect("a `bin-prebuilt` stage");
+    assert_eq!(
+        ins[prebuilt + 1],
+        "COPY prebuilt/sigillr prebuilt/libgcc_s.so.1 prebuilt/libgcc-s1.status /out/"
+    );
+    let last_from = ins.iter().rposition(|l| l.starts_with("FROM ")).unwrap();
+    assert!(
+        prebuilt < last_from,
+        "bin-prebuilt comes before the runtime stage"
+    );
+    let runtime = &ins[last_from..];
+    assert!(
+        runtime.iter().any(|l| l == "ARG BIN"),
+        "runtime re-declares ARG BIN"
+    );
+    let from_bin: Vec<&String> = runtime
+        .iter()
+        .filter(|l| l.starts_with("COPY --from=${BIN} /out/"))
+        .collect();
+    assert_eq!(
+        from_bin.len(),
+        3,
+        "three runtime COPYs take from ${{BIN}}: {from_bin:?}"
+    );
+    assert!(
+        !runtime.iter().any(|l| l.starts_with("COPY --from=builder")),
+        "no runtime COPY names the builder directly"
+    );
+    let release = read(".github/workflows/release.yml");
+    let jobs = jobs(&release);
+    let image = job(&jobs, "image");
+    assert!(
+        image.body.contains("BIN=bin-prebuilt"),
+        "the image job passes BIN=bin-prebuilt"
+    );
+    assert!(
+        image.body.contains("name: image-binary") && image.body.contains("path: prebuilt"),
+        "the image job downloads image-binary into prebuilt/"
+    );
+    assert!(
+        !image.body.contains("cargo build") && !image.body.contains("rustup"),
+        "the image job compiles nothing"
+    );
+    assert!(
+        image.needs.iter().any(|n| n == "build"),
+        "the image job needs the build job"
     );
 }
 
