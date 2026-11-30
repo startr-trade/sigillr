@@ -74,7 +74,7 @@ fn run(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> io::Result
         pause = (pause * 2).min(Duration::from_millis(50));
     };
     // a program it started may still hold the pipes open; the deadline covers that wait, too
-    let mut collect = |rx: mpsc::Receiver<Vec<u8>>| {
+    let collect = |rx: mpsc::Receiver<Vec<u8>>| {
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map_err(|_| timed_out("left its output open"))
     };
