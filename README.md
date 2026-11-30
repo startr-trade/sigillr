@@ -9,7 +9,7 @@
   <b>A seal you can check, with nothing personal behind it.</b>
 </p>
 
-Sigillr is a public identity registry. People and organisations register the public keys of their certificates under a pseudonymous user_id, log in with the certificate they belong to, and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the user_id. It holds no personally identifiable data.
+Sigillr is a public identity registry. People register the public keys of their certificates under a pseudonymous user_id, log in with the certificate, and let anyone verify which identity a key or certificate is bound to. It is also an OpenID Connect provider whose ID tokens carry only its issuer and the user_id. It holds no personally identifiable data.
 
 ![The account page of a registered identity](docs/guide/images/screens/account-1280.png)
 
@@ -22,22 +22,22 @@ Released version: 0.2.0
 For a person:
 
 - Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
-- Bind an SSH signing key by signing a challenge, and see your identity on a public page (FEAT-041, FTR-019).
-- See the services you authorised and revoke them; report an impersonation or appeal a refused name (FEAT-027, FEAT-048).
-- Recover an identity with a second factor (authenticator code, recovery codes or passkey).
+- Bind an SSH signing key, and see your identity on a public page (FEAT-041, FTR-019).
+- Revoke the services you authorised; report an impersonation or appeal a refused name (FEAT-027, FEAT-048).
+- Recover an identity with a second factor.
 
 For a maintainer:
 
-- Look up a key, a certificate or a user_id and get the bound identity and its status, in a browser or as JSON.
+- Look up a key, certificate or user_id and get the bound identity and its status.
 - Write a verifier in any language from a guide page, conformance vectors and generated clients (FTR-017).
-- Verify the registry's git history and the instance's own document (FTR-006).
-- Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id; clients can revoke and introspect tokens (FEAT-029).
+- Verify the registry's git history (FTR-006).
+- Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id (FEAT-029).
 
 For an operator:
 
-- Run it from the container image for linux/amd64 and linux/arm64, or with the quickstart on Linux, macOS and Windows (FTR-014, FTR-023).
+- Run the container image (amd64 and arm64) or the quickstart on Linux, macOS and Windows (FTR-014, FTR-023).
 - Run it on Kubernetes with the OpenTofu module, with OpenBao in the cluster, an optional S3 audit store, capacity alerts and a sizing page (DEF-026, DEF-027, FTR-026, MNT-008).
-- Install the `sigillr` command with `cargo install sigillr`, a binary from GitHub Releases, or `install.sh` / `install.ps1`.
+- Install the `sigillr` command with `cargo install sigillr`, GitHub Releases, or `install.sh` / `install.ps1`.
 - Each release carries checksums, an SBOM and a build-provenance attestation.
 
 Read the [user guide](docs/guide/).
@@ -73,7 +73,7 @@ git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quick
 
 On Windows, run `scripts\quickstart.ps1` in PowerShell (see [the guide](docs/guide/quickstart.md#on-windows)), or the bash script in WSL 2.
 
-It makes a self-signed certificate, signs up with it over mutual TLS and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
+It makes a self-signed certificate, signs up with it and prints the lookup answer for its key; everything stays on your machine. See [the quickstart guide](docs/guide/quickstart.md).
 
 ## What Sigillr gives a project and what it costs
 
