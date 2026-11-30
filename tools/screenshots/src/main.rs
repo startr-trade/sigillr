@@ -1,0 +1,258 @@
+//! Capture screenshots of Sigillr's pages through a Selenium Grid.
+//!
+//! Talks WebDriver to a Chromium in Docker (see `capture.sh` and `docker-compose.yml`), points it at
+//! a local quickstart instance, and writes one PNG per screen plus `manifest.json` into the output
+//! folder. The browser presents the quickstart's client certificate by itself (a managed policy in
+//! the container), one persona at a time, so one WebDriver session is made per persona.
+//!
+//! Environment:
+//!   SELENIUM_URL  WebDriver endpoint of the grid   (default http://localhost:4444)
+//!   SHOTS_BASE    base URL of the login host       (default https://login.sigillr.localhost:18444)
+//!   SHOTS_USER_ID the quickstart's user id          (default shots-demo)
+//!   SHOTS_GRID    the grid's container name         (default sigillr-screenshots-grid)
+//!   SHOTS_FORMS   on or off: also the form screens  (default off)
+//!   OUT_DIR       output folder                     (default <repo>/docs/guide/images/screens)
+//!
+//! `--check` runs no browser: it reports screenshots older than the page templates and exits 1.
+
+mod manifest;
+mod screens;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde_json::json;
+use thirtyfour::extensions::cdp::ChromeDevTools;
+use thirtyfour::prelude::*;
+use tokio::process::Command;
+
+use manifest::{Entry, Manifest};
+use screens::{Action, Persona, Screen};
+
+fn env(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = repo_root();
+    let out = PathBuf::from(env(
+        "OUT_DIR",
+        &root.join("docs/guide/images/screens").to_string_lossy(),
+    ));
+    if std::env::args().any(|a| a == "--check") {
+        let problems = manifest::check(&root, &out)?;
+        for p in &problems {
+            eprintln!("{p}");
+        }
+        std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+
+    let grid_url = env("SELENIUM_URL", "http://localhost:4444");
+    let base = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let user_id = env("SHOTS_USER_ID", "shots-demo");
+    let container = env("SHOTS_GRID", "sigillr-screenshots-grid");
+    let forms = env("SHOTS_FORMS", "off") == "on";
+
+    let tmp = out.join(".new");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+
+    let all = screens::screens(forms);
+    let mut entries = Vec::new();
+    for persona in [Persona::Registered, Persona::Newcomer, Persona::None] {
+        let mut mine: Vec<Screen> = all
+            .iter()
+            .copied()
+            .filter(|s| s.persona == persona)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        // 1280 first: the phone frame is a device override that is cleared again before a wide shot.
+        mine.sort_by_key(|s| std::cmp::Reverse(s.width));
+        swap_persona(&container, persona).await?;
+        let driver = new_session(&grid_url).await?;
+        let result = async {
+            let mut phone = false;
+            for s in &mine {
+                let entry = capture(&driver, &base, &user_id, s, &tmp, &mut phone).await?;
+                println!(
+                    "{}  {}x{}  {} bytes",
+                    entry.file, entry.width, entry.height, entry.bytes
+                );
+                entries.push(entry);
+            }
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        let _ = driver.quit().await;
+        if let Err(e) = result {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+    }
+
+    // Success: move the set into place, then the manifest.
+    std::fs::create_dir_all(&out)?;
+    for e in &entries {
+        std::fs::rename(tmp.join(&e.file), out.join(&e.file))?;
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    manifest::write(&out, &Manifest::new(manifest::pages_hash(&root)?, entries))?;
+    println!("screenshots written to {}", out.display());
+    Ok(())
+}
+
+async fn swap_persona(container: &str, persona: Persona) -> Result<()> {
+    let status = Command::new("docker")
+        .args(["exec", container, "bash", "/tmp/persona.sh", persona.name()])
+        .status()
+        .await
+        .context("running docker")?;
+    if !status.success() {
+        bail!("persona.sh {} failed in {container}", persona.name());
+    }
+    Ok(())
+}
+
+async fn new_session(grid_url: &str) -> Result<WebDriver> {
+    let mut caps = DesiredCapabilities::chrome();
+    caps.accept_insecure_certs(true)?;
+    for arg in [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--hide-scrollbars",
+        "--force-device-scale-factor=1",
+    ] {
+        caps.add_arg(arg)?;
+    }
+    WebDriver::new(grid_url, caps)
+        .await
+        .context("starting a browser session on the grid")
+}
+
+async fn wait_ready(driver: &WebDriver) -> Result<()> {
+    for _ in 0..60 {
+        let state = driver.execute("return document.readyState", vec![]).await?;
+        if state.json().as_str() == Some("complete") {
+            tokio::time::sleep(Duration::from_millis(400)).await; // fonts
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    bail!("the page did not finish loading");
+}
+
+async fn capture(
+    driver: &WebDriver,
+    base: &str,
+    user_id: &str,
+    s: &Screen,
+    out: &Path,
+    phone: &mut bool,
+) -> Result<Entry> {
+    let dev = ChromeDevTools::new(driver.handle.clone());
+    if s.width == 390 {
+        if !*phone {
+            dev.execute_cdp_with_params(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}),
+            )
+            .await?;
+            *phone = true;
+        }
+    } else {
+        if *phone {
+            dev.execute_cdp_with_params("Emulation.clearDeviceMetricsOverride", json!({}))
+                .await?;
+            *phone = false;
+        }
+        driver.set_window_rect(0, 0, 1280, 800).await?;
+    }
+    driver
+        .goto(format!("{base}{}", s.route))
+        .await
+        .with_context(|| s.file.to_string())?;
+    wait_ready(driver)
+        .await
+        .with_context(|| s.file.to_string())?;
+
+    match s.action {
+        Action::Load => {}
+        Action::Submit { field, value } => {
+            driver.find(By::Id(field)).await?.send_keys(value).await?;
+            driver
+                .find(By::Css("input[name=notice_ack]"))
+                .await?
+                .click()
+                .await?;
+            driver
+                .find(By::Css("button[type=submit]"))
+                .await?
+                .click()
+                .await?;
+            let body = driver.find(By::Css("body")).await?.text().await?;
+            if body.contains("cross_origin") {
+                bail!(
+                    "{}: the host refused the form post (browser sent Origin null): fix the form-post defect or leave SHOTS_FORMS off",
+                    s.file
+                );
+            }
+            let mut found = false;
+            for _ in 0..40 {
+                if driver.find(By::Css("[role=alert]")).await.is_ok() {
+                    found = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            if !found {
+                bail!("{}: no refusal appeared after the form post", s.file);
+            }
+            wait_ready(driver).await?;
+        }
+        Action::Click(selector) => {
+            let before = driver.title().await?;
+            driver.find(By::Css(selector)).await?.click().await?;
+            for _ in 0..40 {
+                if driver.title().await? != before {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            wait_ready(driver).await?;
+        }
+    }
+
+    if let Some(sel) = s.scroll_to {
+        driver.find(By::Css(sel)).await?.scroll_into_view().await?;
+        driver.execute("window.scrollBy(0, -16)", vec![]).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let title = driver.title().await?;
+    let text = driver.find(By::Css("body")).await?.text().await?;
+    screens::guard_page_text(s, user_id, &title, &text)?;
+    let png = driver.screenshot_as_png().await?;
+    let height = screens::guard_size(s.file, &png, s.width)?;
+    std::fs::write(out.join(s.file), &png)?;
+    Ok(Entry {
+        file: s.file.into(),
+        page: s.page.into(),
+        route: s.route.into(),
+        persona: s.persona.name().into(),
+        width: s.width,
+        height,
+        bytes: png.len() as u64,
+        sha256: manifest::sha256_hex(&png),
+    })
+}

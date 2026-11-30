@@ -1,0 +1,108 @@
+# Sigillr screenshot tool
+
+Regenerates the screenshots of the guide and the README in
+[`../../docs/guide/images/screens/`](../../docs/guide/images/screens/) by driving a real browser over a
+local quickstart instance, using a **Selenium Grid in Docker** and a small **Rust WebDriver** client
+([`thirtyfour`](https://crates.io/crates/thirtyfour)). The tool is a crate of its own, outside the
+product's workspace, so its dependencies never enter the product's build or its no-C proof.
+
+```mermaid
+flowchart LR
+  T["cargo run<br/>(this tool)"] -->|WebDriver| G["selenium/standalone-chromium<br/>(Docker, :4444)"]
+  G -->|"https, client certificate"| Q["quickstart instance<br/>(login.sigillr.localhost:18444)"]
+  G -->|screenshots| P["PNGs and manifest.json<br/>in docs/guide/images/screens/"]
+```
+
+## Prerequisites
+
+- **Docker** with Compose v2.20 or later (the grid image is pulled once, about 1 GB).
+- `openssl`, `curl` and a Rust toolchain.
+- The image `sigillr:dev`: run `make image` first.
+
+## Run it
+
+```bash
+make screenshots              # from the repository root
+# or directly:
+tools/screenshots/capture.sh
+```
+
+`capture.sh` starts the quickstart on its own port and state folder (`tools/screenshots/state`, git-ignored),
+makes a second certificate that is never registered, starts or reuses the grid, copies the certificates
+into it, runs the tool, and stops the quickstart it started. Set `SHOTS_KEEP=1` to leave it running.
+
+### Manual / debugging
+
+```bash
+docker compose -f tools/screenshots/docker-compose.yml up -d   # the grid, with the policy mounted
+cd tools/screenshots && cargo run --locked                     # capture (uses the variables below)
+docker compose -f tools/screenshots/docker-compose.yml down    # stop the grid
+```
+
+`make screenshots-check` (no browser) reports screenshots older than the page templates;
+`make screenshots-deny` runs `cargo deny` over this tool's own dependencies.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SELENIUM_URL` | `http://localhost:4444` | WebDriver endpoint of the grid |
+| `SHOTS_BASE` | `https://login.sigillr.localhost:18444` | base URL of the login host |
+| `SHOTS_USER_ID` | `shots-demo` | the quickstart's user id |
+| `SHOTS_GRID` | `sigillr-screenshots-grid` | the grid's container name |
+| `SHOTS_FORMS` | `off` | `on` also captures the two screens that submit a form |
+| `OUT_DIR` | `docs/guide/images/screens` | output folder |
+
+`capture.sh` also reads `SHOTS_PORT` (default 18444), `SIGILLR_SHOTS_IMAGE` (default `sigillr:dev`) and `SHOTS_KEEP`.
+
+## Output
+
+One PNG per screen, the viewport only, light theme, at 1280 pixels wide (800 high) or, for the sign-up, account
+and not-registered pages, 390 wide (844 high, as a phone by device metrics). Each is at most 200 KB.
+`manifest.json` lists every image with its page, route, persona, size and SHA-256, and a fingerprint of the
+templates and styles (`pages_sha256`); it holds no timestamp.
+
+| File | Page | Route | Certificate |
+|---|---|---|---|
+| `sign-up-1280.png`, `sign-up-390.png` | sign up | `/signup` | newcomer |
+| `permanence-notice-1280.png` | the notice in the sign-up form | `/signup` | newcomer |
+| `account-1280.png`, `account-390.png` | the account page | `/me` | registered |
+| `claim-a-key-1280.png` | claiming a ticket | `/keys/claim` | newcomer |
+| `two-factor-1280.png` | two-factor, not set up | `/me/2fa` | registered |
+| `passkeys-1280.png` | passkeys | `/me/passkeys` | registered |
+| `recovery-1280.png` | recover an identity | `/recover` | newcomer |
+| `not-registered-1280.png`, `not-registered-390.png` | a certificate that is not registered | `/me` | newcomer |
+| `no-certificate-1280.png` | no certificate presented | `/me` | none |
+| `sign-up-refused-1280.png`, `add-key-ticket-1280.png` | forms (`SHOTS_FORMS=on`) | `/signup`, `/me` | newcomer, registered |
+
+Only the quickstart's test identity appears. The tool refuses a page whose text holds an email address,
+a page whose title is not the one the screen expects, an image of the wrong width and one over 200 KB; if
+any screen fails nothing is written. The set-up pages that show a fresh secret are not captured.
+
+## Keep the grid running between runs
+
+The grid container is left running so reruns are fast. Stop it, and the quickstart, with:
+
+```bash
+tools/screenshots/capture.sh --down     # or: make screenshots-down
+```
+
+## How the browser presents the certificate
+
+1. The grid image is pinned by digest in `docker-compose.yml`, which is the one place `capture.sh` reads it from.
+2. A managed browser policy, `grid/policy.json`, mounted into the container, sets
+   `AutoSelectCertificateForUrls` for `https://[*.]sigillr.localhost` with an empty filter: the browser
+   presents its one certificate to the local login host without a prompt. The policy covers only those
+   hosts. Without it the first page load waits for the prompt.
+3. A persona is a PKCS#12 file copied into the container; `grid/persona.sh` leaves exactly one certificate
+   in the browser's NSS database (`registered`, `newcomer`) or none (`none`). A new WebDriver session is
+   made after each swap, because a session keeps the certificate it started with.
+4. The sessions accept the instance's self-signed server certificates (`acceptInsecureCerts`), and
+   `*.localhost` resolves to the loopback by itself, so the grid needs no host rules.
+
+## Limits
+
+- The browser's own certificate prompt is a dialog outside the page, so WebDriver cannot capture it.
+- The two form screens need the browser form-post defect fixed: a browser's form post is refused today
+  (`cross_origin`, because Chrome sends `Origin: null`). They stay off until then.
+- Only Chromium was tried. The tool is for Linux and macOS maintainers, like the quickstart script.

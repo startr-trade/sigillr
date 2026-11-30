@@ -15,6 +15,7 @@ problem and your approach first so a maintainer can say early whether it fits.
   photos or local absolute paths to code, fixtures, docs or commit messages. Test fixtures are
   synthetic.
 - Dependencies are permissively licensed and pinned.
+- Screenshots in the guide are made by `make screenshots`; do not add a hand-made image.
 
 ## Building and checking
 
