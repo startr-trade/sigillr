@@ -18,7 +18,9 @@ fi
 TAG=sigillr:dev-arm64
 
 # 1. The binary, its library and the library's package record, in the builder, as root (apt), on
-# this machine's processor; the files are handed back to the caller's user.
+# this machine's processor; the files are handed back to the caller's user. The folders are made
+# here first, so the ones the builder adds below them are the only ones it owns.
+mkdir -p prebuilt target
 docker run --rm -v "$PWD":/src -w /src \
   -v sigillr-arm64-cargo:/usr/local/cargo/registry \
   -e RUSTUP_TOOLCHAIN=1.99.0 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
