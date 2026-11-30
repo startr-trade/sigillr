@@ -136,6 +136,12 @@ fn deploy_files_carry_no_architecture() {
         architecture_findings("deploy/quickstart/compose.yaml", "    platform: linux/x\n").len(),
         1
     );
+    // the same on Windows, where the walk gives `\` paths (DEF-030 R-4)
+    let module_vars_win = r"deploy\tofu\modules\sigillr\variables.tf";
+    assert!(architecture_findings(module_vars_win, vars).is_empty());
+    let openbao_tf_win = r"deploy\tofu\modules\sigillr\openbao.tf";
+    assert!(architecture_findings(openbao_tf_win, pins).is_empty());
+    assert_eq!(architecture_findings(openbao_tf_win, &outside).len(), 1);
 }
 
 /// The body of `variable "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
