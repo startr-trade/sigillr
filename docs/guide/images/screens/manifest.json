@@ -11,8 +11,8 @@
       "persona": "registered",
       "width": 1280,
       "height": 800,
-      "bytes": 44087,
-      "sha256": "e273db6d0069f02297ce745259d41624625d8182049ce02a926447191d6bf763"
+      "bytes": 43806,
+      "sha256": "c01343e044c8f3b5ec99fbe6ec763d3de099bb76966f856afb5a172d79fb7f6d"
     },
     {
       "file": "account-390.png",
@@ -21,8 +21,8 @@
       "persona": "registered",
       "width": 390,
       "height": 844,
-      "bytes": 41523,
-      "sha256": "50adc7dc00039a2842b98ff9dbb6e3cf1c784a5a0bcee5b0978302438cb62ec8"
+      "bytes": 41280,
+      "sha256": "78896cf67d37d10d60e97062d672e308ae3ea6773495e5705bca8dde658a1570"
     },
     {
       "file": "add-key-ticket-1280.png",
@@ -31,8 +31,8 @@
       "persona": "registered",
       "width": 1280,
       "height": 800,
-      "bytes": 53584,
-      "sha256": "b73f30ddac059ff93a11919ae49fd767d2b17b2b4fb78db536bdf89511e93578"
+      "bytes": 51420,
+      "sha256": "7589aa490815c728e80f6ebd631ca60c4fff003db2dae62d4762f98887b6fab0"
     },
     {
       "file": "claim-a-key-1280.png",
@@ -41,8 +41,8 @@
       "persona": "newcomer",
       "width": 1280,
       "height": 800,
-      "bytes": 26894,
-      "sha256": "8872a728d2605293cec5a5d07ed9db112609a9df4b894b25efc10f792bdd018c"
+      "bytes": 27182,
+      "sha256": "38742ac10236c04211ac1c891893d3beb64bf3565b9f2e9dbda61463d256ed96"
     },
     {
       "file": "no-certificate-1280.png",
@@ -90,9 +90,9 @@
       "route": "/signup",
       "persona": "newcomer",
       "width": 1280,
-      "height": 800,
-      "bytes": 105506,
-      "sha256": "e2c66ef5658beefedfd3a9bbcf089193f348bf3abaa20ca6a89071183fd0be2b"
+      "height": 282,
+      "bytes": 63895,
+      "sha256": "e722b8aea4291dcba83bfd2341f10aa9166e4289c43364c9bf276fd6b350bc92"
     },
     {
       "file": "recovery-1280.png",
@@ -101,8 +101,8 @@
       "persona": "newcomer",
       "width": 1280,
       "height": 800,
-      "bytes": 65926,
-      "sha256": "425f0d182dbb9f3e0dc7c8550d6fe7fd4e76499956f7a41bc3669df2827bc927"
+      "bytes": 66218,
+      "sha256": "1671ceaae638688fbd735273827827cf75d3dc58141c47d80c5718a912a497ff"
     },
     {
       "file": "sign-up-1280.png",
@@ -111,8 +111,8 @@
       "persona": "newcomer",
       "width": 1280,
       "height": 800,
-      "bytes": 105506,
-      "sha256": "e2c66ef5658beefedfd3a9bbcf089193f348bf3abaa20ca6a89071183fd0be2b"
+      "bytes": 105769,
+      "sha256": "853017ff153c8edc6b4ab0fcd3192be9d09d53182ef8a6bf506ae68143295f53"
     },
     {
       "file": "sign-up-390.png",
@@ -121,8 +121,8 @@
       "persona": "newcomer",
       "width": 390,
       "height": 844,
-      "bytes": 81867,
-      "sha256": "4df9a613d34bf462ac5a017786a75808183e95e95784bc4592418a018e4c901d"
+      "bytes": 82138,
+      "sha256": "1929dd8cce80790462620f72b61323d2501526405a08b9513a0d2d71bdecb704"
     },
     {
       "file": "sign-up-refused-1280.png",
@@ -131,8 +131,8 @@
       "persona": "newcomer",
       "width": 1280,
       "height": 800,
-      "bytes": 109972,
-      "sha256": "83c91c392db274a2d3042e5d67ed10ca28a83313b8110c09010501aa68a4546e"
+      "bytes": 110250,
+      "sha256": "6a56b9077dca63b20ebd2d3819fded27764ecf59a09dfdba69f8a336a33392a0"
     },
     {
       "file": "two-factor-1280.png",
