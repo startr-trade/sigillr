@@ -23,7 +23,7 @@ sigillr-private = { path = "crates/sigillr-private", version = "=0.2.0" }
 sigillr-archtest = { path = "crates/sigillr-archtest" }
 sigillr-model = { path = "crates/sigillr-model", version = "=0.2.0" }
 sigillr-testkit = { path = "crates/sigillr-testkit" }
-sigillr-pg = { path = "crates/sigillr-pg" }
+sigillr-pg = { path = "crates/sigillr-pg", version = "=0.2.0" }
 sigillr-audit = { path = "crates/sigillr-audit", version = "=0.2.0" }
 sigillr-pki = { path = "crates/sigillr-pki", version = "=0.2.0" }
 sigillr-oidc = { path = "crates/sigillr-oidc", version = "=0.2.0" }

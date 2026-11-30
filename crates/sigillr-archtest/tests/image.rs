@@ -648,16 +648,48 @@ fn k8s_manifests_meet_baseline() {
         !migrate.contains("secretKeyRef"),
         "the migration Job reads a Secret into env"
     );
-    let map_refs: Vec<&str> = migrate
+    // MNT-004: exactly the four database TLS keys come from ConfigMap sigillr, where the operator
+    // (or the OpenTofu module) sets TLS once for every process; each optional, as they are
+    // unset while TLS is off. Every other key comes from sigillr-sync.
+    const TLS_KEYS: [&str; 4] = [
+        "SIGILLR_INDEX_DATABASE_TLS",
+        "SIGILLR_INDEX_DATABASE_CA_FILE",
+        "SIGILLR_PRIVATE_DATABASE_TLS",
+        "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+    ];
+    let map_refs: Vec<(&str, &str)> = migrate
         .lines()
         .filter_map(|l| l.split_once("configMapKeyRef: { name: "))
-        .map(|(_, r)| r.split([',', ' ']).next().unwrap_or(""))
+        .map(|(_, r)| {
+            let name = r.split([',', ' ']).next().unwrap_or("");
+            let key = r
+                .split_once("key: ")
+                .map_or("", |(_, k)| k.split([',', ' ', '}']).next().unwrap_or(""));
+            (name, key)
+        })
         .collect();
     assert_eq!(map_refs.len(), migrate.matches("configMapKeyRef").count());
-    assert!(
-        map_refs.iter().all(|n| *n == "sigillr-sync"),
-        "configMapKeyRef names a ConfigMap other than sigillr-sync: {map_refs:?}"
-    );
+    for (name, key) in &map_refs {
+        assert!(
+            *name == "sigillr-sync" || (*name == "sigillr" && TLS_KEYS.contains(key)),
+            "configMapKeyRef names a ConfigMap other than sigillr-sync: {name} {key}"
+        );
+    }
+    let from_sigillr: Vec<&str> = map_refs
+        .iter()
+        .filter(|(n, _)| *n == "sigillr")
+        .map(|(_, k)| *k)
+        .collect();
+    assert_eq!(from_sigillr, TLS_KEYS, "the four MNT-004 keys, each once");
+    for line in migrate
+        .lines()
+        .filter(|l| l.contains("configMapKeyRef: { name: sigillr,"))
+    {
+        assert!(
+            line.contains("optional: true"),
+            "an MNT-004 key that is not optional: {line}"
+        );
+    }
     let map_vols: Vec<&str> = volumes
         .split("configMap:")
         .skip(1)
