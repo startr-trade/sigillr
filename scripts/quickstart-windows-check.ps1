@@ -162,10 +162,11 @@ if ($onWindows -and (Test-Path -LiteralPath $gitUsr)) {
       }
       $url = "https://sigillr.localhost:${port}/"
       $ErrorActionPreference = 'Continue'
-      $code = "$(& $curlPath @base @present $url 2>$null)".Trim()
+      $curlOut = @(& $curlPath @base @present $url 2>&1 | ForEach-Object { "$_" })
+      $code = ($curlOut | Select-Object -Last 1)
       $noCert = "$(& $curlPath @base @without $url 2>$null)".Trim()
       $ErrorActionPreference = 'Stop'
-      if ($code -ne '200') { Fail "$tls curl ($curlPath) did not get 200 with its client certificate (got '$code')`n$([IO.File]::ReadAllText("$tmp/server.err"))" }
+      if ($code -ne '200') { Fail "$tls curl ($curlPath) did not get 200 with its client certificate (got '$code')`n$($curlOut -join "`n")" }
       if ($noCert -eq '200') { Fail "$tls curl ($curlPath) got 200 without a client certificate: the server did not require one" }
       [Console]::Out.WriteLine("quickstart-windows-check: $tls curl ($curlPath) presents its client certificate")
     }
