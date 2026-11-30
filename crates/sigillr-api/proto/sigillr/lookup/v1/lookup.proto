@@ -132,6 +132,10 @@ message KeyLookup {
   optional string ca_status = 15;
   // As in Key.
   google.protobuf.Timestamp ca_checked_at = 16;
+  // The key algorithm, e.g. `ssh-ed25519` (FEAT-041).
+  string algorithm = 17;
+  // `primary` (the key's own fingerprint) or `subkey` (one of its subkeys).
+  string matched_via = 18;
 }
 
 // The answer to GetIdentity.

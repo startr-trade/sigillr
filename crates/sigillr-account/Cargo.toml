@@ -29,6 +29,7 @@ sigillr-store.workspace = true
 sha1.workspace = true
 subtle.workspace = true
 sigillr-telemetry.workspace = true
+ssh-key = { workspace = true, features = ["p256", "p384", "p521", "rsa"] }
 thiserror.workspace = true
 time.workspace = true
 tokio-util.workspace = true

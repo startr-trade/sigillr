@@ -5,8 +5,6 @@
     reason = "Problem is the error the Design names; an error answer is rare and leaves at once"
 )]
 
-use std::str::FromStr;
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
@@ -17,10 +15,11 @@ use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
-use crate::answer::{CaStatus, IdentityLookup, KeyLookup, Problem};
+use crate::answer::{CaStatus, IdentityLookup, KeyLookup, MatchedVia, Problem};
 use crate::ca::CaState;
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
+use crate::key_query::parse_key_query;
 
 /// The header that names the registry commit an answer was read at.
 pub const COMMIT_HEADER: &str = "sigillr-registry-commit";
@@ -99,12 +98,40 @@ async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState>
     })
 }
 
+/// The first key a candidate names: each candidate as a key's own fingerprint, then each as a
+/// subkey (`key_alias`). No OpenPGP key can be bound yet (FTR-018), so a GPG fingerprint answers
+/// not found, and the query syntax does not change when one can. The commit is the last read's.
+async fn find_key(
+    s: &ApiState,
+    candidates: &[Fingerprint],
+) -> Result<(Option<sigillr_index::KeyAnswer>, CommitId, MatchedVia), Problem> {
+    let mut last = None;
+    for (via, fp) in candidates
+        .iter()
+        .map(|f| (MatchedVia::Primary, f))
+        .chain(candidates.iter().map(|f| (MatchedVia::Subkey, f)))
+    {
+        let (answer, commit) = match via {
+            MatchedVia::Primary => s.index.key(fp).await,
+            MatchedVia::Subkey => s.index.key_by_subkey(fp).await,
+        }
+        .map_err(|e| index_problem(&e))?;
+        if answer.is_some() {
+            return Ok((answer, commit, via));
+        }
+        last = Some(commit);
+    }
+    // parse_key_query returns at least one candidate.
+    let commit = last.ok_or_else(Problem::invalid_fingerprint)?;
+    Ok((None, commit, MatchedVia::Primary))
+}
+
 /// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
 /// `lookup` when answered (found or not found), none for a 400 or 503. REST and gRPC share it.
 pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
-    let fp = Fingerprint::from_str(fp).map_err(|_| Problem::invalid_fingerprint())?;
+    let candidates = parse_key_query(fp).map_err(|_| Problem::invalid_fingerprint())?;
     fresh(s).await?;
-    let (answer, commit) = s.index.key(&fp).await.map_err(|e| index_problem(&e))?;
+    let (answer, commit, via) = find_key(s, &candidates).await?;
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
@@ -121,6 +148,7 @@ pub(crate) async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::Found);
             let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
+            answer.matched_via = via;
             if let Some(st) = ca_state(s, &a.key).await {
                 (answer.status, answer.ca_status, answer.ca_checked_at) =
                     CaStatus::apply(answer.status, st);
@@ -177,7 +205,9 @@ pub(crate) async fn lookup_identity(
     operation_id = "get_key",
     params(
         ("fingerprint" = String, Path,
-         description = "`sha256:<64 hex>`, `sha256-<64 hex>` or bare 64 hex, case-insensitive")
+         description = "`sha256:<64 hex>`, `sha256-<64 hex>`, `ssh:<64 hex>`, `ssh-<64 hex>`, bare 64 hex, \
+                        or OpenSSH's `SHA256:<base64>`; case-insensitive except the base64. \
+                        8- and 16-hex key ids and `MD5:` are refused")
     ),
     responses(
         (status = 200, description = "The key and its identity", body = KeyLookup,
