@@ -170,7 +170,7 @@ mod tests {
                     user_id: user.clone(),
                     client_id: "client-a".to_owned(),
                     scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
-                    login_key: key.clone(),
+                    login_key: key,
                     expires_at: t + Duration::days(30),
                     resource: None,
                 },
