@@ -7,16 +7,15 @@
 use std::fmt;
 use std::future::Future;
 
-use sqlx::Postgres;
-use sqlx::pool::PoolConnection;
+use sigillr_pg::Object;
 
-use crate::{PrivateError, PrivateStore};
+use crate::{PrivateError, PrivateStore, col};
 
 /// A held advisory lock. It keeps the pool connection that holds the lock; dropping the guard
 /// runs `pg_advisory_unlock` and returns the connection (if that fails, the connection is
-/// closed, which releases the lock too).
+/// detached from the pool and dropped, which ends the session and so releases the lock too).
 pub struct AdvisoryGuard {
-    conn: Option<PoolConnection<Postgres>>,
+    conn: Option<Object>,
     name: String,
 }
 
@@ -28,12 +27,12 @@ impl AdvisoryGuard {
 
     /// Unlocks now and waits for it, rather than in the background on drop.
     pub async fn release(mut self) -> Result<(), PrivateError> {
-        let Some(mut conn) = self.conn.take() else {
+        let Some(conn) = self.conn.take() else {
             return Ok(());
         };
-        let result = unlock(&mut conn, &self.name).await;
+        let result = unlock(&conn, &self.name).await;
         if result.is_err() {
-            conn.close_on_drop();
+            drop(Object::take(conn));
         }
         result
     }
@@ -50,29 +49,29 @@ impl fmt::Debug for AdvisoryGuard {
 
 impl Drop for AdvisoryGuard {
     fn drop(&mut self) {
-        let Some(mut conn) = self.conn.take() else {
+        let Some(conn) = self.conn.take() else {
             return;
         };
         let name = std::mem::take(&mut self.name);
         match tokio::runtime::Handle::try_current() {
             Ok(rt) => {
                 rt.spawn(async move {
-                    if unlock(&mut conn, &name).await.is_err() {
-                        conn.close_on_drop();
+                    if unlock(&conn, &name).await.is_err() {
+                        drop(Object::take(conn));
                     }
                 });
             }
             // No runtime to unlock on: closing the session releases its locks.
-            Err(_) => conn.close_on_drop(),
+            Err(_) => drop(Object::take(conn)),
         }
     }
 }
 
-async fn unlock(conn: &mut PoolConnection<Postgres>, name: &str) -> Result<(), PrivateError> {
-    let held: bool = sqlx::query_scalar("SELECT pg_advisory_unlock(hashtext($1))")
-        .bind(name)
-        .fetch_one(&mut **conn)
+async fn unlock(conn: &Object, name: &str) -> Result<(), PrivateError> {
+    let st = conn
+        .prepare_cached("SELECT pg_advisory_unlock(hashtext($1))")
         .await?;
+    let held: bool = col(&conn.query_one(&st, &[&name]).await?, 0)?;
     if !held {
         tracing::warn!(lock = name, "advisory lock was not held at unlock");
     }
@@ -86,11 +85,11 @@ impl PrivateStore {
         &self,
         name: &str,
     ) -> Result<Option<AdvisoryGuard>, PrivateError> {
-        let mut conn = self.pool.acquire().await?;
-        let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
-            .bind(name)
-            .fetch_one(&mut *conn)
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached("SELECT pg_try_advisory_lock(hashtext($1))")
             .await?;
+        let got: bool = col(&conn.query_one(&st, &[&name]).await?, 0)?;
         Ok(got.then(|| AdvisoryGuard {
             conn: Some(conn),
             name: name.to_owned(),
@@ -104,11 +103,11 @@ impl PrivateStore {
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = T> + Send,
     {
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("SELECT pg_advisory_lock(hashtext($1))")
-            .bind(name)
-            .execute(&mut *conn)
+        let conn = self.pool.get().await?;
+        let st = conn
+            .prepare_cached("SELECT pg_advisory_lock(hashtext($1))")
             .await?;
+        conn.execute(&st, &[&name]).await?;
         let guard = AdvisoryGuard {
             conn: Some(conn),
             name: name.to_owned(),

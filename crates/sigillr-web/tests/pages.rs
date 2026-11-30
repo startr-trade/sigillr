@@ -52,9 +52,10 @@ impl Site {
             .ensure(registry.reader(), registry.head())
             .await
             .expect("ensure");
-        let private = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url())))
-            .await
-            .expect("private");
+        let private =
+            PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url()), db.tls()))
+                .await
+                .expect("private");
         private.migrate().await.expect("migrate");
         let clock = FixedClock::new(datetime!(2026-06-01 00:00 UTC));
         let account = AccountDeps {

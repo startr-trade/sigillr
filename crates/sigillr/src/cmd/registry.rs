@@ -235,7 +235,9 @@ const CONNECT_RETRY_MAX: Duration = Duration::from_secs(10);
 async fn connect_private(url: String) -> Result<PrivateStore, String> {
     let mut wait = CONNECT_RETRY_FIRST;
     loop {
-        match PrivateStore::connect(PrivateConfig::new(SecretString::from(url.clone()))).await {
+        // MNT-004 T6 wires SIGILLR_PRIVATE_DATABASE_TLS
+        let cfg = PrivateConfig::new(SecretString::from(url.clone()), sigillr_pg::DbTls::Off);
+        match PrivateStore::connect(cfg).await {
             Ok(p) => return Ok(p),
             Err(PrivateError::Unavailable(e)) if wait <= CONNECT_RETRY_MAX => {
                 tracing::warn!(error = %e, "private store unavailable; retrying");

@@ -5,12 +5,11 @@
 use std::str::FromStr;
 
 use sigillr_model::{Fingerprint, UserId};
+use sigillr_pg::{Pool, Row};
 use sigillr_pki::revocation::Source;
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
 
-use crate::PrivateError;
+use crate::{PrivateError, col};
 
 /// Why a key is suspended: the CA's certificateHold, or (FTR-011) a `superseded` revocation of
 /// the recorded certificate.
@@ -65,11 +64,11 @@ const COLUMNS: &str = "fingerprint, user_id, serial, hold_reason, source, held_s
 /// The `ca_holds` table.
 #[derive(Debug, Clone, Copy)]
 pub struct CaHolds<'a> {
-    pool: &'a PgPool,
+    pool: &'a Pool,
 }
 
 impl<'a> CaHolds<'a> {
-    pub(crate) fn new(pool: &'a PgPool) -> Self {
+    pub(crate) fn new(pool: &'a Pool) -> Self {
         CaHolds { pool }
     }
 
@@ -85,70 +84,79 @@ impl<'a> CaHolds<'a> {
         source: &Source,
         now: OffsetDateTime,
     ) -> Result<bool, PrivateError> {
-        let inserted: Option<bool> = sqlx::query_scalar(
-            "INSERT INTO ca_holds (fingerprint, user_id, serial, hold_reason, source, \
-             held_since, last_seen_at) \
-             SELECT fingerprint, user_id, serial, $3, $4, $5, $5 \
-             FROM revocation_inputs WHERE fingerprint = $1 AND serial = $2 \
-             ON CONFLICT (fingerprint) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at, \
-             source = EXCLUDED.source \
-             RETURNING (xmax = 0)",
-        )
-        .bind(fp.to_string())
-        .bind(serial)
-        .bind(reason.name())
-        .bind(source.name())
-        .bind(now)
-        .fetch_optional(self.pool)
-        .await?;
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "INSERT INTO ca_holds (fingerprint, user_id, serial, hold_reason, source, \
+                 held_since, last_seen_at) \
+                 SELECT fingerprint, user_id, serial, $3::text, $4::text, $5::timestamptz, \
+                 $5::timestamptz \
+                 FROM revocation_inputs WHERE fingerprint = $1 AND serial = $2 \
+                 ON CONFLICT (fingerprint) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at, \
+                 source = EXCLUDED.source \
+                 RETURNING (xmax = 0)",
+            )
+            .await?;
+        let inserted: Option<bool> = c
+            .query_opt(
+                &st,
+                &[
+                    &fp.to_string(),
+                    &serial,
+                    &reason.name(),
+                    &source.name(),
+                    &now,
+                ],
+            )
+            .await?
+            .map(|r| col(&r, 0))
+            .transpose()?;
         Ok(inserted.unwrap_or(false))
     }
 
     /// Removes `fp`'s hold; `true` if there was one.
     pub async fn lift(&self, fp: &Fingerprint) -> Result<bool, PrivateError> {
-        let n = sqlx::query("DELETE FROM ca_holds WHERE fingerprint = $1")
-            .bind(fp.to_string())
-            .execute(self.pool)
-            .await?
-            .rows_affected();
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached("DELETE FROM ca_holds WHERE fingerprint = $1")
+            .await?;
+        let n = c.execute(&st, &[&fp.to_string()]).await?;
         Ok(n > 0)
     }
 
     /// `fp`'s hold, if it has one.
     pub async fn get(&self, fp: &Fingerprint) -> Result<Option<CaHold>, PrivateError> {
         let sql = format!("SELECT {COLUMNS} FROM ca_holds WHERE fingerprint = $1");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(fp.to_string())
-            .fetch_optional(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let row = c.query_opt(sql.as_str(), &[&fp.to_string()]).await?;
         row.as_ref().map(hold_from_row).transpose()
     }
 
     /// How many keys are on hold.
     pub async fn count(&self) -> Result<u64, PrivateError> {
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ca_holds")
-            .fetch_one(self.pool)
-            .await?;
+        let c = self.pool.get().await?;
+        let st = c.prepare_cached("SELECT count(*) FROM ca_holds").await?;
+        let n: i64 = col(&c.query_one(&st, &[]).await?, 0)?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
 }
 
-fn hold_from_row(row: &PgRow) -> Result<CaHold, PrivateError> {
-    let fp: String = row.try_get("fingerprint")?;
-    let user: String = row.try_get("user_id")?;
-    let reason: String = row.try_get("hold_reason")?;
-    let source: String = row.try_get("source")?;
+fn hold_from_row(row: &Row) -> Result<CaHold, PrivateError> {
+    let fp: String = col(row, "fingerprint")?;
+    let user: String = col(row, "user_id")?;
+    let reason: String = col(row, "hold_reason")?;
+    let source: String = col(row, "source")?;
     Ok(CaHold {
         fingerprint: Fingerprint::from_str(&fp)
             .map_err(|_| PrivateError::Corrupt(format!("ca_holds fingerprint {fp:?}")))?,
         user_id: UserId::from_registry(&user)
             .map_err(|_| PrivateError::Corrupt("ca_holds user_id".into()))?,
-        serial: row.try_get("serial")?,
+        serial: col(row, "serial")?,
         hold_reason: HoldReason::from_name(&reason)
             .ok_or_else(|| PrivateError::Corrupt(format!("ca_holds hold_reason {reason:?}")))?,
         source: Source::from_name(&source)
             .ok_or_else(|| PrivateError::Corrupt(format!("ca_holds source {source:?}")))?,
-        held_since: row.try_get("held_since")?,
-        last_seen_at: row.try_get("last_seen_at")?,
+        held_since: col(row, "held_since")?,
+        last_seen_at: col(row, "last_seen_at")?,
     })
 }

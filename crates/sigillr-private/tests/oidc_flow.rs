@@ -19,9 +19,12 @@ fn now() -> OffsetDateTime {
 }
 
 async fn store(db: &TestDb) -> PrivateStore {
-    let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-        .await
-        .expect("connect");
+    let s = PrivateStore::connect(PrivateConfig::new(
+        SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .expect("connect");
     s.migrate().await.expect("migrate");
     s
 }
@@ -170,6 +173,61 @@ async fn abandoned_redemption_keeps_the_code() {
         .expect("txn");
     assert_eq!(s.delete_user(&user).await.expect("delete"), 2);
     assert_eq!(s.codes().count_for_user(&user).await.unwrap(), 0);
+}
+
+/// A redemption dropped unfinished (MNT-004) ends its session: the row lock is gone, the code is
+/// still redeemable, and no connection inside a transaction goes back to the pool.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn dropped_redemption_leaves_the_code_and_no_open_transaction() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let t = now();
+    let (user, fp) = (user_id(1), key());
+    let c = code(3, &user, &fp, t);
+    s.codes().insert(&c).await.expect("insert");
+    let r = s.codes().begin_redeem(&c.code_hash).await.unwrap().unwrap();
+    drop(r);
+
+    let watcher = db.client().await;
+    let open_tx = || async {
+        let n: i64 = watcher
+            .query_one(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()",
+                &[],
+            )
+            .await
+            .expect("pg_stat_activity")
+            .get(0);
+        n
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while open_tx().await > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the dropped redemption's session still holds a transaction"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    // Every pooled connection is outside a transaction, and the code is redeemable at once.
+    for _ in 0..8 {
+        assert_eq!(s.codes().count_for_user(&user).await.unwrap(), 1);
+    }
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        s.codes().begin_redeem(&c.code_hash),
+    )
+    .await
+    .expect("the row lock was released")
+    .unwrap()
+    .unwrap();
+    assert!(r.row().used_at.is_none(), "nothing was consumed");
+    r.complete(grant_for(&c, t), &access("jti-dropped", t), t)
+        .await
+        .expect("complete");
+    assert_eq!(open_tx().await, 0);
 }
 
 /// A transaction is taken once, by its own certificate, before it expires.

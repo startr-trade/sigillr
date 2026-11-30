@@ -192,7 +192,9 @@ pub fn run() -> ExitCode {
         }
     };
     let result = runtime.block_on(async {
-        let store = PrivateStore::connect(PrivateConfig::new(SecretString::from(url))).await?;
+        // MNT-004 T6 wires SIGILLR_PRIVATE_DATABASE_TLS
+        let cfg = PrivateConfig::new(SecretString::from(url), sigillr_pg::DbTls::Off);
+        let store = PrivateStore::connect(cfg).await?;
         store.migrate().await?;
         store.check_migrated().await
     });

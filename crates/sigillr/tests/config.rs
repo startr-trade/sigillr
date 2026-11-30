@@ -577,6 +577,7 @@ async fn service_with(
     // the index's TestDb, migrated, with the first head recorded as the test server does.
     let private = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
         secrecy::SecretString::from(db.url().to_owned()),
+        db.tls(),
     ))
     .await
     .expect("connect the private store");

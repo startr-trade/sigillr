@@ -798,6 +798,7 @@ impl Config {
             },
             private: PrivateConfig {
                 database_url: private_url?,
+                tls: sigillr_pg::DbTls::Off, // MNT-004 T6 wires SIGILLR_PRIVATE_DATABASE_TLS
                 max_connections: private_max?,
                 keep_ended_grants: keep_ended?,
             },

@@ -20,19 +20,19 @@ fn now() -> OffsetDateTime {
 }
 
 async fn store(db: &TestDb) -> PrivateStore {
-    let s = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-        .await
-        .expect("connect");
+    let s = PrivateStore::connect(PrivateConfig::new(
+        SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .expect("connect");
     s.migrate().await.expect("migrate");
     s
 }
 
-async fn raw(db: &TestDb) -> sqlx::PgConnection {
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
-        .await
-        .expect("connect");
-    sqlx::raw_sql("SET search_path = sigillr_private, pg_catalog")
-        .execute(&mut conn)
+async fn raw(db: &TestDb) -> tokio_postgres::Client {
+    let conn = db.client().await;
+    conn.batch_execute("SET search_path = sigillr_private, pg_catalog")
         .await
         .expect("search_path");
     conn
@@ -88,14 +88,12 @@ fn challenge(
     }
 }
 
-async fn rows(conn: &mut sqlx::PgConnection, table: &str, u: &UserId) -> i64 {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM {table} WHERE user_id = $1"
-    )))
-    .bind(u.as_str())
-    .fetch_one(conn)
-    .await
-    .expect("count")
+async fn rows(conn: &tokio_postgres::Client, table: &str, u: &UserId) -> i64 {
+    let sql = format!("SELECT count(*) FROM {table} WHERE user_id = $1");
+    conn.query_one(sql.as_str(), &[&u.as_str()])
+        .await
+        .expect("count")
+        .get(0)
 }
 
 #[tokio::test]
@@ -105,19 +103,18 @@ async fn passkey_tables_migrate_twice() {
     let s = store(&db).await;
     s.migrate().await.expect("migrate again");
     let sql = include_str!("../migrations/0910_passkeys.sql");
-    let mut conn = raw(&db).await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-        .execute(&mut conn)
-        .await
-        .expect("0910 runs twice");
+    let conn = raw(&db).await;
+    conn.batch_execute(sql).await.expect("0910 runs twice");
     s.check_migrated().await.expect("still migrated");
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'sigillr_private' \
-         AND table_name IN ('passkeys', 'passkey_user_handles', 'passkey_challenges')",
-    )
-    .fetch_one(&mut conn)
-    .await
-    .unwrap();
+    let n: i64 = conn
+        .query_one(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'sigillr_private' \
+             AND table_name IN ('passkeys', 'passkey_user_handles', 'passkey_challenges')",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
     assert_eq!(n, 3);
 }
 
@@ -146,11 +143,14 @@ async fn purge_removes_expired_challenges() {
     .await
     .unwrap();
     assert_eq!(s.purge(t).await.unwrap(), 1);
-    let mut conn = raw(&db).await;
-    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT challenge_sha256 FROM passkey_challenges")
-        .fetch_all(&mut conn)
+    let conn = raw(&db).await;
+    let left: Vec<Vec<u8>> = conn
+        .query("SELECT challenge_sha256 FROM passkey_challenges", &[])
         .await
-        .unwrap();
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
     assert_eq!(left, vec![vec![2u8; 32]]);
 }
 
@@ -180,17 +180,17 @@ async fn delete_user_removes_passkeys() {
     s.delete_user(&u)
         .await
         .expect("delete_user orders passkeys before second_factor");
-    let mut conn = raw(&db).await;
+    let conn = raw(&db).await;
     for table in [
         "passkeys",
         "passkey_user_handles",
         "passkey_challenges",
         "second_factor",
     ] {
-        assert_eq!(rows(&mut conn, table, &u).await, 0, "{table}");
+        assert_eq!(rows(&conn, table, &u).await, 0, "{table}");
     }
-    assert_eq!(rows(&mut conn, "passkeys", &other).await, 1);
-    assert_eq!(rows(&mut conn, "passkey_user_handles", &other).await, 1);
+    assert_eq!(rows(&conn, "passkeys", &other).await, 1);
+    assert_eq!(rows(&conn, "passkey_user_handles", &other).await, 1);
 }
 
 #[tokio::test]
@@ -222,22 +222,24 @@ async fn totp_row_delete_refused_while_passkeys_exist() {
             .await
             .unwrap()
     );
-    let mut conn = raw(&db).await;
-    let refused = sqlx::query("DELETE FROM second_factor WHERE user_id = $1")
-        .bind(u.as_str())
-        .execute(&mut conn)
+    let conn = raw(&db).await;
+    let refused = conn
+        .execute(
+            "DELETE FROM second_factor WHERE user_id = $1",
+            &[&u.as_str()],
+        )
         .await;
     assert!(
         refused.is_err(),
         "the foreign key refuses the TOTP row's delete"
     );
-    assert_eq!(rows(&mut conn, "second_factor", &u).await, 1);
+    assert_eq!(rows(&conn, "second_factor", &u).await, 1);
     // Removed passkey by passkey, the restriction lifts (the handle still anchors it).
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM passkeys WHERE user_id = $1")
-        .bind(u.as_str())
-        .fetch_one(&mut conn)
+    let id: Uuid = conn
+        .query_one("SELECT id FROM passkeys WHERE user_id = $1", &[&u.as_str()])
         .await
-        .unwrap();
+        .unwrap()
+        .get(0);
     assert!(s.passkeys().remove(&u, id).await.unwrap());
     assert!(!s.passkeys().remove(&u, id).await.unwrap());
 }

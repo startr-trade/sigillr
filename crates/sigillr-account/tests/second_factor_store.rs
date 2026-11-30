@@ -49,9 +49,12 @@ fn code_for(b32: &str, now: OffsetDateTime) -> String {
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn second_factor_service_over_the_private_store() {
     let db = TestDb::new();
-    let store = PrivateStore::connect(PrivateConfig::new(SecretString::from(db.url().to_owned())))
-        .await
-        .unwrap();
+    let store = PrivateStore::connect(PrivateConfig::new(
+        SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .unwrap();
     store.migrate().await.unwrap();
     let sealer =
         TestKms(LocalSealer::from_base64("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").unwrap());
