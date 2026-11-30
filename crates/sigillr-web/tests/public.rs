@@ -280,7 +280,10 @@ async fn home_page_has_lookup_box_and_three_links() {
         "{html}"
     );
     assert!(html.contains(r#"href="/docs">API reference"#), "{html}");
-    assert!(html.contains("/assets/sigillr-lockup-light.svg"), "{html}");
+    assert!(
+        html.contains("/assets/sigillr-lockup-compact.svg"),
+        "{html}"
+    );
     assert!(!html.contains("<script"), "{html}");
 
     // the stylesheet is served on the public host, cached for an hour
