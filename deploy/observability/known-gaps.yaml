@@ -6,4 +6,4 @@
 #     recorder: kms_error          # the `impl Metrics` fn; required for kind uncalled
 #     kind: uncalled               # uncalled | missing
 #     closed_by: FEAT-032
-gaps:
+gaps: []
