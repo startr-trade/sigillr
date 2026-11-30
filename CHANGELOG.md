@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The registry is packed again: the service packs it in-process, at start, every `SIGILLR_REGISTRY_GC_EVERY` commits and every 10 minutes (job `registry-pack`), where it used to run a `git` the image does not have. Loose copies are removed after `SIGILLR_REGISTRY_PACK_GRACE` (default 24 hours), and new metrics and the alert `RegistryPackStale` show the packing (DEF-026).
 - The sign-up, account and add-a-key pages are easier to read and use: the permanence notice shows as its paragraphs, once, below the sign-up fields; the account page says what the identity is for and what to do next and shows each key's full fingerprint; the add-a-key page shows the claim page's full address with a copy button; the identity field is labelled "User ID"; secondary text and form borders meet WCAG 2.1 AA contrast; logged-in pages share a navigation; the header uses a logo without the unreadably small tagline; and every page's footer has the permanence reminder and links to the guide and the source (FTR-020).
 - The guide's 404 page and the links built from its site URL now point to the root of `sigillr.startr.trade` (DEF-011).
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).

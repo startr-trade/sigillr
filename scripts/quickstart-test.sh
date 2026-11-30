@@ -173,6 +173,46 @@ variant="$shell"
   grep -q 'already registered' "$base/second.out" || fail "quickstart_registers_and_looks_up $variant: the rerun did not print already registered"
   echo "ok ${prefix}quickstart_registers_and_looks_up $variant"
 
+  # DEF-026 R-6: image_packs_the_registry — started again with no grace, the service packs the
+  # registry in-process (the image has no git): no loose object is left, git checks it as whole,
+  # and the published repository still clones to the same head.
+  QS_UID="$(id -u)"
+  QS_GID="$(id -g)"
+  case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+    *rootless*) QS_UID=0; QS_GID=0 ;;
+  esac
+  QS_DB_PASSWORD="$(cat "$dir/secrets/db-password")"
+  export QS_DIR="$dir" QS_PORT="$port" QS_IMAGE="$image" QS_UID QS_GID QS_DB_PASSWORD
+  QS_PACK_GRACE=0s docker compose -p "$project" -f "$compose" up -d --force-recreate --no-deps sigillr \
+    >/dev/null 2>"$base/pack.err" || { cat "$base/pack.err" >&2; fail "image_packs_the_registry $variant: the restart failed"; }
+  loose_left() { find "$dir/registry/objects" -mindepth 2 -path "$dir/registry/objects/[0-9a-f][0-9a-f]/*" -type f | wc -l; }
+  deadline=$(( $(date +%s) + 60 ))
+  until [ "$(loose_left)" -eq 0 ]; do
+    [ "$(date +%s)" -lt "$deadline" ] ||
+      { docker compose -p "$project" -f "$compose" logs --tail 40 sigillr >&2 || true
+        fail "image_packs_the_registry $variant: $(loose_left) loose objects left after 60 s"; }
+    sleep 2
+  done
+  git -C "$dir/registry" fsck --strict >/dev/null 2>"$base/fsck.err" ||
+    { cat "$base/fsck.err" >&2; fail "image_packs_the_registry $variant: git fsck --strict failed"; }
+  counts="$(git -C "$dir/registry" count-objects -v)"
+  printf '%s\n' "$counts" | grep -qx 'count: 0' || fail "image_packs_the_registry $variant: loose objects left: $counts"
+  [ "$(printf '%s\n' "$counts" | sed -n 's/^packs: //p')" -ge 1 ] || fail "image_packs_the_registry $variant: no pack: $counts"
+  deadline=$(( $(date +%s) + 60 ))
+  until code="$(curl -sS --noproxy '*' --resolve "sigillr.localhost:$port:127.0.0.1" --cacert "$dir/tls/public.crt" \
+      -o /dev/null -w '%{http_code}' "https://sigillr.localhost:$port/v1/identities/$user_id" 2>/dev/null)" && [ "$code" = 200 ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || fail "image_packs_the_registry $variant: GET /v1/identities/$user_id answered ${code:-nothing}"
+    sleep 2
+  done
+  env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
+    GIT_SSL_CAINFO="$dir/tls/public.crt" GIT_TERMINAL_PROMPT=0 \
+    git -c "http.curloptResolve=sigillr.localhost:$port:127.0.0.1" \
+    clone -q "https://sigillr.localhost:$port/registry.git" "$base/clone" 2>"$base/clone.err" ||
+    { cat "$base/clone.err" >&2; fail "image_packs_the_registry $variant: git clone of /registry.git failed"; }
+  [ "$(git -C "$base/clone" rev-parse HEAD)" = "$(git -C "$dir/registry" rev-parse refs/heads/main)" ] ||
+    fail "image_packs_the_registry $variant: the clone's head is not the registry's"
+  echo "ok ${prefix}image_packs_the_registry $variant"
+
   # R-2: quickstart_stays_local — exactly the documented files, with their modes.
   if ! diff <(expected_listing | LC_ALL=C sort) <(state_listing "$dir") >"$base/listing.diff"; then
     cat "$base/listing.diff" >&2

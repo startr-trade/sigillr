@@ -10,6 +10,7 @@ readme = "README.md"
 
 [dependencies]
 gix.workspace = true
+gix-pack.workspace = true
 sigillr-telemetry.workspace = true
 sigillr-model.workspace = true
 ssh-key.workspace = true
