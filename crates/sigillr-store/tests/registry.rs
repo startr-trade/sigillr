@@ -677,3 +677,65 @@ fn revoke_records_revocation_metric() {
         "{seen:?}"
     );
 }
+
+/// DEF-027 R-6: each commit records the time it held the writer in the histogram
+/// `sigillr.registry.commit.duration`, labelled `result=committed`, with the fourteen designed
+/// boundaries; a commit its edit refused wrote nothing and records nothing.
+#[test]
+fn registry_commit_duration_is_recorded() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(
+            PeriodicReader::builder(exporter.clone())
+                .with_interval(std::time::Duration::from_secs(3600))
+                .build(),
+        )
+        .build();
+    let mut tr = TempRegistry::new();
+    tr.registry_mut()
+        .set_metrics(sigillr_telemetry::Metrics::new(&provider.meter("sigillr")));
+    let reg = tr.registry();
+    let first = register_request(1, NOW);
+    let alice = first.user_id.clone();
+    reg.register(first, NOW).unwrap();
+    reg.register(register_request(2, NOW), NOW).unwrap();
+    // refused by its edit: nothing written, nothing recorded
+    assert!(
+        reg.commit(&alice, NOW, |e| e.require(&Precondition::IdentityAbsent))
+            .is_err()
+    );
+
+    provider.force_flush().unwrap();
+    let rm = exporter.get_finished_metrics().unwrap().pop().unwrap();
+    let mut points = Vec::new();
+    for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+        if m.name() != sigillr_telemetry::REGISTRY_COMMIT_DURATION {
+            continue;
+        }
+        assert_eq!(m.unit(), "s");
+        let AggregatedMetrics::F64(MetricData::Histogram(h)) = m.data() else {
+            panic!("{} is not an f64 histogram", m.name());
+        };
+        for p in h.data_points() {
+            let attrs: Vec<(String, String)> = p
+                .attributes()
+                .map(|kv| (kv.key.as_str().to_string(), kv.value.as_str().to_string()))
+                .collect();
+            let bounds: Vec<f64> = p.bounds().collect();
+            points.push((attrs, p.count(), p.sum(), bounds));
+        }
+    }
+    assert_eq!(points.len(), 1, "{points:?}");
+    let (attrs, count, sum, bounds) = &points[0];
+    assert_eq!(attrs, &[("result".to_string(), "committed".to_string())]);
+    assert_eq!(*count, 2);
+    assert!(*sum > 0.0, "sum {sum}");
+    assert_eq!(
+        bounds,
+        &sigillr_telemetry::REGISTRY_COMMIT_BOUNDARIES.to_vec()
+    );
+}

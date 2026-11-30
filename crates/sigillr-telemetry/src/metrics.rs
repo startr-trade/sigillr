@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Meter};
+use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, CLASS, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome,
-    KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RateClass,
-    RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind,
-    active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, EVENT, HoldEvent, KEY, KIND,
+    KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME,
+    RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind,
+    TokenKind, active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -66,6 +66,16 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
+/// DEF-027: the time a registry commit holds the writer.
+pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
+
+/// The bucket boundaries of [`REGISTRY_COMMIT_DURATION`], in seconds: fine steps between 10 and
+/// 100 ms, where local disk, block volumes and packed commits are told apart, and room to 2.5 s
+/// for network file storage.
+pub const REGISTRY_COMMIT_BOUNDARIES: [f64; 14] = [
+    0.0025, 0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5,
+];
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -94,6 +104,7 @@ struct Instruments {
     reports: Counter<u64>,
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
+    registry_commit: Histogram<f64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -308,6 +319,12 @@ impl Metrics {
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
                 .build(),
+            registry_commit: meter
+                .f64_histogram(REGISTRY_COMMIT_DURATION)
+                .with_unit("s")
+                .with_description("Time a registry commit holds the writer")
+                .with_boundaries(REGISTRY_COMMIT_BOUNDARIES.to_vec())
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -493,6 +510,17 @@ impl Metrics {
     pub fn hold_event(&self, event: HoldEvent) {
         if let Some(i) = &self.inner {
             i.ca_hold_events.add(1, &hold_attrs(event));
+        }
+    }
+
+    /// A registry commit ended after holding the writer for `took` (not primed: the series
+    /// appear at the first commit).
+    pub fn registry_commit(&self, took: Duration, result: CommitResult) {
+        if let Some(i) = &self.inner {
+            i.registry_commit.record(
+                took.as_secs_f64(),
+                &[KeyValue::new(RESULT, result.as_str())],
+            );
         }
     }
 

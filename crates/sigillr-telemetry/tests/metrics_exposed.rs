@@ -15,12 +15,13 @@ use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
-    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, HoldEvent, INDEX_REBUILD_DURATION,
-    INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation, LOGOUT_DELIVERIES,
-    LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES, REGISTRATIONS,
-    REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED, REVOCATION_CHECKS,
-    REVOCATIONS, RecoveryResult, RegistrationOutcome, RevokedBy, SECOND_FACTOR_RENEWALS,
-    TOKEN_REVOCATIONS, Telemetry, TelemetryConfig, TokenKind,
+    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, CommitResult, HoldEvent,
+    INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation,
+    LOGOUT_DELIVERIES, LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES,
+    REGISTRATIONS, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION, REGISTRY_REHASH_DURATION,
+    REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED, REVOCATION_CHECKS, REVOCATIONS,
+    RecoveryResult, RegistrationOutcome, RevokedBy, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
+    Telemetry, TelemetryConfig, TokenKind,
 };
 use tonic::{Request, Response, Status};
 
@@ -84,6 +85,7 @@ fn shapes(r: &ExportMetricsServiceRequest) -> Vec<(String, String, &'static str)
             let kind = match &m.data {
                 Some(Data::Sum(s)) if s.is_monotonic => "sum",
                 Some(Data::Gauge(_)) => "gauge",
+                Some(Data::Histogram(_)) => "histogram",
                 _ => "other",
             };
             (m.name.clone(), m.unit.clone(), kind)
@@ -155,6 +157,7 @@ async fn metrics_exposed() {
     m.hold_event(HoldEvent::Held);
     m.kms_error(KmsOperation::Seal);
     m.recovery(RecoveryResult::Lapsed);
+    m.registry_commit(Duration::from_millis(40), CommitResult::Committed);
     telemetry.shutdown().await;
 
     let requests = stub.0.lock().unwrap().clone();
@@ -229,8 +232,40 @@ async fn metrics_exposed() {
             "s".to_owned(),
             "gauge",
         ),
+        // DEF-027
+        (
+            REGISTRY_COMMIT_DURATION.to_owned(),
+            "s".to_owned(),
+            "histogram",
+        ),
     ];
     expected.sort();
+    // DEF-027: one commit duration, labelled by result, in the designed buckets.
+    let commit_points: Vec<_> = last
+        .resource_metrics
+        .iter()
+        .flat_map(|rm| &rm.scope_metrics)
+        .flat_map(|sm| &sm.metrics)
+        .filter(|m| m.name == REGISTRY_COMMIT_DURATION)
+        .filter_map(|m| match &m.data {
+            Some(Data::Histogram(h)) => Some(h.data_points.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(commit_points.len(), 1, "{commit_points:?}");
+    let p = &commit_points[0];
+    assert_eq!(p.count, 1);
+    assert_eq!(p.explicit_bounds, REGISTRY_COMMIT_BOUNDARIES.to_vec());
+    assert_eq!(p.attributes.len(), 1);
+    assert_eq!(p.attributes[0].key, "result");
+    assert_eq!(
+        p.attributes[0]
+            .value
+            .as_ref()
+            .and_then(|v| v.value.as_ref()),
+        Some(&any_value::Value::StringValue("committed".to_owned()))
+    );
     assert_eq!(shapes(last), expected);
     assert!(
         sum_points(last, REGISTRATIONS).contains(&(pairs(&[("outcome", "accepted")]), 1)),

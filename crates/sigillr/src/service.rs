@@ -376,7 +376,7 @@ impl Service {
         // token or its file's contents).
         match (&transit, &sf.transit) {
             (Some(_), Some(tc)) => tracing::info!(
-                host = tc.addr.host_str().unwrap_or(""),
+                host = %tc.addr.host_str().unwrap_or(""),
                 mount = %tc.mount,
                 key = %tc.key,
                 "two-factor available: TOTP secrets and passkeys are sealed by the Transit engine"

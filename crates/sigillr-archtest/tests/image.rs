@@ -1688,7 +1688,7 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
             "envs/example: {name} must default to false"
         );
         assert!(
-            tfvars.contains(&format!("{name}"))
+            tfvars.contains(name)
                 && tfvars
                     .lines()
                     .any(|l| l.starts_with(name) && l.trim_end().ends_with("= false")),
