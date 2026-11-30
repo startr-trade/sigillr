@@ -192,23 +192,24 @@ fn state(path: &Path) -> (Vec<(ObjectId, ObjectId)>, Vec<String>, String, String
 #[test]
 fn pack_never_changes_history_or_refs() {
     let mut tr = TempRegistry::new();
-    let reg = open_with(
-        &mut tr,
-        PackPolicy {
-            batch_objects: 100,
-            ..no_grace()
-        },
-    );
-    register_n(&reg, 60, NOW);
-    let before = state(tr.path());
+    let reg = open_with(&mut tr, no_grace());
+    // two packs of about the same size, so a geometric merge takes both
+    for i in 1..=30 {
+        reg.register(register_request(i, NOW), NOW)
+            .expect("register");
+    }
     reg.housekeep().expect("first pass");
+    for i in 31..=60 {
+        reg.register(register_request(i, NOW), NOW)
+            .expect("register");
+    }
+    let before = state(tr.path());
     reg.housekeep().expect("second pass");
-    assert!(packs(tr.path()).len() >= 2, "several batch packs");
+    assert_eq!(packs(tr.path()).len(), 2, "two batch packs");
     drop(reg);
     let reg = open_with(
         &mut tr,
         PackPolicy {
-            batch_objects: 100,
             merge_min_age: Duration::ZERO,
             ..no_grace()
         },
