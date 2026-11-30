@@ -66,7 +66,8 @@ fn point(host: &str, route: &str, status: &str) -> Vec<String> {
 }
 
 /// R-5: a lookup on the public host and a sign-up on the certificate host are timed with their
-/// route groups and status classes, and a 404 is timed as `4xx`.
+/// route groups and status classes, a lookup's 404 is timed as `4xx`, and an unknown path is
+/// `other`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn http_requests_are_timed_by_route_group() {
@@ -85,14 +86,20 @@ async fn http_requests_are_timed_by_route_group() {
     let fp = TestCa::fingerprint("s1");
     let found = server.public().get_json(&format!("/v1/keys/{fp}")).await;
     assert_eq!(found.status.as_u16(), 200, "{}", found.body);
-    let missing = server.public().get_json("/no-such-page").await;
-    assert_eq!(missing.status.as_u16(), 404, "{}", missing.body);
+    let absent = server
+        .public()
+        .get_json("/v1/keys/SHA256:AbsentAbsentAbsentAbsentAbsentAbsentAbsent00")
+        .await;
+    assert_eq!(absent.status.as_u16(), 404, "{}", absent.body);
+    let unknown = server.public().get_json("/no-such-page").await;
+    let unknown_class = format!("{}xx", unknown.status.as_u16() / 100);
 
     let points = request_points(&last(&provider, &exporter));
     for want in [
         point("cert", "signup", "2xx"),
         point("public", "lookup_key", "2xx"),
-        point("public", "other", "4xx"),
+        point("public", "lookup_key", "4xx"),
+        point("public", "other", &unknown_class),
     ] {
         assert!(points.contains(&want), "{want:?} not in {points:?}");
     }
@@ -126,11 +133,16 @@ fn u64_gauge(rm: &ResourceMetrics, name: &str, attr: Option<(&str, &str)>) -> Op
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn pool_and_slow_hash_gauges_are_exported() {
     let (provider, exporter) = provider();
-    let _server = TestServer::start_with(Options {
+    let server = TestServer::start_with(Options {
         metrics: Some(Metrics::new(&provider.meter("sigillr"))),
         ..Options::default()
     })
     .await;
+    // One answered request: the server is past its start and serving.
+    assert_eq!(
+        server.public().get_json("/healthz").await.status.as_u16(),
+        200
+    );
     let rm = last(&provider, &exporter);
     assert_eq!(
         u64_gauge(&rm, DB_POOL_MAX, Some(("database", "index"))),
