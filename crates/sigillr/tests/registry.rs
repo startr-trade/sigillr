@@ -85,6 +85,7 @@ fn registry_init_if_absent_is_idempotent() {
             .env_remove("SIGILLR_REGISTRY_PATH")
             .env_remove("SIGILLR_PRIVATE_DATABASE_URL_FILE")
             .env("SIGILLR_PRIVATE_DATABASE_URL", db.url())
+            .env("SIGILLR_PRIVATE_DATABASE_TLS", "off")
             .output()
             .expect("sigillr binary runs")
     };

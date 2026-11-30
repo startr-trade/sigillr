@@ -232,7 +232,7 @@ impl Service {
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
         let index_cfg = sigillr_index::IndexConfig {
             database_url: config.index.database_url.clone(),
-            tls: sigillr_pg::DbTls::Off, // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
+            tls: config.index.tls.clone(),
             max_connections: config.index.max_connections,
             follow_interval: config.index.follow_interval,
             catchup_timeout: config.index.catchup_timeout,

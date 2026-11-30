@@ -21,15 +21,20 @@ never swaps, so a running service is not disturbed; the new version swaps the sc
 starts. Running it twice is safe.
 
 ```sh
-SIGILLR_INDEX_DATABASE_URL=postgres://… sigillr index prepare --from /var/lib/sigillr/registry
+SIGILLR_INDEX_DATABASE_URL=postgres://… SIGILLR_INDEX_DATABASE_CA_FILE=/run/sigillr-db-ca/ca.crt \
+  sigillr index prepare --from /var/lib/sigillr/registry
 sigillr index status    # live and next schema hashes, the commit, the lag behind the head
 ```
 
-Both commands read `SIGILLR_INDEX_DATABASE_URL` and take the registry from `--from` or
+Both commands read `SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_INDEX_DATABASE_TLS` (`verify-full`
+unless set to `off`) and, while it is `verify-full`, `SIGILLR_INDEX_DATABASE_CA_FILE` (see
+[TLS to PostgreSQL](configuration.md#tls-to-postgresql)). They take the registry from `--from` or
 `SIGILLR_REGISTRY_PATH`.
 
 `sigillr migrate`, the migration job's command, applies the private-store migrations and then
-pre-builds the index from one registry source:
+pre-builds the index from one registry source. It reads the same TLS settings as the service for
+each database it reaches: `SIGILLR_PRIVATE_DATABASE_TLS` and `SIGILLR_PRIVATE_DATABASE_CA_FILE`,
+and, when it pre-builds, `SIGILLR_INDEX_DATABASE_TLS` and `SIGILLR_INDEX_DATABASE_CA_FILE`:
 
 - `SIGILLR_SYNC_UPSTREAM` set: a verified copy of the registry, fetched from the running instance
   like any outsider would (`sigillr sync`, see [Verifying the registry](verifying-the-registry.md)).

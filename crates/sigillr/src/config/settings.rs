@@ -98,6 +98,8 @@ pub static SETTINGS: &[Setting] = &[
     s("index connections", "SIGILLR_INDEX_MAX_CONNECTIONS", Kind::Count, Value("10"), false, "FEAT-012"),
     s("index follow interval", "SIGILLR_INDEX_FOLLOW_INTERVAL", Kind::Duration, Value("5s"), false, "FEAT-012"),
     s("index catch-up timeout", "SIGILLR_INDEX_CATCHUP_TIMEOUT", Kind::Duration, Value("2s"), false, "FEAT-012"),
+    s("index database TLS", "SIGILLR_INDEX_DATABASE_TLS", Kind::Text, Value("verify-full"), false, "MNT-004"),
+    s("index database CA certificates", "SIGILLR_INDEX_DATABASE_CA_FILE", Kind::Path, Unset, false, "MNT-004"), // required while the TLS row is verify-full
     s("registry clone address", "SIGILLR_SYNC_UPSTREAM", Kind::Url, Unset, false, "FTR-008"),
     s("pinned registry instance", "SIGILLR_SYNC_INSTANCE", Kind::Origin, Unset, false, "FTR-008"),
     s("pinned registry signers", "SIGILLR_SYNC_TRUSTED_SIGNERS", Kind::Path, Unset, false, "FTR-008"),
@@ -111,6 +113,8 @@ pub static SETTINGS: &[Setting] = &[
     s("private store database", "SIGILLR_PRIVATE_DATABASE_URL", Kind::SecretUrl, Required, true, "FEAT-014"),
     s("private store connections", "SIGILLR_PRIVATE_MAX_CONNECTIONS", Kind::Count, Value("5"), false, "FEAT-014"),
     s("ended authorisations kept", "SIGILLR_PRIVATE_KEEP_ENDED_GRANTS", Kind::Duration, Value("30d"), false, "FEAT-014"),
+    s("private store database TLS", "SIGILLR_PRIVATE_DATABASE_TLS", Kind::Text, Value("verify-full"), false, "MNT-004"),
+    s("private store database CA certificates", "SIGILLR_PRIVATE_DATABASE_CA_FILE", Kind::Path, Unset, false, "MNT-004"), // required while the TLS row is verify-full
     s("public origin (OIDC issuer)", "SIGILLR_PUBLIC_ORIGIN", Kind::Origin, Required, false, "FEAT-018"),
     s("listen address", "SIGILLR_LISTEN", Kind::SocketAddr, Value("0.0.0.0:8443"), false, "FEAT-016"),
     s("certificate host origin", "SIGILLR_CERT_ORIGIN", Kind::Origin, Unset, false, "FEAT-016"),
