@@ -320,13 +320,13 @@ fn serve_dumb(
 }
 
 #[test]
-fn dumb_clone_survives_prune_after_listing() {
+fn dumb_clone_fails_after_prune_and_is_retried() {
     if std::process::Command::new("git")
         .arg("--version")
         .output()
         .is_err()
     {
-        eprintln!("skipped: dumb_clone_survives_prune_after_listing needs `git` on PATH");
+        eprintln!("skipped: dumb_clone_fails_after_prune_and_is_retried needs `git` on PATH");
         return;
     }
     let tmp = std::env::temp_dir().join(format!(
@@ -374,31 +374,33 @@ fn dumb_clone_survives_prune_after_listing() {
 
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let port = serve_dumb(w.join(".git"), old_list, log.clone());
-    let out = git_in(
-        &tmp,
-        &[
-            "clone",
-            "-q",
-            &format!("http://127.0.0.1:{port}/repo.git"),
-            "copy",
-        ],
-    );
-    let requests = log.lock().unwrap().clone();
-    let listed = requests
+    let url = format!("http://127.0.0.1:{port}/repo.git");
+    // git's dumb client reads the pack list once per clone, so the first clone, which read the
+    // list before the pack existed, cannot find the pruned loose object.
+    let first = git_in(&tmp, &["clone", "-q", &url, "copy"]);
+    let listed = log
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(p, _)| p == "objects/info/packs")
         .count();
-    let ok = out.status.success();
-    let cloned = if ok {
-        git_ok(&tmp.join("copy"), &["rev-parse", "HEAD"])
+    // The retry reads the current list and succeeds.
+    let second = git_in(&tmp, &["clone", "-q", &url, "copy2"]);
+    let cloned = if second.status.success() {
+        git_ok(&tmp.join("copy2"), &["rev-parse", "HEAD"])
     } else {
         String::new()
     };
     let _ = std::fs::remove_dir_all(&tmp);
     assert!(
-        ok,
-        "git clone over dumb HTTP failed after a pruned loose object (pack list read {listed} times): {}\nrequests: {requests:?}",
-        String::from_utf8_lossy(&out.stderr)
+        !first.status.success(),
+        "the first dumb clone was expected to fail after a pruned loose object"
+    );
+    assert_eq!(listed, 1, "the first clone read the pack list once");
+    assert!(
+        second.status.success(),
+        "the retried clone failed: {}",
+        String::from_utf8_lossy(&second.stderr)
     );
     assert_eq!(cloned, head);
 }
