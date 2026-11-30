@@ -29,7 +29,8 @@ tools/screenshots/capture.sh
 
 `capture.sh` starts the quickstart on its own port and state folder (`tools/screenshots/state`, git-ignored),
 makes a second certificate that is never registered, starts or reuses the grid, copies the certificates
-into it, runs the tool, and stops the quickstart it started. Set `SHOTS_KEEP=1` to leave it running.
+into it, runs the tool, and on every exit, success or failure, stops the grid and the quickstart it started (one that
+was already running is left alone). Set `SHOTS_KEEP=1` to leave both running.
 
 ### Manual / debugging
 
@@ -82,7 +83,8 @@ any screen fails nothing is written. The set-up pages that show a fresh secret a
 
 ## Keep the grid running between runs
 
-The grid container is left running so reruns are fast. Stop it, and the quickstart, with:
+By default the grid and the quickstart a run started are stopped when it ends. With `SHOTS_KEEP=1` they stay
+up so reruns are fast. Stop them with:
 
 ```bash
 tools/screenshots/capture.sh --down     # or: make screenshots-down
