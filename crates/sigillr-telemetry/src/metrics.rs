@@ -7,9 +7,10 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KmsOperation, LogoutResult,
-    LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RecoveryResult, RegistrationOutcome,
-    RevokedBy, SOURCE, TokenKind, active_as_str,
+    ACTIVE, BY, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome,
+    KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME, RESULT,
+    RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind,
+    active_as_str,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -42,6 +43,10 @@ pub const CA_HOLD_EVENTS: &str = "sigillr.ca.hold_events";
 pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 /// `sigillr.recoveries` (`sigillr_recoveries_total`).
 pub const RECOVERIES: &str = "sigillr.recoveries";
+/// `sigillr.key.bind` (`sigillr_key_bind_total`), FEAT-041.
+pub const KEY_BINDS: &str = "sigillr.key.bind";
+/// `sigillr.key.challenge` (`sigillr_key_challenge_total`), FEAT-041.
+pub const KEY_CHALLENGES: &str = "sigillr.key.challenge";
 /// `sigillr.audit.spool_bytes` (`sigillr_audit_spool_bytes`), FTR-001.
 pub const AUDIT_SPOOL_BYTES: &str = "sigillr.audit.spool_bytes";
 /// `sigillr.audit.oldest_unuploaded_age` (`sigillr_audit_oldest_unuploaded_age_seconds`), FTR-001.
@@ -70,6 +75,8 @@ struct Instruments {
     ca_hold_events: Counter<u64>,
     kms_errors: Counter<u64>,
     recoveries: Counter<u64>,
+    key_binds: Counter<u64>,
+    key_challenges: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
     audit_oldest_age: Gauge<f64>,
     registry_verified: Gauge<u64>,
@@ -135,6 +142,17 @@ fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
 
 fn recovery_attrs(result: RecoveryResult) -> [KeyValue; 1] {
     [KeyValue::new(RESULT, result.as_str())]
+}
+
+fn key_bind_attrs(kind: SigningKeyKind, outcome: KeyBindOutcome) -> [KeyValue; 2] {
+    [
+        KeyValue::new(KIND, kind.as_str()),
+        KeyValue::new(OUTCOME, outcome.as_str()),
+    ]
+}
+
+fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
+    [KeyValue::new(KIND, kind.as_str())]
 }
 
 impl Metrics {
@@ -218,6 +236,16 @@ impl Metrics {
                 .with_unit("{recovery}")
                 .with_description("Account recoveries, by stage")
                 .build(),
+            key_binds: meter
+                .u64_counter(KEY_BINDS)
+                .with_unit("{bind}")
+                .with_description("Signing-key binds by challenge, by key kind and outcome")
+                .build(),
+            key_challenges: meter
+                .u64_counter(KEY_CHALLENGES)
+                .with_unit("{challenge}")
+                .with_description("Signing-key challenges issued, by key kind")
+                .build(),
             audit_spool_bytes: meter
                 .f64_gauge(AUDIT_SPOOL_BYTES)
                 .with_unit("By")
@@ -281,6 +309,12 @@ impl Metrics {
         }
         for r in RecoveryResult::ALL {
             i.recoveries.add(0, &recovery_attrs(r));
+        }
+        for k in SigningKeyKind::ALL {
+            for o in KeyBindOutcome::ALL {
+                i.key_binds.add(0, &key_bind_attrs(k, o));
+            }
+            i.key_challenges.add(0, &key_challenge_attrs(k));
         }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
@@ -433,6 +467,20 @@ impl Metrics {
             i.recoveries.add(1, &recovery_attrs(result));
         }
     }
+
+    /// A signing-key bind by challenge ended (FEAT-041).
+    pub fn key_bind(&self, kind: SigningKeyKind, outcome: KeyBindOutcome) {
+        if let Some(i) = &self.inner {
+            i.key_binds.add(1, &key_bind_attrs(kind, outcome));
+        }
+    }
+
+    /// A signing-key challenge was issued (FEAT-041).
+    pub fn key_challenge(&self, kind: SigningKeyKind) {
+        if let Some(i) = &self.inner {
+            i.key_challenges.add(1, &key_challenge_attrs(kind));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -527,6 +575,12 @@ mod tests {
         for r in RecoveryResult::ALL {
             m.recovery(r);
         }
+        for k in SigningKeyKind::ALL {
+            for o in KeyBindOutcome::ALL {
+                m.key_bind(k, o);
+            }
+            m.key_challenge(k);
+        }
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -542,6 +596,8 @@ mod tests {
             .chain(HoldEvent::ALL.iter().map(|v| v.as_str()))
             .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
+            .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
+            .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
