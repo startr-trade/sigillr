@@ -1925,3 +1925,81 @@ fn configmap_key_refs_resolve_or_are_optional() {
     }
     assert!(refs > 0, "found no configMapKeyRef to ConfigMap sigillr");
 }
+
+/// DEF-027 R-2. The module takes a Transit engine: `transit_addr` (default empty, https only),
+/// `transit_secret_name` and `transit_ca_configmap`; it writes the Transit rows only from the
+/// engine's address, warns at plan time without one (a `check`), and outputs
+/// `two_factor_available`; the Deployment mounts the optional token Secret where the token row
+/// points; the Secrets example shows Secret `sigillr-transit` with an empty `token`.
+#[test]
+fn tofu_module_wires_transit() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let addr = tf_variable(&vars, "transit_addr").expect("variable transit_addr");
+    assert!(addr.contains("default     = \"\""), "transit_addr must default to empty");
+    assert!(
+        addr.contains("startswith(var.transit_addr, \"https://\")")
+            && addr.contains("transit_addr must be an https address"),
+        "transit_addr must be validated as https"
+    );
+    for name in ["transit_secret_name", "transit_ca_configmap"] {
+        assert!(tf_variable(&vars, name).is_some(), "the module lacks {name}");
+    }
+
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    let rows_at = main.find("transit_rows = ").expect("local transit_rows");
+    let rows = &main[rows_at..main[rows_at..].find("\n\n").map_or(main.len(), |e| rows_at + e)];
+    assert!(
+        rows.contains("local.transit_addr == \"\" ? {} :"),
+        "transit_rows must be empty without an engine: {rows}"
+    );
+    for row in [
+        "SIGILLR_TRANSIT_ADDR       = local.transit_addr",
+        "SIGILLR_TRANSIT_TOKEN_FILE = \"/run/secrets/sigillr-transit/token\"",
+        "SIGILLR_TRANSIT_CA_FILE = \"/run/sigillr-transit-ca/ca.crt\"",
+    ] {
+        assert!(rows.contains(row), "transit_rows lacks `{row}`");
+    }
+    assert!(
+        main.contains("local.database_tls_rows, local.transit_rows)"),
+        "the ConfigMap does not take transit_rows"
+    );
+    let check = main
+        .split("check \"two_factor\" {")
+        .nth(1)
+        .expect("a check block for two-factor");
+    assert!(check.contains("transit_addr"), "the check must name transit_addr");
+
+    let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
+    assert!(
+        outputs.contains("output \"two_factor_available\""),
+        "outputs.tf lacks two_factor_available"
+    );
+
+    let deployment = read("deploy/k8s/deployment.yaml");
+    assert!(
+        deployment.contains(
+            "            - { name: transit, mountPath: /run/secrets/sigillr-transit, readOnly: true }"
+        ),
+        "the Deployment does not mount the token where SIGILLR_TRANSIT_TOKEN_FILE points"
+    );
+    let volume = deployment
+        .split("        - name: transit\n")
+        .nth(1)
+        .expect("volume transit");
+    let volume: String = volume.lines().take(4).collect::<Vec<_>>().join("\n");
+    assert!(
+        volume.contains("secretName: sigillr-transit") && volume.contains("optional: true"),
+        "volume transit must be the optional Secret sigillr-transit: {volume}"
+    );
+
+    let example = read("deploy/k8s/secrets.example.yaml");
+    let secret = example
+        .split("\n---\n")
+        .find(|d| d.contains("  name: sigillr-transit\n"))
+        .expect("secrets.example.yaml shows Secret sigillr-transit");
+    assert!(secret.contains("kind: Secret"), "sigillr-transit must be a Secret");
+    assert!(
+        secret.contains("  token: \"\""),
+        "Secret sigillr-transit must show key token with no value"
+    );
+}

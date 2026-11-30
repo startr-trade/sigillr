@@ -110,3 +110,21 @@ variable "generated_secret_name" {
   type        = string
   default     = "sigillr-generated"
 }
+
+variable "transit_addr" {
+  description = "The Transit engine's https:// address (OpenBao or Vault), for two-factor, recovery codes and passkeys; empty means none (a plan-time warning says so)."
+  type        = string
+  default     = ""
+}
+
+variable "transit_secret_name" {
+  description = "The Secret holding the Transit token (key token), created beforehand and kept fresh."
+  type        = string
+  default     = "sigillr-transit"
+}
+
+variable "transit_ca_configmap" {
+  description = "The ConfigMap holding the Transit engine's CA certificate (key ca.crt); empty when it chains to a public CA."
+  type        = string
+  default     = ""
+}

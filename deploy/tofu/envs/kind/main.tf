@@ -71,6 +71,10 @@ module "sigillr" {
   generate_seal_key             = var.module_secrets
   generate_registry_signing_key = var.module_secrets
   state_encryption_configured   = var.module_secrets
+
+  # DEF-027: the development OpenBao as the Transit engine, its CA from this environment.
+  dev_transit          = true
+  transit_ca_configmap = "sigillr-transit-ca"
 }
 
 # A local CA, the server certificate and a client certificate (for the walkthrough and kind-smoke.sh).
@@ -226,6 +230,68 @@ resource "kubernetes_manifest" "nodeport" {
       selector = { "app.kubernetes.io/name" = "sigillr", "app.kubernetes.io/component" = "server" }
       ports    = [{ name = "https", port = 8443, targetPort = 8443, nodePort = 30443, protocol = "TCP" }]
     }
+  }
+}
+
+# DEF-027, kind only: the development OpenBao's server certificate from the local CA, its root
+# token, and what Sigillr reads: the token (Secret sigillr-transit) and the CA (ConfigMap
+# sigillr-transit-ca).
+resource "tls_private_key" "openbao" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "openbao" {
+  private_key_pem = tls_private_key.openbao.private_key_pem
+  dns_names       = ["openbao.${module.sigillr.namespace}.svc"]
+  subject {
+    common_name = "openbao.${module.sigillr.namespace}.svc"
+  }
+}
+
+resource "tls_locally_signed_cert" "openbao" {
+  cert_request_pem      = tls_cert_request.openbao.cert_request_pem
+  ca_private_key_pem    = tls_private_key.ca.private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.ca.cert_pem
+  validity_period_hours = 24 * 30
+  allowed_uses          = ["digital_signature", "key_encipherment", "server_auth"]
+}
+
+resource "random_password" "openbao_token" {
+  length  = 32
+  special = false
+}
+
+resource "kubernetes_manifest" "secret_openbao" {
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Secret"
+    type       = "Opaque"
+    metadata   = { name = "openbao", namespace = module.sigillr.namespace }
+    data = {
+      token     = base64encode(random_password.openbao_token.result)
+      "tls.crt" = base64encode(tls_locally_signed_cert.openbao.cert_pem)
+      "tls.key" = base64encode(tls_private_key.openbao.private_key_pem)
+    }
+  }
+}
+
+resource "kubernetes_manifest" "secret_transit" {
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Secret"
+    type       = "Opaque"
+    metadata   = { name = "sigillr-transit", namespace = module.sigillr.namespace }
+    data       = { token = base64encode(random_password.openbao_token.result) }
+  }
+}
+
+resource "kubernetes_manifest" "transit_ca" {
+  manifest = {
+    apiVersion = "v1"
+    kind       = "ConfigMap"
+    metadata   = { name = "sigillr-transit-ca", namespace = module.sigillr.namespace }
+    data       = { "ca.crt" = tls_self_signed_cert.ca.cert_pem }
   }
 }
 

@@ -85,6 +85,16 @@ module "sigillr" {
   generate_registry_signing_key = var.generate_registry_signing_key
   state_encryption_configured   = var.state_encryption_configured
   generated_secret_name         = var.generated_secret_name
+
+  # DEF-027: the Transit engine for two-factor, recovery codes and passkeys (README).
+  transit_addr         = var.transit_addr
+  transit_secret_name  = var.transit_secret_name
+  transit_ca_configmap = var.transit_ca_configmap
+}
+
+output "two_factor_available" {
+  description = "Whether a Transit engine is configured; without one two-factor answers 'not available'."
+  value       = module.sigillr.two_factor_available
 }
 
 output "namespace" {

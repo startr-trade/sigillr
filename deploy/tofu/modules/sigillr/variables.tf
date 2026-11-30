@@ -144,3 +144,31 @@ variable "migrate_copy_storage_class" {
   type        = string
   default     = ""
 }
+
+variable "transit_addr" {
+  description = "DEF-027: the Transit engine's https:// address (OpenBao or Vault), which seals TOTP secrets and passkeys. Empty means none: two-factor, recovery codes and passkeys answer \"not available\" (a plan-time warning says so). The token comes from Secret transit_secret_name (key token)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.transit_addr == "" || startswith(var.transit_addr, "https://")
+    error_message = "transit_addr must be an https address (the service refuses any other)."
+  }
+}
+
+variable "transit_secret_name" {
+  description = "DEF-027: the Secret holding the Transit token (key token), mounted at /run/secrets/sigillr-transit. The operator keeps the token fresh in it."
+  type        = string
+  default     = "sigillr-transit"
+}
+
+variable "transit_ca_configmap" {
+  description = "DEF-027: a ConfigMap holding the Transit engine's CA certificate (key ca.crt), mounted at /run/sigillr-transit-ca. Empty means the engine's certificate chains to a public CA."
+  type        = string
+  default     = ""
+}
+
+variable "dev_transit" {
+  description = "DEF-027, development only (kind, never a real instance): also run the in-memory development OpenBao of deploy/k8s/dev/openbao.yaml and use it as the Transit engine (https://openbao.<namespace>.svc:8201). Its Secrets openbao and sigillr-transit come from the environment. Needs dev_postgres."
+  type        = bool
+  default     = false
+}

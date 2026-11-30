@@ -25,3 +25,8 @@ output "registry_allowed_signers" {
   description = "The pinned registry signer lines (public): the generated key's line first, then registry_allowed_signers. Pin the generated key out of band from this."
   value       = local.signers
 }
+
+output "two_factor_available" {
+  description = "DEF-027: whether a Transit engine is configured (transit_addr or dev_transit), so two-factor, recovery codes and passkeys can work."
+  value       = var.transit_addr != "" || var.dev_transit
+}
