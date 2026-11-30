@@ -842,3 +842,41 @@ fn release_still_attests_in_the_publish_job() {
     let subjects = &body[attest..];
     assert!(subjects.contains("artifacts/*.tar.gz") && subjects.contains("artifacts/*.zip"));
 }
+
+/// MNT-007 R-5. Packaging is verified once per commit: `cargo publish` skips verification when the
+/// run reuses a dry run's files (which that dry run verified), and the dry-run step stays
+/// unconditional, so a tag run with nothing to reuse still verifies.
+#[test]
+fn release_publish_verifies_once_per_commit() {
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let publish = &jobs["publish"];
+    assert!(publish.needs.iter().any(|n| n == "reuse"));
+    let step = |name: &str| -> Vec<&str> {
+        let lines: Vec<&str> = publish.body.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.trim() == format!("- name: {name}"))
+            .unwrap_or_else(|| panic!("publish has no step `{name}`"));
+        let len = lines[start + 1..]
+            .iter()
+            .position(|l| l.trim_start().starts_with("- "))
+            .unwrap_or(lines.len() - start - 1);
+        lines[start..=start + len].to_vec()
+    };
+    let cargo = step("cargo publish").join("\n");
+    assert!(
+        cargo.contains("SKIP_VERIFY: ${{ needs.reuse.outputs.run_id != '' && '1' || '' }}"),
+        "the publish step sets SKIP_VERIFY from the reuse output:\n{cargo}"
+    );
+    let dry = step("cargo publish --dry-run");
+    assert!(
+        !dry.iter().any(|l| l.trim_start().starts_with("if:")),
+        "the dry-run step has no condition: {dry:?}"
+    );
+    assert!(
+        dry.iter()
+            .any(|l| l.contains("scripts/publish-crates.sh dry-run"))
+    );
+    assert!(!dry.iter().any(|l| l.contains("SKIP_VERIFY")));
+}
