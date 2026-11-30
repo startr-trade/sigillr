@@ -2,7 +2,8 @@
 //!
 //! Forward compatibility: a field the server adds is ignored (no `deny_unknown_fields`), a
 //! field that is absent or `null` decodes as `None` where the type is an `Option`, and an
-//! enum value the client does not know decodes as `Other`. Every `Other` status is not valid.
+//! enum value the client does not know decodes as `Other`. Every `Other` status is not valid,
+//! and neither is a key whose `key_type` is `Other`.
 
 use std::fmt;
 

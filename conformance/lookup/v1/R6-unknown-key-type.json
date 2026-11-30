@@ -2,7 +2,7 @@
   "format": 1,
   "id": "R6-unknown-key-type",
   "rule": "R6-validity",
-  "title": "An unknown key type decodes; validity follows status, identity and CA status",
+  "title": "A key of a type the client does not know is not valid",
   "client": {
     "instance": "https://sigillr.provr.dev",
     "max_lifetime_s": 60
@@ -53,7 +53,7 @@
         "from_cache": false,
         "requests_total": 1,
         "lifetime_s": 60,
-        "valid_at_at_s": true,
+        "valid_at_at_s": false,
         "status_at_at_s": "active"
       }
     }

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 MAX_QUERY, MAX_BODY, MAX_RETRY_AFTER, DEFAULT_CAP = 200, 1024 * 1024, 2, 60
 COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 KNOWN = {"active", "not_yet_valid", "expired", "revoked", "unknown", "suspended"}
+KEY_TYPES = {"x509", "ssh", "openpgp"}
 
 
 class Failed(Exception):
@@ -23,8 +24,7 @@ class Failed(Exception):
         super().__init__(kind)
         self.kind, self.code = kind, code
 
-def when(s):
-    """An RFC 3339 time."""
+def when(s):  # an RFC 3339 time
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
@@ -145,8 +145,8 @@ def status_at(key, t):
 
 
 def valid(status, key):
-    """R6: active key, active or disabling identity, CA status absent or good."""
-    return (status == "active" and key["identity"]["status"] in ("active", "disabling")
+    """R6: known key type, active key, active or disabling identity, CA absent or good."""
+    return (key["key_type"] in KEY_TYPES and status == "active" and key["identity"]["status"] in ("active", "disabling")
             and key.get("ca_status") in (None, "good"))
 
 

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).
 - A browser can submit the forms on the certificate host again: the same-origin guard accepts the `Origin: null` a browser sends with `Sec-Fetch-Site: same-origin`, and pages are served with `Referrer-Policy: same-origin` so browsers send their real origin (DEF-025).
 - The guide's client page no longer tells readers to run `sigillr serve --mirror`, which does not exist; it names the mirror once as planned, and a unit test now fails when a guide page shows a `sigillr` command or flag the command line lacks (DEF-023).
+- The client library treats a key of a type it does not know as not valid, as its guide page says, instead of judging it by status, identity and CA status alone (FTR-017).
 
 ## [0.2.0] - 2026-11-29
 

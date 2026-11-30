@@ -98,9 +98,9 @@ Why: an answer served from the cache was computed at `checked_at`; a key can exp
 
 ### R6 validity
 
-A key is valid only when its recomputed status is `active`, its identity's status is `active` or `disabling`, and its `ca_status` is absent or `good`. `held`, `unknown`, `revoked` and any CA status you do not know are not valid; so is any key status you do not know. The key type does not enter the rule: a key of a type you do not know decodes, and is valid by the same three conditions.
+A key is valid only when its `key_type` is one you know (`x509`, `ssh` or `openpgp`), its recomputed status is `active`, its identity's status is `active` or `disabling`, and its `ca_status` is absent or `good`. `held`, `unknown`, `revoked` and any CA status you do not know are not valid; so is any key status you do not know, and so is a key of a type you do not know, whatever its status: decode it, and fail closed.
 
-Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`.
+Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status or a key type it cannot judge. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`.
 
 ### R7 errors
 
