@@ -343,7 +343,7 @@ fn refused(
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",
-            "This user_id is taken.".to_owned(),
+            "This User ID is taken.".to_owned(),
         ),
         SignUpError::Name(n) => (
             StatusCode::UNPROCESSABLE_ENTITY,

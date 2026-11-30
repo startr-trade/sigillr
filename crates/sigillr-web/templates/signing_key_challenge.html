@@ -13,9 +13,9 @@
 <input type="hidden" name="csrf" value="{{ bind_csrf }}">
 <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
 <label class="block"><span class="text-sm font-semibold">Public key</span>
-<textarea name="public_key" rows="3" required class="mt-1 block w-full rounded-md border border-gray-300 p-2 font-mono text-sm"></textarea></label>
+<textarea name="public_key" rows="3" required class="mt-1 block w-full rounded-md border border-field p-2 font-mono text-sm"></textarea></label>
 <label class="block"><span class="text-sm font-semibold">Signature (the content of {{ file }}.sig)</span>
-<textarea name="signature" rows="8" required class="mt-1 block w-full rounded-md border border-gray-300 p-2 font-mono text-sm"></textarea></label>
+<textarea name="signature" rows="8" required class="mt-1 block w-full rounded-md border border-field p-2 font-mono text-sm"></textarea></label>
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}
 <button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Bind the key</button>

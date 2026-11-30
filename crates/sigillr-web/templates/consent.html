@@ -7,7 +7,7 @@
 <ul class="mt-2 space-y-4">
 {% for s in scopes %}<li>{{ s }}</li>{% endfor %}
 </ul>
-<p class="mt-2 text-sm text-muted">Your user_id: <code class="font-mono">{{ user_id }}</code></p>
+<p class="mt-2 text-sm text-muted">Your User ID: <code class="font-mono">{{ user_id }}</code></p>
 {% for n in notices %}
 <p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ n }}</p>
 {% endfor %}
@@ -17,10 +17,10 @@
 {% if needs_otp %}
 <div>
 <label for="otp" class="block text-sm font-semibold">Code from your authenticator app</label>
-<input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+<input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-field px-3 py-1.5 font-mono">
 </div>
 {% endif %}
 <button type="submit" name="decision" value="approve" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Approve</button>
-<button type="submit" name="decision" value="deny" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Deny</button>
+<button type="submit" name="decision" value="deny" class="rounded-md border border-field px-4 py-1.5 font-semibold">Deny</button>
 </form>
 {% endblock %}

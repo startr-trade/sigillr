@@ -379,4 +379,115 @@ pub(crate) mod tests {
             "<script src=\"/assets/passkey.js\" defer></script><p>only once</p>"
         ));
     }
+
+    /// The `#rrggbb` value of the custom property `name` in `css`.
+    fn css_color(css: &str, name: &str) -> String {
+        let i = css
+            .find(&format!("{name}:"))
+            .unwrap_or_else(|| panic!("{name}"));
+        let rest = css[i + name.len() + 1..].trim_start();
+        assert!(rest.starts_with('#'), "{name}: {rest:.20}");
+        rest[..7].to_owned()
+    }
+
+    /// WCAG 2.1 relative luminance of `#rrggbb`.
+    fn luminance(hex: &str) -> f64 {
+        let channel = |i: usize| {
+            let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    }
+
+    /// WCAG 2.1 contrast ratio of two `#rrggbb` colours.
+    fn contrast(a: &str, b: &str) -> f64 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// FTR-020 R-5: secondary text is at least 4.5:1 on the page backgrounds, control borders
+    /// at least 3:1 on white, and `make css` was run after the tokens changed.
+    #[test]
+    fn grey_text_meets_wcag_aa() {
+        let input = include_str!("../tailwind/input.css");
+        let muted = css_color(input, "--color-muted");
+        let field = css_color(input, "--color-field");
+        for bg in ["#ffffff", "#f9fafb"] {
+            let c = contrast(&muted, bg);
+            assert!(c >= 4.5, "--color-muted {muted} on {bg}: {c:.2}");
+        }
+        let c = contrast(&field, "#ffffff");
+        assert!(c >= 3.0, "--color-field {field} on white: {c:.2}");
+        let css = include_str!("../assets/app.css");
+        for v in [&muted, &field] {
+            assert!(
+                css.contains(&v.to_ascii_lowercase()),
+                "run `make css`: {v} not in app.css"
+            );
+        }
+        // the measure itself: the old grey failed, black on white is 21:1
+        assert!(contrast("#8A8FA8", "#ffffff") < 4.5);
+        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 1e-9);
+    }
+
+    /// The places of `user_id` in `html` that a person would read: outside template code and
+    /// `<code>`, in text or in an attribute other than `name`, `id`, `for` and `action`.
+    fn visible_user_id(html: &str) -> Vec<String> {
+        let mut text = without_template_code(html);
+        while let Some(i) = text.find("<code") {
+            let end = text[i..].find("</code>").map_or(text.len(), |j| i + j + 7);
+            text.replace_range(i..end, " ");
+        }
+        let mut found = Vec::new();
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let (chunk, tag, next) = match rest.find('<') {
+                Some(0) => {
+                    let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+                    (&rest[..end], true, &rest[end..])
+                }
+                Some(i) => (&rest[..i], false, &rest[i..]),
+                None => (rest, false, ""),
+            };
+            for (i, _) in chunk.match_indices("user_id") {
+                if !tag {
+                    found.push(chunk.trim().to_owned());
+                    continue;
+                }
+                let before = &chunk[..i];
+                let attr = before
+                    .rfind(char::is_whitespace)
+                    .map_or(before, |s| &before[s + 1..]);
+                let attr = attr.split('=').next().unwrap_or_default();
+                if !["name", "id", "for", "action"].contains(&attr) {
+                    found.push(chunk.to_owned());
+                }
+            }
+            rest = next;
+        }
+        found
+    }
+
+    /// FTR-020 R-4: the identity field is "User ID" in words; `user_id` appears only as a
+    /// field's name, in template code or inside `<code>`.
+    #[test]
+    fn pages_say_user_id_in_words() {
+        let mut bad = Vec::new();
+        for (path, html) in templates() {
+            for v in visible_user_id(&html) {
+                bad.push(format!("{}: {v}", path.display()));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+        // the checker itself
+        assert!(visible_user_id(r#"<label for="user_id">User ID</label><input id="user_id" name="user_id" value="{{ user_id }}"><code>user_id</code>"#).is_empty());
+        assert_eq!(visible_user_id("<label>user_id</label>").len(), 1);
+        assert_eq!(visible_user_id(r#"<input placeholder="user_id">"#).len(), 1);
+        let signup = include_str!("../templates/signup.html");
+        assert!(signup.contains(">User ID</label>"));
+    }
 }

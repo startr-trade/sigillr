@@ -14,7 +14,7 @@
 <li class="flex flex-wrap items-center gap-2 px-4 py-3">
 <code class="font-mono">{{ p.short_id }}</code>
 <span class="text-sm text-muted">added {{ p.added }}</span>
-<form method="post" action="/me/passkeys/{{ p.id }}/remove" class="ml-auto inline"><input type="hidden" name="csrf" value="{{ remove_csrf }}"><button type="submit" class="rounded-md border border-gray-300 px-3 py-1 text-sm">Remove</button></form>
+<form method="post" action="/me/passkeys/{{ p.id }}/remove" class="ml-auto inline"><input type="hidden" name="csrf" value="{{ remove_csrf }}"><button type="submit" class="rounded-md border border-field px-3 py-1 text-sm">Remove</button></form>
 </li>
 {% endfor %}
 </ul>

@@ -16,7 +16,6 @@
 </div>
 {% endif %}
 <dl class="mt-4 space-y-1">
-<div><dt class="inline font-semibold">user_id</dt> <dd class="inline font-mono">{{ user_id }}</dd></div>
 {% if let Some(p) = pseudonym %}<div><dt class="inline font-semibold">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div>{% endif %}
 </dl>
 <p class="mt-2"><a class="text-seal underline" href="{{ public_page }}">How others see you</a></p>
@@ -40,7 +39,7 @@
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}
 <button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Confirm</button></form>
-<form method="post" action="/me/keys/tickets/{{ c.ticket }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md border border-gray-300 px-3 py-1 text-sm">Reject</button></form>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md border border-field px-3 py-1 text-sm">Reject</button></form>
 </li>
 {% endfor %}
 </ul>
@@ -48,7 +47,7 @@
 <p class="mt-8"><a class="text-seal underline" href="/me/2fa">Two-factor</a> · <a class="text-seal underline" href="/me/passkeys">Passkeys</a> · <a class="text-seal underline" href="/me/signing-keys">Signing keys</a></p>
 <form method="post" action="/me/keys/tickets" class="mt-6">
 <input type="hidden" name="csrf" value="{{ open_csrf }}">
-<button type="submit" class="rounded-md border border-gray-300 px-4 py-1.5 font-semibold">Add a key</button>
+<button type="submit" class="rounded-md border border-field px-4 py-1.5 font-semibold">Add a key</button>
 <span class="ml-2 text-sm text-muted">Opens a ticket that a new certificate claims.</span>
 </form>
 {% endblock %}
