@@ -101,10 +101,19 @@ mod archtest {
             .lines()
             .filter(|n| !n.is_empty() && !now.contains(*n))
             .collect();
-        assert!(gone.is_empty(), "PostgreSQL tests no longer present: {gone:?}");
+        assert!(
+            gone.is_empty(),
+            "PostgreSQL tests no longer present: {gone:?}"
+        );
 
         let lock = read("Cargo.lock");
-        for pkg in ["sqlx", "sqlx-core", "sqlx-postgres", "sqlx-macros", "sqlx-macros-core"] {
+        for pkg in [
+            "sqlx",
+            "sqlx-core",
+            "sqlx-postgres",
+            "sqlx-macros",
+            "sqlx-macros-core",
+        ] {
             assert!(
                 !lock.contains(&format!("name = \"{pkg}\"\n")),
                 "Cargo.lock still holds {pkg}"
@@ -119,7 +128,10 @@ mod archtest {
                 .get("dependencies")
                 .and_then(|d| d.as_table())
                 .expect("a [dependencies] table");
-            assert!(deps.contains_key("sigillr-pg"), "{krate} depends on sigillr-pg");
+            assert!(
+                deps.contains_key("sigillr-pg"),
+                "{krate} depends on sigillr-pg"
+            );
         }
     }
 
@@ -173,7 +185,10 @@ mod archtest {
         for f in files("crates", Some("rs")) {
             let path = rel(&f);
             let text = std::fs::read_to_string(&f).unwrap_or_default();
-            let found: Vec<&String> = banned.iter().filter(|b| text.contains(b.as_str())).collect();
+            let found: Vec<&String> = banned
+                .iter()
+                .filter(|b| text.contains(b.as_str()))
+                .collect();
             match allowed.iter().find(|(p, _)| *p == path) {
                 Some((_, why)) => {
                     for pg in ["tokio_postgres", "sigillr_pg"] {
@@ -217,23 +232,38 @@ mod archtest {
         for (file, forms) in [
             (
                 "deploy/quickstart/compose.yaml",
-                ["SIGILLR_INDEX_DATABASE_TLS:\"off\"", "SIGILLR_PRIVATE_DATABASE_TLS:\"off\""],
+                [
+                    "SIGILLR_INDEX_DATABASE_TLS:\"off\"",
+                    "SIGILLR_PRIVATE_DATABASE_TLS:\"off\"",
+                ],
             ),
             (
                 "scripts/image-smoke.sh",
-                ["-eSIGILLR_INDEX_DATABASE_TLS=off", "-eSIGILLR_PRIVATE_DATABASE_TLS=off"],
+                [
+                    "-eSIGILLR_INDEX_DATABASE_TLS=off",
+                    "-eSIGILLR_PRIVATE_DATABASE_TLS=off",
+                ],
             ),
             (
                 "scripts/conformance/run.sh",
-                ["-eSIGILLR_INDEX_DATABASE_TLS=off", "-eSIGILLR_PRIVATE_DATABASE_TLS=off"],
+                [
+                    "-eSIGILLR_INDEX_DATABASE_TLS=off",
+                    "-eSIGILLR_PRIVATE_DATABASE_TLS=off",
+                ],
             ),
             (
                 "deploy/sigillr.env.example",
-                ["SIGILLR_INDEX_DATABASE_TLS=off", "SIGILLR_PRIVATE_DATABASE_TLS=off"],
+                [
+                    "SIGILLR_INDEX_DATABASE_TLS=off",
+                    "SIGILLR_PRIVATE_DATABASE_TLS=off",
+                ],
             ),
             (
                 "deploy/tofu/modules/sigillr/main.tf",
-                ["SIGILLR_INDEX_DATABASE_TLS=\"off\"", "SIGILLR_PRIVATE_DATABASE_TLS=\"off\""],
+                [
+                    "SIGILLR_INDEX_DATABASE_TLS=\"off\"",
+                    "SIGILLR_PRIVATE_DATABASE_TLS=\"off\"",
+                ],
             ),
         ] {
             let text = squeezed(&read(file));
@@ -243,7 +273,11 @@ mod archtest {
         }
 
         let configmap = read("deploy/k8s/configmap.yaml");
-        for line in configmap.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+        for line in configmap
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+        {
             assert!(
                 !line.contains("_DATABASE_TLS") && !line.contains("_DATABASE_CA_FILE"),
                 "ConfigMap sigillr sets a database TLS row: {line}"
@@ -316,7 +350,10 @@ mod archtest {
 
         for manifest in ["deploy/k8s/deployment.yaml", "deploy/k8s/migrate-job.yaml"] {
             let text = read(manifest);
-            assert!(text.contains("name: sigillr-db-ca"), "{manifest} mounts the CA ConfigMap");
+            assert!(
+                text.contains("name: sigillr-db-ca"),
+                "{manifest} mounts the CA ConfigMap"
+            );
             assert!(
                 text.contains("mountPath: /run/sigillr-db-ca"),
                 "{manifest} mounts it at /run/sigillr-db-ca"
@@ -324,7 +361,10 @@ mod archtest {
         }
 
         let example = squeezed(&read("deploy/tofu/envs/example/main.tf"));
-        assert!(example.contains("database_tls=var.database_tls"), "envs/example passes it");
+        assert!(
+            example.contains("database_tls=var.database_tls"),
+            "envs/example passes it"
+        );
         let example_vars = squeezed(&read("deploy/tofu/envs/example/variables.tf"));
         assert!(
             example_vars.contains("variable\"database_tls\"{")
