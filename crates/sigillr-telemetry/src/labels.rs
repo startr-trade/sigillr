@@ -7,7 +7,8 @@ pub const OUTCOME: &str = "outcome";
 pub const BY: &str = "by";
 /// The attribute key of [`LookupKey`].
 pub const KEY: &str = "key";
-/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`] and [`RecoveryResult`].
+/// The attribute key of [`LookupResult`], [`LogoutResult`], [`CheckResult`], [`RecoveryResult`]
+/// and [`CommitResult`].
 pub const RESULT: &str = "result";
 /// The attribute key of an introspection's answer: `"true"` or `"false"`.
 pub const ACTIVE: &str = "active";
@@ -216,6 +217,26 @@ impl KmsOperation {
         match self {
             Self::Seal => "seal",
             Self::Open => "open",
+        }
+    }
+}
+
+/// How a registry commit ended (DEF-027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitResult {
+    Committed,
+    Failed,
+}
+
+impl CommitResult {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Committed, Self::Failed];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Committed => "committed",
+            Self::Failed => "failed",
         }
     }
 }

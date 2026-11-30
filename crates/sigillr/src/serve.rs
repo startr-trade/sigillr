@@ -610,3 +610,17 @@ pub async fn shutdown_signal() {
     }
     tracing::info!("shutting down");
 }
+
+#[cfg(test)]
+mod tests {
+    use sigillr_account::jobs::ROUTINE_BELOW;
+
+    /// DEF-027 R-5 supporting: the shipped jobs that run every few seconds are routine (their
+    /// successful runs log at DEBUG); the daily purge is not.
+    #[test]
+    fn shipped_frequent_jobs_are_routine() {
+        assert!(sigillr_oidc::logout::LogoutConfig::default().poll_every < ROUTINE_BELOW);
+        assert!(sigillr_account::renewal::OUTBOX_EVERY < ROUTINE_BELOW);
+        assert!(super::PURGE_EVERY >= ROUTINE_BELOW);
+    }
+}

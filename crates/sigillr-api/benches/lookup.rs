@@ -194,6 +194,17 @@ fn lookup_p95(c: &mut Criterion) {
             rt.block_on(get(&f.app, &f.identity_paths[i % f.identity_paths.len()]))
         })
     });
+    // DEF-027: a key that is not found, as a bare 64-digit digest (three candidate forms, each
+    // as key and as subkey), costs one statement, as a found key does.
+    let missing: Vec<String> = (0..1000u32)
+        .map(|n| format!("/v1/keys/{}", hex(&Sha256::digest(format!("missing{n}")))))
+        .collect();
+    c.bench_function("lookup_not_found_bare_digest", |b| {
+        b.iter(|| {
+            i += 1;
+            rt.block_on(get(&f.app, &missing[i % missing.len()]))
+        })
+    });
 
     let (k, kbad) = rt.block_on(paced(&f.app, &f.key_paths, rate, secs));
     println!(

@@ -122,6 +122,15 @@ pub struct KeyAnswer {
     pub commit: CommitId,
 }
 
+/// How a key lookup matched (DEF-027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyMatch {
+    /// A key's own fingerprint.
+    Primary,
+    /// A subkey the key lists.
+    Subkey,
+}
+
 /// The answer to an identity lookup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IdentityAnswer {
@@ -559,6 +568,16 @@ impl Index {
         fp: &sigillr_model::Fingerprint,
     ) -> Result<(Option<KeyAnswer>, CommitId), IndexError> {
         key_alias::key_by_subkey(&self.pool(), fp).await
+    }
+
+    /// The first key any of `candidates` names, as a key's own fingerprint before any subkey and
+    /// in the candidates' order within each, with its identity, and the commit read at (also when
+    /// absent). One statement (DEF-027). An empty `candidates` is a caller error: not found.
+    pub async fn key_by_any(
+        &self,
+        candidates: &[Fingerprint],
+    ) -> Result<(Option<(KeyAnswer, KeyMatch)>, CommitId), IndexError> {
+        key_alias::key_by_any(&self.pool(), candidates).await
     }
 
     /// The `(user_id, fingerprint)` of every active key whose certificate has a CA issuer, ordered

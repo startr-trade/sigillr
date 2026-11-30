@@ -483,9 +483,11 @@ fn k8s_manifests_meet_baseline() {
                         "{what} does not use the IMAGE_TAG sentinel"
                     );
                 } else {
+                    // DEF-027 T13: the public instance's OpenBao is the other foreign image.
                     assert!(
-                        path.starts_with("deploy/k8s/dev/"),
-                        "{what} runs a foreign image outside dev/"
+                        path.starts_with("deploy/k8s/dev/")
+                            || path.starts_with("deploy/k8s/openbao/"),
+                        "{what} runs a foreign image outside dev/ and openbao/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -525,7 +527,11 @@ fn k8s_manifests_meet_baseline() {
     // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
     let policies: Vec<&(String, String)> = docs
         .iter()
-        .filter(|(_, d)| kind_of(d) == Some("NetworkPolicy"))
+        // DEF-027 T13: the public OpenBao's own policy (deploy/k8s/openbao) guards OpenBao, not
+        // PostgreSQL.
+        .filter(|(p, d)| {
+            kind_of(d) == Some("NetworkPolicy") && !p.starts_with("deploy/k8s/openbao/")
+        })
         .collect();
     assert_eq!(
         policies.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
@@ -1689,7 +1695,7 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
             "envs/example: {name} must default to false"
         );
         assert!(
-            tfvars.contains(&format!("{name}"))
+            tfvars.contains(name)
                 && tfvars
                     .lines()
                     .any(|l| l.starts_with(name) && l.trim_end().ends_with("= false")),
@@ -1811,4 +1817,211 @@ fn module_refuses_high_value_keys_without_state_encryption() {
         "a generated signing key did not satisfy the signer rule:\n{text}"
     );
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The `metadata.name` of a manifest document (its first `  name: ` line).
+fn doc_name(doc: &str) -> &str {
+    doc.lines()
+        .find_map(|l| l.strip_prefix("  name: "))
+        .unwrap_or("?")
+        .trim()
+}
+
+/// DEF-027 R-1. Every workload document under `deploy/k8s` switches service links off once, so a
+/// Service named `sigillr` injects no `SIGILLR_*` variables into its pods.
+#[test]
+fn k8s_pods_disable_service_links() {
+    let mut workloads = 0;
+    for (path, doc) in k8s_docs() {
+        let Some(kind) = kind_of(&doc) else { continue };
+        if !matches!(
+            kind,
+            "Deployment" | "Job" | "StatefulSet" | "DaemonSet" | "Pod"
+        ) {
+            continue;
+        }
+        workloads += 1;
+        let n = doc
+            .lines()
+            .filter(|l| *l == "      enableServiceLinks: false")
+            .count();
+        assert_eq!(
+            n,
+            1,
+            "{path}: {kind} {} must set `enableServiceLinks: false` once in its pod spec",
+            doc_name(&doc)
+        );
+    }
+    assert!(
+        workloads >= 4,
+        "found only {workloads} workloads under deploy/k8s"
+    );
+}
+
+/// The `(name, key, optional)` of every flow-style `configMapKeyRef: { … }` in a document.
+fn configmap_key_refs(doc: &str) -> Vec<(String, String, bool)> {
+    let mut out = vec![];
+    for line in doc.lines() {
+        let Some(rest) = line.split("configMapKeyRef:").nth(1) else {
+            continue;
+        };
+        let body = rest
+            .trim()
+            .trim_start_matches('{')
+            .split('}')
+            .next()
+            .unwrap_or("");
+        let mut name = String::new();
+        let mut key = String::new();
+        let mut optional = false;
+        for field in body.split(',') {
+            let Some((k, v)) = field.split_once(':') else {
+                continue;
+            };
+            let v = v.trim().trim_matches('"').to_string();
+            match k.trim() {
+                "name" => name = v,
+                "key" => key = v,
+                "optional" => optional = v == "true",
+                _ => {}
+            }
+        }
+        assert!(
+            !name.is_empty() && !key.is_empty(),
+            "a configMapKeyRef is not in the one-line form this test reads: `{}`",
+            line.trim()
+        );
+        out.push((name, key, optional));
+    }
+    out
+}
+
+/// DEF-027 R-4. Every reference to a key of ConfigMap `sigillr` names a key that the shipped
+/// `configmap.yaml` holds, or is optional: a missing required key stops the kubelet before the
+/// container starts, with nothing in its log.
+#[test]
+fn configmap_key_refs_resolve_or_are_optional() {
+    let cm = read("deploy/k8s/configmap.yaml");
+    let data = cm
+        .split("\ndata:\n")
+        .nth(1)
+        .expect("configmap.yaml has data");
+    let keys: Vec<&str> = data
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.trim().split_once(':').map(|(k, _)| k.trim()))
+        .collect();
+    assert!(
+        keys.contains(&"SIGILLR_LISTEN"),
+        "read no keys from configmap.yaml"
+    );
+    let mut refs = 0;
+    for (path, doc) in k8s_docs() {
+        for (name, key, optional) in configmap_key_refs(&doc) {
+            if name != "sigillr" {
+                continue;
+            }
+            refs += 1;
+            assert!(
+                optional || keys.contains(&key.as_str()),
+                "{path}: {} reads key {key} of ConfigMap sigillr, which configmap.yaml does not hold; \
+                 add the row or mark the reference `optional: true`",
+                doc_name(&doc)
+            );
+        }
+    }
+    assert!(refs > 0, "found no configMapKeyRef to ConfigMap sigillr");
+}
+
+/// DEF-027 R-2. The module takes a Transit engine: `transit_addr` (default empty, https only),
+/// `transit_secret_name` and `transit_ca_configmap`; it writes the Transit rows only from the
+/// engine's address, warns at plan time without one (a `check`), and outputs
+/// `two_factor_available`; the Deployment mounts the optional token Secret where the token row
+/// points; the Secrets example shows Secret `sigillr-transit` with an empty `token`.
+#[test]
+fn tofu_module_wires_transit() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let addr = tf_variable(&vars, "transit_addr").expect("variable transit_addr");
+    assert!(
+        addr.contains("default     = \"\""),
+        "transit_addr must default to empty"
+    );
+    assert!(
+        addr.contains("startswith(var.transit_addr, \"https://\")")
+            && addr.contains("transit_addr must be an https address"),
+        "transit_addr must be validated as https"
+    );
+    for name in ["transit_secret_name", "transit_ca_configmap"] {
+        assert!(
+            tf_variable(&vars, name).is_some(),
+            "the module lacks {name}"
+        );
+    }
+
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    let rows_at = main.find("transit_rows = ").expect("local transit_rows");
+    let rows = &main[rows_at
+        ..main[rows_at..]
+            .find("\n\n")
+            .map_or(main.len(), |e| rows_at + e)];
+    assert!(
+        rows.contains("local.transit_addr == \"\" ? {} :"),
+        "transit_rows must be empty without an engine: {rows}"
+    );
+    for row in [
+        "SIGILLR_TRANSIT_ADDR       = local.transit_addr",
+        "SIGILLR_TRANSIT_TOKEN_FILE = \"/run/secrets/sigillr-transit/token\"",
+        "SIGILLR_TRANSIT_CA_FILE = \"/run/sigillr-transit-ca/ca.crt\"",
+    ] {
+        assert!(rows.contains(row), "transit_rows lacks `{row}`");
+    }
+    assert!(
+        main.contains("local.database_tls_rows), local.transit_rows)"),
+        "the ConfigMap does not take transit_rows"
+    );
+    let check = main
+        .split("check \"two_factor\" {")
+        .nth(1)
+        .expect("a check block for two-factor");
+    assert!(
+        check.contains("transit_addr"),
+        "the check must name transit_addr"
+    );
+
+    let outputs = read("deploy/tofu/modules/sigillr/outputs.tf");
+    assert!(
+        outputs.contains("output \"two_factor_available\""),
+        "outputs.tf lacks two_factor_available"
+    );
+
+    let deployment = read("deploy/k8s/deployment.yaml");
+    assert!(
+        deployment.contains(
+            "            - { name: transit, mountPath: /run/secrets/sigillr-transit, readOnly: true }"
+        ),
+        "the Deployment does not mount the token where SIGILLR_TRANSIT_TOKEN_FILE points"
+    );
+    let volume = deployment
+        .split("        - name: transit\n")
+        .nth(1)
+        .expect("volume transit");
+    let volume: String = volume.lines().take(4).collect::<Vec<_>>().join("\n");
+    assert!(
+        volume.contains("secretName: sigillr-transit") && volume.contains("optional: true"),
+        "volume transit must be the optional Secret sigillr-transit: {volume}"
+    );
+
+    let example = read("deploy/k8s/secrets.example.yaml");
+    let secret = example
+        .split("\n---\n")
+        .find(|d| d.contains("  name: sigillr-transit\n"))
+        .expect("secrets.example.yaml shows Secret sigillr-transit");
+    assert!(
+        secret.contains("kind: Secret"),
+        "sigillr-transit must be a Secret"
+    );
+    assert!(
+        secret.contains("  token: \"\""),
+        "Secret sigillr-transit must show key token with no value"
+    );
 }
