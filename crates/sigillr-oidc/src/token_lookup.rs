@@ -94,8 +94,9 @@ pub async fn classify(
     )
 }
 
-/// [`classify`] against `jwks` (none: no access token verifies), `issuer` and `now`.
-pub(crate) fn classify_with(
+/// [`classify`] against `jwks` (none: no access token verifies), `issuer` and `now`, with no
+/// store or key fetch (its tests and the introspection benchmark use it).
+pub fn classify_with(
     raw: &str,
     hint: Option<TokenTypeHint>,
     max_bytes: usize,
