@@ -1,5 +1,10 @@
 # Adding SSH signing keys
 
+<figure class="diagram">
+{{#include diagrams/bind-ssh-key.svg}}
+<figcaption>Four steps bind an SSH key; the challenge is valid for one attempt.</figcaption>
+</figure>
+
 You can bind SSH keys that sign commits, tags and files to your identity. A verifier, such as
 koshr, then looks a signature's key up in sigillr and finds your user_id. sigillr never
 receives a private key: you prove that you hold the key by signing a challenge with it.
@@ -17,7 +22,7 @@ Adding a key needs a login with a certificate that is already bound to your iden
 | Security-key types (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`) | no |
 | SSH certificates (`*-cert-v01@openssh.com`) | no |
 | `ssh-dss` (DSA) | no |
-| GPG keys | not yet |
+| GPG keys | not planned until an OpenPGP library passes the dependency check (FTR-018) |
 
 The comment at the end of a public key line is dropped and never stored, because it often
 holds an email address.
@@ -26,6 +31,8 @@ holds an email address.
 
 1. Open **Signing keys** on your account page (`/me/signing-keys`) and choose **Get a
    challenge** under "Add an SSH key".
+
+   ![The signing keys page](images/screens/signing-keys-1280.png)
 2. Save the message the page shows, exactly as shown, as `sigillr-challenge.txt` (the page has a
    download link). It is valid for 10 minutes (`SIGILLR_KEY_CHALLENGE_TTL`) and for one attempt.
 3. Sign it with the key you are adding, in the namespace `sigillr`:
