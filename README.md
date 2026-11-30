@@ -38,9 +38,7 @@ For an operator:
 - Run the container image (amd64 and arm64) or the quickstart on Linux, macOS and Windows (FTR-014, FTR-023).
 - Run it on Kubernetes with the OpenTofu module, with OpenBao in the cluster, an optional S3 audit store, capacity alerts and a sizing page (DEF-026, DEF-027, FTR-026, MNT-008).
 - Install the `sigillr` command with `cargo install sigillr`, GitHub Releases, or `install.sh` / `install.ps1`.
-- Each release carries checksums, an SBOM and a build-provenance attestation.
-
-Read the [user guide](docs/guide/).
+- Each release carries checksums, an SBOM and a provenance attestation.
 
 The public instance, sigillr.provr.dev, is run by provr and is being deployed; the addresses in this guide's examples answer once it runs.
 
@@ -54,7 +52,7 @@ cargo install sigillr
 
 Or one of the prebuilt binaries for Linux (x86_64 and arm64), macOS and Windows from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
 
-Build from source, then ask the command what it does:
+Or build from source:
 
 ```sh
 cargo build --release --locked
@@ -77,7 +75,7 @@ It makes a self-signed certificate, signs up with it and prints the lookup answe
 
 ## What Sigillr gives a project and what it costs
 
-A project that accepts keys or signatures asks one question, whose key is this, and gets the bound pseudonym and the key's status. It collects no email addresses and keeps no list of keys. The cost: what a person publishes stays in a public git history for good, an answer never says who the person is, and an operator runs PostgreSQL, a Transit engine and an audit bucket.
+A project that accepts keys or signatures asks one question, whose key is this, and gets the bound pseudonym and the key's status. It collects no email addresses and keeps no list of keys. The cost: what a person publishes stays in a public git history for good, an answer never says who the person is, and an operator runs PostgreSQL and a Transit engine.
 
 ## How Sigillr differs
 
