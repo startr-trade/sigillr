@@ -2,6 +2,15 @@
 
 Sigillr is written in Rust. This page covers what works today and what later releases add.
 
+## The public instance's shape
+
+The public instance runs on arm64 nodes, and the image also runs on x86-64. One replica of the
+server ends its own TLS and serves the public host and the login host on one port. It keeps the
+registry on one volume with one writer, and uses a PostgreSQL of its own for the index and the
+private store. OpenBao's Transit engine seals the second factor's secrets, and OpenBao unseals
+itself through Oracle's key service (OCI KMS). Audit records go to an object store with object
+lock, run in the namespace. The figure under "Deploy to Kubernetes" shows the parts.
+
 ## Install
 
 Build from source with a recent stable Rust toolchain. Clone
@@ -816,11 +825,7 @@ relevant log tails and the Fulcio and Sigillr pod logs). Rerunning `make sigstor
 running cluster takes a few minutes. The test runs nightly in CI (`.github/workflows/sigstore.yml`),
 never on a pull request.
 
-## What later releases add
-
-This release serves the registry: mutual-TLS login and key registration, public verification,
-revocation checks and the OpenID Connect provider all work. The milestones that follow are on the
-[roadmap](roadmap.md). Each release's notes are under [Release notes](releases/README.md).
+The [roadmap](roadmap.md) lists what later releases add, and [Release notes](releases/README.md) holds each release's notes.
 
 The settings an instance takes are listed in [Configuration](configuration.md).
 
