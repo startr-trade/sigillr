@@ -55,12 +55,16 @@ locals {
   deployment = !local.generate_any ? local.deployment_4 : replace(local.deployment_4,
     "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
   "            - { name: generated, mountPath: /run/secrets/sigillr-generated, readOnly: true }\n            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n")
-  # The development registry-init Job reads the signing key from the generated Secret.
-  registry_init_text = !var.generate_registry_signing_key || !var.dev_postgres ? "" : replace(local.raw["dev/registry-init"],
-    "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n",
-  "        - name: signing-key\n          secret:\n            secretName: ${var.generated_secret_name}\n")
-  adapted = merge(local.raw, { deployment = local.deployment },
-  var.generate_registry_signing_key && var.dev_postgres ? { "dev/registry-init" = local.registry_init_text } : {})
+  # The development registry-init Job (the only dev_files entry) reads the signing key from the
+  # generated Secret.
+  adapted = {
+    for name, text in local.raw : name => (
+      name == "deployment" ? local.deployment :
+      !var.generate_registry_signing_key || !contains(local.dev_files, name) ? text :
+      replace(text, "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n",
+      "        - name: signing-key\n          secret:\n            secretName: ${var.generated_secret_name}\n")
+    )
+  }
   doc = { for name, text in local.adapted : name => yamldecode(text) }
 
   # Development only: empty unless dev_postgres is on.
