@@ -1,0 +1,40 @@
+<svg class="diagram-svg" viewBox="0 0 960 650" role="img" aria-labelledby="deployment-t deployment-d">
+<title id="deployment-t">How one instance is deployed</title>
+<desc id="deployment-d">Traffic from the internet reaches your load balancer or TLS-passthrough ingress, which forwards to sigillr: one replica that ends its own TLS and serves two host names on one port, the public host and the login host. Sigillr uses a registry volume with one writer, PostgreSQL for the index database and the private-store database, an audit bucket with object lock, and sends telemetry out over OTLP. A migration job runs before each new release starts and updates PostgreSQL.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-box" x="20" y="20" width="180" height="70" rx="8"/>
+<text class="d-label" x="110" y="60" text-anchor="middle">Internet</text>
+<rect class="d-box" x="270" y="20" width="330" height="70" rx="8"/>
+<text class="d-text" x="435" y="48" text-anchor="middle">Your load balancer or</text>
+<text class="d-text" x="435" y="72" text-anchor="middle">TLS-passthrough ingress</text>
+<path class="d-arrow" d="M200 55 H268"/>
+<path class="d-arrow" d="M435 90 V158"/>
+<rect class="d-box" x="170" y="160" width="520" height="110" rx="8"/>
+<text class="d-label" x="430" y="196" text-anchor="middle">sigillr: one replica, ends its own TLS</text>
+<text class="d-text" x="430" y="220" text-anchor="middle">two host names on one port:</text>
+<text class="d-text" x="430" y="244" text-anchor="middle">the public host and the login host</text>
+<rect class="d-box" x="20" y="370" width="210" height="110" rx="8"/>
+<text class="d-label" x="125" y="406" text-anchor="middle">Registry volume</text>
+<text class="d-text" x="125" y="430" text-anchor="middle">the git repository,</text>
+<text class="d-text" x="125" y="454" text-anchor="middle">one writer</text>
+<rect class="d-box" x="250" y="370" width="230" height="110" rx="8"/>
+<text class="d-label" x="365" y="406" text-anchor="middle">PostgreSQL</text>
+<text class="d-text" x="365" y="430" text-anchor="middle">index database and</text>
+<text class="d-text" x="365" y="454" text-anchor="middle">private-store database</text>
+<rect class="d-box" x="500" y="370" width="230" height="110" rx="8"/>
+<text class="d-label" x="615" y="406" text-anchor="middle">Audit bucket</text>
+<text class="d-text" x="615" y="430" text-anchor="middle">object storage with</text>
+<text class="d-text" x="615" y="454" text-anchor="middle">object lock</text>
+<rect class="d-box" x="750" y="370" width="190" height="110" rx="8"/>
+<text class="d-label" x="845" y="418" text-anchor="middle">Telemetry</text>
+<text class="d-text" x="845" y="442" text-anchor="middle">sent out over OTLP</text>
+<path class="d-arrow" d="M270 270 L125 368"/>
+<path class="d-arrow" d="M380 270 L365 368"/>
+<path class="d-arrow" d="M520 270 L615 368"/>
+<path class="d-arrow" d="M610 270 L845 368"/>
+<rect class="d-box" x="250" y="540" width="230" height="90" rx="8"/>
+<text class="d-label" x="365" y="566" text-anchor="middle">Migration job</text>
+<text class="d-text" x="365" y="590" text-anchor="middle">runs before each new</text>
+<text class="d-text" x="365" y="614" text-anchor="middle">release starts</text>
+<path class="d-arrow" d="M365 540 V482"/>
+</svg>

@@ -2,6 +2,12 @@
 
 Anyone can ask a sigillr instance which identity a key is bound to, or which keys an identity holds. Lookups are public and read-only: they need no client certificate, no login and no cookie, and any web page may call them (CORS answers `Access-Control-Allow-Origin: *`, without credentials). The machine-readable contract is `crates/sigillr-api/openapi.json`; an instance serves it, with a browsable page, at `/docs`, and `sigillr openapi` prints it.
 
+<figure class="diagram">
+{{#include diagrams/lookup.svg}}
+<figcaption>How a lookup is answered, and how to keep your own checked copy.</figcaption>
+</figure>
+
+
 ## By key
 
 ```sh
