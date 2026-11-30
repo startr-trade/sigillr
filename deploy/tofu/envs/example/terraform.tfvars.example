@@ -18,5 +18,19 @@ generate_secrets              = false
 generate_seal_key             = false
 generate_registry_signing_key = false
 state_encryption_configured   = false
+
+# MNT-008: Measured sizing for one arm64 node (see the guide's sizing page). Requests only, no
+# CPU limit; the module's defaults are the shipped manifests' values.
+# server_resources = {
+#   requests = { cpu = "500m", memory = "256Mi" }
+#   limits   = { memory = "768Mi" }
+# }
+# migrate_resources = {
+#   requests = { cpu = "100m", memory = "128Mi" }
+#   limits   = { memory = "512Mi" }
+# }
+# registry_volume_size   = "50Gi"
+# registry_storage_class = "oci-bv"
+
 # Place Sigillr's pods on nodes with these labels; empty (the default) means any node.
 # node_selector = { "kubernetes.io/arch" = "arm64" }

@@ -16,6 +16,12 @@ const ALLOWED_KEYS: &[&str] = &[
     "event",
     // FEAT-048: the closed RateClass label of the rate-limit counter.
     "class",
+    // MNT-008: the request histogram's and the pool gauges' closed labels.
+    "host",
+    "route",
+    "status",
+    "database",
+    "state",
 ];
 
 /// Types that could carry free text into a metric.
@@ -134,6 +140,15 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_registry_disk_bytes",
     // DEF-027
     "sigillr_registry_commit_duration_seconds_bucket",
+    // MNT-008
+    "sigillr_registry_commit_duration_seconds_sum",
+    "sigillr_http_server_duration_seconds_bucket",
+    "sigillr_http_server_duration_seconds_count",
+    "sigillr_db_pool_connections",
+    "sigillr_db_pool_waiting",
+    "sigillr_db_pool_max",
+    "sigillr_slow_hash_in_use",
+    "sigillr_slow_hash_limit",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.
@@ -157,6 +172,8 @@ const PROMQL_WORDS: &[&str] = &[
     "up",
     // DEF-027
     "histogram_quantile",
+    // MNT-008
+    "avg_over_time",
 ];
 
 /// Every `expr` string anywhere under `v`.

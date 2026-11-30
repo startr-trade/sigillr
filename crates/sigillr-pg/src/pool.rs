@@ -87,3 +87,27 @@ pub fn pool(url: &SecretString, tls: &DbTls, opts: PoolOptions) -> Result<Pool, 
 pub async fn first_connection(pool: &Pool) -> Result<Object, DbError> {
     pool.get().await.map_err(DbError::from)
 }
+
+/// A pool's state (MNT-008), read from atomics: never blocks, never connects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolStatus {
+    /// The most connections the pool opens.
+    pub max_size: usize,
+    /// Connections open now, in use or idle.
+    pub size: usize,
+    /// Open connections idle in the pool.
+    pub available: usize,
+    /// Callers waiting for a connection.
+    pub waiting: usize,
+}
+
+/// The state of `pool` now (MNT-008).
+pub fn status(pool: &Pool) -> PoolStatus {
+    let s = pool.status();
+    PoolStatus {
+        max_size: s.max_size,
+        size: s.size,
+        available: s.available,
+        waiting: s.waiting,
+    }
+}

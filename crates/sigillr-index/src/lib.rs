@@ -288,6 +288,12 @@ impl Index {
         m.index_rebuild_finished(Duration::from_secs_f64(report.seconds), SystemTime::now());
     }
 
+    /// The state of the pool in use now (MNT-008): read from atomics, never blocks on the
+    /// database.
+    pub fn pool_status(&self) -> sigillr_pg::PoolStatus {
+        sigillr_pg::status(&self.pool())
+    }
+
     /// The pool in use now.
     pub(crate) fn pool(&self) -> Pool {
         self.inner

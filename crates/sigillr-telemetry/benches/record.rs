@@ -7,7 +7,9 @@ use std::time::{Duration, SystemTime};
 use criterion::{Criterion, criterion_group, criterion_main};
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
-use sigillr_telemetry::{LookupKey, LookupResult, Metrics, RegistrationOutcome};
+use sigillr_telemetry::{
+    HostKind, LookupKey, LookupResult, Metrics, RegistrationOutcome, RouteGroup, StatusClass,
+};
 
 fn sdk_metrics() -> (SdkMeterProvider, Metrics) {
     let reader = PeriodicReader::builder(InMemoryMetricExporter::default())
@@ -36,6 +38,17 @@ fn record(c: &mut Criterion) {
         let now = SystemTime::now();
         g.bench_function("index_rebuild_finished", |b| {
             b.iter(|| m.index_rebuild_finished(black_box(Duration::from_millis(1500)), now))
+        });
+        // MNT-008: the request timer's recorder, with the route group taken from a path.
+        g.bench_function("record_http_request", |b| {
+            b.iter(|| {
+                m.http_request(
+                    black_box(HostKind::Public),
+                    RouteGroup::of(black_box("/v1/keys/SHA256:abc")),
+                    StatusClass::of(black_box(200)),
+                    black_box(Duration::from_micros(900)),
+                )
+            })
         });
         g.finish();
     }

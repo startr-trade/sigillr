@@ -1,0 +1,138 @@
+# MNT-008 (decision of 2026-11-30): metrics, dashboards and alerts of the public instance stay in
+# its own namespace, in Grafana's all-in-one otel-lgtm container (Grafana, Prometheus, Loki, Tempo
+# and an OpenTelemetry collector). Applied by the OpenTofu module with `observability_lgtm = true`,
+# which also points Sigillr's OTLP exporter at http://otel-lgtm.<namespace>.svc:4317. Its
+# Service is cluster-internal only: OTLP on 4317 is admitted from Sigillr's server pods alone,
+# and Grafana on 3000 from pods of the namespace (reach it with `kubectl port-forward`). Grafana
+# describes the image as for development and testing; its data is on a 50Gi claim of the default
+# class. Its memory is part of the guide's sizing (docs/guide/sizing.md). It runs as uid 10001 on
+# a read-only root: /data, /tmp and /var/tempo are its only writable paths (checked with the
+# pinned image: ready in 5 s).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: otel-lgtm
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: otel-lgtm
+    app.kubernetes.io/part-of: sigillr
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-lgtm
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: otel-lgtm
+    app.kubernetes.io/part-of: sigillr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-lgtm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-lgtm
+        app.kubernetes.io/part-of: sigillr
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-lgtm
+          # grafana/otel-lgtm 0.36.0, the digest the observability check pins (linux/amd64 and
+          # linux/arm64).
+          image: docker.io/grafana/otel-lgtm@sha256:57c04cbd8e7022f32bb84c4ac005d79baf8b08e2c5be44facf11f5f1f9944ba2
+          ports:
+            - { name: otlp-grpc, containerPort: 4317 }
+            - { name: grafana, containerPort: 3000 }
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 10
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+            # Tempo's shutdown marker; the root filesystem is read-only.
+            - { name: tempo, mountPath: /var/tempo }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: otel-lgtm
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tempo
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-lgtm
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: otel-lgtm
+    app.kubernetes.io/part-of: sigillr
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: otel-lgtm
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317, protocol: TCP }
+    - { name: grafana, port: 3000, targetPort: 3000, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-lgtm
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: otel-lgtm
+    app.kubernetes.io/part-of: sigillr
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: otel-lgtm
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: server
+      ports:
+        - { protocol: TCP, port: 4317 }
+    - from:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 3000 }
