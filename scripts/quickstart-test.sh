@@ -5,15 +5,27 @@
 # Compose project and port.
 #
 #   scripts/quickstart-test.sh <image>          e.g. scripts/quickstart-test.sh sigillr:ci
+#   SIGILLR_QUICKSTART_TEST_SHELL=pwsh scripts/quickstart-test.sh <image>
 #
-# Needs docker with Compose v2, openssl, curl, jq and git.
+# The second form runs the same checks against scripts/quickstart.ps1 under PowerShell 7
+# (FTR-014) and reports them as powershell_quickstart_registers_and_looks_up and
+# powershell_quickstart_stays_local.
+#
+# Needs docker with Compose v2, openssl, curl, jq and git (and pwsh for the second form).
 set -euo pipefail
 image="${1:?usage: quickstart-test.sh <image>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 compose="$root/deploy/quickstart/compose.yaml"
 cd "$root"
 
-for tool in docker openssl curl jq git; do
+shell="${SIGILLR_QUICKSTART_TEST_SHELL:-sh}"
+case "$shell" in
+  sh) tools=(docker openssl curl jq git); prefix="" ;;
+  pwsh) tools=(docker openssl curl jq git pwsh); prefix="powershell_" ;;
+  *) echo "quickstart-test: SIGILLR_QUICKSTART_TEST_SHELL must be sh or pwsh, not $shell" >&2; exit 2 ;;
+esac
+
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || { echo "quickstart-test: $tool is required" >&2; exit 69; }
 done
 docker compose version >/dev/null 2>&1 || { echo "quickstart-test: docker compose is required" >&2; exit 69; }
@@ -41,12 +53,32 @@ docker image inspect "$image" >/dev/null 2>&1 || fail "setup: the image $image i
 
 git_state() { git -C "$root" status --porcelain --ignored --untracked-files=all; }
 
+# quickstart_cmd <args…>: the quickstart's command line for the shell under test; the bash options
+# --user-id X, --yes and --down become -UserId X, -Yes and -Down for PowerShell.
+quickstart_cmd() {
+  if [ "$shell" = sh ]; then
+    printf '%s\0' scripts/quickstart.sh "$@"
+    return
+  fi
+  printf '%s\0' pwsh -NoProfile -File scripts/quickstart.ps1
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --user-id) printf '%s\0' -UserId ;;
+      --yes) printf '%s\0' -Yes ;;
+      --down) printf '%s\0' -Down ;;
+      *) printf '%s\0' "$a" ;;
+    esac
+  done
+}
+
 # run_quickstart <variant> <dir> <port> <project> <args…>: the quickstart with the variant's
 # environment, every proxy pointed at a closed port so any request that is not local fails.
 run_quickstart() {
-  local variant="$1" dir="$2" port="$3" project="$4"
+  local a variant="$1" dir="$2" port="$3" project="$4"
   shift 4
-  local cmd=(scripts/quickstart.sh)
+  local cmd=()
+  while IFS= read -r -d '' a; do cmd+=("$a"); done < <(quickstart_cmd "$@")
   env SIGILLR_QUICKSTART_DIR="$dir" SIGILLR_QUICKSTART_PORT="$port" \
     SIGILLR_QUICKSTART_PROJECT="$project" SIGILLR_QUICKSTART_IMAGE="$image" \
     HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
@@ -94,7 +126,7 @@ drwx------ tls
 EOF
 }
 
-variant="sh"
+variant="$shell"
 {
   port=18443; down_arg=--down; yes_arg=--yes
   base="$(mktemp -d)"
@@ -136,7 +168,7 @@ variant="sh"
   echo "quickstart-test: $variant rerun ${second_secs}s (target 20s, asserted 60s)"
   [ "$second_secs" -le 60 ] || fail "quickstart_registers_and_looks_up $variant: the rerun took ${second_secs}s"
   grep -q 'already registered' "$base/second.out" || fail "quickstart_registers_and_looks_up $variant: the rerun did not print already registered"
-  echo "ok quickstart_registers_and_looks_up $variant"
+  echo "ok ${prefix}quickstart_registers_and_looks_up $variant"
 
   # R-2: quickstart_stays_local — exactly the documented files, with their modes.
   if ! diff <(expected_listing | LC_ALL=C sort) <(state_listing "$dir") >"$base/listing.diff"; then
@@ -179,7 +211,7 @@ variant="sh"
   [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ] ||
     fail "quickstart_stays_local $variant: a volume of $project is left"
   [ ! -e "$dir" ] || fail "quickstart_stays_local $variant: the state folder is left"
-  echo "ok quickstart_stays_local $variant"
+  echo "ok ${prefix}quickstart_stays_local $variant"
 }
 
 echo "quickstart-test: passed"
