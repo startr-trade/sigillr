@@ -88,6 +88,10 @@ fn show(name: &str, report: &Report) {
     eprintln!("--- {name} ({}) ---\n{report}", report.mode);
 }
 
+fn show_expected_failure(name: &str, why: &str, report: &Report) {
+    eprintln!("{}", obs::check::expected_failure_block(name, why, report));
+}
+
 fn our_containers() -> usize {
     let out = Command::new("docker")
         .args([
@@ -110,6 +114,12 @@ async fn dashboards_show_data_from_running_instance() {
     let report = check_local(&run.lgtm, local_input(repo_dashboards(), Vec::new())).await;
     show("dashboards_show_data_from_running_instance", &report);
     assert!(report.passed(), "{report}");
+    assert!(
+        !report
+            .to_string()
+            .contains("sigillr_registry_verified stayed"),
+        "{report}"
+    );
     let g = Grafana::new(run.lgtm.local_target()).expect("client");
     for uid in ["sigillr-service-health", "sigillr-release-view"] {
         let d = g.dashboard(uid).await.expect("read back");
@@ -133,6 +143,12 @@ async fn alert_rules_read_only_emitted_metrics() {
     let report = check_local(&run.lgtm, local_input(Vec::new(), repo_rules())).await;
     show("alert_rules_read_only_emitted_metrics", &report);
     assert!(report.passed(), "{report}");
+    assert!(
+        !report
+            .to_string()
+            .contains("sigillr_registry_verified stayed"),
+        "{report}"
+    );
 
     let canary_rule = AlertRule {
         group: "obs-canary".into(),
@@ -155,7 +171,11 @@ async fn alert_rules_read_only_emitted_metrics() {
         local_input(vec![canary_dashboard], vec![canary_rule]),
     )
     .await;
-    show("alert_rules_read_only_emitted_metrics (canary)", &canary);
+    show_expected_failure(
+        "alert_rules_read_only_emitted_metrics (canary)",
+        "a rule and a dashboard that read metrics that do not exist",
+        &canary,
+    );
     let fails: Vec<String> = canary.failures().map(ToString::to_string).collect();
     assert_eq!(fails.len(), 3, "{canary}");
     let named = |subject: &str, metric: &str, label: Option<&str>| {
@@ -249,8 +269,9 @@ async fn observability_check_runs_against_given_grafana() {
     )
     .await
     .expect("a report, not an error");
-    show(
+    show_expected_failure(
         "observability_check_runs_against_given_grafana (wrong token)",
+        "a Grafana token it was not given",
         &refused,
     );
     assert_eq!(refused.findings.len(), 1, "{refused}");
