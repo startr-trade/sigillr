@@ -9,8 +9,10 @@ mod metrics;
 
 pub use labels::{
     CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
-    LookupResult, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
+    LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
+    TokenKind,
 };
+pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
     CA_STATUS_UNKNOWN_KEYS, INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION,
