@@ -290,7 +290,12 @@ fn bench_arm64_builds_in_bookworm_without_emulation() {
     for l in script.lines().filter(|l| l.contains("docker run")) {
         assert!(!l.contains("--platform"), "`docker run --platform`: {l}");
     }
-    assert!(!script.contains("docker push"), "it pushes nothing");
+    assert!(
+        !script
+            .lines()
+            .any(|l| l.trim_start().starts_with("docker push")),
+        "it pushes nothing (it only prints the push command)"
+    );
 }
 
 /// The rows of the first table under `## <heading>` of a markdown page, as cells.

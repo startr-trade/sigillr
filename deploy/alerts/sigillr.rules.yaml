@@ -80,8 +80,9 @@ groups:
           runbook: >-
             The 95th percentile of /oauth2/token is above the threshold. Check the private store pool's waiters and PostgreSQL's CPU. See docs/guide/sizing.md#alerts.
       - alert: SigillrServerErrors
-        # More than 1 % of requests answer 5xx (with some traffic).
-        expr: sum(rate(sigillr_http_server_duration_seconds_count{status="5xx"}[10m])) / sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.01 and sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.1
+        # More than 1 % of requests answer 5xx; the traffic floor comes first, so the ratio's threshold
+        # is the last number, as the guide's table states it.
+        expr: sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.1 and sum(rate(sigillr_http_server_duration_seconds_count{status="5xx"}[10m])) / sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.01
         for: 10m
         labels:
           severity: warning
