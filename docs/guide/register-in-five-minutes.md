@@ -25,13 +25,13 @@ openssl req -new -x509 -key client.key -subj "/CN=my test certificate" -days 30 
 openssl pkcs12 -export -inkey client.key -in client.crt -name "sigillr test" -out client.p12
 ```
 
-The third command packs the key and the certificate into one file for the browser. It asks you for a password to protect that file.
+The third command packs both into one file for the browser and asks for a password to protect it.
 
-Keep `client.key` private. Nothing in the certificate's name is stored or published. The subject above says nothing about you.
+Keep `client.key` private. Nothing in the certificate's name is published, and the subject above says nothing about you.
 
 **Takes:** under 1 minute.
 
-**If it goes wrong:** the third command asks for a password and nothing shows as you type; type it anyway.
+**If it goes wrong:** no characters show as you type the password; type it anyway.
 
 ## 2. Load it into your browser
 
@@ -39,17 +39,17 @@ In Firefox, open Settings, then Privacy and Security, then View Certificates. Un
 
 If the instance uses its own local authority, as the quickstart does, also import `deploy/quickstart/state/tls/public.crt`. Do that under Authorities, and tick "Trust this CA to identify websites".
 
-Another browser or system: see [Registering and logging in](registering.md).
+Other browsers: see [Registering and logging in](registering.md).
 
 **Takes:** about 1 minute.
 
-**If it goes wrong:** no certificate prompt appears at step 3: the import failed, or the browser does not trust the instance's authority.
+**If it goes wrong:** step 3 shows no certificate prompt: the import failed or the authority is not trusted.
 
 ## 3. Sign up
 
 Open the login address of your instance and go to `/signup`. For the quickstart that is `https://login.sigillr.localhost:8443/signup`. Choose your certificate when the browser asks.
 
-The browser asks which certificate to present to the login host. This certificate prompt is a window of the browser or the system, so this guide shows no picture of it: pick the certificate you imported and confirm.
+The browser asks which certificate to present. That prompt belongs to the browser or system, so this guide shows no picture of it: pick the one you imported.
 
 ![The sign-up page showing the fingerprint of your key and a box to choose a user_id](images/screens/sign-up-1280.png)
 
@@ -61,7 +61,7 @@ See [What you publish is permanent](permanence.md) for what the notice says, and
 
 **Takes:** about 1 minute.
 
-**If it goes wrong:** "Nothing was published" means the notice's box is not ticked. "This User ID is taken" means choose another. A refused name links to an appeal. "This form has expired": submit again.
+**If it goes wrong:** "Nothing was published": tick the notice's box. "This User ID is taken": choose another. "This form has expired": submit again.
 
 ## 4. Check your account
 
@@ -71,11 +71,11 @@ Open `/me` on the same address. It lists your user_id and your key with its stat
 
 **Takes:** under 1 minute.
 
-**If it goes wrong:** if sign-up said your key is already registered, you land here; your account is bound already.
+**If it goes wrong:** a key already registered sends you here: it is bound already.
 
 ## 5. Look yourself up
 
-Anyone can now ask which identity your key is bound to. First work out the fingerprint of your key:
+Anyone can now ask which identity your key is bound to. First work out its fingerprint:
 
 ```sh
 openssl x509 -in client.crt -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
@@ -88,14 +88,14 @@ curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state
   https://sigillr.localhost:8443/v1/keys/sha256-<the 64 hex digits above>
 ```
 
-You get JSON. `status` is `active`, and `user_id` is yours. Against a public instance the command is just `curl https://<instance>/v1/keys/sha256-<digits>`. The answer is explained in [Looking up keys](looking-up-keys.md).
+You get JSON. `status` is `active`, and `user_id` is yours. Against a public instance it is just `curl https://<instance>/v1/keys/sha256-<digits>`. See [Looking up keys](looking-up-keys.md).
 
 **Takes:** under 1 minute.
 
-**If it goes wrong:** `curl` fails on the certificate: pass the instance's authority file with `--cacert`. A 404 means the fingerprint is not registered; check the 64 digits.
+**If it goes wrong:** `curl` fails on the certificate: add `--cacert` with the authority file. A 404 means the fingerprint is not registered; check the 64 digits.
 
 ## If something goes wrong
 
-- The browser shows no certificate prompt: the certificate was not imported, or it does not trust the instance's authority.
-- The page says the key is already registered: your key is bound already, so open `/me`.
-- The user_id is refused: it looks like an email address, or someone else has it.
+- No certificate prompt: the certificate was not imported, or the authority is not trusted.
+- The key is already registered: open `/me`.
+- The user_id is refused: it looks like an email address, or someone has it.
