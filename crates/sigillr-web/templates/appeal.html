@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block title %}Appeal a refused name{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Appeal a refused name</h1>
+<p class="mt-4">If Sigillr refused your user_id or pseudonym by mistake, ask the maintainers to allow it. You need no account.</p>
+{% if let Some(e) = error %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+{% endif %}
+<form method="post" action="/appeal" class="mt-6 space-y-4">
+<div>
+<label for="kind" class="block text-sm font-semibold">What was refused</label>
+<select id="kind" name="kind" class="mt-1 block rounded-md border border-gray-300 px-3 py-1.5">
+<option value="user_id"{% if kind == "user_id" %} selected{% endif %}>user_id</option>
+<option value="pseudonym"{% if kind == "pseudonym" %} selected{% endif %}>pseudonym</option>
+</select>
+</div>
+<div>
+<label for="value" class="block text-sm font-semibold">The refused value</label>
+<input id="value" name="value" value="{{ value }}" required maxlength="128" autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+<p class="mt-1 text-sm text-muted">Type it again, exactly as you entered it.</p>
+</div>
+<div>
+<label for="note" class="block text-sm font-semibold">Why it should be allowed <span class="font-normal text-muted">(optional)</span></label>
+<textarea id="note" name="note" maxlength="500" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5">{{ note }}</textarea>
+<p class="mt-1 text-sm text-muted">At most 500 characters. No email address or phone number.</p>
+</div>
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Appeal</button>
+</form>
+<p class="mt-6 text-sm text-muted" data-private-line>{{ private_line }}</p>
+<p class="mt-2 text-sm"><a class="text-seal underline" href="/appeal/status">Read the decision on an appeal</a></p>
+{% endblock %}

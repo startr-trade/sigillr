@@ -122,6 +122,27 @@ pub fn cert_host_routes(state: AppState) -> Router {
         )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route(
+            "/report",
+            get(pages::moderation::report_form).post(
+                pages::moderation::report_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Report)),
+            ),
+        )
+        .route(
+            "/appeal",
+            get(pages::moderation::appeal_form).post(
+                pages::moderation::appeal_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Appeal)),
+            ),
+        )
+        .route(
+            "/appeal/status",
+            get(pages::moderation::status_form).post(
+                pages::moderation::status_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Appeal)),
+            ),
+        )
+        .route(
             "/v1/reports",
             post(api::moderation::file_report.layer(limit(sigillr_api::ratelimit::Class::Report))),
         )
@@ -168,6 +189,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "passkey.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/passkey.js"),
+    ),
+    // FEAT-048: the copy button of the appeal receipt (same origin).
+    (
+        "copy.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/copy.js"),
     ),
 ];
 
