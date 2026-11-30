@@ -107,9 +107,16 @@ jobs:
         include:
           # MNT-007: the Linux binary is built once, in the image the Dockerfile's builder uses
           # (the digest of its `chef` stage), and shared by the archive and the container image.
+          # FTR-023: one such entry per image platform, each on a runner of its own processor;
+          # `docker_arch` names the platform's image binary.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             container: rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
+            docker_arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            container: rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
+            docker_arch: arm64
           - target: x86_64-apple-darwin
             os: macos-15
           - target: aarch64-apple-darwin
@@ -134,12 +141,12 @@ jobs:
         shell: bash
         env:
           RUN_ID: ${{ needs.reuse.outputs.run_id }}
-          WITH_IMAGE_BINARY: ${{ matrix.container && 'yes' || '' }}
+          WITH_IMAGE_BINARY: ${{ matrix.docker_arch }}
         run: |
           reused=false
           if [ -n "$RUN_ID" ]; then
             if gh run download "$RUN_ID" --name "sigillr-$TARGET" --dir dist \
-              && { [ -z "$WITH_IMAGE_BINARY" ] || gh run download "$RUN_ID" --name image-binary --dir target/image-bin; }; then
+              && { [ -z "$WITH_IMAGE_BINARY" ] || gh run download "$RUN_ID" --name "image-binary-$WITH_IMAGE_BINARY" --dir target/image-bin; }; then
               reused=true
             else
               echo "::notice::the files of release dry run $RUN_ID could not be downloaded; building as usual"
@@ -183,7 +190,9 @@ jobs:
         run: cargo build --release --locked -p sigillr --target "$TARGET"
       # A bind-mounted run, not a `container:` job, so the job's actions (checkout, cache, upload) run
       # on the runner. It runs as the runner's user so the files it writes stay removable. The run
-      # also copies libgcc_s.so.1 and its package record out of the builder, for the image.
+      # also copies libgcc_s.so.1 and its package record out of the builder, for the image: the
+      # builder runs on the runner's own processor, so `gcc -print-multiarch` names that platform's
+      # library folder and dpkg-query prints that platform's record.
       - name: build (Debian builder)
         if: ${{ matrix.container && steps.reuse.outputs.reused != 'true' }}
         shell: bash
@@ -192,10 +201,11 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
             -e HOME=/tmp -e CARGO_HOME=/tmp/cargo-home -e CARGO_INCREMENTAL=0 \
-            -e RUSTUP_TOOLCHAIN=1.99.0 -e CARGO_TERM_COLOR=always \
-            "$BUILDER" sh -c 'cargo build --release --locked -p sigillr --target x86_64-unknown-linux-gnu \
-              && mkdir -p target/image-bin \
-              && cp /lib/x86_64-linux-gnu/libgcc_s.so.1 target/image-bin/ \
+            -e RUSTUP_TOOLCHAIN=1.99.0 -e CARGO_TERM_COLOR=always -e TARGET \
+            "$BUILDER" sh -c 'cargo build --release --locked -p sigillr --target "$TARGET" \
+              && triple="$(gcc -print-multiarch)" \
+              && mkdir -p "target/image-bin/lib/$triple" \
+              && cp "/lib/$triple/libgcc_s.so.1" "target/image-bin/lib/$triple/" \
               && dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status'
       # The archive and the image hold the same stripped file.
       - name: strip
@@ -240,8 +250,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ matrix.container }}
         with:
-          name: image-binary
-          path: target/image-bin/*
+          name: image-binary-${{ matrix.docker_arch }}
+          path: target/image-bin/
           if-no-files-found: error
 
   # B-027: the CycloneDX SBOM is attached to every release.
@@ -384,7 +394,7 @@ jobs:
         run: |
           cd artifacts
           sha256sum -c -- *.sha256
-          test "$(find . -maxdepth 1 \( -name 'sigillr-[0-9]*.tar.gz' -o -name 'sigillr-[0-9]*.zip' \) | wc -l)" -eq 4 || { echo "expected four archives"; exit 1; }
+          test "$(find . -maxdepth 1 \( -name 'sigillr-[0-9]*.tar.gz' -o -name 'sigillr-[0-9]*.zip' \) | wc -l)" -eq 5 || { echo "expected five archives"; exit 1; }
           # FTR-017 R-7: the three transport clients and the conformance vectors.
           for f in sigillr-client-go sigillr-client-typescript sigillr-client-python sigillr-conformance-vectors; do
             test -f "$f.tar.gz" || { echo "expected $f.tar.gz"; exit 1; }
