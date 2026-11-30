@@ -308,7 +308,15 @@ async fn signup_writes_audit_events() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn browser_form_post_signs_up() {
-    use sigillr_account::notice::CURRENT;
+    // The value of the hidden field `name` in `html`, as the browser posts it back.
+    fn hidden(html: &str, name: &str) -> String {
+        let at = html
+            .find(&format!("name=\"{name}\" value=\""))
+            .unwrap_or_else(|| panic!("no field {name}: {html}"))
+            + name.len()
+            + 15;
+        html[at..].split('"').next().expect("value").to_owned()
+    }
     let server = TestServer::start().await;
     for (cert, id, null_origin) in [
         ("s1", "browser-null", true),
@@ -319,8 +327,9 @@ async fn browser_form_post_signs_up() {
         assert_eq!(page.status, 200, "{}", page.body);
         let token = support::client::csrf_for(&page.body, "/signup");
         let form = format!(
-            "csrf={token}&notice_version={}&notice_ack=yes&user_id={id}&pseudonym=",
-            CURRENT.version
+            "csrf={token}&notice_version={}&notice_sha256={}&notice_ack=yes&user_id={id}&pseudonym=",
+            hidden(&page.body, "notice_version"),
+            hidden(&page.body, "notice_sha256"),
         );
         let origin = if null_origin {
             "null".to_owned()
