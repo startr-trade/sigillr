@@ -9,11 +9,11 @@ You will end with a user_id that anyone can look up, bound to a key that only yo
 | | |
 |---|---|
 | **Who** | Someone who holds a key and wants it recognised under a pseudonym. |
-| **What** | Binds your key to a user_id. Anyone can look the key up and see the user_id and its status. |
+| **What** | Binds your key to a user_id; anyone can look the key up. |
 | **When** | Once to register. Again to add a key or recover. |
-| **Where** | On the instance's login host, in your browser. Your key and user_id are public; everything private stays on the instance. |
-| **Why** | You are recognised without an email address or a name. Cost: what you publish stays in a public history for good. |
-| **How** | Five steps, a few commands and a browser: under 5 minutes. |
+| **Where** | In your browser, on the instance's login host. Your key and user_id are public; all else stays private. |
+| **Why** | Recognised without an email address or a name. Cost: what you publish stays public for good. |
+| **How** | Five steps, three commands and a browser: under 5 minutes. |
 
 ## 1. Make a certificate
 
@@ -37,7 +37,7 @@ Keep `client.key` private. Nothing in the certificate's name is published, and t
 
 In Firefox, open Settings, then Privacy and Security, then View Certificates. Under Your Certificates choose Import, pick `client.p12` and type the password.
 
-If the instance uses its own local authority, as the quickstart does, also import `deploy/quickstart/state/tls/public.crt`. Do that under Authorities, and tick "Trust this CA to identify websites".
+If the instance has its own authority, as the quickstart does, also import `deploy/quickstart/state/tls/public.crt`. Do that under Authorities, and tick "Trust this CA to identify websites".
 
 Other browsers: see [Registering and logging in](registering.md).
 
@@ -47,13 +47,13 @@ Other browsers: see [Registering and logging in](registering.md).
 
 ## 3. Sign up
 
-Open the login address of your instance and go to `/signup`. For the quickstart that is `https://login.sigillr.localhost:8443/signup`. Choose your certificate when the browser asks.
+Open `/signup` on your instance's login address. For the quickstart: `https://login.sigillr.localhost:8443/signup`. Choose your certificate when the browser asks.
 
 The browser asks which certificate to present. That prompt belongs to the browser or system, so this guide shows no picture of it: pick the one you imported.
 
 ![The sign-up page showing the fingerprint of your key and a box to choose a user_id](images/screens/sign-up-1280.png)
 
-The page shows the fingerprint of your key. Read the notice, tick the box, and type a user_id. It has 3 to 32 lowercase letters, digits and single hyphens, and it is never an email address. Then press Register.
+Read the notice, tick the box, and type a user_id. It has 3 to 32 lowercase letters, digits and single hyphens, and it is never an email address. Then press Register.
 
 ![The permanence notice with the box you tick before anything is published](images/screens/permanence-notice-1280.png)
 
@@ -65,7 +65,7 @@ See [What you publish is permanent](permanence.md) for what the notice says, and
 
 ## 4. Check your account
 
-Open `/me` on the same address. It lists your user_id and your key with its status.
+Open `/me` on the same address. It lists your user_id and your key's status.
 
 ![The account page listing your user_id and your key with its status](images/screens/account-1280.png)
 
@@ -88,7 +88,7 @@ curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state
   https://sigillr.localhost:8443/v1/keys/sha256-<the 64 hex digits above>
 ```
 
-You get JSON. `status` is `active`, and `user_id` is yours. Against a public instance it is just `curl https://<instance>/v1/keys/sha256-<digits>`. See [Looking up keys](looking-up-keys.md).
+You get JSON: `status` is `active` and `user_id` is yours. Against a public instance it is just `curl https://<instance>/v1/keys/sha256-<digits>`. See [Looking up keys](looking-up-keys.md).
 
 **Takes:** under 1 minute.
 
