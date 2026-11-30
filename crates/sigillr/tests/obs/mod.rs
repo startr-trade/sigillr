@@ -8,6 +8,7 @@ pub mod finding;
 pub mod grafana;
 pub mod known_gaps;
 pub mod lgtm;
+pub mod not_driven;
 pub mod promql;
 pub mod rules;
 pub mod scenario;

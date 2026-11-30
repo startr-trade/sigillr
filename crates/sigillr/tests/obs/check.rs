@@ -16,6 +16,7 @@ use super::dashboards::{DsKind, PanelQuery, dashboard_queries};
 use super::grafana::{DsQuery, Grafana, GrafanaError, GrafanaTarget, RefResult};
 use super::known_gaps::{Gap, GapKind};
 use super::lgtm::Lgtm;
+use super::not_driven;
 use super::promql::{PromRefs, promql_refs};
 use super::rules::AlertRule;
 use super::scenario::{Driven, Gauge};
@@ -877,8 +878,14 @@ async fn run_check(g: &Grafana, input: &CheckInput, findings: Vec<Finding>) -> V
         series: BTreeMap::new(),
         readings: BTreeMap::new(),
     };
-    let _ = ctx.run().await;
-    ctx.findings
+    let completed = ctx.run().await.is_ok();
+    let mut findings = ctx.findings;
+    // Local mode: every panel and rule showed data or is in the guide's not-driven table.
+    if completed && input.driven.is_some() {
+        let more = not_driven::repo_table_findings(&input.dashboards, &input.rules, &findings);
+        findings.extend(more);
+    }
+    findings
 }
 
 /// The shared algorithm: starts nothing and writes nothing.

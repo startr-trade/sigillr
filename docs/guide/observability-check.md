@@ -98,10 +98,24 @@ job's result.
 
 ### What the scripted traffic does not drive
 
-The scenario signs up, looks up and rebuilds the index. It does not drive revocations, CA holds,
-the audit backlog or the registry rehash. Measured, 5 of the 17 panels and 6 of the 7 rules read
-a metric the scenario leaves at 0, so a `stayed 0` note on them is expected and says nothing about
-the instance.
+The scenario signs up, looks up and rebuilds the index. The panels and rules below read a metric
+it leaves at 0, so a `stayed 0` (or `no sample`) note on them is expected and says nothing about
+the instance. Each is named by id: a panel as `<dashboard uid>#<panel id>`, a rule as
+`<group>/<alert>`.
+
+| Panel or rule | Why the scenario leaves it at 0 |
+|---|---|
+| `sigillr-release-view#4` | needs a revocation; the scenario revokes no key |
+| `sigillr-service-health#2` | needs a revocation; the scenario revokes no key |
+| `sigillr-service-health#9` | needs a CA hold; the scenario's certificates are never held |
+| `sigillr-revocation/CaHoldsSurge` | needs CA holds; the scenario's certificates are never held |
+| `sigillr-audit/SigillrAuditBacklog` | needs an audit backlog; the scenario uploads no audit batch late |
+| `sigillr-registry/RegistryRehashStale` | needs a registry rehash; the scenario runs none |
+
+In local mode the check reads this table. A panel or rule with such a note that the table does
+not list fails the run, and so does a row whose panel or rule showed data in the run or no longer
+exists in the shipped files. The archtest `guide_not_driven_list_matches_dashboards_and_rules`
+checks, without Docker, that every id in the table exists.
 
 ## Known gaps: `deploy/observability/known-gaps.yaml`
 
