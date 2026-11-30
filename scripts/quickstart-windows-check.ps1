@@ -7,7 +7,10 @@
 # Checks: the script parses; its -Help text equals the bash script's --help text (option spelling
 # aside); with docker hidden it exits 69 and says docker is required; with a stand-in docker that
 # reports no running runtime and Git for Windows installed, it finds openssl, ssh-keygen and an
-# OpenSSL curl (it gets as far as the runtime check, exit 69). Prints
+# curl (it gets as far as the runtime check, exit 69); the script's detection names the TLS library
+# of a curl --version line; and, on Windows, each curl found (OpenSSL: PEM certificate and key;
+# Schannel: the PKCS#12 file the script exports) presents a client certificate to a local
+# `openssl s_server` that requires one. Prints
 # ok powershell_quickstart_windows_preflight. Exit 1 on the first failed check.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
@@ -93,9 +96,85 @@ if ($onWindows -and (Test-Path -LiteralPath $gitOpenssl)) {
   if ($found.Code -ne 69 -or $found.Text -notmatch 'container runtime is not running') {
     Fail "with Git for Windows installed the script did not reach the runtime check (exit $($found.Code))`n$($found.Text)"
   }
-  [Console]::Out.WriteLine("quickstart-windows-check: the script finds openssl, ssh-keygen and an OpenSSL curl (Git for Windows)")
+  [Console]::Out.WriteLine('quickstart-windows-check: the script finds openssl, ssh-keygen and a curl')
 } else {
   [Console]::Out.WriteLine('quickstart-windows-check: Git for Windows is not installed here; the tool-search check is skipped')
+}
+
+# 5. The script's detection of a curl's TLS library, run on its own function.
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+function Import-ScriptFunction([string]$Name) {
+  $def = $scriptAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true) | Select-Object -First 1
+  if (-not $def) { Fail "scripts/quickstart.ps1 has no function $Name" }
+  Invoke-Expression ($def.Extent.Text -replace '^function ', 'function script:')
+}
+Import-ScriptFunction 'Get-CurlTls'
+Import-ScriptFunction 'New-ClientP12'
+foreach ($case in @(
+    @('curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3', 'openssl'),
+    @('curl 7.68.0 (x86_64-w64-mingw32) libcurl/7.68.0 LibreSSL/3.3.0', 'openssl'),
+    @('curl 8.23.0 (x86_64-w64-mingw32) libcurl/8.23.0 Schannel zlib/1.3.2', 'schannel'),
+    @('curl 8.4.0 (Windows) libcurl/8.4.0 Schannel', 'schannel'))) {
+  $got = Get-CurlTls $case[0]
+  if ($got -ne $case[1]) { Fail "Get-CurlTls said $got, not $($case[1]), for: $($case[0])" }
+}
+[Console]::Out.WriteLine('quickstart-windows-check: the script tells an OpenSSL curl from a Schannel one')
+
+# 6. Each curl on this host presents a client certificate to a local server that requires one.
+$gitUsr = Join-Path "$env:ProgramFiles" 'Git\usr\bin\openssl.exe'
+if ($onWindows -and (Test-Path -LiteralPath $gitUsr)) {
+  $openssl = $gitUsr
+  $curls = @()
+  foreach ($c in @('curl.exe', (Join-Path "$env:ProgramFiles" 'Git\mingw64\bin\curl.exe'), (Join-Path "$env:ProgramFiles" 'Git\ucrt64\bin\curl.exe'))) {
+    $cmd = Get-Command $c -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and ($curls -notcontains $cmd.Path)) { $curls += $cmd.Path }
+  }
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('qs-windows-mtls-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+  $server = $null
+  try {
+    $ErrorActionPreference = 'Continue'
+    foreach ($name in @('server', 'client')) {
+      & $openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/$name.key" -out "$tmp/$name.crt" -subj "/CN=$name.localhost" -addext 'subjectAltName=DNS:sigillr.localhost' -days 1 2>$null
+      if ($LASTEXITCODE -ne 0) { Fail "openssl could not make the $name certificate" }
+    }
+    New-ClientP12 $openssl $tmp
+    $ErrorActionPreference = 'Stop'
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
+    $server = Start-Process -FilePath $openssl -PassThru -WindowStyle Hidden `
+      -RedirectStandardOutput "$tmp/server.out" -RedirectStandardError "$tmp/server.err" `
+      -ArgumentList @('s_server', '-accept', "127.0.0.1:$port", '-cert', "`"$tmp/server.crt`"", '-key', "`"$tmp/server.key`"", '-Verify', '1', '-CAfile', "`"$tmp/client.crt`"", '-verify_return_error', '-www', '-quiet')
+    Start-Sleep -Seconds 2
+    $password = [IO.File]::ReadAllText("$tmp/p12-password").Trim()
+    foreach ($curlPath in $curls) {
+      $ErrorActionPreference = 'Continue'
+      $first = & $curlPath --version 2>$null | Where-Object { "$_" -match '^curl ' } | Select-Object -First 1
+      $ErrorActionPreference = 'Stop'
+      $tls = Get-CurlTls "$first"
+      $base = @('-sS', '--noproxy', '*', '--resolve', "sigillr.localhost:${port}:127.0.0.1", '--cacert', "$tmp/server.crt", '-o', "$tmp/out.txt", '-w', '%{http_code}')
+      if ($tls -eq 'schannel') {
+        $present = @('--cert', ("$tmp/client.p12".Replace(':', '\:') + ':' + $password), '--cert-type', 'P12', '--ssl-no-revoke')
+        $without = @('--ssl-no-revoke')
+      } else {
+        $present = @('--cert', "$tmp/client.crt", '--key', "$tmp/client.key")
+        $without = @()
+      }
+      $url = "https://sigillr.localhost:${port}/"
+      $ErrorActionPreference = 'Continue'
+      $code = "$(& $curlPath @base @present $url 2>$null)".Trim()
+      $noCert = "$(& $curlPath @base @without $url 2>$null)".Trim()
+      $ErrorActionPreference = 'Stop'
+      if ($code -ne '200') { Fail "$tls curl ($curlPath) did not get 200 with its client certificate (got '$code')`n$([IO.File]::ReadAllText("$tmp/server.err"))" }
+      if ($noCert -eq '200') { Fail "$tls curl ($curlPath) got 200 without a client certificate: the server did not require one" }
+      [Console]::Out.WriteLine("quickstart-windows-check: $tls curl ($curlPath) presents its client certificate")
+    }
+  } finally {
+    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
+  }
+} else {
+  [Console]::Out.WriteLine('quickstart-windows-check: Git for Windows is not installed here; the client-certificate check is skipped')
 }
 
 [Console]::Out.WriteLine('ok powershell_quickstart_windows_preflight')

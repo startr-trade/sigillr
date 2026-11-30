@@ -12,8 +12,10 @@
 #   pwsh -NoProfile -File scripts/quickstart.ps1                                 (PowerShell 7.2+)
 #
 # Needs: docker with Compose v2.20+ (Docker Desktop), openssl (OpenSSL 1.1.1+ or LibreSSL 3.3+),
-# ssh-keygen (OpenSSH) and an OpenSSL-backed curl 7.68+. On Windows, Git for Windows provides
-# openssl and an OpenSSL curl; Windows' own curl.exe (Schannel) cannot present a PEM client key.
+# ssh-keygen (OpenSSH) and curl 7.68+. On Windows, Git for Windows provides openssl. A curl built
+# with OpenSSL is given the PEM certificate and key; a curl built with Schannel (Windows' own
+# curl.exe, Git for Windows' ucrt64 curl) cannot read a PEM key, so it is given a PKCS#12 file
+# (client/client.p12, its random password in client/p12-password) and --ssl-no-revoke.
 #
 # Environment:
 #   SIGILLR_QUICKSTART_DIR      the state folder (default <repo>/deploy/quickstart/state)
@@ -133,6 +135,25 @@ trap {
 
 # 1. Tools and runtime.
 Say 'tools'
+# The TLS library a curl --version first line names: 'openssl' for OpenSSL (or LibreSSL), else 'schannel'.
+function Get-CurlTls([string]$VersionLine) {
+  if ($VersionLine -match 'OpenSSL|LibreSSL') { return 'openssl' }
+  return 'schannel'
+}
+
+# Exports the client certificate and key to a PKCS#12 file for a Schannel curl, with the password
+# kept in a file of the state folder (never printed). Triple-DES and SHA-1 are what every OpenSSL
+# (1.1.1 and 3.x) writes without its legacy provider and Windows reads.
+function New-ClientP12([string]$Openssl, [string]$ClientDir) {
+  $pw = "$ClientDir/p12-password"
+  if (-not (Test-Path -LiteralPath $pw)) {
+    [IO.File]::WriteAllText($pw, ((& $Openssl rand -hex 24) -join '').Trim())
+    if ($LASTEXITCODE -ne 0) { throw "material exited $LASTEXITCODE" }
+  }
+  & $Openssl pkcs12 -export -inkey "$ClientDir/client.key" -in "$ClientDir/client.crt" -out "$ClientDir/client.p12" -passout "file:$pw" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+  if ($LASTEXITCODE -ne 0) { throw "material exited $LASTEXITCODE" }
+}
+
 function Find-Tool([string[]]$Candidates) {
   foreach ($c in $Candidates) {
     if (-not $c) { continue }
@@ -149,22 +170,29 @@ if ($onWindows) {
   $openssl = Find-Tool @('openssl.exe', (Join-Path $gitRoot 'usr\bin\openssl.exe'))
   $sshkeygen = Find-Tool @((Join-Path "$env:SystemRoot" 'System32\OpenSSH\ssh-keygen.exe'), 'ssh-keygen.exe', (Join-Path $gitRoot 'usr\bin\ssh-keygen.exe'))
   $curl = $null
+  $curlTls = ''
   # Git for Windows keeps curl in mingw64\bin, or in ucrt64\bin (clangarm64\bin on ARM) in newer releases.
+  # A curl built with OpenSSL is preferred; otherwise the first curl found, which uses a PKCS#12 file.
   foreach ($candidate in @('curl.exe', (Join-Path $gitRoot 'mingw64\bin\curl.exe'), (Join-Path $gitRoot 'ucrt64\bin\curl.exe'), (Join-Path $gitRoot 'clangarm64\bin\curl.exe'))) {
     $found = Find-Tool @($candidate)
     if (-not $found) { continue }
-    $first = (& $found --version | Select-Object -First 1)
-    if ("$first" -match 'OpenSSL') { $curl = $found; break }
+    $ErrorActionPreference = 'Continue'
+    $first = (& $found --version 2>$null | Where-Object { "$_" -match '^curl ' } | Select-Object -First 1)
+    $ErrorActionPreference = 'Stop'
+    $tls = Get-CurlTls "$first"
+    if (-not $curl -or $tls -eq 'openssl') { $curl = $found; $curlTls = $tls }
+    if ($tls -eq 'openssl') { break }
   }
 } else {
   $openssl = Find-Tool @('openssl')
   $sshkeygen = Find-Tool @('ssh-keygen')
   $curl = Find-Tool @('curl')
+  $curlTls = 'openssl'
 }
 if (-not (Find-Tool @('docker'))) { Fail 69 "docker is required and was not found$gitHint" }
 if (-not $openssl) { Fail 69 "openssl is required and was not found$gitHint" }
 if (-not $sshkeygen) { Fail 69 "ssh-keygen is required and was not found$gitHint" }
-if (-not $curl) { Fail 69 "curl (built with OpenSSL) is required and was not found$gitHint" }
+if (-not $curl) { Fail 69 "curl is required and was not found$gitHint" }
 $ErrorActionPreference = 'Continue'
 $composeVersion = "$(& docker compose version --short 2>$null)".Trim()
 $ErrorActionPreference = 'Stop'
@@ -302,6 +330,10 @@ if (-not (Test-Path -LiteralPath "$dir/client/client.crt")) {
   & $openssl req -config "$dir/openssl.cnf" -new -x509 -key "$dir/client/client.key" -subj "/CN=sigillr quickstart - local development only" -extensions client -days 30 -sha256 -out "$dir/client/client.crt"
   Assert-Exit 'material'
 }
+if ($curlTls -eq 'schannel' -and -not (Test-Path -LiteralPath "$dir/client/client.p12")) {
+  # A curl built with Schannel cannot read the PEM key: a PKCS#12 file of the same certificate and key.
+  New-ClientP12 $openssl "$dir/client"
+}
 if (-not (Test-Path -LiteralPath "$dir/client/user-id")) {
   Write-StateFile "$dir/client/user-id" "$qsUser`n"
 }
@@ -344,10 +376,21 @@ Say 'start'
 & docker compose -p $project -f $compose up -d --wait --wait-timeout $timeout sigillr
 Assert-Exit 'start'
 
+# What each curl call adds: the client certificate as PEM for an OpenSSL curl, or as PKCS#12 for a
+# Schannel curl (colons in the path escaped for curl's file:password form), which also gets
+# --ssl-no-revoke because the local certificates have no revocation endpoint.
+$certArgs = @('--cert', "$dir/client/client.crt", '--key', "$dir/client/client.key")
+$curlExtra = @()
+if ($curlTls -eq 'schannel') {
+  $p12Password = [IO.File]::ReadAllText("$dir/client/p12-password").Trim()
+  $certArgs = @('--cert', ("$dir/client/client.p12".Replace(':', '\:') + ':' + $p12Password), '--cert-type', 'P12')
+  $curlExtra = @('--ssl-no-revoke')
+}
+
 # 8. Notice.
 Say 'notice'
 # doc: notice
-& $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" --cert "$dir/client/client.crt" --key "$dir/client/client.key" -H 'Accept: application/json' -o "$dir/client/notice.json" "https://${login}:${port}/notice/permanence"
+& $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" @certArgs @curlExtra -H 'Accept: application/json' -o "$dir/client/notice.json" "https://${login}:${port}/notice/permanence"
 Assert-Exit 'notice'
 $notice = [IO.File]::ReadAllText("$dir/client/notice.json") | ConvertFrom-Json
 $noticeVersion = [int]$notice.version
@@ -368,7 +411,7 @@ Say 'sign-up'
 $body = [ordered]@{ user_id = $qsUser; notice_version = $noticeVersion; notice_sha256 = $noticeSha } | ConvertTo-Json -Compress
 Write-StateFile "$dir/client/signup-request.json" $body
 # doc: sign-up
-$code = & $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" --cert "$dir/client/client.crt" --key "$dir/client/client.key" -H 'Content-Type: application/json' -H 'Accept: application/json' --data "@$dir/client/signup-request.json" -o "$dir/client/signup.json" -w '%{http_code}' "https://${login}:${port}/signup"
+$code = & $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" @certArgs @curlExtra -H 'Content-Type: application/json' -H 'Accept: application/json' --data "@$dir/client/signup-request.json" -o "$dir/client/signup.json" -w '%{http_code}' "https://${login}:${port}/signup"
 Assert-Exit 'sign-up'
 $signupText = ''
 if (Test-Path -LiteralPath "$dir/client/signup.json") { $signupText = [IO.File]::ReadAllText("$dir/client/signup.json") }
@@ -405,7 +448,7 @@ Say 'lookup'
 $tries = 0
 while ($true) {
   # doc: lookup
-  $code = & $curl -sS --noproxy '*' --resolve "${public}:${port}:127.0.0.1" --cacert "$dir/tls/public.crt" -o "$dir/client/lookup.json" -w '%{http_code}' "https://${public}:${port}/v1/keys/sha256-$fp"
+  $code = & $curl -sS --noproxy '*' --resolve "${public}:${port}:127.0.0.1" --cacert "$dir/tls/public.crt" @curlExtra -o "$dir/client/lookup.json" -w '%{http_code}' "https://${public}:${port}/v1/keys/sha256-$fp"
   Assert-Exit 'lookup'
   if ("$code" -eq '503' -and $tries -lt 10) {
     $tries = $tries + 1
