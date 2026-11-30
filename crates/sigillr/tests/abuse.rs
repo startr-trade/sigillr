@@ -42,19 +42,22 @@ fn code(a: &support::client::Answer) -> String {
 /// `sigillr moderation <args>` against `server`'s databases: (exit code, stdout, stderr).
 fn moderation(server: &TestServer, args: &[&str]) -> (Option<i32>, String, String) {
     let v = server.vars();
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("moderation")
-        .args(args)
-        .env(
-            "SIGILLR_PRIVATE_DATABASE_URL",
-            &v["SIGILLR_PRIVATE_DATABASE_URL"],
-        )
-        .env(
-            "SIGILLR_INDEX_DATABASE_URL",
-            &v["SIGILLR_INDEX_DATABASE_URL"],
-        )
-        .output()
-        .expect("run sigillr moderation");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("moderation")
+    .args(args)
+    .env(
+        "SIGILLR_PRIVATE_DATABASE_URL",
+        &v["SIGILLR_PRIVATE_DATABASE_URL"],
+    )
+    .env(
+        "SIGILLR_INDEX_DATABASE_URL",
+        &v["SIGILLR_INDEX_DATABASE_URL"],
+    )
+    .output()
+    .expect("run sigillr moderation");
     (
         out.status.code(),
         String::from_utf8_lossy(&out.stdout).into_owned(),

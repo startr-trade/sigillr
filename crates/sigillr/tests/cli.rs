@@ -8,10 +8,13 @@ use std::process::{Command, Output};
 use support::{Options, Setup};
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(args)
-        .output()
-        .expect("sigillr binary runs")
+    Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(args)
+    .output()
+    .expect("sigillr binary runs")
 }
 
 /// R-1: `--version` prints the crate name and version, then exits 0.
@@ -50,13 +53,16 @@ fn cli_unknown_argument_exits_2() {
 #[test]
 fn sync_without_signers_exits_78() {
     let dir = std::env::temp_dir().join(format!("sigillr-sync-cli-{}", std::process::id()));
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(["sync", "--upstream", "https://sigillr.example/registry.git"])
-        .args(["--instance", "https://sigillr.example", "--clone"])
-        .arg(&dir)
-        .env_remove("SIGILLR_SYNC_TRUSTED_SIGNERS")
-        .output()
-        .expect("sigillr binary runs");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(["sync", "--upstream", "https://sigillr.example/registry.git"])
+    .args(["--instance", "https://sigillr.example", "--clone"])
+    .arg(&dir)
+    .env_remove("SIGILLR_SYNC_TRUSTED_SIGNERS")
+    .output()
+    .expect("sigillr binary runs");
     assert_eq!(out.status.code(), Some(78));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("SIGILLR_SYNC_TRUSTED_SIGNERS"), "{stderr}");
@@ -80,7 +86,10 @@ fn one_off_commands_read_database_url_file() {
     let missing = dir.path().join("missing");
     let from = dir.path().to_str().unwrap();
     let cmd = |args: &[&str], vars: &[(&str, &std::path::Path)], plain: Option<&str>| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+        let mut c = Command::new(sigillr_testkit::bin_exe(
+            "sigillr",
+            env!("CARGO_BIN_EXE_sigillr"),
+        ));
         c.args(args);
         for v in [
             "SIGILLR_REGISTRY_PATH",
@@ -148,7 +157,10 @@ fn one_off_commands_read_database_url_file() {
 
 /// `sigillr <args>` with exactly `vars` as its `SIGILLR_*` settings.
 fn sigillr_with(vars: &BTreeMap<String, String>, args: &[&str]) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+    let mut c = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ));
     for (k, _) in std::env::vars() {
         if k.starts_with("SIGILLR_") {
             c.env_remove(k);
@@ -237,16 +249,19 @@ async fn jobs_run_runs_one_job_once() {
 /// code before any connection, naming the CA file setting and both ways out, never the address.
 #[test]
 fn migrate_without_ca_file_exits_config() {
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("migrate")
-        .env_clear()
-        .env(
-            "SIGILLR_PRIVATE_DATABASE_URL",
-            "postgres://u:pw-secret@127.0.0.1:1/x",
-        )
-        .env("SIGILLR_PRIVATE_DATABASE_TLS", "verify-full")
-        .output()
-        .expect("sigillr binary runs");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("migrate")
+    .env_clear()
+    .env(
+        "SIGILLR_PRIVATE_DATABASE_URL",
+        "postgres://u:pw-secret@127.0.0.1:1/x",
+    )
+    .env("SIGILLR_PRIVATE_DATABASE_TLS", "verify-full")
+    .output()
+    .expect("sigillr binary runs");
     let said = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
