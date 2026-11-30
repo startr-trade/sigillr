@@ -1343,8 +1343,8 @@ fn image_copies_the_prebuilt_binary() {
 }
 
 /// DEF-020 R-1. Every artifact download in the release workflow names what it takes; the
-/// `artifact-scan` and `publish` jobs take `sigillr-*`, and only the `build` and `sbom` jobs upload
-/// under that prefix, so the image's artifacts cannot reach the archive scan or the release's assets.
+/// `artifact-scan` and `publish` jobs take `sigillr-*`, and only the `build`, `sbom` and (FTR-017)
+/// `clients` jobs upload under that prefix, so the image's artifacts cannot reach the archive scan or the release's assets.
 #[test]
 fn release_downloads_name_what_they_take() {
     let text = read(".github/workflows/release.yml");
@@ -1389,7 +1389,8 @@ fn release_downloads_name_what_they_take() {
                 .expect("an upload names its artifact");
             if uploaded.starts_with("sigillr-") {
                 assert!(
-                    job_name == "build" || job_name == "sbom",
+                    // FTR-017: `clients` uploads the transport clients and the vectors.
+                    job_name == "build" || job_name == "sbom" || job_name == "clients",
                     "the {job_name} job uploads `{uploaded}`, which `pattern: sigillr-*` would take"
                 );
             }
