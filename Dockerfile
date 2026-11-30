@@ -41,11 +41,13 @@ FROM builder AS bin-source
 FROM scratch AS bin-prebuilt
 COPY prebuilt/sigillr prebuilt/libgcc_s.so.1 prebuilt/libgcc-s1.status /out/
 
+# `COPY --from` takes no variable, so the chosen stage gets one fixed name.
+FROM ${BIN} AS bin
+
 # DEF-019: the base without OpenSSL, which sigillr never loads. The binary needs the C library (in
 # the base) and libgcc_s.so.1, copied below from the builder (the same Debian release) together with
 # its package record, so the image scan and the SBOM list and check it. linux/amd64 only.
 FROM gcr.io/distroless/base-nossl-debian12:nonroot@sha256:be40c00dfabd86576d92666e87e406714d5618342de1a0c213ad232de255172e AS runtime
-ARG BIN
 ARG VERSION=0.0.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
@@ -56,9 +58,9 @@ LABEL org.opencontainers.image.title="sigillr" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.created="${CREATED}"
-COPY --from=${BIN} /out/sigillr /sigillr
-COPY --from=${BIN} /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1
-COPY --from=${BIN} /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
+COPY --from=bin /out/sigillr /sigillr
+COPY --from=bin /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1
+COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 USER 65532:65532
 EXPOSE 8443

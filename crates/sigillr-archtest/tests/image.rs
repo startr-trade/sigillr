@@ -1242,8 +1242,8 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         runtime[0]
     );
     for copy in [
-        "COPY --from=${BIN} /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "COPY --from=${BIN} /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
+        "COPY --from=bin /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
+        "COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
     ] {
         assert!(
             runtime.iter().any(|l| l == copy),
@@ -1304,17 +1304,17 @@ fn image_copies_the_prebuilt_binary() {
     );
     let runtime = &ins[last_from..];
     assert!(
-        runtime.iter().any(|l| l == "ARG BIN"),
-        "runtime re-declares ARG BIN"
+        ins.iter().any(|l| l == "FROM ${BIN} AS bin"),
+        "a `bin` stage names the chosen source, as `COPY --from` takes no variable"
     );
     let from_bin: Vec<&String> = runtime
         .iter()
-        .filter(|l| l.starts_with("COPY --from=${BIN} /out/"))
+        .filter(|l| l.starts_with("COPY --from=bin /out/"))
         .collect();
     assert_eq!(
         from_bin.len(),
         3,
-        "three runtime COPYs take from ${{BIN}}: {from_bin:?}"
+        "three runtime COPYs take from the bin stage: {from_bin:?}"
     );
     assert!(
         !runtime.iter().any(|l| l.starts_with("COPY --from=builder")),
