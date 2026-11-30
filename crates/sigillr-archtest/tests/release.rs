@@ -84,7 +84,7 @@ fn release_workflow_checks_ci_first() {
     let publish = jobs.get("publish").expect("no publish job");
     let mut publishing_steps = 0;
     for step in publish.body.split("\n      - ").skip(1) {
-        let publishes = step.contains("scripts/publish-crates.sh publish")
+        let publishes = step.contains("run: scripts/publish-crates.sh publish")
             || step.contains("gh release create");
         if publishes {
             publishing_steps += 1;
