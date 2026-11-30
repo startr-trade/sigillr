@@ -184,6 +184,7 @@ fn lookup_api(s: &TestServer) -> axum::Router {
         metrics: sigillr_telemetry::Metrics::noop(),
         readiness: Arc::new(s.service.clone()),
         ca_status: Some(sigillr::serve::ca_status_source(&s.service)),
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
     })
 }
 

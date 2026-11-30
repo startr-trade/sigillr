@@ -14,6 +14,8 @@ const ALLOWED_KEYS: &[&str] = &[
     "source",
     "operation",
     "event",
+    // FEAT-048: the closed RateClass label of the rate-limit counter.
+    "class",
 ];
 
 /// Types that could carry free text into a metric.

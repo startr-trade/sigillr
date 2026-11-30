@@ -468,6 +468,36 @@ mod tests {
         }
     }
 
+    /// FEAT-048: the lookup pages link the certificate host's report form for the identity
+    /// shown (`ReportLink`); the other public pages do not.
+    #[test]
+    fn report_link_on_lookup_pages() {
+        let link =
+            r#"href="https://cert.sigillr.test/report?target=alice">Report impersonation</a>"#;
+        let identity = IdentityPage {
+            nav: nav(),
+            identity: sample_identity(),
+            keys: vec![KeyCard::from_key(&sample_key())],
+            read: sample_read(),
+        }
+        .render()
+        .unwrap();
+        let key = KeyPage {
+            nav: nav(),
+            short: short_fingerprint(&sample_key().fingerprint),
+            key: KeyCard::from_key(&sample_key()),
+            identity: sample_identity(),
+            read: sample_read(),
+        }
+        .render()
+        .unwrap();
+        for html in [&identity, &key] {
+            assert_eq!(html.matches(link).count(), 1, "{html}");
+        }
+        let home = HomePage { nav: nav() }.render().unwrap();
+        assert!(!home.contains("Report impersonation"), "{home}");
+    }
+
     #[test]
     fn public_pages_use_the_layout_and_the_stylesheet() {
         let pages = [
