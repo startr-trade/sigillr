@@ -8,7 +8,8 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use gix::ObjectId;
 use gix::refs::Target;
@@ -23,8 +24,8 @@ use time::OffsetDateTime;
 use crate::checked::{self, CheckingOdb, Integrity};
 use crate::edit::Edit;
 use crate::error::{StoreError, git};
-use crate::housekeeping::Housekeeping;
 use crate::layout;
+use crate::pack::{PackPolicy, PackReport, Packer};
 use crate::reader::{MAIN, Reader};
 use crate::sign::{AllowedSigners, SignError, Signer};
 
@@ -46,8 +47,10 @@ pub struct RegistryConfig {
     pub origin: String,
     /// The committer host (the host of `SIGILLR_PUBLIC_ORIGIN`).
     pub committer_host: String,
-    /// Housekeeping runs every this many commits (`SIGILLR_REGISTRY_GC_EVERY`).
+    /// Commits between registry packing passes (`SIGILLR_REGISTRY_GC_EVERY`); 0 starts none.
     pub gc_every: u32,
+    /// How the registry is packed (DEF-026).
+    pub pack: PackPolicy,
 }
 
 /// The name rules an upheld appeal overrides for one registration (FEAT-048): at most one
@@ -111,7 +114,7 @@ pub struct Committed {
     pub changed: Vec<UserId>,
 }
 
-struct WriteState {
+pub(crate) struct WriteState {
     /// The last head this registry verified or wrote.
     head: CommitId,
 }
@@ -121,30 +124,32 @@ pub struct Registry {
     cfg: RegistryConfig,
     reader: Reader,
     signer: Signer,
-    write: Mutex<WriteState>,
+    write: Arc<Mutex<WriteState>>,
     head: RwLock<CommitId>,
-    housekeeping: Housekeeping,
+    packer: Arc<Packer>,
     metrics: sigillr_telemetry::Metrics,
     /// How every written object, ref and their directories are synced: `fsync_path`, or a
     /// test's injected function.
-    sync: SyncFn,
-    /// Set by the first failed sync (DEF-014): from then on every write is refused until the
-    /// registry is opened again (the service restarted); reads go on.
-    stopped: AtomicBool,
+    sync: SharedSync,
+    /// Set by the first failed sync (DEF-014), of a commit or of a pack: from then on every
+    /// write is refused until the registry is opened again (the service restarted); reads go on.
+    stopped: Arc<AtomicBool>,
     _lock: WriterLock,
 }
 
 /// The sync the writer uses for each path it makes durable (DEF-014).
 pub(crate) type SyncFn = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+/// The same sync, shared between the writer and the packer.
+pub(crate) type SharedSync = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
 /// The refusal of every write after a failed sync.
-const STOPPED: &str =
+pub(crate) const STOPPED: &str =
     "registry writes are stopped after a failed sync; check the disk and restart the service";
 
 /// The writer's lock on `<path>/sigillr.lock`, released explicitly on drop.
 ///
 /// The lock belongs to the open file description, not to this `File`. A child process forked
-/// by any thread of this process (housekeeping's `git`, or `git --version` at open) holds a
+/// by any thread of this process holds a
 /// copy of that description until it execs, so closing the file alone can leave the lock held
 /// for a moment after the registry is dropped, and an immediate reopen then meets `Locked`.
 /// Unlocking first releases it whoever else still holds the description.
@@ -153,6 +158,13 @@ struct WriterLock(File);
 impl Drop for WriterLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+    }
+}
+
+impl Drop for Registry {
+    /// A background packing pass ends before the writer's lock is released.
+    fn drop(&mut self) {
+        self.packer.wait();
     }
 }
 
@@ -438,16 +450,28 @@ impl Registry {
         };
         tracing::info!(path = %cfg.path.display(), %head, verified = n, "registry opened");
         write_marker(&cfg.path, head)?;
+        let write = Arc::new(Mutex::new(WriteState { head }));
+        let sync: SharedSync = Arc::new(crate::clone::fsync_path);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let packer = Arc::new(Packer::new(
+            &cfg.path,
+            cfg.pack.clone(),
+            cfg.gc_every,
+            reader.clone(),
+            Arc::clone(&write),
+            Arc::clone(&sync),
+            Arc::clone(&stopped),
+        ));
         Ok(Registry {
             cfg: cfg.clone(),
             reader,
             signer,
-            write: Mutex::new(WriteState { head }),
+            write,
             head: RwLock::new(head),
-            housekeeping: Housekeeping::new(&cfg.path, cfg.gc_every),
+            packer,
             metrics: sigillr_telemetry::Metrics::noop(),
-            sync: Box::new(crate::clone::fsync_path),
-            stopped: AtomicBool::new(false),
+            sync,
+            stopped,
             _lock: lock,
         })
     }
@@ -455,8 +479,18 @@ impl Registry {
     /// Replaces the sync the writer uses (the test seam of DEF-014).
     #[cfg(test)]
     pub(crate) fn with_sync(mut self, f: SyncFn) -> Self {
-        self.sync = f;
+        self.sync = Arc::from(f);
+        self.packer.wait();
+        Arc::get_mut(&mut self.packer)
+            .expect("no packing pass holds the packer")
+            .sync = Arc::clone(&self.sync);
         self
+    }
+
+    /// The packer, for its test-only records.
+    #[cfg(test)]
+    pub(crate) fn packer_for_tests(&self) -> &Packer {
+        &self.packer
     }
 
     /// Passes a sync's result on; a failure stops every later write until the registry is
@@ -479,6 +513,7 @@ impl Registry {
 
     /// Sets the recorders; until then nothing is recorded.
     pub fn set_metrics(&mut self, m: sigillr_telemetry::Metrics) {
+        self.packer.set_metrics(m.clone());
         self.metrics = m;
     }
 
@@ -487,9 +522,21 @@ impl Registry {
         *self.head.read().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Waits for a housekeeping pass in progress, if any.
+    /// One packing pass (DEF-026), synchronously on the calling thread. Returns `busy` at once
+    /// if a pass is running. Never call it from a thread that holds the write lock (commit's
+    /// closure).
+    pub fn housekeep(&self) -> Result<PackReport, StoreError> {
+        self.packer.pass()
+    }
+
+    /// Starts one packing pass on a background thread unless one is running.
+    pub fn housekeep_in_background(&self) {
+        self.packer.in_background();
+    }
+
+    /// Waits for a background packing pass in progress, if any.
     pub fn wait_for_housekeeping(&self) {
-        self.housekeeping.wait();
+        self.packer.wait();
     }
 
     /// The verifying reader over the same repository.
@@ -674,8 +721,8 @@ impl Registry {
             &reflog,
             now,
         )?;
-        // 10. housekeeping, in the background and outside this mutex's work
-        self.housekeeping.committed();
+        // 10. packing, in the background and outside this mutex's work
+        self.packer.committed();
         Ok(Committed {
             commit: new,
             parent: old,
@@ -722,7 +769,7 @@ impl Registry {
              Sigillr-Restored-To: {old}\n"
         );
         let new = self.write_commit(&mut state, old, &staged, message, "sigillr: restore", at)?;
-        self.housekeeping.committed();
+        self.packer.committed();
         Ok(Committed {
             commit: new,
             parent: old,
@@ -765,6 +812,17 @@ impl Registry {
         // 3-4. blobs (records and ops serialised and signed as staged), then the tree
         // every object this reads (the base commit, the trees the editor loads, the directory
         // lookups) is checked: the edit never builds on, or signs over, an altered tree
+        let started = Instant::now();
+        let sync_time = std::cell::Cell::new(Duration::ZERO);
+        let syncs = std::cell::Cell::new(0u32);
+        let timed = |p: &Path| {
+            let t = Instant::now();
+            let r = (self.sync)(p);
+            sync_time.set(sync_time.get() + t.elapsed());
+            syncs.set(syncs.get() + 1);
+            r
+        };
+        let sync: &dyn Fn(&Path) -> io::Result<()> = &timed;
         let repo = self.reader.write_repo();
         let integrity = self.reader.integrity();
         let objects = self.cfg.path.join("objects");
@@ -783,7 +841,7 @@ impl Registry {
         let mut dirs: Vec<&str> = Vec::new();
         for (path, bytes) in staged {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
-            self.synced(sync_object(&*self.sync, &objects, &id))?;
+            self.synced(sync_object(sync, &objects, &id))?;
             editor
                 .upsert(
                     path.as_str().split('/'),
@@ -800,12 +858,12 @@ impl Registry {
         let tree = editor
             .write(|t| repo.write_object(t).map(|id| id.detach()))
             .map_err(git)?;
-        self.synced(sync_object(&*self.sync, &objects, &tree))?;
+        self.synced(sync_object(sync, &objects, &tree))?;
         dirs.sort_unstable();
         dirs.dedup();
         for d in dirs {
             if let Some(e) = checked_entry(&repo, integrity, tree, d)? {
-                self.synced(sync_object(&*self.sync, &objects, &e))?;
+                self.synced(sync_object(sync, &objects, &e))?;
             }
         }
         // 5-6. the commit, signed
@@ -823,7 +881,7 @@ impl Registry {
             .commit(&mut commit)
             .map_err(|e| StoreError::Git(e.to_string()))?;
         let id = repo.write_object(&commit).map_err(git)?.detach();
-        self.synced(sync_object(&*self.sync, &objects, &id))?;
+        self.synced(sync_object(sync, &objects, &id))?;
         // 7. compare-and-swap of refs/heads/main (R-4)
         if let Err(e) = move_main(&repo, &who, Some(old.object_id()), id, reflog) {
             let found = self.reader.head()?;
@@ -837,13 +895,21 @@ impl Registry {
         }
         // 8. durability, then the floor (DEF-008). The ref has moved and is never moved back:
         // a failed sync leaves head, floor and marker where they were and stops the writer
-        self.synced(sync_ref(&*self.sync, &self.cfg.path))?;
+        self.synced(sync_ref(sync, &self.cfg.path))?;
         let new = CommitId::new(id);
         self.reader.advance_floor_written(old, new)?;
         // 9. the verified marker (still written for the previous release; only `open` reads it)
         state.head = new;
         *self.head.write().unwrap_or_else(|p| p.into_inner()) = new;
         write_marker(&self.cfg.path, new)?;
+        // the time spent syncing (DEF-026); the whole commit's time is recorded by the caller
+        self.metrics.registry_commit_sync(sync_time.get());
+        tracing::debug!(
+            took_ms = started.elapsed().as_millis() as u64,
+            sync_ms = sync_time.get().as_millis() as u64,
+            syncs = syncs.get(),
+            "registry commit written"
+        );
         Ok(new)
     }
 }
@@ -912,6 +978,7 @@ pub(crate) mod tests {
             origin: "https://sigillr.test".to_owned(),
             committer_host: "sigillr.test".to_owned(),
             gc_every: 1000,
+            pack: PackPolicy::default(),
         };
         Registry::init(&cfg).expect("init");
         let reg = Registry::open(&cfg).expect("open");
@@ -1175,7 +1242,7 @@ pub(crate) mod tests {
 
     /// A sync that fails for the paths `fails` picks, counting every call, and otherwise does
     /// the real sync.
-    fn failing(
+    pub(crate) fn failing(
         calls: Arc<AtomicUsize>,
         fails: impl Fn(&Path) -> bool + Send + Sync + 'static,
     ) -> SyncFn {
@@ -1283,6 +1350,7 @@ pub(crate) mod tests {
             origin: "https://sigillr.test".to_owned(),
             committer_host: "sigillr.test".to_owned(),
             gc_every: 1000,
+            pack: PackPolicy::default(),
         };
         let objects = cfg.path.join("objects");
         let sync = move |p: &Path| {

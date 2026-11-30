@@ -129,6 +129,7 @@ fn init(
             origin,
             committer_host: host,
             gc_every: 1000,
+            pack: sigillr_store::PackPolicy::default(),
         })
     })();
     let cfg = match cfg {

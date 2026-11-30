@@ -984,7 +984,7 @@ mod tests {
                 );
                 let counts: Vec<u64> = p.bucket_counts().collect();
                 assert_eq!(counts[0], 1, "3 ms is in the first bucket");
-                assert_eq!(counts[4], 1, "40 ms is in the (0.02, 0.05] bucket");
+                assert_eq!(counts[3], 1, "40 ms is in the (0.02, 0.05] bucket");
                 assert!((p.sum() - 0.043).abs() < 1e-9);
             }
             _ => panic!("{REGISTRY_COMMIT_SYNC_DURATION} is not an f64 histogram"),

@@ -7,9 +7,9 @@ mod checked;
 pub mod clone;
 mod edit;
 mod error;
-pub mod housekeeping;
 pub mod layout;
 pub mod notice;
+mod pack;
 pub mod publish;
 mod reader;
 mod registry;
@@ -20,6 +20,7 @@ pub use checked::{Fault, Integrity};
 pub use edit::EDIT_OPERATIONS;
 pub use edit::{Edit, Precondition};
 pub use error::StoreError;
+pub use pack::{PackPolicy, PackReport, SUPERSEDED_DIR};
 pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{
     Allow, Committed, LOCK_FILE, NewKey, Register, Registry, RegistryConfig, VERIFIED_MARKER,
