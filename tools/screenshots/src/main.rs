@@ -178,10 +178,17 @@ async fn capture(
         }
         driver.set_window_rect(0, 0, 1280, 800).await?;
         // The window has borders: grow it by what the viewport lacks, so the image is 1280 by 800.
-        let inner = driver.execute("return [window.innerWidth, window.innerHeight]", vec![]).await?;
-        let (iw, ih) = (inner.json()[0].as_i64().unwrap_or(1280), inner.json()[1].as_i64().unwrap_or(800));
+        let inner = driver
+            .execute("return [window.innerWidth, window.innerHeight]", vec![])
+            .await?;
+        let (iw, ih) = (
+            inner.json()[0].as_i64().unwrap_or(1280),
+            inner.json()[1].as_i64().unwrap_or(800),
+        );
         if iw != 1280 || ih != 800 {
-            driver.set_window_rect(0, 0, (1280 + (1280 - iw)) as u32, (800 + (800 - ih)) as u32).await?;
+            driver
+                .set_window_rect(0, 0, (1280 + (1280 - iw)) as u32, (800 + (800 - ih)) as u32)
+                .await?;
         }
     }
     driver

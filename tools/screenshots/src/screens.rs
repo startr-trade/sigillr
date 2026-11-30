@@ -242,15 +242,14 @@ pub fn guard_page_text(s: &Screen, user_id: &str, title: &str, text: &str) -> Re
         text.replace(allowed, "")
     };
     for token in text.split_whitespace().chain(title.split_whitespace()) {
-        if let Some((local, domain)) = token.split_once('@') {
-            if !local.is_empty()
-                && !domain.contains('@')
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-            {
-                bail!("{}: the page shows an email address", s.file);
-            }
+        if let Some((local, domain)) = token.split_once('@')
+            && !local.is_empty()
+            && !domain.contains('@')
+            && domain.contains('.')
+            && !domain.starts_with('.')
+            && !domain.ends_with('.')
+        {
+            bail!("{}: the page shows an email address", s.file);
         }
     }
     Ok(())
