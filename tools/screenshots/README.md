@@ -40,7 +40,7 @@ docker compose -f tools/screenshots/docker-compose.yml down    # stop the grid
 ```
 
 `make screenshots-check` (no browser) reports screenshots older than the page templates;
-`make screenshots-deny` runs `cargo deny` over this tool's own dependencies.
+`make screenshots-deny` runs `cargo deny` over this tool's own dependencies with `deny.toml` in this folder: the product's policy plus CDLA-Permissive-2.0 (from webpki-root-certs, through reqwest), since the tool is never shipped.
 
 ## Configuration
 

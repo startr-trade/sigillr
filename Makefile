@@ -189,7 +189,7 @@ screenshots-check: ## Report screenshots older than the page templates (no brows
 	cd tools/screenshots && $(HEAVY) cargo run --locked --quiet -- --check
 
 screenshots-deny: ## cargo-deny over the screenshot tool's own dependencies (not part of ci).
-	$(HEAVY) cargo deny --manifest-path tools/screenshots/Cargo.toml --config deny.toml check
+	$(HEAVY) cargo deny --manifest-path tools/screenshots/Cargo.toml --config tools/screenshots/deny.toml check
 
 # The local Sigstore test (FEAT-025): cosign signs through a local Fulcio and Rekor that trust a
 # local Sigillr. Heavy, on demand and nightly, never part of `make ci`. Needs `make image` first.
