@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "R4-unreachable-nothing-cached",
+  "rule": "R4-stale",
+  "title": "With nothing cached a timeout is unreachable",
+  "client": {
+    "instance": "https://sigillr.provr.dev",
+    "max_lifetime_s": 60
+  },
+  "start": "2026-12-01T10:00:00Z",
+  "steps": [
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "network": {
+        "error": "timeout"
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "unreachable",
+        "from_cache": false,
+        "requests_total": 1
+      }
+    }
+  ]
+}

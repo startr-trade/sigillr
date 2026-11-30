@@ -1,0 +1,318 @@
+//! Capture screenshots of Sigillr's pages through a Selenium Grid.
+//!
+//! Talks WebDriver to a Chromium in Docker (see `capture.sh` and `docker-compose.yml`), points it at
+//! a local quickstart instance, and writes one PNG per screen plus `manifest.json` into the output
+//! folder. The browser presents the quickstart's client certificate by itself (a managed policy in
+//! the container), one persona at a time, so one WebDriver session is made per persona.
+//!
+//! Environment:
+//!   SELENIUM_URL  WebDriver endpoint of the grid   (default http://localhost:4444)
+//!   SHOTS_BASE    base URL of the login host       (default https://login.sigillr.localhost:18444)
+//!   SHOTS_USER_ID the quickstart's user id          (default shots-demo)
+//!   SHOTS_GRID    the grid's container name         (default sigillr-screenshots-grid)
+//!   SHOTS_FORMS   on or off: also the form screens  (default on)
+//!   OUT_DIR       output folder                     (default <repo>/docs/guide/images/screens)
+//!
+//! `--check` runs no browser: it reports screenshots older than the page templates and exits 1.
+
+mod manifest;
+mod screens;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde_json::json;
+use thirtyfour::extensions::cdp::ChromeDevTools;
+use thirtyfour::prelude::*;
+use tokio::process::Command;
+
+use manifest::{Entry, Manifest};
+use screens::{Action, Persona, Screen};
+
+fn env(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = repo_root();
+    let out = PathBuf::from(env(
+        "OUT_DIR",
+        &root.join("docs/guide/images/screens").to_string_lossy(),
+    ));
+    if std::env::args().any(|a| a == "--check") {
+        let problems = manifest::check(&root, &out)?;
+        for p in &problems {
+            eprintln!("{p}");
+        }
+        std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+
+    let grid_url = env("SELENIUM_URL", "http://localhost:4444");
+    let base = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let user_id = env("SHOTS_USER_ID", "shots-demo");
+    let container = env("SHOTS_GRID", "sigillr-screenshots-grid");
+    let forms = env("SHOTS_FORMS", "on") == "on";
+
+    let tmp = out.join(".new");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+
+    let all = screens::screens(forms);
+    let mut entries = Vec::new();
+    for persona in [Persona::Registered, Persona::Newcomer, Persona::None] {
+        let mut mine: Vec<Screen> = all
+            .iter()
+            .copied()
+            .filter(|s| s.persona == persona)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        // 1280 first: the phone frame is a device override that is cleared again before a wide shot.
+        mine.sort_by_key(|s| std::cmp::Reverse(s.width));
+        swap_persona(&container, persona).await?;
+        let driver = new_session(&grid_url).await?;
+        let result = async {
+            let mut phone = false;
+            for s in &mine {
+                let entry = capture(&driver, &base, &user_id, s, &tmp, &mut phone).await?;
+                println!(
+                    "{}  {}x{}  {} bytes",
+                    entry.file, entry.width, entry.height, entry.bytes
+                );
+                entries.push(entry);
+            }
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        let _ = driver.quit().await;
+        if let Err(e) = result {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+    }
+
+    // Success: move the set into place, then the manifest.
+    std::fs::create_dir_all(&out)?;
+    for e in &entries {
+        std::fs::rename(tmp.join(&e.file), out.join(&e.file))?;
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    manifest::write(&out, &Manifest::new(manifest::pages_hash(&root)?, entries))?;
+    println!("screenshots written to {}", out.display());
+    Ok(())
+}
+
+async fn swap_persona(container: &str, persona: Persona) -> Result<()> {
+    let status = Command::new("docker")
+        .args(["exec", container, "bash", "/tmp/persona.sh", persona.name()])
+        .status()
+        .await
+        .context("running docker")?;
+    if !status.success() {
+        bail!("persona.sh {} failed in {container}", persona.name());
+    }
+    Ok(())
+}
+
+async fn new_session(grid_url: &str) -> Result<WebDriver> {
+    let mut caps = DesiredCapabilities::chrome();
+    caps.accept_insecure_certs(true)?;
+    for arg in [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--hide-scrollbars",
+        "--force-device-scale-factor=1",
+    ] {
+        caps.add_arg(arg)?;
+    }
+    WebDriver::new(grid_url, caps)
+        .await
+        .context("starting a browser session on the grid")
+}
+
+async fn wait_ready(driver: &WebDriver) -> Result<()> {
+    for _ in 0..60 {
+        let state = driver.execute("return document.readyState", vec![]).await?;
+        if state.json().as_str() == Some("complete") {
+            tokio::time::sleep(Duration::from_millis(400)).await; // fonts
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    bail!("the page did not finish loading");
+}
+
+/// The id of the transparent band `band_shot` lays over the page.
+const BAND_ID: &str = "sigillr-screenshots-band";
+
+/// An image of the page's band from 16 pixels above the element to 16 below it, at the viewport's
+/// full width: a transparent element of that size is laid over the page, shot as an element (the
+/// browser clips the page to it) and removed again.
+async fn band_shot(driver: &WebDriver, selector: &str) -> Result<Vec<u8>> {
+    driver.find(By::Css(selector)).await?;
+    driver
+        .execute(
+            r#"const r = document.querySelector(arguments[0]).getBoundingClientRect();
+const top = Math.max(0, Math.floor(r.top + window.scrollY) - 16);
+const height = Math.ceil(r.bottom + window.scrollY) + 16 - top;
+const band = document.createElement("div");
+band.id = arguments[1];
+band.style.cssText = "position:absolute;left:0;top:" + top + "px;width:" +
+  document.documentElement.clientWidth + "px;height:" + height +
+  "px;background:transparent;pointer-events:none;z-index:2147483647";
+document.documentElement.appendChild(band);"#,
+            vec![json!(selector), json!(BAND_ID)],
+        )
+        .await?;
+    let png = driver
+        .find(By::Id(BAND_ID))
+        .await?
+        .screenshot_as_png()
+        .await?;
+    driver
+        .execute(
+            "document.getElementById(arguments[0]).remove()",
+            vec![json!(BAND_ID)],
+        )
+        .await?;
+    Ok(png)
+}
+
+async fn capture(
+    driver: &WebDriver,
+    base: &str,
+    user_id: &str,
+    s: &Screen,
+    out: &Path,
+    phone: &mut bool,
+) -> Result<Entry> {
+    let dev = ChromeDevTools::new(driver.handle.clone());
+    if s.width == 390 {
+        if !*phone {
+            dev.execute_cdp_with_params(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}),
+            )
+            .await?;
+            *phone = true;
+        }
+    } else {
+        if *phone {
+            dev.execute_cdp_with_params("Emulation.clearDeviceMetricsOverride", json!({}))
+                .await?;
+            *phone = false;
+        }
+        driver.set_window_rect(0, 0, 1280, 800).await?;
+        // The window has borders: grow it by what the viewport lacks, so the image is 1280 by 800.
+        let inner = driver
+            .execute("return [window.innerWidth, window.innerHeight]", vec![])
+            .await?;
+        let (iw, ih) = (
+            inner.json()[0].as_i64().unwrap_or(1280),
+            inner.json()[1].as_i64().unwrap_or(800),
+        );
+        if iw != 1280 || ih != 800 {
+            driver
+                .set_window_rect(0, 0, (1280 + (1280 - iw)) as u32, (800 + (800 - ih)) as u32)
+                .await?;
+        }
+    }
+    driver
+        .goto(format!("{base}{}", s.route))
+        .await
+        .with_context(|| s.file.to_string())?;
+    wait_ready(driver)
+        .await
+        .with_context(|| s.file.to_string())?;
+
+    match s.action {
+        Action::Load => {}
+        Action::Submit { field, value } => {
+            driver.find(By::Id(field)).await?.send_keys(value).await?;
+            driver
+                .find(By::Css("input[name=notice_ack]"))
+                .await?
+                .click()
+                .await?;
+            driver
+                .find(By::Css("button[type=submit]"))
+                .await?
+                .click()
+                .await?;
+            // The post navigates, so an element read mid-way can go stale: ask again until the answer is in.
+            let mut found = false;
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let Ok(body) = driver.find(By::Css("body")).await else {
+                    continue;
+                };
+                let Ok(text) = body.text().await else {
+                    continue;
+                };
+                if text.contains("cross_origin") {
+                    bail!(
+                        "{}: the host refused the form post (browser sent Origin null): fix the form-post defect or leave SHOTS_FORMS off",
+                        s.file
+                    );
+                }
+                if driver.find(By::Css("[role=alert]")).await.is_ok() {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                bail!("{}: no refusal appeared after the form post", s.file);
+            }
+            wait_ready(driver).await?;
+        }
+        Action::Click(selector) => {
+            let before = driver.title().await?;
+            driver.find(By::Css(selector)).await?.click().await?;
+            for _ in 0..40 {
+                if driver.title().await? != before {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            wait_ready(driver).await?;
+        }
+    }
+
+    if let Some(sel) = s.scroll_to {
+        driver.find(By::Css(sel)).await?.scroll_into_view().await?;
+        driver.execute("window.scrollBy(0, -16)", vec![]).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let title = driver.title().await?;
+    let text = driver.find(By::Css("body")).await?.text().await?;
+    screens::guard_page_text(s, user_id, &title, &text)?;
+    let png = match s.crop {
+        None => driver.screenshot_as_png().await?,
+        Some(sel) => band_shot(driver, sel)
+            .await
+            .with_context(|| format!("{}: cropping to {sel}", s.file))?,
+    };
+    let height = screens::guard_size(s.file, &png, s.width)?;
+    std::fs::write(out.join(s.file), &png)?;
+    Ok(Entry {
+        file: s.file.into(),
+        page: s.page.into(),
+        route: s.route.into(),
+        persona: s.persona.name().into(),
+        width: s.width,
+        height,
+        bytes: png.len() as u64,
+        sha256: manifest::sha256_hex(&png),
+    })
+}

@@ -168,7 +168,7 @@ async fn signup_form_registers_and_me_lists_the_key() {
         "default-src 'self'; frame-ancestors 'none'"
     );
     let html = text(res).await;
-    assert!(html.contains("sigillr-lockup-light.svg"));
+    assert!(html.contains("sigillr-lockup-compact.svg"));
     let token = csrf_of(&html);
 
     let res = site
@@ -309,4 +309,68 @@ async fn account_page_links_to_the_public_page() {
         )),
         "{html}"
     );
+}
+
+/// FTR-020 R-2: the account page says what the identity is for, a sentence for each next
+/// step, every key's full fingerprint inside a `details`, the user_id once, and the account
+/// navigation.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn account_page_explains_and_shows_full_fingerprint() {
+    let site = Site::new().await;
+    let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
+    let res = site
+        .send(Some("s2"), req, Body::from(ack_json("dave-4")))
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    let res = site.get(Some("s2"), "/me").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = text(res).await;
+    let main = &html[html.find("<main").unwrap()..html.find("</main>").unwrap()];
+    // the user_id as text once: the h1 (the public page's address is a link target)
+    assert_eq!(main.matches(">dave-4<").count(), 1, "{main}");
+    assert!(!main.contains(">user_id<"), "{main}");
+    assert!(main.contains(
+        "This is your identity. Others use it to check that a key is yours. It holds no name or email address."
+    ));
+    // every key's full fingerprint, inside a details, with its copy button
+    let mut keys = 0;
+    for (i, _) in main.match_indices("<details") {
+        let d = &main[i..i + main[i..].find("</details>").unwrap()];
+        assert!(d.contains("Show the full fingerprint"), "{d}");
+        let code = &d[d.find("select-all font-mono text-sm\">").unwrap() + 30..];
+        let full = &code[..code.find('<').unwrap()];
+        let hex = full
+            .strip_prefix("sha256:")
+            .unwrap_or_else(|| panic!("{full}"));
+        assert_eq!(hex.len(), 64, "{full}");
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()), "{full}");
+        assert!(d.contains(&format!("data-copy=\"{full}\"")), "{d}");
+        assert!(main.contains(&format!("sha256:{}…{}", &hex[..8], &hex[60..])));
+        keys += 1;
+    }
+    assert_eq!(keys, 1, "{main}");
+    // a sentence for each next step
+    for (href, sentence) in [
+        ("/me/2fa", "A one-time code from an authenticator app"),
+        (
+            "/me/passkeys",
+            "A passkey can recover your identity instead of a code.",
+        ),
+        (
+            "/me/signing-keys",
+            "SSH keys that sign your commits and files",
+        ),
+    ] {
+        assert!(main.contains(&format!("href=\"{href}\">")), "{href}");
+        assert!(main.contains(sentence), "{sentence}");
+    }
+    // the account navigation in the header, and the copy script
+    let header = &html[html.find("<header").unwrap()..html.find("</header>").unwrap()];
+    assert!(header.contains("aria-label=\"Your account\""), "{header}");
+    for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
+        assert!(header.contains(&format!("href=\"{href}\"")), "{href}");
+    }
+    assert!(html.contains("<script src=\"/assets/copy.js\" defer></script>"));
 }

@@ -543,7 +543,10 @@ mod tests {
         ];
         for html in &pages {
             assert!(html.contains(r#"href="/assets/app.css""#), "{html}");
-            assert!(html.contains("/assets/sigillr-lockup-light.svg"), "{html}");
+            assert!(
+                html.contains("/assets/sigillr-lockup-compact.svg"),
+                "{html}"
+            );
             assert!(html.contains(r#"<nav aria-label="Main""#), "{html}");
             assert!(
                 html.contains(r#"href="https://cert.sigillr.test/">Register"#),

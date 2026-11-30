@@ -1,0 +1,20 @@
+# Standalone tool (its own workspace, NOT part of the product workspace) so building the screenshots
+# never pulls thirtyfour or its TLS stack into the product's build or its no-C proof.
+[workspace]
+
+[package]
+name = "sigillr-screenshots"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Captures screenshots of Sigillr's pages through a Selenium Grid (Docker)."
+
+[dependencies]
+thirtyfour = { version = "0.36", default-features = false, features = ["reqwest", "rustls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

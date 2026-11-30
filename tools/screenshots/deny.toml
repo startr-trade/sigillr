@@ -1,0 +1,29 @@
+# The screenshot tool's own policy (make screenshots-deny): the product's deny.toml unchanged, plus
+# CDLA-Permissive-2.0, which comes from webpki-root-certs through reqwest. The tool is never shipped.
+# cargo-deny policy (baseline B-023 to B-026). `make deny` and supply-chain.yml run it.
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+# The public root bundle in crates/sigillr-pki/public-roots/ is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

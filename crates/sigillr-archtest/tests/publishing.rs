@@ -9,6 +9,14 @@ mod archtest {
     use sigillr_archtest::repo_root;
 
     const LINE_INCLUDE: &str = "{% include \"partials/permanence_line.html\" %}";
+    /// The full notice with its checkbox; a form that always shows it needs no line (FTR-020).
+    const NOTICE_INCLUDE: &str = "{% include \"partials/permanence_notice.html\" %}";
+
+    /// Whether a form body shows the reminder: the line, or the full notice on a line of its
+    /// own (so not inside an `{% if %}`).
+    fn carries_reminder(body: &str) -> bool {
+        body.contains(LINE_INCLUDE) || body.lines().any(|l| l.trim() == NOTICE_INCLUDE)
+    }
 
     /// The files under `dir` (repository-relative) with extension `ext`, recursively, as
     /// `/`-separated repository-relative paths, sorted.
@@ -67,7 +75,7 @@ mod archtest {
             for (tag, body) in forms(&html) {
                 if tag.contains("data-publishes") {
                     marked.push(path.clone());
-                    if !body.contains(LINE_INCLUDE) {
+                    if !carries_reminder(body) {
                         missing.push(format!("{path}: {tag}"));
                     }
                 }
@@ -78,6 +86,13 @@ mod archtest {
             "forms marked data-publishes without {LINE_INCLUDE}:\n{}",
             missing.join("\n")
         );
+        // the reminder check itself
+        assert!(carries_reminder(&format!(
+            "<form>\n{NOTICE_INCLUDE}\n<button>"
+        )));
+        assert!(!carries_reminder(&format!(
+            "<form>\n{{% if let Some(notice) = notice %}}{NOTICE_INCLUDE}{{% endif %}}\n"
+        )));
         // The publishing screens of today are marked (a sanity check of the scan).
         for t in ["signup.html", "me.html", "recover.html"] {
             assert!(
