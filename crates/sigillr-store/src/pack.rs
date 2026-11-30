@@ -32,6 +32,9 @@ pub const SUPERSEDED_DIR: &str = "sigillr-superseded";
 const TMP_PREFIX: &str = "sigillr-tmp-";
 /// Packing rounds in one pass, at most (a million objects at the default batch).
 const MAX_ROUNDS: usize = 40;
+/// Packs younger than `merge_min_age` kept after a pass, at most: more are merged among
+/// themselves, so the object store's index slots stay bounded (see `reader.rs`).
+pub(crate) const MAX_YOUNG_PACKS: usize = 8;
 /// Entries handed to the pack writer at a time.
 const CHUNK_ENTRIES: usize = 1_000;
 
@@ -627,33 +630,44 @@ impl Packer {
         Ok(pruned)
     }
 
-    /// Step 5: at most one geometric merge of packs at least `merge_min_age` old. Returns how
-    /// many packs were merged (0 when none, or when the merge was abandoned).
+    /// Step 5: at most one merge: of young packs (younger than `merge_min_age`) when there are
+    /// more than [`MAX_YOUNG_PACKS`], else a geometric merge of packs at least `merge_min_age`
+    /// old. Returns how many packs were merged (0 when none, or when the merge was abandoned).
     fn merge(&self, pack_dir: &Path) -> Result<u32, StoreError> {
         let now = SystemTime::now();
-        let mut candidates: Vec<PackIdx> = packs_in(pack_dir)?
-            .into_iter()
-            .filter(|p| {
+        let (mut old, mut young): (Vec<PackIdx>, Vec<PackIdx>) =
+            packs_in(pack_dir)?.into_iter().partition(|p| {
                 now.duration_since(p.modified)
                     .is_ok_and(|age| age >= self.policy.merge_min_age)
                     || self.policy.merge_min_age.is_zero()
-            })
-            .collect();
-        candidates.sort_by_key(|p| p.index.num_objects());
+            });
+        old.sort_by_key(|p| p.index.num_objects());
+        young.sort_by_key(|p| p.index.num_objects());
+        // young packs first, once there are more than MAX_YOUNG_PACKS: geometric, then as
+        // many more of the smallest as leave at most MAX_YOUNG_PACKS young packs
         let mut chosen: Vec<PackIdx> = Vec::new();
-        let mut total: u64 = 0;
-        for c in candidates {
-            let n = u64::from(c.index.num_objects());
-            let fits = total + n <= self.policy.merge_max_objects;
-            if chosen.is_empty() {
-                if !fits {
+        if young.len() > MAX_YOUNG_PACKS {
+            let need = young.len() - MAX_YOUNG_PACKS + 1;
+            let mut k = self.geometric(&young);
+            let mut total: u64 = young[..k]
+                .iter()
+                .map(|p| u64::from(p.index.num_objects()))
+                .sum();
+            while k < need.max(2) && k < young.len() {
+                let n = u64::from(young[k].index.num_objects());
+                if total + n > self.policy.merge_max_objects {
                     break;
                 }
-            } else if !(n < 2 * total && fits) {
-                break;
+                total += n;
+                k += 1;
             }
-            total += n;
-            chosen.push(c);
+            if k >= 2 {
+                chosen = young.drain(..k).collect();
+            }
+        }
+        if chosen.len() < 2 {
+            let k = self.geometric(&old);
+            chosen = old.drain(..k).collect();
         }
         if chosen.len() < 2 {
             return Ok(0);
@@ -726,6 +740,24 @@ impl Packer {
         }
         let _ = installed.pack;
         Ok(chosen.len() as u32)
+    }
+
+    /// How many of `sorted` (ascending by object count), from the smallest, a geometric merge
+    /// takes: each next pack while it holds fewer than twice the objects already taken and the
+    /// total stays within `merge_max_objects`. Fewer than 2 means no merge.
+    fn geometric(&self, sorted: &[PackIdx]) -> usize {
+        let mut total: u64 = 0;
+        let mut k = 0;
+        for p in sorted {
+            let n = u64::from(p.index.num_objects());
+            let fits = total + n <= self.policy.merge_max_objects;
+            if !fits || (k > 0 && n >= 2 * total) {
+                break;
+            }
+            total += n;
+            k += 1;
+        }
+        k
     }
 
     /// Step 6: superseded packs whose index is at least `grace` old are deleted.

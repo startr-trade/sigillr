@@ -220,3 +220,24 @@ fn pack_never_changes_history_or_refs() {
         .rehash_all(reg.head())
         .expect("every object reads after the merge");
 }
+
+#[test]
+fn pack_count_stays_bounded_under_frequent_passes() {
+    let mut tr = TempRegistry::new();
+    let reg = open_with(&mut tr, no_grace());
+    for i in 1..=40 {
+        reg.register(register_request(i, NOW), NOW)
+            .expect("register");
+        let r = reg.housekeep().expect("pass");
+        assert!(r.packed > 0, "pass {i} packed the new objects: {r:?}");
+        let n = packs(tr.path()).len();
+        assert!(n <= 8, "pass {i} left {n} young packs");
+    }
+    let read = reg
+        .reader()
+        .rehash_all(reg.head())
+        .expect("every object reads");
+    assert!(read > 40, "{read} objects read");
+    reg.register(register_request(41, NOW), NOW)
+        .expect("writes go on");
+}
