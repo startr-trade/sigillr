@@ -262,27 +262,6 @@ resource "kubernetes_manifest" "migrate" {
   ]
 }
 
-# DEF-027, development only: the in-memory OpenBao, ready before the Deployment starts.
-resource "kubernetes_manifest" "dev_transit" {
-  count      = length(local.dev_transit)
-  manifest   = local.dev_transit[count.index]
-  depends_on = [kubernetes_manifest.namespace]
-
-  dynamic "wait" {
-    for_each = local.dev_transit[count.index].kind == "Deployment" ? [1] : []
-    content {
-      rollout = true
-    }
-  }
-
-  lifecycle {
-    precondition {
-      condition     = !var.dev_transit || var.dev_postgres
-      error_message = "dev_transit is development only and needs dev_postgres."
-    }
-  }
-}
-
 resource "kubernetes_manifest" "deployment" {
   manifest   = local.doc["deployment"]
   depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao]

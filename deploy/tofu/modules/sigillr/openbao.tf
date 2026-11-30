@@ -1,4 +1,5 @@
-# DEF-027 T13: OpenBao in the namespace as the public instance's Transit engine (variable openbao).
+# DEF-027: the Transit engines the module can run: OpenBao for the public instance (variable openbao,
+# T13) and the development OpenBao for kind (variable dev_transit).
 # The manifests are deploy/k8s/openbao; this file fills in the OCI KMS key, the endpoints and the
 # plugin binary's SHA-256 for the nodes' platform. Applied before the Deployment; nothing waits
 # for it to be ready, since it is initialised once by hand (docs/guide/running.md).
@@ -44,6 +45,27 @@ resource "kubernetes_manifest" "openbao" {
     precondition {
       condition     = !var.openbao || alltrue([for v in [var.openbao_oci_kms_key_id, var.openbao_oci_kms_crypto_endpoint, var.openbao_oci_kms_management_endpoint] : length(trimspace(v)) > 0])
       error_message = "openbao needs openbao_oci_kms_key_id, openbao_oci_kms_crypto_endpoint and openbao_oci_kms_management_endpoint (Oracle's key service unseals it)."
+    }
+  }
+}
+
+# DEF-027, development only: the in-memory OpenBao, ready before the Deployment starts.
+resource "kubernetes_manifest" "dev_transit" {
+  count      = length(local.dev_transit)
+  manifest   = local.dev_transit[count.index]
+  depends_on = [kubernetes_manifest.namespace]
+
+  dynamic "wait" {
+    for_each = local.dev_transit[count.index].kind == "Deployment" ? [1] : []
+    content {
+      rollout = true
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.dev_transit || var.dev_postgres
+      error_message = "dev_transit is development only and needs dev_postgres."
     }
   }
 }
