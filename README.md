@@ -37,7 +37,7 @@ Everything else is planned: see [the roadmap](docs/guide/roadmap.md).
 cargo install sigillr
 ```
 
-Or a prebuilt binary from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
+Or one of the prebuilt binaries for Linux (x86_64 and arm64), macOS and Windows from [GitHub Releases](https://github.com/startr-trade/sigillr/releases/latest).
 
 Build from source, then ask the command what it does:
 

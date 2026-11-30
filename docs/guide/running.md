@@ -179,6 +179,9 @@ holds only the `sigillr` binary and the one runtime library it needs, on a distr
 OpenSSL. It runs as uid 65532, needs no capabilities, and writes nothing to its root filesystem, so
 it runs with a read-only root.
 
+Releases after 0.2.0 hold, under one tag, the image for `linux/amd64` and for `linux/arm64`: a pull takes the one for
+the machine's own processor, so the same name runs on x86_64 and on ARM nodes.
+
 Every setting comes from the environment ([Configuration](configuration.md)).
 `deploy/sigillr.env.example` lists them with safe samples. Secrets and certificates are files you
 mount read-only; the registry repository lives in a directory owned by uid 65532
@@ -201,18 +204,32 @@ The image has no shell and no `curl`, so the probe is the binary: `sigillr healt
 when the service answers ready on `/readyz`, and 1 otherwise. Use it as the health command
 (`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe.
 
+Before it does anything else, every command checks that the processor has the CPU features its TLS
+library (graviola) needs: `aes`, `neon`, `pmull` and `sha2` on arm64, and `adx`, `aes`, `avx`,
+`avx2`, `bmi1` and `pclmulqdq` on x86_64. On a processor that lacks any of them it exits 69 with a
+message naming the missing features, rather than crashing at its first TLS handshake. On
+Kubernetes, a pod in `CrashLoopBackOff` with that message in its log needs other nodes: choose them
+with a node selector.
+
 ### Check the image you run
 
-The release notes list the image's digest. Pull by digest, and check the build provenance that
-the release workflow attested:
+The release notes list the image's digest: the digest of the image index, which names the
+`linux/amd64` and the `linux/arm64` image. Pull by digest, and check the build provenance that the
+release workflow attested for the index and for each platform's image:
 
 ```sh
 docker pull ghcr.io/startr-trade/sigillr@sha256:<digest from the notes>
 gh attestation verify oci://ghcr.io/startr-trade/sigillr:0.2.0 --repo startr-trade/sigillr
 ```
 
-Each release also carries the image's CycloneDX SBOM (`sigillr-<version>-image.cdx.json`). Every
-image is scanned before it is published, and the latest one is scanned again every week.
+`gh attestation verify` takes the tag, as above, or either platform's digest
+(`oci://ghcr.io/startr-trade/sigillr@sha256:<digest>`, as `docker buildx imagetools inspect` lists
+them).
+
+Each release also carries a CycloneDX SBOM of each platform's image
+(`sigillr-<version>-image-linux-amd64.cdx.json` and `sigillr-<version>-image-linux-arm64.cdx.json`).
+Every platform's image is scanned before it is published, and the latest release's are scanned
+again every week.
 
 ### Deploy to Kubernetes
 
@@ -234,6 +251,10 @@ environment to copy. It takes your public and login origins, the names of the Se
 (their shape is `deploy/k8s/secrets.example.yaml`) and the release to deploy; it has no default
 instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
 bucket. It does not create the registry: do that once by hand first (see above). To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
+
+The image runs on any node, x86_64 or arm64. To keep Sigillr's pods on some nodes, set the
+module's `node_selector` (for example `{ "kubernetes.io/arch" = "arm64" }`), which places the
+server and its Jobs; with the plain manifests, add a `nodeSelector` to the Deployment and the Jobs.
 
 ### The secrets to create
 
