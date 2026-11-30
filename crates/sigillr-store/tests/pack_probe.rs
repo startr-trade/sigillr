@@ -2,19 +2,17 @@
 //! still reads an object after that pack is moved out of `objects/pack`, when another pack holds
 //! the object too. Builds its packs with the git CLI; skips, saying why, when `git` is missing.
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool, run_tool_input};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn have_git() -> bool {
-    Command::new("git")
-        .arg("--version")
-        .output()
+    run_tool(Command::new("git").arg("--version"), TOOL_TIMEOUT)
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
 
 fn git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> String {
-    use std::io::Write;
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .args(args)
@@ -23,18 +21,8 @@ fn git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> String {
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@t")
         .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().expect("git runs");
-    {
-        let mut si = child.stdin.take().unwrap();
-        if let Some(input) = stdin {
-            si.write_all(input).unwrap();
-        }
-    }
-    let out = child.wait_with_output().unwrap();
+        .env("GIT_COMMITTER_EMAIL", "t@t");
+    let out = run_tool_input(&mut cmd, stdin.unwrap_or_default(), TOOL_TIMEOUT).expect("git runs");
     assert!(
         out.status.success(),
         "git {args:?}: {}",

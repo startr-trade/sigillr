@@ -5,7 +5,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
-use tokio_postgres::config::SslMode;
+use tokio_postgres::config::{Host, SslMode};
 
 use crate::error::DbConfigError;
 use crate::tls::DbTlsMode;
@@ -68,10 +68,8 @@ pub(crate) fn config(
     let mut config = tokio_postgres::Config::from_str(parsed.as_str())
         .map_err(|e| DbConfigError::Url(crate::error::chain_text(&e)))?;
 
-    // 5. a Unix socket only without TLS (same node)
-    if mode == DbTlsMode::VerifyFull && has_unix_socket(&config) {
-        return Err(DbConfigError::UnixSocketWithTls);
-    }
+    // 5. a socket path only where there are Unix sockets, and only without TLS (same node)
+    socket_hosts(&config, cfg!(unix), mode)?;
 
     // 6. TLS required, never a fallback; or none at all
     config.ssl_mode(match mode {
@@ -86,17 +84,34 @@ pub(crate) fn config(
     Ok(config)
 }
 
-#[cfg(unix)]
-fn has_unix_socket(config: &tokio_postgres::Config) -> bool {
-    config
-        .get_hosts()
-        .iter()
-        .any(|h| matches!(h, tokio_postgres::config::Host::Unix(_)))
+/// Whether `host` names a socket directory: a Unix socket host, or, where tokio-postgres has no
+/// Unix sockets and keeps a decoded path such as `%2Ftmp` as a TCP host name, a name that is a path.
+fn is_socket_path(host: &Host) -> bool {
+    match host {
+        Host::Tcp(name) => name.starts_with('/'),
+        #[cfg(unix)]
+        Host::Unix(_) => true,
+    }
 }
 
-#[cfg(not(unix))]
-fn has_unix_socket(_config: &tokio_postgres::Config) -> bool {
-    false
+/// Step 5 for a platform with (`unix_sockets`) or without Unix sockets: a host that is a socket
+/// path is refused where there are none (a socket host never silently becomes a TCP host name),
+/// and refused with TLS where there are.
+fn socket_hosts(
+    config: &tokio_postgres::Config,
+    unix_sockets: bool,
+    mode: DbTlsMode,
+) -> Result<(), DbConfigError> {
+    if !config.get_hosts().iter().any(is_socket_path) {
+        return Ok(());
+    }
+    if !unix_sockets {
+        return Err(DbConfigError::NoUnixSockets);
+    }
+    if mode == DbTlsMode::VerifyFull {
+        return Err(DbConfigError::UnixSocketWithTls);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -215,6 +230,52 @@ mod tests {
                     !text.contains("pw-secret"),
                     "error for a URL leaks it: {text}"
                 );
+            }
+        }
+        // the branch a platform without Unix sockets takes, on every platform (DEF-030 R-4)
+        let socket =
+            tokio_postgres::Config::from_str("postgres://u:pw-secret@%2Ftmp/x").expect("parses");
+        for mode in [DbTlsMode::VerifyFull, DbTlsMode::Off] {
+            let err = socket_hosts(&socket, false, mode).expect_err("a socket path is refused");
+            for text in [err.to_string(), format!("{err:?}")] {
+                assert!(
+                    !text.contains("pw-secret"),
+                    "error for a URL leaks it: {text}"
+                );
+            }
+        }
+    }
+
+    /// DEF-030 R-4. Where there are no Unix sockets (Windows), a host that is a path is refused
+    /// whatever the TLS setting; where there are, it is refused with TLS only. A host name passes.
+    #[test]
+    fn socket_path_refused_without_unix_sockets() {
+        for case in [
+            "postgres://sigillr:pw@%2Ftmp/sigillr",
+            "postgres://sigillr:pw@localhost/sigillr?host=/var/run/postgresql",
+        ] {
+            let c = tokio_postgres::Config::from_str(case).expect(case);
+            for mode in [DbTlsMode::VerifyFull, DbTlsMode::Off] {
+                let err = socket_hosts(&c, false, mode).expect_err(case);
+                assert!(
+                    matches!(err, DbConfigError::NoUnixSockets),
+                    "{case}: {err:?}"
+                );
+                assert_eq!(
+                    err.to_string(),
+                    "this platform has no Unix sockets; give a host name"
+                );
+            }
+            assert!(matches!(
+                socket_hosts(&c, true, DbTlsMode::VerifyFull),
+                Err(DbConfigError::UnixSocketWithTls)
+            ));
+            assert!(socket_hosts(&c, true, DbTlsMode::Off).is_ok());
+        }
+        let host = tokio_postgres::Config::from_str(BASE).expect("parses");
+        for unix_sockets in [false, true] {
+            for mode in [DbTlsMode::VerifyFull, DbTlsMode::Off] {
+                assert!(socket_hosts(&host, unix_sockets, mode).is_ok());
             }
         }
     }

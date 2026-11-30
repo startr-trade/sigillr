@@ -9,6 +9,7 @@ use sigillr_model::UserId;
 use sigillr_store::Register;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::register_request;
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use time::macros::datetime;
 use tower::ServiceExt;
 
@@ -32,10 +33,7 @@ async fn call(app: &Router, method: Method, uri: &str) -> (StatusCode, Vec<u8>) 
 }
 
 fn git(args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .output()
-        .expect("git");
+    let out = run_tool(std::process::Command::new("git").args(args), TOOL_TIMEOUT).expect("git");
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -231,24 +229,26 @@ async fn registry_git_holds_no_file_handle_after_an_aborted_request() {
 
 /// Runs git in `dir` with no user or system configuration and a fixed identity.
 fn git_in(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .env_remove("http_proxy")
-        .env_remove("https_proxy")
-        .env_remove("HTTP_PROXY")
-        .env_remove("HTTPS_PROXY")
-        .env_remove("all_proxy")
-        .env_remove("ALL_PROXY")
-        .output()
-        .expect("git runs")
+    run_tool(
+        std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .env_remove("http_proxy")
+            .env_remove("https_proxy")
+            .env_remove("HTTP_PROXY")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("all_proxy")
+            .env_remove("ALL_PROXY"),
+        TOOL_TIMEOUT,
+    )
+    .expect("git runs")
 }
 
 fn git_ok(dir: &std::path::Path, args: &[&str]) -> String {
@@ -321,10 +321,11 @@ fn serve_dumb(
 
 #[test]
 fn dumb_clone_fails_after_prune_and_is_retried() {
-    if std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_err()
+    if run_tool(
+        std::process::Command::new("git").arg("--version"),
+        TOOL_TIMEOUT,
+    )
+    .is_err()
     {
         eprintln!("skipped: dumb_clone_fails_after_prune_and_is_retried needs `git` on PATH");
         return;

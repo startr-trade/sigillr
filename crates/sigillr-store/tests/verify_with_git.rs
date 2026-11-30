@@ -1,20 +1,21 @@
 //! The store's commit and op signatures verify with the stock tools: `git verify-commit` and
 //! `ssh-keygen -Y verify`. Needs git >= 2.34 and ssh-keygen on PATH; fails, naming them, if not.
 
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool, run_tool_input};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use sigillr_store::layout;
 use sigillr_store::sign::{AllowedSigners, OP_NAMESPACE, PRINCIPAL, Signer};
 
 fn tool(name: &str) {
-    let ok = Command::new(name)
-        .arg(if name == "git" { "--version" } else { "-?" })
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok();
-    assert!(ok, "commits_verify_with_git_cli needs `{name}` on PATH");
+    // the error says whether the tool is missing or did not finish in time (a hang)
+    if let Err(e) = run_tool(
+        Command::new(name).arg(if name == "git" { "--version" } else { "-?" }),
+        TOOL_TIMEOUT,
+    ) {
+        panic!("commits_verify_with_git_cli needs `{name}` on PATH: {e}");
+    }
 }
 
 fn service_signer(dir: &Path) -> Signer {
@@ -91,17 +92,19 @@ fn commits_verify_with_git_cli() {
 
     let signers_file = dir.path().join("allowed_signers");
     std::fs::write(&signers_file, &signers).unwrap();
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(&repo_path)
-        .arg("-c")
-        .arg(format!(
-            "gpg.ssh.allowedSignersFile={}",
-            signers_file.display()
-        ))
-        .args(["verify-commit", "--raw", &id.to_string()])
-        .output()
-        .unwrap();
+    let out = run_tool(
+        Command::new("git")
+            .arg("-C")
+            .arg(&repo_path)
+            .arg("-c")
+            .arg(format!(
+                "gpg.ssh.allowedSignersFile={}",
+                signers_file.display()
+            ))
+            .args(["verify-commit", "--raw", &id.to_string()]),
+        TOOL_TIMEOUT,
+    )
+    .unwrap();
     assert!(
         out.status.success(),
         "git verify-commit refused: {}",
@@ -112,14 +115,16 @@ fn commits_verify_with_git_cli() {
     let sig_file = dir.path().join("000001.yaml.sig");
     std::fs::write(&op_file, op).unwrap();
     std::fs::write(&sig_file, &op_sig).unwrap();
-    let out = Command::new("ssh-keygen")
-        .args(["-Y", "verify", "-n", OP_NAMESPACE, "-I", PRINCIPAL, "-f"])
-        .arg(&signers_file)
-        .arg("-s")
-        .arg(&sig_file)
-        .stdin(std::fs::File::open(&op_file).unwrap())
-        .output()
-        .unwrap();
+    let out = run_tool_input(
+        Command::new("ssh-keygen")
+            .args(["-Y", "verify", "-n", OP_NAMESPACE, "-I", PRINCIPAL, "-f"])
+            .arg(&signers_file)
+            .arg("-s")
+            .arg(&sig_file),
+        &std::fs::read(&op_file).unwrap(),
+        TOOL_TIMEOUT,
+    )
+    .unwrap();
     assert!(
         out.status.success(),
         "ssh-keygen -Y verify refused: {}",
@@ -128,14 +133,16 @@ fn commits_verify_with_git_cli() {
 
     // a tampered op does not verify
     std::fs::write(&op_file, b"format: sigillr.op/v1\nseq: 2\n").unwrap();
-    let out = Command::new("ssh-keygen")
-        .args(["-Y", "verify", "-n", OP_NAMESPACE, "-I", PRINCIPAL, "-f"])
-        .arg(&signers_file)
-        .arg("-s")
-        .arg(&sig_file)
-        .stdin(std::fs::File::open(&op_file).unwrap())
-        .output()
-        .unwrap();
+    let out = run_tool_input(
+        Command::new("ssh-keygen")
+            .args(["-Y", "verify", "-n", OP_NAMESPACE, "-I", PRINCIPAL, "-f"])
+            .arg(&signers_file)
+            .arg("-s")
+            .arg(&sig_file),
+        &std::fs::read(&op_file).unwrap(),
+        TOOL_TIMEOUT,
+    )
+    .unwrap();
     assert!(!out.status.success());
 }
 
@@ -151,17 +158,19 @@ fn registry_commits_verify_with_git_cli() {
         AllowedSigners::service(Signer::load(tr.signing_key_path()).unwrap().public_key());
     std::fs::write(&signers_file, trusted.to_file()).unwrap();
     for c in [tr.root(), tr.registry().head()] {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(tr.path())
-            .arg("-c")
-            .arg(format!(
-                "gpg.ssh.allowedSignersFile={}",
-                signers_file.display()
-            ))
-            .args(["verify-commit", &c.to_string()])
-            .output()
-            .unwrap();
+        let out = run_tool(
+            Command::new("git")
+                .arg("-C")
+                .arg(tr.path())
+                .arg("-c")
+                .arg(format!(
+                    "gpg.ssh.allowedSignersFile={}",
+                    signers_file.display()
+                ))
+                .args(["verify-commit", &c.to_string()]),
+            TOOL_TIMEOUT,
+        )
+        .unwrap();
         assert!(
             out.status.success(),
             "git verify-commit refused {c}: {}",

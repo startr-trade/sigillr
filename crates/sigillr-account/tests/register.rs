@@ -5,6 +5,7 @@ mod support;
 
 use sigillr_account::{SignUp, SignUpError, register};
 use sigillr_model::{Issuer, KeyStatus, KeyUsage, Proofing};
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use support::{Env, chain};
 
 fn form(user_id: &str) -> SignUp {
@@ -19,12 +20,14 @@ fn form(user_id: &str) -> SignUp {
 
 /// Every blob of the registry's head tree, as text.
 fn all_files(env: &Env) -> String {
-    let out = std::process::Command::new("git")
-        .args(["--git-dir"])
-        .arg(&env.tr.config().path)
-        .args(["log", "-p", "--all", "--format=%B"])
-        .output()
-        .expect("git log");
+    let out = run_tool(
+        std::process::Command::new("git")
+            .args(["--git-dir"])
+            .arg(&env.tr.config().path)
+            .args(["log", "-p", "--all", "--format=%B"]),
+        TOOL_TIMEOUT,
+    )
+    .expect("git log");
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

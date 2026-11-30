@@ -125,6 +125,7 @@ pub fn copy_registry(from: &Path, to: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tool::{TOOL_TIMEOUT, run_tool};
 
     /// A commit object over the empty tree, written raw (no signature: gix is not the store).
     fn raw_commit(repo: &gix::Repository, parent: Option<ObjectId>, msg: &str) -> ObjectId {
@@ -152,10 +153,11 @@ mod tests {
 
     #[test]
     fn rewind_main_moves_head_over_packed_refs() {
-        if std::process::Command::new("git")
-            .arg("--version")
-            .output()
-            .is_err()
+        if run_tool(
+            std::process::Command::new("git").arg("--version"),
+            TOOL_TIMEOUT,
+        )
+        .is_err()
         {
             println!("skipped: `git` is not on PATH, so the ref cannot be packed");
             return;
@@ -166,12 +168,15 @@ mod tests {
         let c2 = raw_commit(&repo, Some(c1), "two\n");
         rewind_main(dir.path(), CommitId::new(c2));
         assert_eq!(resolve_main(dir.path()), c2);
-        let gc = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir.path())
-            .args(["gc", "--quiet"])
-            .status()
-            .expect("run git gc");
+        let gc = run_tool(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["gc", "--quiet"]),
+            TOOL_TIMEOUT,
+        )
+        .map(|o| o.status)
+        .expect("run git gc");
         assert!(gc.success(), "git gc failed");
         let packed = std::fs::read_to_string(dir.path().join("packed-refs")).expect("packed-refs");
         assert!(packed.contains(&c2.to_string()), "{packed}");
