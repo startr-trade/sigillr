@@ -279,3 +279,37 @@ variable "openbao_tls_secret" {
   type        = string
   default     = "openbao-tls"
 }
+
+# FTR-026: the audit store in the namespace (deploy/k8s/audit-store, docs/guide/running.md).
+variable "audit_store" {
+  description = "Run the audit store in the namespace: versitygw (pinned) on its own volume behind a NetworkPolicy, and the set-up Job that makes its writer and audit-role users and the object-locked bucket (sigillr audit init-bucket) before the server starts. Off (default): the module behaves as before. Needs Secret audit_store_secret_name and Secret sigillr-audit with the endpoint output audit_store_endpoint. Turning it off later fails the plan: the store's volume is never deleted by an apply."
+  type        = bool
+  default     = false
+}
+
+variable "audit_store_secret_name" {
+  description = "With audit_store: the Secret holding the store's root credential and the audit role's (root-access-key-id, root-secret-access-key, auditor-access-key-id, auditor-secret-access-key; shape: deploy/k8s/secrets.example.yaml). The server never mounts it."
+  type        = string
+  default     = "sigillr-audit-store"
+}
+
+variable "audit_store_volume_size" {
+  description = "With audit_store: the size of the store's volume. Its inodes bound it before its bytes do (docs/guide/sizing.md); the public instance uses 200Gi."
+  type        = string
+  default     = "50Gi"
+}
+
+variable "audit_store_storage_class" {
+  description = "With audit_store: the storage class of the store's volume (a block volume, for example oci-bv); empty means the cluster's default."
+  type        = string
+  default     = ""
+}
+
+variable "audit_store_resources" {
+  description = "With audit_store: the store container's CPU and memory requests and memory limit (no CPU limit)."
+  type = object({
+    requests = object({ cpu = string, memory = string })
+    limits   = object({ memory = string })
+  })
+  default = { requests = { cpu = "50m", memory = "64Mi" }, limits = { memory = "256Mi" } }
+}

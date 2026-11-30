@@ -124,10 +124,11 @@ locals {
 
   configmap = merge(local.doc["configmap"], {
     # DEF-027: the Transit rows on top.
-    data = merge(merge(local.doc["configmap"].data, {
+    # FTR-026: and the batch age with the audit store.
+    data = merge(merge(merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows), local.transit_rows)
+    }, local.database_tls_rows), local.transit_rows), local.audit_store_rows)
   })
 
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
@@ -294,7 +295,7 @@ resource "kubernetes_manifest" "migrate" {
 
 resource "kubernetes_manifest" "deployment" {
   manifest   = local.placed["deployment"]
-  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao]
+  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao, kubernetes_manifest.audit_store_init]
 }
 
 # DEF-027: without a Transit engine the instance runs, but two-factor does not. A failed check is
@@ -309,4 +310,106 @@ check "two_factor" {
 resource "kubernetes_manifest" "service" {
   manifest   = local.doc["service"]
   depends_on = [kubernetes_manifest.migrate]
+}
+
+# FTR-026: the audit store in the namespace (versitygw with object lock on its own volume), with
+# audit_store on. Each manifest of deploy/k8s/audit-store with the namespace, the release and the
+# store's Secret name filled in; each anchor is exact (the archtest tofu_module_applies_audit_store
+# fails when one is missing), so a reformatted manifest cannot silently skip the wiring.
+locals {
+  audit_store_files = var.audit_store ? ["pvc", "deployment", "service", "networkpolicy", "init-job"] : []
+  audit_store_raw = {
+    for name in local.audit_store_files :
+    name => replace(replace(replace(replace(
+      file("${local.dir}/audit-store/${name}.yaml"),
+      "IMAGE_TAG", var.image_tag),
+      "namespace: sigillr\n", "namespace: ${var.namespace}\n"),
+      "name: sigillr-audit-store, key:", "name: ${var.audit_store_secret_name}, key:"),
+    "secretName: sigillr-audit-store\n", "secretName: ${var.audit_store_secret_name}\n")
+  }
+  # The store container's resources block, replaced by audit_store_resources.
+  audit_store_resources_anchor = "          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              memory: 256Mi\n"
+  audit_store_doc = {
+    for name, text in local.audit_store_raw : name => yamldecode(name != "deployment" ? text :
+      replace(text, local.audit_store_resources_anchor,
+    "          resources:\n            requests:\n              cpu: ${var.audit_store_resources.requests.cpu}\n              memory: ${var.audit_store_resources.requests.memory}\n            limits:\n              memory: ${var.audit_store_resources.limits.memory}\n"))
+  }
+  # The store's Deployment and set-up Job go where var.node_selector places the server (FTR-023's
+  # local.placed pattern), so on a cluster with several node pools the store runs beside the server.
+  audit_store_placed_docs = ["deployment", "init-job"]
+  audit_store_placed = { for name, d in local.audit_store_doc : name => yamldecode(
+    length(var.node_selector) == 0 || !contains(local.audit_store_placed_docs, name) ? yamlencode(d) :
+    yamlencode(merge(d, { spec = merge(d.spec, { template = merge(d.spec.template, {
+    spec = merge(d.spec.template.spec, { nodeSelector = var.node_selector }) }) }) }))
+  ) }
+  audit_store_pvc = [for d in [lookup(local.audit_store_doc, "pvc", null)] : merge(d, {
+    spec = merge(d.spec, {
+      resources = { requests = { storage = var.audit_store_volume_size } }
+    }, var.audit_store_storage_class == "" ? {} : { storageClassName = var.audit_store_storage_class })
+  }) if d != null]
+  # With the store, batches close after 60 s at the latest (the store's file count bounds its
+  # volume: docs/guide/sizing.md).
+  audit_store_rows = var.audit_store ? { SIGILLR_AUDIT_BATCH_MAX_AGE = "60s" } : {}
+}
+
+# Never deleted by an apply: turning audit_store off or destroying the environment fails the plan
+# instead of deleting the audit events (docs/guide/running.md says how to remove it on purpose).
+resource "kubernetes_manifest" "audit_store_pvc" {
+  count      = var.audit_store ? 1 : 0
+  manifest   = local.audit_store_pvc[0]
+  depends_on = [kubernetes_manifest.namespace]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "kubernetes_manifest" "audit_store_deployment" {
+  count      = var.audit_store ? 1 : 0
+  manifest   = local.audit_store_placed["deployment"]
+  depends_on = [kubernetes_manifest.audit_store_pvc]
+
+  wait {
+    rollout = true
+  }
+}
+
+resource "kubernetes_manifest" "audit_store_service" {
+  count      = var.audit_store ? 1 : 0
+  manifest   = local.audit_store_doc["service"]
+  depends_on = [kubernetes_manifest.namespace]
+}
+
+resource "kubernetes_manifest" "audit_store_networkpolicy" {
+  count      = var.audit_store ? 1 : 0
+  manifest   = local.audit_store_doc["networkpolicy"]
+  depends_on = [kubernetes_manifest.namespace]
+}
+
+# The store's users and the object-locked bucket, at every release, before the server starts.
+resource "kubernetes_manifest" "audit_store_init" {
+  count    = var.audit_store ? 1 : 0
+  manifest = local.audit_store_placed["init-job"]
+  # The Job controller adds its own labels and selector.
+  computed_fields = ["metadata.labels", "metadata.annotations", "spec.selector", "spec.template.metadata.labels"]
+
+  wait {
+    condition {
+      type   = "Complete"
+      status = "True"
+    }
+  }
+
+  timeouts {
+    create = "5m"
+    update = "5m"
+  }
+
+  depends_on = [
+    kubernetes_manifest.configmap,
+    kubernetes_manifest.audit_store_pvc,
+    kubernetes_manifest.audit_store_deployment,
+    kubernetes_manifest.audit_store_service,
+    kubernetes_manifest.audit_store_networkpolicy,
+  ]
 }

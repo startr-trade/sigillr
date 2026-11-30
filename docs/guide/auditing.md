@@ -33,8 +33,14 @@ only: `/readyz` then reports `"audit": {"sink": "tracing"}`.
 
 ### The bucket
 
-Provr's platform provisions the bucket. The service never creates or configures it. The bucket
-needs:
+The bucket is made by `sigillr audit init-bucket --writer <key id> --auditor <key id>`, run by the
+operator or by the OpenTofu module's set-up Job (with `audit_store = true`, see
+[the audit store in the namespace](running.md#the-audit-store-in-the-namespace)), with the store's
+root credential in `SIGILLR_AUDIT_S3_ACCESS_KEY_ID` and `SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY` (or
+`_FILE`). The serving process never creates or configures it. `init-bucket` prints one line per
+step (bucket, object lock, default retention, versioning, policy) and exits 0 when the bucket is
+complete, 78 when a setting is missing or refused, and 1 when the store refuses a step or the
+bucket exists without object lock. It never deletes or shortens anything. The bucket needs:
 
 - object lock and versioning turned on when it is created;
 - a default retention in `COMPLIANCE` mode, as long as `SIGILLR_AUDIT_RETENTION`, as a second

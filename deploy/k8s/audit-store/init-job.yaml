@@ -1,0 +1,153 @@
+# FTR-026: the audit store's set-up, run by the OpenTofu module at every release before the
+# server's Deployment (the name carries the release, like the migration Job's). It makes or
+# updates the writer and the audit role in the store (so a rotated Secret is applied at the next
+# release), then `sigillr audit init-bucket` creates or completes the bucket: object lock, the
+# compliance default retention (never shortened) and the policy that gives the writer and the
+# audit role their rights. Both steps never delete or weaken anything, so re-running is safe.
+# IMAGE_TAG is replaced by OpenTofu; never apply this file with the sentinel.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-audit-store-init-IMAGE_TAG
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-store-init
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: audit-store-init
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The writer and the audit role, through the store's admin API with its root credential:
+        # create each, or set its secret when it exists. versitygw's messages never hold a secret.
+        - name: users
+          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              admin() { versitygw admin --endpoint-url http://sigillr-audit-store:7080 "$@"; }
+              user() {
+                if out=$(admin create-user --access "$1" --secret "$2" --role user 2>&1); then
+                  echo "user $1: created"
+                  return 0
+                fi
+                case "$out" in
+                  *XAdminUserExists*)
+                    admin update-user --access "$1" --secret "$2"
+                    echo "user $1: updated" ;;
+                  *)
+                    echo "user $1: $out" >&2
+                    exit 1 ;;
+                esac
+              }
+              user "$WRITER_KEY_ID" "$WRITER_SECRET"
+              user "$AUDITOR_KEY_ID" "$AUDITOR_SECRET"
+          env:
+            - name: ADMIN_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: root-access-key-id }
+            - name: ADMIN_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: root-secret-access-key }
+            - name: WRITER_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ACCESS_KEY_ID }
+            - name: WRITER_SECRET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: secret-access-key }
+            - name: AUDITOR_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: auditor-access-key-id }
+            - name: AUDITOR_SECRET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: auditor-secret-access-key }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        # The bucket, with the store's root credential (the bucket's owner). Prints one line per
+        # step; exit 78 names a missing setting, exit 1 a refusal by the store.
+        - name: bucket
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["audit", "init-bucket", "--writer", "$(WRITER_KEY_ID)", "--auditor", "$(AUDITOR_KEY_ID)"]
+          env:
+            - name: SIGILLR_AUDIT_S3_ENDPOINT
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ENDPOINT }
+            - name: SIGILLR_AUDIT_S3_BUCKET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_BUCKET }
+            - name: SIGILLR_AUDIT_S3_REGION
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_REGION, optional: true }
+            - name: SIGILLR_AUDIT_RETENTION
+              valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_AUDIT_RETENTION, optional: true } }
+            - name: SIGILLR_AUDIT_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: root-access-key-id }
+            - name: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE
+              value: /run/secrets/sigillr-audit-store/root-secret-access-key
+            - name: WRITER_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ACCESS_KEY_ID }
+            - name: AUDITOR_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: auditor-access-key-id }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - { name: root-secret, mountPath: /run/secrets/sigillr-audit-store, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        # Only the root's secret key of Secret sigillr-audit-store.
+        - name: root-secret
+          secret:
+            secretName: sigillr-audit-store
+            items:
+              - { key: root-secret-access-key, path: root-secret-access-key }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }

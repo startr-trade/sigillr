@@ -19,7 +19,6 @@ use reqwest::StatusCode;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use secrecy::SecretString;
 use sigillr_audit::AuditConfig;
-use sigillr_audit::s3::{AUDITOR_POLICY, WRITER_POLICY};
 use sigillr_model::Clock;
 use url::Url;
 
@@ -93,24 +92,47 @@ impl Drop for Versitygw {
     }
 }
 
-/// The bucket policy: each policy file's statements, granted to its user.
+/// The bucket policy: each policy file's statements, granted to its user (the deployment's
+/// text, `sigillr_audit::provision::bucket_policy`).
 fn bucket_policy() -> String {
-    let mut statements = Vec::new();
-    for (policy, user) in [(WRITER_POLICY, WRITER_KEY), (AUDITOR_POLICY, AUDITOR_KEY)] {
-        let v: serde_json::Value =
-            serde_json::from_str(&policy.replace("BUCKET", BUCKET)).expect("policy JSON");
-        for mut st in v["Statement"].as_array().expect("Statement").clone() {
-            st["Principal"] = serde_json::json!({ "AWS": [user] });
-            statements.push(st);
-        }
-    }
-    serde_json::json!({ "Version": "2012-10-17", "Statement": statements }).to_string()
+    sigillr_audit::provision::bucket_policy(BUCKET, WRITER_KEY, AUDITOR_KEY)
 }
 
 impl Versitygw {
     /// Starts versitygw and creates the two users, the bucket with object lock, its default
     /// retention and its policy.
     pub async fn start() -> Versitygw {
+        let g = Versitygw::start_bare().await;
+        let root = g.root();
+        let r = root
+            .bucket_put(None, &[("x-amz-bucket-object-lock-enabled", "true")], "")
+            .await;
+        assert!(
+            r.status.is_success(),
+            "create the bucket: {} {}",
+            r.status,
+            r.text()
+        );
+        let r = root.put_lock_config(&lock_config(RETENTION_DAYS)).await;
+        assert!(
+            r.status.is_success(),
+            "default retention: {} {}",
+            r.status,
+            r.text()
+        );
+        let r = root.put_policy(&bucket_policy()).await;
+        assert!(
+            r.status.is_success(),
+            "bucket policy: {} {}",
+            r.status,
+            r.text()
+        );
+        g
+    }
+
+    /// Starts versitygw and creates the two users, but no bucket (`init-bucket`'s starting
+    /// point).
+    pub async fn start_bare() -> Versitygw {
         install_crypto_provider();
         let user = format!("ROOT_ACCESS_KEY={ROOT_USER}");
         let password = format!("ROOT_SECRET_KEY={ROOT_PASSWORD}");
@@ -165,33 +187,6 @@ impl Versitygw {
                 "user",
             ]);
         }
-        let root = g.root();
-        let r = root
-            .bucket_put(None, &[("x-amz-bucket-object-lock-enabled", "true")], "")
-            .await;
-        assert!(
-            r.status.is_success(),
-            "create the bucket: {} {}",
-            r.status,
-            r.text()
-        );
-        let lock = format!(
-            "<ObjectLockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>{RETENTION_DAYS}</Days></DefaultRetention></Rule></ObjectLockConfiguration>"
-        );
-        let r = root.bucket_put(Some("object-lock"), &[], &lock).await;
-        assert!(
-            r.status.is_success(),
-            "default retention: {} {}",
-            r.status,
-            r.text()
-        );
-        let r = root.bucket_put(Some("policy"), &[], &bucket_policy()).await;
-        assert!(
-            r.status.is_success(),
-            "bucket policy: {} {}",
-            r.status,
-            r.text()
-        );
         g
     }
 
@@ -366,21 +361,64 @@ impl Client {
 
     /// `PutObjectRetention`: compliance mode until `until` (RFC 3339).
     pub async fn put_retention(&self, key: &str, until: &str) -> Reply {
+        self.put_retention_mode(key, "COMPLIANCE", until).await
+    }
+
+    /// `PutObjectRetention` with `mode` until `until` (RFC 3339).
+    pub async fn put_retention_mode(&self, key: &str, mode: &str, until: &str) -> Reply {
         let body = format!(
-            "<Retention xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Mode>COMPLIANCE</Mode><RetainUntilDate>{until}</RetainUntilDate></Retention>"
+            "<Retention xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Mode>{mode}</Mode><RetainUntilDate>{until}</RetainUntilDate></Retention>"
         );
+        self.object_put_sub(key, "retention", &body).await
+    }
+
+    /// `PutObjectLegalHold` (`ON`).
+    pub async fn put_legal_hold(&self, key: &str) -> Reply {
+        let body = "<LegalHold xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>ON</Status></LegalHold>";
+        self.object_put_sub(key, "legal-hold", body).await
+    }
+
+    /// An object-level `PUT ?<sub>` with `body` and its checksum.
+    async fn object_put_sub(&self, key: &str, sub: &str, body: &str) -> Reply {
         let sum = checksum(body.as_bytes());
         let mut a = self.bucket.put_object(Some(&self.creds), key);
-        a.query_mut().insert("retention", "");
+        a.query_mut().insert(sub.to_owned(), "");
         a.headers_mut().insert("x-amz-checksum-sha256", sum.clone());
         let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
         self.send(
             self.http
                 .put(url)
                 .header("x-amz-checksum-sha256", sum)
-                .body(body),
+                .body(body.to_owned()),
         )
         .await
+    }
+
+    /// `PutObjectLockConfiguration` with `xml`.
+    pub async fn put_lock_config(&self, xml: &str) -> Reply {
+        self.bucket_put(Some("object-lock"), &[], xml).await
+    }
+
+    /// `PutBucketPolicy` with `json`.
+    pub async fn put_policy(&self, json: &str) -> Reply {
+        self.bucket_put(Some("policy"), &[], json).await
+    }
+
+    /// A bucket-level `GET ?<sub>` (`object-lock`, `versioning`, `policy`).
+    pub async fn bucket_get(&self, sub: &str) -> Reply {
+        let mut a = self.bucket.get_object(Some(&self.creds), "");
+        a.query_mut().insert(sub.to_owned(), "");
+        let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
+        self.send(self.http.get(url)).await
+    }
+
+    /// `ListObjectsV2` under `prefix`, its answer as is.
+    pub async fn list_reply(&self, prefix: &str) -> Reply {
+        let mut a = self.bucket.get_object(Some(&self.creds), "");
+        a.query_mut().insert("list-type", "2");
+        a.query_mut().insert("prefix", prefix);
+        let url = a.sign_with_time(PRESIGN_FOR, &self.clock.now());
+        self.send(self.http.get(url)).await
     }
 
     /// `GetObjectRetention`.
@@ -424,6 +462,13 @@ impl Client {
         keys.sort();
         keys
     }
+}
+
+/// An `ObjectLockConfiguration` with a compliance-mode default retention of `days`.
+pub fn lock_config(days: u64) -> String {
+    format!(
+        "<ObjectLockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>{days}</Days></DefaultRetention></Rule></ObjectLockConfiguration>"
+    )
 }
 
 /// The text of the first `<tag>…</tag>` in `xml`.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An optional S3-compatible audit store (versitygw) in the namespace with the OpenTofu module's `audit_store`, and `sigillr audit init-bucket` (FTR-026).
 - The container image is published for linux/arm64 as well as linux/amd64, under the same tags (FTR-023).
 - A Linux arm64 archive (`aarch64-unknown-linux-gnu`) with its checksum; `install.sh` installs it (FTR-023).
 - The server refuses to start, with exit 69 naming the missing CPU features, on a processor its TLS library cannot use (FTR-023).

@@ -1,0 +1,77 @@
+# FTR-026: checks the stored audit events of one instance with the audit role (read and list
+# only). Not applied by the OpenTofu module; the operator runs it by hand:
+#   kubectl -n sigillr exec deploy/sigillr -- /sigillr audit status        # the instance id
+#   sed -e "s/IMAGE_TAG/<release>/" -e "s/AUDIT_INSTANCE/<instance>/" \
+#     deploy/k8s/audit-store/verify-job.yaml | kubectl -n sigillr apply -f -
+#   kubectl -n sigillr logs job/sigillr-audit-verify   # verified <n> events up to seq <s>
+# Delete the Job before running it again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-audit-verify
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-verify
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: audit-verify
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["audit", "verify", "--instance", "AUDIT_INSTANCE"]
+          env:
+            - name: SIGILLR_AUDIT_S3_ENDPOINT
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ENDPOINT }
+            - name: SIGILLR_AUDIT_S3_BUCKET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_BUCKET }
+            - name: SIGILLR_AUDIT_S3_REGION
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_REGION, optional: true }
+            - name: SIGILLR_AUDIT_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: auditor-access-key-id }
+            - name: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE
+              value: /run/secrets/sigillr-audit-store/auditor-secret-access-key
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - { name: auditor-secret, mountPath: /run/secrets/sigillr-audit-store, readOnly: true }
+      volumes:
+        # Only the audit role's secret key of Secret sigillr-audit-store.
+        - name: auditor-secret
+          secret:
+            secretName: sigillr-audit-store
+            items:
+              - { key: auditor-secret-access-key, path: auditor-secret-access-key }

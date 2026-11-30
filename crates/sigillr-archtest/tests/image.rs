@@ -484,12 +484,13 @@ fn k8s_manifests_meet_baseline() {
                     );
                 } else {
                     // DEF-027 T13: the public instance's OpenBao is the other foreign image;
-                    // MNT-008: and the namespace's otel-lgtm.
+                    // FTR-026: the audit store (versitygw); MNT-008: the namespace's otel-lgtm.
                     assert!(
                         path.starts_with("deploy/k8s/dev/")
                             || path.starts_with("deploy/k8s/openbao/")
+                            || path.starts_with("deploy/k8s/audit-store/")
                             || path.starts_with("deploy/k8s/observability/"),
-                        "{what} runs a foreign image outside dev/, openbao/ and observability/"
+                        "{what} runs a foreign image outside dev/, openbao/, audit-store/ and observability/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -523,24 +524,23 @@ fn k8s_manifests_meet_baseline() {
         "expected the Deployment, the Job and the dev PostgreSQL"
     );
 
-    // MNT-006 T12: PostgreSQL admits only Sigillr's pods. One NetworkPolicy, in
+    // MNT-006 T12: PostgreSQL admits only Sigillr's pods. The NetworkPolicy sigillr-postgres, in
     // deploy/k8s/networkpolicy.yaml, selects the development PostgreSQL's pods and admits, on
     // 5432 only, the server, migrate and registry-init pods by the labels their manifests carry;
     // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
     let policies: Vec<&(String, String)> = docs
         .iter()
-        // DEF-027 T13: the public OpenBao's own policy (deploy/k8s/openbao) guards OpenBao, not
-        // PostgreSQL; MNT-008: otel-lgtm's (deploy/k8s/observability) guards otel-lgtm.
-        .filter(|(p, d)| {
+        // Selected by name: OpenBao (DEF-027), the audit store (FTR-026) and otel-lgtm (MNT-008)
+        // have policies of their own.
+        .filter(|(_, d)| {
             kind_of(d) == Some("NetworkPolicy")
-                && !p.starts_with("deploy/k8s/openbao/")
-                && !p.starts_with("deploy/k8s/observability/")
+                && d.lines().any(|l| l == "  name: sigillr-postgres")
         })
         .collect();
     assert_eq!(
         policies.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
         ["deploy/k8s/networkpolicy.yaml"],
-        "one NetworkPolicy, in deploy/k8s/networkpolicy.yaml"
+        "one NetworkPolicy sigillr-postgres, in deploy/k8s/networkpolicy.yaml"
     );
     let policy = &policies[0].1;
     let collapsed: String = policy
