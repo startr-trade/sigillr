@@ -1,7 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Add a key{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Add a key</h1>
 <p class="mt-4">Open this address in a browser profile or on a device that holds the new certificate, and enter the ticket and the code.</p>
@@ -13,5 +12,4 @@
 <p class="mt-4 text-sm text-muted">Valid until {{ expires }}, once. After the claim, confirm the new key on your account page with this certificate.</p>
 <p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
 {% endblock %}
-{% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}
