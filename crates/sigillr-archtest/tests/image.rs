@@ -1573,3 +1573,102 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
         );
     }
 }
+
+/// FTR-016 R-2. With `tofu` on PATH (skipped otherwise, like `tofu_module_validates`): in a copy of
+/// `deploy/`, a targeted plan of each high-value key with `state_encryption_configured` false
+/// exits non-zero and names state encryption; with it true the plan gets past the precondition. A
+/// targeted plan of the module's `refuse_unusable_combinations` fails when no signer is pinned and
+/// passes with the signing key generated. Targeted plans need no cluster.
+#[test]
+fn module_refuses_high_value_keys_without_state_encryption() {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if std::process::Command::new(&tofu)
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        println!(
+            "module_refuses_high_value_keys_without_state_encryption: skipped, `{tofu}` is not on PATH"
+        );
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-refuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{home}/.cache/sigillr-tofu-plugins")
+    });
+    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    let dir = work.join("tofu/envs/example");
+    let run = |args: &[&str]| {
+        std::process::Command::new(&tofu)
+            .arg(format!("-chdir={}", dir.display()))
+            .args(args)
+            .env("TF_PLUGIN_CACHE_DIR", &cache)
+            .env("TF_IN_AUTOMATION", "1")
+            .output()
+            .expect("run tofu")
+    };
+    let init = run(&["init", "-backend=false", "-input=false", "-no-color"]);
+    assert!(init.status.success(), "tofu init failed");
+    let plan = |target: &str, vars: &[&str]| {
+        let mut args = vec![
+            "plan",
+            "-no-color",
+            "-input=false",
+            "-var=image_tag=0.2.0",
+            "-var=public_origin=https://sigillr.example.org",
+            "-var=login_origin=https://login.sigillr.example.org",
+            "-var=database_url_secret=sigillr",
+            "-var=tls_secret_name=sigillr-tls",
+            "-var=login_tls_secret_name=sigillr-login-tls",
+            "-var=kubeconfig_path=/nonexistent/kubeconfig",
+        ];
+        args.extend(vars.iter().copied());
+        let target = format!("-target=module.sigillr.{target}");
+        args.push(&target);
+        let out = run(&args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+    for (switch, target) in [
+        ("generate_seal_key", "random_bytes.seal_key"),
+        (
+            "generate_registry_signing_key",
+            "tls_private_key.registry_signing",
+        ),
+    ] {
+        let on = format!("-var={switch}=true");
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=false"]);
+        assert!(!ok, "{switch} without state encryption planned:\n{text}");
+        assert!(
+            text.replace('\n', " ").contains("state encryption")
+                || text
+                    .replace('\n', " ")
+                    .contains("OpenTofu state encryption"),
+            "{switch}: the refusal does not name state encryption:\n{text}"
+        );
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=true"]);
+        assert!(ok, "{switch} with state encryption did not plan:\n{text}");
+    }
+    let (ok, text) = plan("terraform_data.refuse_unusable_combinations", &[]);
+    assert!(!ok, "no signer and no generated key planned:\n{text}");
+    assert!(text.contains("registry_allowed_signers") || text.contains("signer"));
+    let (ok, text) = plan(
+        "terraform_data.refuse_unusable_combinations",
+        &[
+            "-var=generate_registry_signing_key=true",
+            "-var=state_encryption_configured=true",
+        ],
+    );
+    assert!(
+        ok,
+        "a generated signing key did not satisfy the signer rule:\n{text}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}

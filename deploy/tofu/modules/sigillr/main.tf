@@ -196,6 +196,7 @@ resource "kubernetes_manifest" "registry_init" {
     kubernetes_manifest.configmap,
     kubernetes_manifest.pvc,
     kubernetes_manifest.dev_postgres,
+    kubernetes_manifest.generated_secret,
   ]
 }
 
@@ -229,7 +230,7 @@ resource "kubernetes_manifest" "migrate" {
 
 resource "kubernetes_manifest" "deployment" {
   manifest   = local.doc["deployment"]
-  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate]
+  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret]
 }
 
 resource "kubernetes_manifest" "service" {
