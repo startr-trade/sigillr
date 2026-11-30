@@ -35,7 +35,7 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test sigstore-up sigstore-test sigstore-down
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -50,6 +50,7 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 	@$(MAKE) --no-print-directory lint
 	@$(MAKE) --no-print-directory deny
 	@$(MAKE) --no-print-directory cross
+	@$(MAKE) --no-print-directory test-archive
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-pg
 	@$(MAKE) --no-print-directory obs-check
@@ -76,9 +77,30 @@ cross: ## Clippy over every test for Windows and macOS (compiles, does not link 
 
 NEXTEST := $(shell cargo nextest --version >/dev/null 2>&1 && echo yes)
 
+# The test programs are compiled once and packed (MNT-007): one archive without and one with
+# `sigillr/test-hooks`. `test`, `test-pg` and `obs-check` run from an archive when it exists and
+# build in place when it does not. built-at.txt records the checkout path, because some tests read
+# `env!("CARGO_MANIFEST_DIR")`, which is fixed at compile time.
+PLAIN_ARCHIVE ?= target/nextest/plain.tar.zst
+HOOKS_ARCHIVE ?= target/nextest/hooks.tar.zst
+
+test-archive: ## Build the test programs once and pack them: one archive without and one with sigillr/test-hooks.
+ifeq ($(NEXTEST),yes)
+	mkdir -p target/nextest
+	$(HEAVY) cargo nextest archive --workspace --locked --build-jobs $(CARGO_JOBS) --archive-file $(PLAIN_ARCHIVE)
+	$(HEAVY) cargo nextest archive --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --archive-file $(HOOKS_ARCHIVE)
+	pwd > target/nextest/built-at.txt
+else
+	@echo "test-archive: cargo-nextest is not installed; the test targets build in place"
+endif
+
 test: ## Workspace tests (cargo-nextest and doctests when nextest is installed).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --no-fail-fast
+	if [ -f $(PLAIN_ARCHIVE) ]; then \
+	  $(HEAVY) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --no-fail-fast; \
+	else \
+	  $(HEAVY) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --no-fail-fast; \
+	fi
 	$(HEAVY) cargo test --workspace --doc --locked -j$(CARGO_JOBS)
 else
 	$(HEAVY) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast
@@ -96,7 +118,11 @@ endif
 
 test-pg: ## The PostgreSQL tests (the #[ignore]d ones, with sigillr/test-hooks for the restore test's crash step; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
-	$(HEAVY_PG) cargo nextest run --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'
+	if [ -f $(HOOKS_ARCHIVE) ]; then \
+	  $(HEAVY_PG) cargo nextest run --archive-file $(HOOKS_ARCHIVE) --workspace-remap . --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'; \
+	else \
+	  $(HEAVY_PG) cargo nextest run --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'; \
+	fi
 else
 	$(HEAVY_PG) cargo test --workspace --locked --features sigillr/test-hooks -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer \
 	  --skip dashboards_show_data_from_running_instance --skip alert_rules_read_only_emitted_metrics \
@@ -110,7 +136,11 @@ OBS_LEFTOVERS = docker ps -aq --filter label=sigillr-test=observability | xargs 
 
 obs-check: ## The observability check, local mode (FTR-007; needs Docker and the pinned otel-lgtm image).
 ifeq ($(NEXTEST),yes)
-	@rc=0; $(HEAVY_EXCL) cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'not test(=check_given_grafana_from_env)' || rc=$$?; \
+	@rc=0; if [ -f $(PLAIN_ARCHIVE) ]; then \
+	   $(HEAVY_EXCL) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'binary(observability) and not test(=check_given_grafana_from_env)' || rc=$$?; \
+	 else \
+	   $(HEAVY_EXCL) cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'not test(=check_given_grafana_from_env)' || rc=$$?; \
+	 fi; \
 	 $(OBS_LEFTOVERS); exit $$rc
 else
 	@rc=0; $(HEAVY_EXCL) cargo test -p sigillr --locked --test observability -- --ignored --test-threads 1 --nocapture --skip check_given_grafana_from_env || rc=$$?; \

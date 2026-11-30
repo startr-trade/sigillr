@@ -43,7 +43,8 @@ fn workflow_make_steps(text: &str, job: &str) -> Vec<String> {
 }
 
 /// R-1. The ordered `make ci` steps equal the ordered `run: make <target>` steps of ci.yml
-/// (`lint`, `test`, `integration`, then `observability`, FTR-007 decision Q-1), except
+/// (`lint`, `test`, `integration`, then `observability`, FTR-007 decision Q-1; MNT-007: the Linux
+/// `test` job runs `test-archive` before `test`, and `test-other` is not part of the mirror), except
 /// `actionlint`, which `lint` runs in CI and `make lint` does not need.
 #[test]
 fn make_ci_matches_ci_workflow_steps() {
@@ -57,6 +58,75 @@ fn make_ci_matches_ci_workflow_steps() {
         make_ci_targets(),
         steps,
         "`make ci` and ci.yml run different steps"
+    );
+}
+
+/// MNT-007 R-1. The Makefile builds the test programs once, in one archive without and one with
+/// `sigillr/test-hooks`, and `test`, `test-pg` and `obs-check` run from an archive when it exists.
+/// (The workflow half is `ci_builds_test_archives_once_in_the_workflow`, added with the split job.)
+#[test]
+fn ci_builds_test_archives_once() {
+    let makefile = read("Makefile");
+    let recipe = |target: &str| -> String {
+        makefile
+            .lines()
+            .skip_while(|l| !l.starts_with(&format!("{target}:")))
+            .skip(1)
+            .take_while(|l| {
+                l.starts_with('\t')
+                    || l.starts_with("ifeq")
+                    || l.starts_with("else")
+                    || l.starts_with("endif")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let archive = recipe("test-archive");
+    let archives: Vec<&str> = archive
+        .lines()
+        .filter(|l| l.contains("cargo nextest archive"))
+        .collect();
+    assert_eq!(archives.len(), 2, "test-archive runs cargo nextest archive twice");
+    assert_eq!(
+        archives
+            .iter()
+            .filter(|l| l.contains("--features sigillr/test-hooks"))
+            .count(),
+        1,
+        "exactly one of the two archives has sigillr/test-hooks"
+    );
+    assert!(archive.contains("--archive-file $(PLAIN_ARCHIVE)"));
+    assert!(archive.contains("--archive-file $(HOOKS_ARCHIVE)"));
+    assert!(
+        archive.contains("pwd > target/nextest/built-at.txt"),
+        "test-archive records the checkout path in target/nextest/built-at.txt"
+    );
+    assert!(makefile.contains("PLAIN_ARCHIVE ?= target/nextest/plain.tar.zst"));
+    assert!(makefile.contains("HOOKS_ARCHIVE ?= target/nextest/hooks.tar.zst"));
+    for (target, which) in [
+        ("test", "PLAIN_ARCHIVE"),
+        ("test-pg", "HOOKS_ARCHIVE"),
+        ("obs-check", "PLAIN_ARCHIVE"),
+    ] {
+        let r = recipe(target);
+        assert!(
+            r.contains(&format!("--archive-file $({which})")) && r.contains("--workspace-remap ."),
+            "`make {target}` runs from $({which}) with --workspace-remap ."
+        );
+    }
+    let phony = makefile
+        .lines()
+        .find(|l| l.starts_with(".PHONY:"))
+        .expect("a .PHONY line");
+    assert!(phony.split_whitespace().any(|w| w == "test-archive"));
+    assert_eq!(
+        make_ci_targets()
+            .iter()
+            .filter(|t| matches!(t.as_str(), "test-archive" | "test"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        ["test-archive", "test"],
+        "`make ci` builds the archives before it tests"
     );
 }
 

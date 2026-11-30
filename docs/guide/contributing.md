@@ -14,7 +14,7 @@ Contributions are licensed MIT OR Apache-2.0.
 make ci
 ```
 
-It runs the format check, the lint, the supply-chain check (`deny`), the cross-target check and the tests, cheapest first. You need the Rust toolchain pinned in `rust-toolchain.toml`.
+It runs the format check, the lint, the supply-chain check (`deny`), the cross-target check and the tests, cheapest first. `make ci` builds the test programs once with `make test-archive` and runs the test steps from that archive. You need the Rust toolchain pinned in `rust-toolchain.toml`.
 
 ## Find work
 
