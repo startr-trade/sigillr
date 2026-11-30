@@ -80,12 +80,28 @@ gate dashboards-provisioned: refused (missing: sigillr_ca_status_unknown_keys)
 - **`GAP`** is a metric a panel or rule reads that has no series, listed in `known-gaps.yaml` as
   `missing`, with the item that closes it. It does not fail the check, but it refuses the release
   gate.
-- **`NOTE`** is worth knowing and never a failure: a metric that stayed 0 because the scripted
-  traffic does not drive it (a revocation, a KMS error), or a remote dashboard that differs from
-  the repository's copy.
+- **`NOTE`** is worth knowing and never a failure. It says one of: the metric "stayed 0" (the
+  scripted traffic does not drive it: a revocation, a KMS error); the metric has "no sample" over
+  the window although its series exists (the check cannot tell whether the scenario moved it); or
+  a remote dashboard differs from the repository's copy. A query that fails (a transport or query
+  error) is a `FAIL` naming the metric and the error text, not a note. A gauge the scenario
+  declares (for example `sigillr_registry_verified`) is checked against its value on a healthy
+  instance (1) and fails the run if it never reads that value.
 - `obs-check: pass|fail (n fail, n gap, n note) in <s>s` sums it up.
 - `gate dashboards-provisioned: ok`, or `refused (missing: …)`, says whether the run counts as
   evidence for the release gate.
+
+A run headed `=== <name>: EXPECTED TO FAIL ===` is a canary: the check is shown refusing input it
+must refuse (a rule and a dashboard that read metrics that do not exist, or a Grafana token it was
+not given). Every line up to `=== end of the expected failure ===` is marked `  | ` and is not the
+job's result.
+
+### What the scripted traffic does not drive
+
+The scenario signs up, looks up and rebuilds the index. It does not drive revocations, CA holds,
+the audit backlog or the registry rehash. Measured, 5 of the 17 panels and 6 of the 7 rules read
+a metric the scenario leaves at 0, so a `stayed 0` note on them is expected and says nothing about
+the instance.
 
 ## Known gaps: `deploy/observability/known-gaps.yaml`
 
