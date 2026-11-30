@@ -154,8 +154,7 @@ fn register_page_screenshots_exist_with_alt_text_and_size() {
         );
     }
     assert!(
-        page.contains("certificate prompt")
-            || page.contains("asks which certificate"),
+        page.contains("certificate prompt") || page.contains("asks which certificate"),
         "the page says what the certificate prompt looks like"
     );
 }

@@ -52,7 +52,12 @@ fn screenshots_tool_is_outside_the_workspace_and_pinned() {
 
     // The script starts no image of its own: the grid image comes from the compose file.
     let script = read("tools/screenshots/capture.sh");
-    for line in script.lines().filter(|l| l.contains("docker run")) {
+    // (a command continued over lines with a trailing backslash counts as one line)
+    for line in script
+        .replace("\\\n", " ")
+        .lines()
+        .filter(|l| l.contains("docker run"))
+    {
         assert!(
             line.contains("$GRID_IMAGE") || line.trim_start().starts_with('#'),
             "capture.sh runs an image that is not read from the compose file: {line}"
