@@ -98,30 +98,28 @@ job's result.
 
 ### What the scripted traffic does not drive
 
-The scenario signs up, looks up and rebuilds the index. The panels and rules below read a metric
-it leaves at 0, so a `stayed 0` (or `no sample`) note on them is expected and says nothing about
-the instance. Each is named by id: a panel as `<dashboard uid>#<panel id>`, a rule as
-`<group>/<alert>`.
+The scenario signs up, looks up and rebuilds the index. The panels (`<dashboard uid>#<panel id>`)
+and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stayed 0` or
+`no sample` note is expected.
 
-| Panel or rule | Why the scenario leaves it at 0 |
+| Panel or rule | Needs |
 |---|---|
-| `sigillr-release-view#4` | needs a revocation; the scenario revokes no key |
-| `sigillr-service-health#2` | needs a revocation; the scenario revokes no key |
-| `sigillr-service-health#9` | needs a CA hold; the scenario's certificates are never held |
-| `sigillr-revocation/CaHoldsSurge` | needs CA holds; the scenario's certificates are never held |
-| `sigillr-audit/SigillrAuditBacklog` | needs an audit backlog; the scenario uploads no audit batch late |
-| `sigillr-registry/RegistryRehashStale` | needs a registry rehash; the scenario runs none |
-| `sigillr-service-health#24` | its waiting series needs requests queued for a database connection; the scenario's traffic never exhausts the pool |
-| `sigillr-capacity/SigillrDbPoolWaiting` | needs requests queued for a database connection; the scenario's traffic never exhausts the pool |
-| `sigillr-service-health#25` | needs a second-factor hash in progress when the metric is read; the scenario uses no second factor |
-| `sigillr-capacity/SigillrSlowHashSaturated` | needs second-factor hashes in progress; the scenario uses no second factor |
-| `sigillr-second-factor/KmsErrors` | needs a failing Transit engine; the scenario's instance has no KMS to fail |
-| `sigillr-revocation/CaStatusUnknown` | needs a key whose CA status cannot be fetched; the scenario's certificates name no CRL or OCSP endpoint |
+| `sigillr-release-view#4` | a revocation |
+| `sigillr-service-health#2` | a revocation |
+| `sigillr-service-health#9` | a CA hold |
+| `sigillr-revocation/CaHoldsSurge` | CA holds |
+| `sigillr-audit/SigillrAuditBacklog` | an audit upload backlog |
+| `sigillr-registry/RegistryRehashStale` | a registry rehash |
+| `sigillr-service-health#24` | requests waiting for a database connection |
+| `sigillr-capacity/SigillrDbPoolWaiting` | requests waiting for a database connection |
+| `sigillr-service-health#25` | a second-factor hash in progress |
+| `sigillr-capacity/SigillrSlowHashSaturated` | second-factor hashes in progress |
+| `sigillr-second-factor/KmsErrors` | a failing Transit engine |
+| `sigillr-revocation/CaStatusUnknown` | a key whose CA status cannot be fetched |
 
-In local mode the check reads this table. A panel or rule with such a note that the table does
-not list fails the run, and so does a row whose panel or rule showed data in the run or no longer
-exists in the shipped files. The archtest `guide_not_driven_list_matches_dashboards_and_rules`
-checks, without Docker, that every id in the table exists.
+Local mode reads this table: a quiet panel or rule it does not list fails the run, and so does a
+row that showed data or names no shipped panel or rule. The archtest
+`guide_not_driven_list_matches_dashboards_and_rules` checks the ids without Docker.
 
 ## Known gaps: `deploy/observability/known-gaps.yaml`
 
