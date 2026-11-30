@@ -43,7 +43,8 @@ fn workflow_make_steps(text: &str, job: &str) -> Vec<String> {
 }
 
 /// R-1. The ordered `make ci` steps equal the ordered `run: make <target>` steps of ci.yml
-/// (`lint`, `test`, `integration`, then `observability`, FTR-007 decision Q-1), except
+/// (`lint`, `test`, `integration`, then `observability`, FTR-007 decision Q-1; MNT-007: the Linux
+/// `test` job runs `test-archive` before `test`, and `test-other` is not part of the mirror), except
 /// `actionlint`, which `lint` runs in CI and `make lint` does not need.
 #[test]
 fn make_ci_matches_ci_workflow_steps() {
@@ -57,6 +58,92 @@ fn make_ci_matches_ci_workflow_steps() {
         make_ci_targets(),
         steps,
         "`make ci` and ci.yml run different steps"
+    );
+}
+
+/// MNT-007 R-1. The Makefile builds the test programs once, in one archive without and one with
+/// `sigillr/test-hooks`, and `test`, `test-pg` and `obs-check` run from an archive when it exists.
+/// The workflow half: the Linux `test` job runs `make test-archive` before `make test` and uploads
+/// `test-archives`.
+#[test]
+fn ci_builds_test_archives_once() {
+    let makefile = read("Makefile");
+    let recipe = |target: &str| -> String {
+        makefile
+            .lines()
+            .skip_while(|l| !l.starts_with(&format!("{target}:")))
+            .skip(1)
+            .take_while(|l| {
+                l.starts_with('\t')
+                    || l.starts_with("ifeq")
+                    || l.starts_with("else")
+                    || l.starts_with("endif")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let archive = recipe("test-archive");
+    let archives: Vec<&str> = archive
+        .lines()
+        .filter(|l| l.contains("cargo nextest archive"))
+        .collect();
+    assert_eq!(
+        archives.len(),
+        2,
+        "test-archive runs cargo nextest archive twice"
+    );
+    assert_eq!(
+        archives
+            .iter()
+            .filter(|l| l.contains("--features sigillr/test-hooks"))
+            .count(),
+        1,
+        "exactly one of the two archives has sigillr/test-hooks"
+    );
+    assert!(archive.contains("--archive-file $(PLAIN_ARCHIVE)"));
+    assert!(archive.contains("--archive-file $(HOOKS_ARCHIVE)"));
+    assert!(
+        archive.contains("pwd > target/nextest/built-at.txt"),
+        "test-archive records the checkout path in target/nextest/built-at.txt"
+    );
+    assert!(makefile.contains("PLAIN_ARCHIVE ?= target/nextest/plain.tar.zst"));
+    assert!(makefile.contains("HOOKS_ARCHIVE ?= target/nextest/hooks.tar.zst"));
+    for (target, which) in [
+        ("test", "PLAIN_ARCHIVE"),
+        ("test-pg", "HOOKS_ARCHIVE"),
+        ("obs-check", "PLAIN_ARCHIVE"),
+    ] {
+        let r = recipe(target);
+        assert!(
+            r.contains(&format!("--archive-file $({which})")) && r.contains("--workspace-remap ."),
+            "`make {target}` runs from $({which}) with --workspace-remap ."
+        );
+    }
+    let phony = makefile
+        .lines()
+        .find(|l| l.starts_with(".PHONY:"))
+        .expect("a .PHONY line");
+    assert!(phony.split_whitespace().any(|w| w == "test-archive"));
+    let ci = read(".github/workflows/ci.yml");
+    let job = job_lines(&ci, "test");
+    let pos = |needle: &str| job.iter().position(|l| l.trim() == needle);
+    let (build, test) = (pos("run: make test-archive"), pos("run: make test"));
+    assert!(
+        matches!((build, test), (Some(b), Some(t)) if b < t),
+        "the test job runs `make test-archive` before `make test`"
+    );
+    assert!(
+        job.iter().any(|l| l.trim() == "name: test-archives"),
+        "the test job uploads `test-archives`"
+    );
+    assert_eq!(
+        make_ci_targets()
+            .iter()
+            .filter(|t| matches!(t.as_str(), "test-archive" | "test"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        ["test-archive", "test"],
+        "`make ci` builds the archives before it tests"
     );
 }
 
@@ -426,4 +513,109 @@ fn integration_job_installs_pg_client_of_service_major() {
     let sample = "jobs:\n  integration:\n    services:\n      postgres:\n        image: postgres:18-alpine@sha256:00\n    steps:\n      - run: sudo apt-get install -y postgresql-client-17\n";
     assert_eq!(service_postgres_major(sample, "integration"), Some(18));
     assert_eq!(installed_pg_client_majors(sample, "integration"), vec![17]);
+}
+
+/// MNT-007 R-1. `integration` and `observability` compile nothing: they download `test-archives`,
+/// run the path check, build or run no test without `--archive-file`, keep no rust-cache step, and run
+/// only the `make` step the mirror lists.
+#[test]
+fn ci_downstream_jobs_compile_nothing() {
+    let ci = read(".github/workflows/ci.yml");
+    for (job, make) in [
+        ("integration", "run: make test-pg"),
+        ("observability", "run: make obs-check"),
+    ] {
+        let lines = job_lines(&ci, job);
+        assert!(!lines.is_empty(), "ci.yml has a job `{job}`");
+        let live: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect();
+        let has = |needle: &str| live.iter().any(|l| l.contains(needle));
+        assert!(
+            has("actions/download-artifact@"),
+            "{job} downloads an artifact"
+        );
+        assert!(
+            has("name: test-archives"),
+            "{job} downloads `test-archives`"
+        );
+        assert!(
+            has("name: the archive was built at this path"),
+            "{job} runs the path check"
+        );
+        for banned in [
+            "cargo build",
+            "cargo test",
+            "cargo check",
+            "cargo clippy",
+            "Swatinem/rust-cache",
+        ] {
+            assert!(!has(banned), "{job} must not contain `{banned}`");
+        }
+        for l in live.iter().filter(|l| l.contains("cargo nextest run")) {
+            assert!(l.contains("--archive-file"), "{job}: `{l}` runs no archive");
+        }
+        let makes: Vec<&str> = live
+            .iter()
+            .map(|l| l.trim())
+            .filter(|l| l.starts_with("run: make "))
+            .collect();
+        assert_eq!(makes, [make], "{job} runs only the step the mirror lists");
+    }
+}
+
+/// MNT-007 R-1. `test-archive` writes the path it was built at and both downstream jobs compare it
+/// with `$PWD`, showing both paths when they differ.
+#[test]
+fn ci_archive_paths_match_between_jobs() {
+    let makefile = read("Makefile");
+    assert!(
+        makefile.contains("pwd > target/nextest/built-at.txt"),
+        "test-archive writes target/nextest/built-at.txt"
+    );
+    let ci = read(".github/workflows/ci.yml");
+    for job in ["integration", "observability"] {
+        let text = job_lines(&ci, job).join("\n");
+        assert!(
+            text.contains("cat target/nextest/built-at.txt")
+                && text.contains("test \"$built\" = \"$PWD\""),
+            "{job} compares built-at.txt with $PWD"
+        );
+        assert!(
+            text.contains("echo \"built at $built, running at $PWD\""),
+            "{job} prints both paths"
+        );
+    }
+}
+
+/// MNT-007 R-2. `integration` and `observability` need only the Linux tests: `test` is one ubuntu
+/// job without a matrix, and the macOS and Windows tests are `test-other`, which neither needs.
+#[test]
+fn integration_and_observability_need_only_the_linux_tests() {
+    let ci = read(".github/workflows/ci.yml");
+    let test = job_lines(&ci, "test");
+    assert!(
+        test.iter().any(|l| l.trim() == "runs-on: ubuntu-24.04"),
+        "`test` runs on ubuntu-24.04"
+    );
+    assert!(
+        !test.iter().any(|l| l.trim_start().starts_with("matrix:")),
+        "`test` has no matrix"
+    );
+    let other = job_lines(&ci, "test-other");
+    let text = other.join("\n");
+    assert!(
+        text.contains("macos-15") && text.contains("windows-2025") && !text.contains("ubuntu"),
+        "`test-other` is the macOS and Windows matrix"
+    );
+    for job in ["integration", "observability"] {
+        let needs: Vec<&str> = job_lines(&ci, job)
+            .into_iter()
+            .filter(|l| l.trim_start().starts_with("needs:"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(needs, ["needs: test"], "{job} needs only `test`");
+    }
 }
