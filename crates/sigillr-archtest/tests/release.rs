@@ -577,7 +577,7 @@ fn release_upload_resumes_an_existing_release() {
 }
 
 /// DEF-022 R-4: every `run:` block runs with pipefail: the workflow defaults to `bash`, and no step
-/// names another shell than `bash` or `pwsh`.
+/// names another shell than `bash`, `pwsh` or `powershell` (the Windows preflight runs under both PowerShells).
 #[test]
 fn release_runs_use_pipefail() {
     let text = read(".github/workflows/release.yml");
@@ -594,7 +594,7 @@ fn release_runs_use_pipefail() {
     {
         let shell = line.trim_start().trim_start_matches("shell:").trim();
         assert!(
-            shell == "bash" || shell == "pwsh",
+            shell == "bash" || shell == "pwsh" || shell == "powershell",
             "unexpected shell: {line}"
         );
     }

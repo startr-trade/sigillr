@@ -19,6 +19,7 @@
 <div><dt class="inline font-semibold">user_id</dt> <dd class="inline font-mono">{{ user_id }}</dd></div>
 {% if let Some(p) = pseudonym %}<div><dt class="inline font-semibold">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div>{% endif %}
 </dl>
+<p class="mt-2"><a class="text-seal underline" href="{{ public_page }}">How others see you</a></p>
 <h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">Keys</h2>
 <ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
 {% for k in keys %}
