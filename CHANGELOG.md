@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sign-up, account and add-a-key pages are easier to read and use: the permanence notice shows as its paragraphs, once, below the sign-up fields; the account page says what the identity is for and what to do next and shows each key's full fingerprint; the add-a-key page shows the claim page's full address with a copy button; the identity field is labelled "User ID"; secondary text and form borders meet WCAG 2.1 AA contrast; logged-in pages share a navigation; the header uses a logo without the unreadably small tagline; and every page's footer has the permanence reminder and links to the guide and the source (FTR-020).
 - The guide's 404 page and the links built from its site URL now point to the root of `sigillr.startr.trade` (DEF-011).
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).
 - A browser can submit the forms on the certificate host again: the same-origin guard accepts the `Origin: null` a browser sends with `Sec-Fetch-Site: same-origin`, and pages are served with `Referrer-Policy: same-origin` so browsers send their real origin (DEF-025).

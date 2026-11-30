@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Replace your second factor{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Replace your second factor</h1>
 <p class="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="note">This replaces your old authenticator entry and all your old recovery codes once you confirm. Until then they keep working.</p>
@@ -13,7 +14,7 @@
 <div class="rounded-md border border-gray-200 p-3">{{ s.qr_svg|safe }}</div>
 <div>
 <label for="totp_uri" class="block text-sm font-semibold">Or add it by hand</label>
-<textarea id="totp_uri" readonly rows="3" class="mt-1 block w-full max-w-md rounded-md border border-gray-300 px-3 py-1.5 font-mono text-sm">{{ s.totp_uri }}</textarea>
+<textarea id="totp_uri" readonly rows="3" class="mt-1 block w-full max-w-md rounded-md border border-field px-3 py-1.5 font-mono text-sm">{{ s.totp_uri }}</textarea>
 </div>
 </div>
 </li>
@@ -36,7 +37,7 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div>
 <label for="code" class="block text-sm font-semibold">Enter the 6-digit code from the new entry</label>
-<input id="code" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+<input id="code" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-field px-3 py-1.5 font-mono">
 </div>
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}

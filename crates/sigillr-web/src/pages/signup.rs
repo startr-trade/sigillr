@@ -31,7 +31,6 @@ struct SignupPage {
     error: Option<String>,
     /// The full permanence notice and its checkbox (FEAT-037).
     notice: NoticeView,
-    permanence_line: &'static str,
     /// The certificate chains to a public root: the highlighted line above the notice (FTR-012).
     public_ca: bool,
     /// The appeal form for a refused name (FEAT-048).
@@ -214,7 +213,6 @@ fn form_page_with(
         pseudonym,
         error,
         notice: NoticeView::current(shown.highlight),
-        permanence_line: notice::line(),
         public_ca: shown.public_ca,
     };
     page(status, &p)
@@ -374,7 +372,7 @@ fn refused(
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",
-            "This user_id is taken.".to_owned(),
+            "This User ID is taken.".to_owned(),
         ),
         SignUpError::Name(n) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -406,5 +404,45 @@ fn refused(
             },
             appeal,
         )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn rendered() -> String {
+        SignupPage {
+            fingerprint: "ab12".to_owned(),
+            csrf: "t".to_owned(),
+            user_id: String::new(),
+            pseudonym: String::new(),
+            error: None,
+            notice: NoticeView::current(false),
+            public_ca: true,
+            appeal: None,
+        }
+        .render()
+        .unwrap()
+    }
+
+    /// FTR-020 R-1: the notice is its paragraphs, shown once (no short line), below the fields
+    /// and with its checkbox directly over the button.
+    #[test]
+    fn signup_notice_is_paragraphs_and_not_repeated() {
+        let html = rendered();
+        let notice =
+            &html[html.find("<strong>").unwrap()..html.find("name=\"notice_ack\"").unwrap()];
+        assert_eq!(notice.matches("</p>").count(), 2, "{notice}");
+        assert!(!html.contains(sigillr_account::notice::CURRENT.line.trim()));
+        let field = html.find("name=\"user_id\"").unwrap();
+        let pseudonym = html.find("name=\"pseudonym\"").unwrap();
+        let ack = html.find("name=\"notice_ack\"").unwrap();
+        let submit = html.find("type=\"submit\"").unwrap();
+        assert!(
+            field < pseudonym && pseudonym < ack && ack < submit,
+            "{html}"
+        );
+        assert!(html.find("data-public-ca").unwrap() < field);
     }
 }

@@ -68,6 +68,8 @@ pub(crate) fn session_of(who: &LoggedIn) -> CertSession {
 #[template(path = "key_ticket.html")]
 struct TicketPage {
     ticket: String,
+    /// The claim page's full address on the certificate host, to open on another device (FTR-020).
+    claim_url: String,
     code: String,
     expires: String,
     /// The pending-recovery banner (FEAT-033).
@@ -125,6 +127,12 @@ pub struct ClaimQuery {
     ticket: String,
 }
 
+/// The claim page's full address for `ticket` (URL-safe) on the certificate host, where the
+/// claim page lives (FTR-020).
+fn claim_url(origins: &crate::Origins, ticket: &str) -> String {
+    format!("{}/keys/claim?ticket={ticket}", origins.cert)
+}
+
 fn message(status: StatusCode, title: &str, reason: &str, next: &str) -> Response {
     page(
         status,
@@ -162,6 +170,7 @@ pub async fn open(State(st): State<AppState>, who: LoggedIn, Form(f): Form<Token
             page(
                 StatusCode::OK,
                 &TicketPage {
+                    claim_url: claim_url(&st.origins, &id.to_string()),
                     ticket: id.to_string(),
                     code: code.as_str().to_owned(),
                     expires,
@@ -695,5 +704,40 @@ fn renew_error(e: RenewError, json: bool) -> Response {
             "The form names another key than the certificate your browser presented. Nothing was changed.",
             "Reload the renewal page with the certificate you want to renew.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FTR-020 R-3: the ticket page shows the claim page's whole address, as text and link,
+    /// with a copy button, and says to open it on the other device.
+    #[test]
+    fn key_ticket_page_shows_full_claim_address() {
+        let origins = crate::Origins {
+            public: "https://id.example".to_owned(),
+            cert: "https://login.example".to_owned(),
+        };
+        let url = "https://login.example/keys/claim?ticket=tk_abc-123";
+        assert_eq!(claim_url(&origins, "tk_abc-123"), url);
+        let html = TicketPage {
+            ticket: "tk_abc-123".to_owned(),
+            claim_url: claim_url(&origins, "tk_abc-123"),
+            code: "ABCD1234".to_owned(),
+            expires: "2026-12-01 10:00 UTC".to_owned(),
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains(&format!("href=\"{url}\"")), "{html}");
+        assert!(html.contains(&format!(">{url}</a>")), "{html}");
+        assert!(html.contains(&format!("data-copy=\"{url}\"")), "{html}");
+        assert!(html.contains("data-copy=\"tk_abc-123\""), "{html}");
+        assert!(html.contains(
+            "Open this address in a browser profile or on a device that holds the new certificate"
+        ));
+        assert!(html.contains("<script src=\"/assets/copy.js\" defer></script>"));
+        assert!(crate::tests::no_inline_script(&html));
     }
 }

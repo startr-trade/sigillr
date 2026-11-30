@@ -1,8 +1,8 @@
 {#- FTR-019: the lookup box, a GET form to /lookup; no script. -#}
 <form method="get" action="/lookup" class="mt-6" role="search">
-<label for="q" class="block font-semibold">A user_id or a key fingerprint</label>
+<label for="q" class="block font-semibold">A User ID or a key fingerprint</label>
 <div class="mt-2 flex flex-wrap gap-2">
-<input id="q" name="q" type="text" required maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="q-hint" class="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+<input id="q" name="q" type="text" required maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="q-hint" class="min-w-0 flex-1 rounded-md border border-field px-3 py-1.5 font-mono">
 <button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Look up</button>
 </div>
 <p id="q-hint" class="mt-1 text-sm text-muted">For example <code class="font-mono">alice-example</code> or <code class="font-mono">sha256:…</code></p>
