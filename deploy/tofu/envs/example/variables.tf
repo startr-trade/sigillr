@@ -135,6 +135,43 @@ variable "transit_ca_configmap" {
   default     = ""
 }
 
+# MNT-008: sizing, passed to the module (defaults: the shipped manifests' values).
+variable "server_resources" {
+  description = "The server container's requests and memory limit (the guide's sizing page)."
+  type = object({
+    requests = object({ cpu = string, memory = string })
+    limits   = object({ memory = string })
+  })
+  default = {
+    requests = { cpu = "100m", memory = "128Mi" }
+    limits   = { memory = "512Mi" }
+  }
+}
+
+variable "migrate_resources" {
+  description = "The migration Job's requests and memory limit."
+  type = object({
+    requests = object({ cpu = string, memory = string })
+    limits   = object({ memory = string })
+  })
+  default = {
+    requests = { cpu = "100m", memory = "128Mi" }
+    limits   = { memory = "512Mi" }
+  }
+}
+
+variable "registry_volume_size" {
+  description = "Size of the registry volume."
+  type        = string
+  default     = "1Gi"
+}
+
+variable "registry_storage_class" {
+  description = "Storage class of the registry volume; empty means the cluster default."
+  type        = string
+  default     = ""
+}
+
 variable "audit_store" {
   description = "Run the audit store (versitygw with object lock) in the namespace instead of an outside bucket; needs Secret sigillr-audit-store (README)."
   type        = bool

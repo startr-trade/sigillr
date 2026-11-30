@@ -92,6 +92,12 @@ module "sigillr" {
   transit_secret_name  = var.transit_secret_name
   transit_ca_configmap = var.transit_ca_configmap
 
+  # MNT-008: sizing (the guide's sizing page; terraform.tfvars.example has the measured values).
+  server_resources       = var.server_resources
+  migrate_resources      = var.migrate_resources
+  registry_volume_size   = var.registry_volume_size
+  registry_storage_class = var.registry_storage_class
+
   # FTR-026: the audit store in the namespace (README; Secret sigillr-audit-store first).
   audit_store               = var.audit_store
   audit_store_storage_class = var.audit_store_storage_class

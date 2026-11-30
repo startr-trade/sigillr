@@ -145,6 +145,55 @@ variable "migrate_copy_storage_class" {
   default     = ""
 }
 
+# MNT-008: sizing. The defaults are the shipped manifests' values (deployment.yaml,
+# migrate-job.yaml, pvc.yaml), so an apply without them changes nothing; the guide's sizing page
+# gives the values measured on an arm64 node. No CPU limit: a CPU limit throttles lookups.
+variable "server_resources" {
+  description = "MNT-008: the server container's CPU and memory requests and its memory limit (no CPU limit)."
+  type = object({
+    requests = object({ cpu = string, memory = string })
+    limits   = object({ memory = string })
+  })
+  default = {
+    requests = { cpu = "100m", memory = "128Mi" }
+    limits   = { memory = "512Mi" }
+  }
+}
+
+variable "migrate_resources" {
+  description = "MNT-008: the migration Job's CPU and memory requests and its memory limit (no CPU limit)."
+  type = object({
+    requests = object({ cpu = string, memory = string })
+    limits   = object({ memory = string })
+  })
+  default = {
+    requests = { cpu = "100m", memory = "128Mi" }
+    limits   = { memory = "512Mi" }
+  }
+}
+
+variable "registry_volume_size" {
+  description = "MNT-008: size of the registry volume sigillr-registry (50Gi is the smallest OCI block volume)."
+  type        = string
+  default     = "1Gi"
+  validation {
+    condition     = can(regex("^[0-9]+(Mi|Gi|Ti)$", var.registry_volume_size))
+    error_message = "registry_volume_size must be a size such as 50Gi."
+  }
+}
+
+variable "registry_storage_class" {
+  description = "MNT-008: storage class of sigillr-registry; empty means the cluster default."
+  type        = string
+  default     = ""
+}
+
+variable "observability_lgtm" {
+  description = "MNT-008: also run Grafana's otel-lgtm (deploy/k8s/observability) in the namespace and send Sigillr's metrics to it (OTEL_EXPORTER_OTLP_ENDPOINT). About 200m CPU and 512Mi-1Gi of memory, and a 50Gi claim of the default class."
+  type        = bool
+  default     = false
+}
+
 variable "node_selector" {
   description = "Labels a node must carry for Sigillr's pods: the server, the migration Job, with dev_postgres the registry-init Job, and with openbao OpenBao's StatefulSet (a Kubernetes nodeSelector). Empty means any node: the image runs on linux/amd64 and linux/arm64. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
   type        = map(string)

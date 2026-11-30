@@ -1,0 +1,74 @@
+# MNT-008: the run's temporary metrics stack, grafana/otel-lgtm 0.36.0 at the digest the
+# observability check pins (an index with linux/amd64 and linux/arm64). The service is pointed at
+# it for the run (OTEL_EXPORTER_OTLP_ENDPOINT=http://sigillr-measure-metrics:4317); the script
+# queries its Prometheus over `kubectl port-forward`. Data in an emptyDir: gone with `clean`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sigillr-measure-metrics
+  namespace: SIGILLR_MEASURE_NAMESPACE
+  labels:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: metrics
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sigillr-measure
+      app.kubernetes.io/component: metrics
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr-measure
+        app.kubernetes.io/component: metrics
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: lgtm
+          image: docker.io/grafana/otel-lgtm@sha256:57c04cbd8e7022f32bb84c4ac005d79baf8b08e2c5be44facf11f5f1f9944ba2
+          ports:
+            - { name: otlp-grpc, containerPort: 4317 }
+            - { name: prometheus, containerPort: 9090 }
+            - { name: grafana, containerPort: 3000 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sigillr-measure-metrics
+  namespace: SIGILLR_MEASURE_NAMESPACE
+  labels:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: metrics
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317, protocol: TCP }
+    - { name: prometheus, port: 9090, targetPort: 9090, protocol: TCP }

@@ -6,6 +6,7 @@
 
 - [Register in five minutes](register-in-five-minutes.md)
 - [Quickstart](quickstart.md)
+- [Use Sigillr in your project](use-sigillr-in-your-project.md)
 
 # Use
 
@@ -31,6 +32,7 @@
 # Operate
 
 - [Running an instance](running.md)
+- [Sizing and capacity](sizing.md)
 - [Configuration](configuration.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)

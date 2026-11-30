@@ -14,6 +14,6 @@ pub use deadpool_postgres::{GenericClient, Object, Pool, PoolError, Transaction}
 pub use tokio_postgres::{IsolationLevel, Row, types::ToSql};
 
 pub use error::{DbConfigError, DbError};
-pub use pool::{PoolOptions, SearchPath, first_connection, pool};
+pub use pool::{PoolOptions, PoolStatus, SearchPath, first_connection, pool, status};
 pub use tls::{DbTls, DbTlsMode, load_ca};
 pub use url::check_url;

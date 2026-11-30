@@ -484,12 +484,13 @@ fn k8s_manifests_meet_baseline() {
                     );
                 } else {
                     // DEF-027 T13: the public instance's OpenBao is the other foreign image;
-                    // FTR-026: and the audit store (versitygw).
+                    // FTR-026: the audit store (versitygw); MNT-008: the namespace's otel-lgtm.
                     assert!(
                         path.starts_with("deploy/k8s/dev/")
                             || path.starts_with("deploy/k8s/openbao/")
-                            || path.starts_with("deploy/k8s/audit-store/"),
-                        "{what} runs a foreign image outside dev/, openbao/ and audit-store/"
+                            || path.starts_with("deploy/k8s/audit-store/")
+                            || path.starts_with("deploy/k8s/observability/"),
+                        "{what} runs a foreign image outside dev/, openbao/, audit-store/ and observability/"
                     );
                     assert!(is_sha256_pin(image), "{what}: `{image}` is not pinned");
                 }
@@ -527,9 +528,10 @@ fn k8s_manifests_meet_baseline() {
     // deploy/k8s/networkpolicy.yaml, selects the development PostgreSQL's pods and admits, on
     // 5432 only, the server, migrate and registry-init pods by the labels their manifests carry;
     // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
-    // FTR-026: selected by its name, since OpenBao (DEF-027) and the audit store have their own.
     let policies: Vec<&(String, String)> = docs
         .iter()
+        // Selected by name: OpenBao (DEF-027), the audit store (FTR-026) and otel-lgtm (MNT-008)
+        // have policies of their own.
         .filter(|(_, d)| {
             kind_of(d) == Some("NetworkPolicy")
                 && d.lines().any(|l| l == "  name: sigillr-postgres")

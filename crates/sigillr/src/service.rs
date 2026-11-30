@@ -159,6 +159,42 @@ pub struct Service {
     pub audit: AuditSinkKind,
     /// The one rate limiter of the process (FEAT-048), shared by both hosts' limited routes.
     pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
+    /// The slow-hash permits there are (MNT-008); the semaphore is `account.slow_hash`.
+    pub slow_hash_limit: u64,
+}
+
+/// MNT-008: the pool and slow-hash gauges read the service's two pools and its slow-hash
+/// semaphore; each reading is a few atomics and never blocks.
+impl sigillr_telemetry::GaugeSource for Service {
+    fn pools(&self) -> Vec<sigillr_telemetry::PoolReading> {
+        [
+            (
+                sigillr_telemetry::PoolDatabase::Index,
+                self.index.pool_status(),
+            ),
+            (
+                sigillr_telemetry::PoolDatabase::Private,
+                self.private.pool_status(),
+            ),
+        ]
+        .into_iter()
+        .map(|(database, s)| sigillr_telemetry::PoolReading {
+            database,
+            max: s.max_size as u64,
+            size: s.size as u64,
+            available: s.available as u64,
+            waiting: s.waiting as u64,
+        })
+        .collect()
+    }
+
+    fn slow_hash(&self) -> sigillr_telemetry::SlowHashReading {
+        let available = self.account.slow_hash.available_permits() as u64;
+        sigillr_telemetry::SlowHashReading {
+            in_use: self.slow_hash_limit.saturating_sub(available),
+            limit: self.slow_hash_limit,
+        }
+    }
 }
 
 impl Service {
@@ -427,10 +463,9 @@ impl Service {
             },
             key_ref,
         };
-        let slow_hash = Arc::new(tokio::sync::Semaphore::new(
-            usize::try_from(sf.slow_hash_concurrency)
-                .unwrap_or(sigillr_account::second_factor::DEFAULT_SLOW_HASH_CONCURRENCY),
-        ));
+        let slow_hash_permits = usize::try_from(sf.slow_hash_concurrency)
+            .unwrap_or(sigillr_account::second_factor::DEFAULT_SLOW_HASH_CONCURRENCY);
+        let slow_hash = Arc::new(tokio::sync::Semaphore::new(slow_hash_permits));
         let rev = &config.revocation;
         let rev_cfg = RevocationConfig {
             max_cache_age: config.lifetimes.revocation_cache_max,
@@ -514,6 +549,7 @@ impl Service {
             metrics,
             audit: audit_kind,
             limiter,
+            slow_hash_limit: slow_hash_permits as u64,
         })
     }
 

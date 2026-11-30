@@ -56,7 +56,7 @@ async fn running() -> Running {
     let lgtm = Lgtm::start().await;
     let telemetry = Telemetry::start(TelemetryConfig {
         endpoint: Some(lgtm.otlp_grpc.clone()),
-        export_interval: Duration::from_secs(1),
+        export_interval: obs::scenario::EXPORT_INTERVAL,
         service_version: env!("CARGO_PKG_VERSION"),
     })
     .expect("telemetry starts");

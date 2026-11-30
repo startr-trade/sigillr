@@ -234,6 +234,11 @@ impl PrivateStore {
         })
     }
 
+    /// The state of the pool (MNT-008): read from atomics, never blocks on the database.
+    pub fn pool_status(&self) -> sigillr_pg::PoolStatus {
+        sigillr_pg::status(&self.pool)
+    }
+
     /// Applies every embedded migration not yet applied. The migration job calls it.
     pub async fn migrate(&self) -> Result<(), PrivateError> {
         migrate::run(&self.pool).await

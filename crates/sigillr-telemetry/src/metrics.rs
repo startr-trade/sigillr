@@ -4,13 +4,16 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
+use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
 use crate::labels::{
     ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, EVENT, HoldEvent, KEY, KIND,
     KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME,
     RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind,
     TokenKind, active_as_str,
+};
+use crate::labels::{
+    DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
 };
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
@@ -96,6 +99,68 @@ pub const REGISTRY_COMMIT_BOUNDARIES: [f64; 14] = [
     0.0025, 0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5,
 ];
 
+/// `sigillr.http.server.duration` (`sigillr_http_server_duration_seconds`, histogram), MNT-008:
+/// the time the service took to answer a request, by `host`, `route` group and `status` class.
+pub const HTTP_SERVER_DURATION: &str = "sigillr.http.server.duration";
+/// The bucket boundaries of [`HTTP_SERVER_DURATION`], in seconds.
+pub const HTTP_SERVER_DURATION_BOUNDARIES: [f64; 12] = [
+    0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+];
+/// `sigillr.db.pool.connections` (`sigillr_db_pool_connections`), MNT-008: a pool's connections
+/// by `database` and `state` (`in_use`, `idle`).
+pub const DB_POOL_CONNECTIONS: &str = "sigillr.db.pool.connections";
+/// `sigillr.db.pool.waiting` (`sigillr_db_pool_waiting`), MNT-008: callers waiting for a
+/// connection, by `database`.
+pub const DB_POOL_WAITING: &str = "sigillr.db.pool.waiting";
+/// `sigillr.db.pool.max` (`sigillr_db_pool_max`), MNT-008: a pool's maximum size, by `database`.
+pub const DB_POOL_MAX: &str = "sigillr.db.pool.max";
+/// `sigillr.slow_hash.in_use` (`sigillr_slow_hash_in_use`), MNT-008: slow-hash permits held.
+pub const SLOW_HASH_IN_USE: &str = "sigillr.slow_hash.in_use";
+/// `sigillr.slow_hash.limit` (`sigillr_slow_hash_limit`), MNT-008: the slow-hash permits there are.
+pub const SLOW_HASH_LIMIT: &str = "sigillr.slow_hash.limit";
+
+/// One database pool's state when the gauges are collected (MNT-008). In use is
+/// `size - available`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolReading {
+    pub database: PoolDatabase,
+    pub max: u64,
+    pub size: u64,
+    pub available: u64,
+    pub waiting: u64,
+}
+
+/// The slow-hash permits when the gauges are collected (MNT-008).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlowHashReading {
+    pub in_use: u64,
+    pub limit: u64,
+}
+
+/// Where the pool and slow-hash gauges read their values at each collection (MNT-008). Its
+/// methods are called from the exporter's collection and must not block.
+pub trait GaugeSource: Send + Sync {
+    /// One reading per database pool.
+    fn pools(&self) -> Vec<PoolReading>;
+    /// The slow-hash permits.
+    fn slow_hash(&self) -> SlowHashReading;
+}
+
+/// The observable gauges [`Metrics::observe`] registered. Keep it for as long as the gauges
+/// should be exported.
+#[derive(Default)]
+pub struct Observers {
+    gauges: Vec<ObservableGauge<u64>>,
+}
+
+impl std::fmt::Debug for Observers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Observers")
+            .field("gauges", &self.gauges.len())
+            .finish()
+    }
+}
+
 struct Instruments {
     registrations: Counter<u64>,
     revocations: Counter<u64>,
@@ -131,6 +196,8 @@ struct Instruments {
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
     registry_commit: Histogram<f64>,
+    http_duration: Histogram<f64>,
+    meter: Meter,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -387,6 +454,13 @@ impl Metrics {
                 .with_description("Time a registry commit holds the writer")
                 .with_boundaries(REGISTRY_COMMIT_BOUNDARIES.to_vec())
                 .build(),
+            http_duration: meter
+                .f64_histogram(HTTP_SERVER_DURATION)
+                .with_unit("s")
+                .with_description("Time the service took to answer a request")
+                .with_boundaries(HTTP_SERVER_DURATION_BOUNDARIES.to_vec())
+                .build(),
+            meter: meter.clone(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -684,6 +758,95 @@ impl Metrics {
             i.reports_open.record(n, &[]);
         }
     }
+
+    /// A request was answered (MNT-008): `took` from its arrival to its response (not primed:
+    /// the series appear at the first request).
+    pub fn http_request(
+        &self,
+        host: HostKind,
+        route: RouteGroup,
+        status: StatusClass,
+        took: Duration,
+    ) {
+        if let Some(i) = &self.inner {
+            i.http_duration.record(
+                took.as_secs_f64(),
+                &[
+                    KeyValue::new(HOST, host.as_str()),
+                    KeyValue::new(ROUTE, route.as_str()),
+                    KeyValue::new(STATUS, status.as_str()),
+                ],
+            );
+        }
+    }
+
+    /// Registers the pool and slow-hash gauges (MNT-008), read from `source` at each
+    /// collection. The returned [`Observers`] holds them; on [`Metrics::noop`] it is empty.
+    pub fn observe(&self, source: Arc<dyn GaugeSource>) -> Observers {
+        let Some(i) = &self.inner else {
+            return Observers::default();
+        };
+        let s = source.clone();
+        let connections = i
+            .meter
+            .u64_observable_gauge(DB_POOL_CONNECTIONS)
+            .with_unit("{connection}")
+            .with_description("Database pool connections, in use and idle")
+            .with_callback(move |o| {
+                for p in s.pools() {
+                    let db = KeyValue::new(DATABASE, p.database.as_str());
+                    o.observe(
+                        p.size.saturating_sub(p.available),
+                        &[db.clone(), KeyValue::new(STATE, "in_use")],
+                    );
+                    o.observe(p.available, &[db, KeyValue::new(STATE, "idle")]);
+                }
+            })
+            .build();
+        let s = source.clone();
+        let waiting = i
+            .meter
+            .u64_observable_gauge(DB_POOL_WAITING)
+            .with_unit("{caller}")
+            .with_description("Callers waiting for a database pool connection")
+            .with_callback(move |o| {
+                for p in s.pools() {
+                    o.observe(p.waiting, &[KeyValue::new(DATABASE, p.database.as_str())]);
+                }
+            })
+            .build();
+        let s = source.clone();
+        let max = i
+            .meter
+            .u64_observable_gauge(DB_POOL_MAX)
+            .with_unit("{connection}")
+            .with_description("A database pool's maximum size")
+            .with_callback(move |o| {
+                for p in s.pools() {
+                    o.observe(p.max, &[KeyValue::new(DATABASE, p.database.as_str())]);
+                }
+            })
+            .build();
+        let s = source.clone();
+        let in_use = i
+            .meter
+            .u64_observable_gauge(SLOW_HASH_IN_USE)
+            .with_unit("{permit}")
+            .with_description("Slow-hash permits held")
+            .with_callback(move |o| o.observe(s.slow_hash().in_use, &[]))
+            .build();
+        let s = source;
+        let limit = i
+            .meter
+            .u64_observable_gauge(SLOW_HASH_LIMIT)
+            .with_unit("{permit}")
+            .with_description("Slow-hash permits there are")
+            .with_callback(move |o| o.observe(s.slow_hash().limit, &[]))
+            .build();
+        Observers {
+            gauges: vec![connections, waiting, max, in_use, limit],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -861,6 +1024,150 @@ mod tests {
         for s in [user_id, fingerprint, subject] {
             assert!(!dump.contains(s), "exported data contains {s}");
         }
+    }
+
+    fn attrs<'a>(it: impl Iterator<Item = &'a KeyValue>) -> BTreeSet<(String, String)> {
+        it.map(|kv| (kv.key.to_string(), kv.value.to_string()))
+            .collect()
+    }
+
+    fn pair(k: &str, v: &str) -> (String, String) {
+        (k.to_string(), v.to_string())
+    }
+
+    /// MNT-008 R-5: one call gives one histogram point carrying host, route and status.
+    #[test]
+    fn http_request_is_recorded() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        m.http_request(
+            HostKind::Cert,
+            RouteGroup::Signup,
+            StatusClass::of(201),
+            Duration::from_millis(30),
+        );
+        let rm = last(&provider, &exporter);
+        let metric = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == HTTP_SERVER_DURATION)
+            .expect("histogram exported");
+        assert_eq!(metric.unit(), "s");
+        let AggregatedMetrics::F64(MetricData::Histogram(h)) = metric.data() else {
+            panic!("{HTTP_SERVER_DURATION} is not an f64 histogram");
+        };
+        let points: Vec<_> = h.data_points().collect();
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].count(), 1);
+        assert!((points[0].sum() - 0.03).abs() < 1e-9);
+        assert_eq!(
+            points[0].bounds().collect::<Vec<_>>(),
+            HTTP_SERVER_DURATION_BOUNDARIES.to_vec()
+        );
+        assert_eq!(
+            attrs(points[0].attributes()),
+            BTreeSet::from([
+                pair(HOST, "cert"),
+                pair(ROUTE, "signup"),
+                pair(STATUS, "2xx")
+            ])
+        );
+        Metrics::noop().http_request(
+            HostKind::Public,
+            RouteGroup::Other,
+            StatusClass::ServerError,
+            Duration::ZERO,
+        );
+    }
+
+    struct FakeSource;
+
+    impl GaugeSource for FakeSource {
+        fn pools(&self) -> Vec<PoolReading> {
+            vec![
+                PoolReading {
+                    database: PoolDatabase::Index,
+                    max: 10,
+                    size: 7,
+                    available: 3,
+                    waiting: 2,
+                },
+                PoolReading {
+                    database: PoolDatabase::Private,
+                    max: 5,
+                    size: 1,
+                    available: 1,
+                    waiting: 0,
+                },
+            ]
+        }
+        fn slow_hash(&self) -> SlowHashReading {
+            SlowHashReading {
+                in_use: 1,
+                limit: 2,
+            }
+        }
+    }
+
+    /// MNT-008 R-6: a source's readings appear at collection as the five gauges.
+    #[test]
+    fn gauges_are_observed_from_source() {
+        fn points(rm: &ResourceMetrics, name: &str) -> BTreeSet<(BTreeSet<(String, String)>, u64)> {
+            let m = rm
+                .scope_metrics()
+                .flat_map(|s| s.metrics())
+                .find(|m| m.name() == name)
+                .unwrap_or_else(|| panic!("{name} exported"));
+            let AggregatedMetrics::U64(MetricData::Gauge(g)) = m.data() else {
+                panic!("{name} is not a u64 gauge");
+            };
+            g.data_points()
+                .map(|p| (attrs(p.attributes()), p.value()))
+                .collect()
+        }
+        let set = |pairs: &[(&str, &str)]| -> BTreeSet<(String, String)> {
+            pairs.iter().map(|(k, v)| pair(k, v)).collect()
+        };
+
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let observers = m.observe(Arc::new(FakeSource));
+        assert_eq!(observers.gauges.len(), 5);
+        let rm = last(&provider, &exporter);
+        assert_eq!(
+            points(&rm, DB_POOL_CONNECTIONS),
+            BTreeSet::from([
+                (set(&[(DATABASE, "index"), (STATE, "in_use")]), 4),
+                (set(&[(DATABASE, "index"), (STATE, "idle")]), 3),
+                (set(&[(DATABASE, "private"), (STATE, "in_use")]), 0),
+                (set(&[(DATABASE, "private"), (STATE, "idle")]), 1),
+            ])
+        );
+        assert_eq!(
+            points(&rm, DB_POOL_WAITING),
+            BTreeSet::from([
+                (set(&[(DATABASE, "index")]), 2),
+                (set(&[(DATABASE, "private")]), 0)
+            ])
+        );
+        assert_eq!(
+            points(&rm, DB_POOL_MAX),
+            BTreeSet::from([
+                (set(&[(DATABASE, "index")]), 10),
+                (set(&[(DATABASE, "private")]), 5)
+            ])
+        );
+        assert_eq!(
+            points(&rm, SLOW_HASH_IN_USE),
+            BTreeSet::from([(set(&[]), 1)])
+        );
+        assert_eq!(
+            points(&rm, SLOW_HASH_LIMIT),
+            BTreeSet::from([(set(&[]), 2)])
+        );
+
+        let none = Metrics::noop().observe(Arc::new(FakeSource));
+        assert!(none.gauges.is_empty());
     }
 
     #[test]
