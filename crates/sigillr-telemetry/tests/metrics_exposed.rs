@@ -232,6 +232,37 @@ async fn metrics_exposed() {
             "s".to_owned(),
             "gauge",
         ),
+        // FEAT-041 and FEAT-048: primed at start
+        (
+            sigillr_telemetry::KEY_BINDS.to_owned(),
+            "{bind}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::KEY_CHALLENGES.to_owned(),
+            "{challenge}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::RATELIMIT_REFUSED.to_owned(),
+            "{request}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::REPORTS.to_owned(),
+            "{report}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::APPEALS.to_owned(),
+            "{appeal}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::REPORTS_OPEN.to_owned(),
+            "{report}".to_owned(),
+            "gauge",
+        ),
         // DEF-027
         (
             REGISTRY_COMMIT_DURATION.to_owned(),

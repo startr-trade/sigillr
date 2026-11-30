@@ -606,7 +606,9 @@ fn preconditions_checked_at_fast_forward() {
     }
     let carol = user_id(3);
     let c = reg
-        .commit(&carol, NOW, |e| e.require(&Precondition::IdentityAbsent))
+        .commit(&carol, NOW, |e| {
+            e.require(&sigillr_store::Precondition::IdentityAbsent)
+        })
         .unwrap();
     assert_eq!(reg.head(), c.commit);
 }
@@ -705,7 +707,8 @@ fn registry_commit_duration_is_recorded() {
     reg.register(register_request(2, NOW), NOW).unwrap();
     // refused by its edit: nothing written, nothing recorded
     assert!(
-        reg.commit(&alice, NOW, |e| e.require(&Precondition::IdentityAbsent))
+        reg.commit(&alice, NOW, |e| e
+            .require(&sigillr_store::Precondition::IdentityAbsent))
             .is_err()
     );
 
