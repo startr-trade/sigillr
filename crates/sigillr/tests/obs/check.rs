@@ -18,7 +18,7 @@ use super::known_gaps::{Gap, GapKind};
 use super::lgtm::Lgtm;
 use super::promql::{PromRefs, promql_refs};
 use super::rules::AlertRule;
-use super::scenario::Driven;
+use super::scenario::{Driven, Gauge};
 use super::selectors::{logql_selectors, traceql_attributes};
 
 const DATA_WAIT: Duration = Duration::from_secs(60);
@@ -171,6 +171,73 @@ pub fn unexercised(subject: Subject, metric: &str, gaps: &[Gap]) -> Finding {
     }
 }
 
+/// What one instant query gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reading {
+    /// The largest number in the answer.
+    Value(f64),
+    /// The query ran and returned no number.
+    NoSample,
+    /// Grafana or Prometheus answered with an error, or the call failed (text, no secret).
+    Failed(String),
+}
+
+/// The finding for a metric's reading over the window, if it has one.
+pub fn reading_finding(
+    subject: Subject,
+    metric: &str,
+    reading: &Reading,
+    gaps: &[Gap],
+) -> Option<Finding> {
+    match reading {
+        Reading::Value(v) if *v == 0.0 => Some(unexercised(subject, metric, gaps)),
+        Reading::Value(_) => None,
+        Reading::NoSample => Some(Finding {
+            level: Level::Note,
+            subject,
+            metric: Some(metric.to_owned()),
+            what: format!(
+                "metric {metric} has no sample over the window although its series exists (the check cannot tell whether the scenario moved it)"
+            ),
+        }),
+        Reading::Failed(e) => Some(Finding::fail(
+            subject,
+            Some(metric),
+            format!("the query for metric {metric} failed: {e}"),
+        )),
+    }
+}
+
+/// The finding for a gauge that should read `healthy` on a healthy instance, if it does not.
+pub fn gauge_finding(metric: &str, healthy: f64, reading: &Reading) -> Option<Finding> {
+    let what = match reading {
+        Reading::Value(v) if (v - healthy).abs() <= f64::EPSILON => return None,
+        Reading::Value(v) => {
+            format!("metric {metric} read {v}, but {healthy} is its value on a healthy instance")
+        }
+        Reading::NoSample => {
+            format!("metric {metric} has no sample, but a healthy instance exports {healthy}")
+        }
+        Reading::Failed(e) => format!("the query for metric {metric} failed: {e}"),
+    };
+    Some(Finding::fail(Subject::Scenario, Some(metric), what))
+}
+
+/// A report shown as a canary: headed and marked on every line, so a log reader cannot take
+/// its failures for the job's result.
+pub fn expected_failure_block(name: &str, why: &str, report: &Report) -> String {
+    let mut out = format!(
+        "=== {name}: EXPECTED TO FAIL ===\nThis run proves the check refuses {why}. The lines below are not the job's result.\n"
+    );
+    for line in report.to_string().lines() {
+        out.push_str("  | ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(&format!("=== end of the expected failure: {name} ==="));
+    out
+}
+
 /// The run stops: Grafana refused the credentials, or the scenario's data never arrived.
 struct Abort;
 
@@ -193,7 +260,7 @@ struct Ctx<'a> {
     tempo: Option<String>,
     emitted: BTreeSet<String>,
     series: BTreeMap<String, BTreeSet<String>>,
-    zero: BTreeMap<String, bool>,
+    readings: BTreeMap<String, Reading>,
 }
 
 impl Ctx<'_> {
@@ -325,46 +392,72 @@ impl Ctx<'_> {
         Ok(r.results.get("A").cloned().unwrap_or_default())
     }
 
-    /// The largest number an instant query gives, if any.
-    async fn instant_max(&mut self, expr: &str) -> Result<Option<f64>, Abort> {
+    /// What an instant query gives. Only an `Unauthorized` ends the run.
+    async fn instant_reading(&mut self, expr: &str) -> Result<Reading, Abort> {
         match self.prom_query(expr, true).await {
-            Ok(r) if r.error.is_none() => Ok(r.numbers().into_iter().reduce(f64::max)),
-            Ok(_) => Ok(None),
+            Ok(r) => Ok(match r.error {
+                Some(e) => Reading::Failed(e),
+                None => r
+                    .numbers()
+                    .into_iter()
+                    .reduce(f64::max)
+                    .map_or(Reading::NoSample, Reading::Value),
+            }),
             Err(e @ GrafanaError::Unauthorized { .. }) => {
                 self.grafana_error(Subject::Scenario, e)?;
-                Ok(None)
+                Ok(Reading::NoSample)
             }
-            Err(_) => Ok(None),
+            Err(e) => Ok(Reading::Failed(e.to_string())),
         }
     }
 
-    /// Step 3: waits until every driven metric is above 0.
+    /// Step 3: waits until every driven metric is above 0 and every driven gauge reads its
+    /// healthy value.
     async fn wait_for_data(&mut self, driven: &Driven) -> Result<(), Abort> {
         let started = Instant::now();
         let mut pending: Vec<&str> = driven.metrics.to_vec();
+        let mut gauges: Vec<(&Gauge, Reading)> = driven
+            .gauges
+            .iter()
+            .map(|g| (g, Reading::NoSample))
+            .collect();
         loop {
             let mut still = Vec::new();
             for m in pending {
-                if !self
-                    .instant_max(&format!("sum({m})"))
-                    .await?
-                    .is_some_and(|v| v > 0.0)
-                {
+                let r = self.instant_reading(&format!("sum({m})")).await?;
+                if !matches!(r, Reading::Value(v) if v > 0.0) {
                     still.push(m);
                 }
             }
             pending = still;
-            if pending.is_empty() {
+            for (g, last) in &mut gauges {
+                if gauge_finding(g.metric, g.healthy, last).is_some() {
+                    *last = self.instant_reading(&format!("min({})", g.metric)).await?;
+                }
+            }
+            let waiting = gauges
+                .iter()
+                .any(|(g, r)| gauge_finding(g.metric, g.healthy, r).is_some());
+            if pending.is_empty() && !waiting {
                 return Ok(());
             }
             if started.elapsed() >= DATA_WAIT {
+                let mut stop = false;
                 for m in pending {
                     self.findings.push(Finding::fail(
                         Subject::Scenario,
                         Some(m),
                         format!("the scenario drove `{m}` but it stayed 0 or absent"),
                     ));
+                    stop = true;
                 }
+                for (g, r) in &gauges {
+                    if let Some(f) = gauge_finding(g.metric, g.healthy, r) {
+                        self.findings.push(f);
+                        stop = true;
+                    }
+                }
+                debug_assert!(stop);
                 return Err(Abort);
             }
             tokio::time::sleep(DATA_POLL).await;
@@ -588,30 +681,39 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Whether `metric` stayed 0 over the window (cached).
-    async fn stayed_zero(&mut self, metric: &str) -> Result<bool, Abort> {
-        if let Some(z) = self.zero.get(metric) {
-            return Ok(*z);
+    /// What `metric` read over the window (cached): the largest sum in the window, and when
+    /// that gives no sample, the plain sum once.
+    async fn window_reading(&mut self, metric: &str) -> Result<Reading, Abort> {
+        if let Some(r) = self.readings.get(metric) {
+            return Ok(r.clone());
         }
         let w = window_text(self.input.window);
-        let max = self
-            .instant_max(&format!("max_over_time(sum({metric})[{w}:15s])"))
+        let mut r = self
+            .instant_reading(&format!("max_over_time(sum({metric})[{w}:15s])"))
             .await?;
-        let z = max.is_none_or(|v| v == 0.0);
-        self.zero.insert(metric.to_owned(), z);
-        Ok(z)
+        if r == Reading::NoSample {
+            r = self.instant_reading(&format!("sum({metric})")).await?;
+        }
+        self.readings.insert(metric.to_owned(), r.clone());
+        Ok(r)
     }
 
-    /// The unexercised notes for the metrics `refs` reads.
+    /// The notes (and failed-query failures) for the metrics `refs` reads.
     async fn notes(&mut self, subject: &Subject, refs: &PromRefs) -> Result<(), Abort> {
-        let driven: &[&str] = self.input.driven.as_ref().map_or(&[], |d| d.metrics);
+        let (driven, gauges): (&[&str], Vec<&str>) =
+            self.input.driven.as_ref().map_or((&[], Vec::new()), |d| {
+                (d.metrics, d.gauges.iter().map(|g| g.metric).collect())
+            });
         for m in &refs.metrics {
-            if !self.emitted.contains(m) || driven.contains(&m.as_str()) {
+            if !self.emitted.contains(m)
+                || driven.contains(&m.as_str())
+                || gauges.contains(&m.as_str())
+            {
                 continue;
             }
-            if self.stayed_zero(m).await? {
-                self.findings
-                    .push(unexercised(subject.clone(), m, &self.input.gaps));
+            let reading = self.window_reading(m).await?;
+            if let Some(f) = reading_finding(subject.clone(), m, &reading, &self.input.gaps) {
+                self.findings.push(f);
             }
         }
         Ok(())
@@ -773,7 +875,7 @@ async fn run_check(g: &Grafana, input: &CheckInput, findings: Vec<Finding>) -> V
         tempo: None,
         emitted: BTreeSet::new(),
         series: BTreeMap::new(),
-        zero: BTreeMap::new(),
+        readings: BTreeMap::new(),
     };
     let _ = ctx.run().await;
     ctx.findings
@@ -998,5 +1100,94 @@ gate dashboards-provisioned: refused (missing: sigillr_ca_status_unknown_keys)";
         assert!(clean.to_string().ends_with(
             "obs-check: pass (0 fail, 0 gap, 1 note) in 3s\ngate dashboards-provisioned: ok"
         ));
+    }
+
+    fn gap(metric: &str) -> Gap {
+        Gap {
+            metric: metric.into(),
+            recorder: None,
+            kind: GapKind::Missing,
+            closed_by: "FEAT-017".into(),
+        }
+    }
+
+    #[test]
+    fn reading_finding_says_which_of_three_cases() {
+        let gaps = vec![gap("m_known")];
+        let f = |m: &str, r: Reading| reading_finding(Subject::Scenario, m, &r, &gaps);
+        let zero = f("m", Reading::Value(0.0)).expect("a note");
+        assert_eq!(zero.level, Level::Note);
+        assert!(zero.what.ends_with("stayed 0 (not driven by the scenario)"));
+        let known = f("m_known", Reading::Value(0.0)).expect("a note");
+        assert!(known.what.contains("known gap, closed by FEAT-017"));
+        assert!(f("m", Reading::Value(2.0)).is_none());
+        let none = f("m", Reading::NoSample).expect("a note");
+        assert_eq!(none.level, Level::Note);
+        assert!(none.what.contains("has no sample"));
+        assert!(!none.what.contains("stayed 0"));
+        let bad = f("m", Reading::Failed("boom".into())).expect("a failure");
+        assert_eq!(bad.level, Level::Fail);
+        assert!(bad.what.contains("failed") && bad.what.contains("boom"));
+    }
+
+    #[test]
+    fn failed_query_is_a_failure_not_a_note() {
+        let report = |r: Reading| Report {
+            findings: reading_finding(Subject::Scenario, "m", &r, &[])
+                .into_iter()
+                .collect(),
+            mode: "local",
+            elapsed: Duration::from_secs(1),
+        };
+        assert!(!report(Reading::Failed("boom".into())).passed());
+        assert!(report(Reading::NoSample).passed());
+    }
+
+    #[test]
+    fn gauge_finding_checks_the_healthy_value() {
+        assert!(gauge_finding("g", 1.0, &Reading::Value(1.0)).is_none());
+        let off = gauge_finding("g", 1.0, &Reading::Value(0.0)).expect("a failure");
+        assert_eq!(off.level, Level::Fail);
+        assert!(off.what.contains("read 0") && off.what.contains("1 is its value"));
+        assert_eq!(
+            gauge_finding("g", 1.0, &Reading::NoSample).map(|f| f.level),
+            Some(Level::Fail)
+        );
+        assert_eq!(
+            gauge_finding("g", 1.0, &Reading::Failed("x".into())).map(|f| f.level),
+            Some(Level::Fail)
+        );
+    }
+
+    #[test]
+    fn registry_verified_is_a_declared_healthy_gauge() {
+        let g = DRIVEN
+            .gauges
+            .iter()
+            .find(|g| g.metric == "sigillr_registry_verified")
+            .expect("declared");
+        assert_eq!(g.healthy, 1.0);
+        assert!(!DRIVEN.metrics.contains(&"sigillr_registry_verified"));
+    }
+
+    #[test]
+    fn expected_failure_block_heads_and_marks_every_line() {
+        let report = Report {
+            findings: vec![Finding::fail(Subject::Scenario, Some("m"), "bad")],
+            mode: "local",
+            elapsed: Duration::from_secs(3),
+        };
+        let block = expected_failure_block("n", "a thing", &report);
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[0], "=== n: EXPECTED TO FAIL ===");
+        assert_eq!(
+            *lines.last().unwrap(),
+            "=== end of the expected failure: n ==="
+        );
+        let middle = &lines[2..lines.len() - 1];
+        assert!(middle.iter().all(|l| l.starts_with("  | ")));
+        let got: Vec<&str> = middle.iter().map(|l| &l[4..]).collect();
+        let want = report.to_string();
+        assert_eq!(got, want.lines().collect::<Vec<_>>());
     }
 }
