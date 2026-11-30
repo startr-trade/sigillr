@@ -213,20 +213,26 @@ async fn capture(
                 .await?
                 .click()
                 .await?;
-            let body = driver.find(By::Css("body")).await?.text().await?;
-            if body.contains("cross_origin") {
-                bail!(
-                    "{}: the host refused the form post (browser sent Origin null): fix the form-post defect or leave SHOTS_FORMS off",
-                    s.file
-                );
-            }
+            // The post navigates, so an element read mid-way can go stale: ask again until the answer is in.
             let mut found = false;
             for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let Ok(body) = driver.find(By::Css("body")).await else {
+                    continue;
+                };
+                let Ok(text) = body.text().await else {
+                    continue;
+                };
+                if text.contains("cross_origin") {
+                    bail!(
+                        "{}: the host refused the form post (browser sent Origin null): fix the form-post defect or leave SHOTS_FORMS off",
+                        s.file
+                    );
+                }
                 if driver.find(By::Css("[role=alert]")).await.is_ok() {
                     found = true;
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(250)).await;
             }
             if !found {
                 bail!("{}: no refusal appeared after the form post", s.file);
