@@ -91,9 +91,6 @@ fn one_off_commands_read_database_url_file() {
         ] {
             c.env_remove(v);
         }
-        // the address is plaintext and unreachable (MNT-004)
-        c.env("SIGILLR_INDEX_DATABASE_TLS", "off");
-        c.env("SIGILLR_PRIVATE_DATABASE_TLS", "off");
         for (k, p) in vars {
             c.env(k, p);
         }
@@ -236,8 +233,8 @@ async fn jobs_run_runs_one_job_once() {
     assert!(err.contains("writer lock"), "{err}");
 }
 
-/// MNT-004 R-1: `sigillr migrate` with verified TLS (the default) and no CA file exits with the
-/// configuration code before any connection, naming the CA file setting and never the address.
+/// MNT-004 R-1: `sigillr migrate` with verified TLS and no CA file exits with the configuration
+/// code before any connection, naming the CA file setting and both ways out, never the address.
 #[test]
 fn migrate_without_ca_file_exits_config() {
     let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
@@ -247,6 +244,7 @@ fn migrate_without_ca_file_exits_config() {
             "SIGILLR_PRIVATE_DATABASE_URL",
             "postgres://u:pw-secret@127.0.0.1:1/x",
         )
+        .env("SIGILLR_PRIVATE_DATABASE_TLS", "verify-full")
         .output()
         .expect("sigillr binary runs");
     let said = format!(

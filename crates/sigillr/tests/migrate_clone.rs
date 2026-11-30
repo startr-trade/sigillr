@@ -117,9 +117,6 @@ async fn migrate(env: Vec<(String, String)>) -> Output {
         std::process::Command::new(env!("CARGO_BIN_EXE_sigillr"))
             .arg("migrate")
             .env_clear()
-            // the test databases are plaintext (MNT-004); a test's own rows override these
-            .env("SIGILLR_INDEX_DATABASE_TLS", "off")
-            .env("SIGILLR_PRIVATE_DATABASE_TLS", "off")
             .envs(env)
             .output()
             .expect("sigillr runs")

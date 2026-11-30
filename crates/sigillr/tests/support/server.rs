@@ -164,9 +164,6 @@ fn default_vars(registry: &TempRegistry, db: &TestDb) -> BTreeMap<String, String
         ),
         ("SIGILLR_INDEX_DATABASE_URL", db.url().to_owned()),
         ("SIGILLR_PRIVATE_DATABASE_URL", db.url().to_owned()),
-        // the test database is plaintext (MNT-004)
-        ("SIGILLR_INDEX_DATABASE_TLS", "off".to_owned()),
-        ("SIGILLR_PRIVATE_DATABASE_TLS", "off".to_owned()),
         ("SIGILLR_PUBLIC_ORIGIN", TEST_ORIGIN.to_owned()),
         ("SIGILLR_CERT_ORIGIN", format!("https://{CERT_HOST}")),
         ("SIGILLR_LISTEN", "127.0.0.1:0".to_owned()),

@@ -25,6 +25,22 @@ variable "dev_postgres" {
   default     = false
 }
 
+variable "database_tls" {
+  description = "TLS to both PostgreSQL databases (MNT-004): \"off\" (default; a database on the same node or a network you alone control) or \"verify-full\" (the server's certificate is verified against database_ca_configmap; required for a managed or remote database). verify-full is refused with dev_postgres."
+  type        = string
+  default     = "off"
+  validation {
+    condition     = contains(["off", "verify-full"], var.database_tls)
+    error_message = "database_tls must be \"off\" or \"verify-full\"."
+  }
+}
+
+variable "database_ca_configmap" {
+  description = "With database_tls = \"verify-full\": the ConfigMap in the namespace holding the database's CA certificate under key ca.crt (shape: deploy/k8s/secrets.example.yaml), mounted at /run/sigillr-db-ca. Required then; unused with off."
+  type        = string
+  default     = ""
+}
+
 variable "database_pod_labels" {
   description = "Labels of the operator's own PostgreSQL pods, when they run in this namespace: the NetworkPolicy deploy/k8s/networkpolicy.yaml then admits only Sigillr's pods to them. Empty: with dev_postgres the development PostgreSQL's label, otherwise no policy (a database outside the namespace is restricted by the operator's own means)."
   type        = map(string)

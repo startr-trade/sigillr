@@ -21,13 +21,14 @@ never swaps, so a running service is not disturbed; the new version swaps the sc
 starts. Running it twice is safe.
 
 ```sh
-SIGILLR_INDEX_DATABASE_URL=postgres://… SIGILLR_INDEX_DATABASE_CA_FILE=/run/sigillr-db-ca/ca.crt \
+SIGILLR_INDEX_DATABASE_URL=postgres://… SIGILLR_INDEX_DATABASE_TLS=verify-full \
+  SIGILLR_INDEX_DATABASE_CA_FILE=/run/sigillr-db-ca/ca.crt \
   sigillr index prepare --from /var/lib/sigillr/registry
 sigillr index status    # live and next schema hashes, the commit, the lag behind the head
 ```
 
-Both commands read `SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_INDEX_DATABASE_TLS` (`verify-full`
-unless set to `off`) and, while it is `verify-full`, `SIGILLR_INDEX_DATABASE_CA_FILE` (see
+Both commands read `SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_INDEX_DATABASE_TLS` (`off` unless set
+to `verify-full`) and, while it is `verify-full`, `SIGILLR_INDEX_DATABASE_CA_FILE` (see
 [TLS to PostgreSQL](configuration.md#tls-to-postgresql)). They take the registry from `--from` or
 `SIGILLR_REGISTRY_PATH`.
 

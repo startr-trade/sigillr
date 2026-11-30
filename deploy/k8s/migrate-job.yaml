@@ -59,7 +59,7 @@ spec:
               value: /var/lib/sigillr-migrate/registry.git
             - name: TMPDIR
               value: /tmp
-            # MNT-004: TLS to each database (verify-full unless ConfigMap sigillr says off) and its CA.
+            # MNT-004: TLS to each database (off unless ConfigMap sigillr says verify-full) and its CA.
             - name: SIGILLR_INDEX_DATABASE_TLS
               valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_INDEX_DATABASE_TLS, optional: true } }
             - name: SIGILLR_INDEX_DATABASE_CA_FILE

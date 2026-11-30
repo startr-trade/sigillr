@@ -129,8 +129,9 @@ spec:
             optional: true
             items:
               - { key: secret-access-key, path: secret-access-key }
-        # MNT-004: the database's CA certificate (public). Optional: while TLS is on and it is
-        # absent, start-up fails naming the CA file setting.
+        # MNT-004: the database's CA certificate (public), read when SIGILLR_*_DATABASE_TLS is
+        # verify-full. Optional: while TLS is on and it is absent, start-up fails naming the CA
+        # file setting.
         - name: db-ca
           configMap:
             name: sigillr-db-ca

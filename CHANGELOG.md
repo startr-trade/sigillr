@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- PostgreSQL connections verify the server's certificate by default; an upgraded instance needs a CA file or the TLS mode set to off for each database (MNT-004).
+- Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).
 
 ## [0.2.0] - 2026-11-29
 

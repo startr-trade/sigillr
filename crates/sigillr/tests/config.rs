@@ -24,9 +24,6 @@ fn required() -> BTreeMap<String, String> {
         ),
         ("SIGILLR_INDEX_DATABASE_URL", INDEX_URL),
         ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
-        // the test databases are plaintext (MNT-004)
-        ("SIGILLR_INDEX_DATABASE_TLS", "off"),
-        ("SIGILLR_PRIVATE_DATABASE_TLS", "off"),
         ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
         ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
         ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
@@ -398,9 +395,6 @@ fn missing_required_setting_refuses_start() {
         ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
         ("SIGILLR_PRIVATE_DATABASE_URL", PRIVATE_URL),
         ("SIGILLR_LISTEN", addr.as_str()),
-        // only the required settings are missing (MNT-004: TLS rows at off need no CA file)
-        ("SIGILLR_INDEX_DATABASE_TLS", "off"),
-        ("SIGILLR_PRIVATE_DATABASE_TLS", "off"),
     ];
     let (out, took) = serve(&base);
     assert_eq!(out.status.code(), Some(78));
@@ -707,11 +701,11 @@ fn ca_file() -> String {
         .to_owned()
 }
 
-/// The required settings without the two TLS rows (so at their default, verify-full).
-fn without_tls() -> BTreeMap<String, String> {
+/// The required settings with both TLS rows at verify-full.
+fn verify_full() -> BTreeMap<String, String> {
     let mut v = required();
-    v.remove("SIGILLR_INDEX_DATABASE_TLS");
-    v.remove("SIGILLR_PRIVATE_DATABASE_TLS");
+    v.insert("SIGILLR_INDEX_DATABASE_TLS".into(), "verify-full".into());
+    v.insert("SIGILLR_PRIVATE_DATABASE_TLS".into(), "verify-full".into());
     v
 }
 
@@ -721,20 +715,36 @@ fn with_ca(mut v: BTreeMap<String, String>) -> BTreeMap<String, String> {
     v
 }
 
-/// MNT-004 R-1: with no TLS row set, both databases use verified TLS with their CA file.
+/// MNT-004 (decided 2026-11-30): with no TLS row set, neither database uses TLS, so a 0.2.0
+/// environment still starts; verify-full with a CA file turns verified TLS on, per database.
 #[test]
-fn database_tls_defaults_to_verify_full() {
+fn database_tls_defaults_to_off() {
     for env in ["SIGILLR_INDEX_DATABASE_TLS", "SIGILLR_PRIVATE_DATABASE_TLS"] {
         assert_eq!(
             setting(env).expect("in SETTINGS").default,
-            Default::Value("verify-full")
+            Default::Value("off")
         );
     }
-    let c = Config::from_map(&with_ca(without_tls())).expect("config");
+    let c = Config::from_map(&required()).expect("config");
+    assert_eq!(c.index.tls, sigillr_pg::DbTls::Off);
+    assert_eq!(c.private.tls, sigillr_pg::DbTls::Off);
+
+    let c = Config::from_map(&with_ca(verify_full())).expect("config");
     let want = sigillr_pg::DbTls::VerifyFull {
         ca_file: ca_file().into(),
     };
     assert_eq!(c.index.tls, want);
+    assert_eq!(c.private.tls, want);
+
+    let mut one = required();
+    one.insert("SIGILLR_PRIVATE_DATABASE_TLS".into(), "verify-full".into());
+    one.insert("SIGILLR_PRIVATE_DATABASE_CA_FILE".into(), ca_file());
+    let c = Config::from_map(&one).expect("config");
+    assert_eq!(
+        c.index.tls,
+        sigillr_pg::DbTls::Off,
+        "each database on its own"
+    );
     assert_eq!(c.private.tls, want);
 }
 
@@ -753,7 +763,7 @@ fn database_tls_rejects_other_values() {
             "VERIFY-FULL",
             "Off",
         ] {
-            let mut v = with_ca(without_tls());
+            let mut v = with_ca(verify_full());
             v.insert(env.into(), bad.into());
             let e = Config::from_map(&v).expect_err(bad);
             assert!(
@@ -774,7 +784,7 @@ fn database_tls_rejects_other_values() {
 /// certificate.
 #[test]
 fn database_ca_file_required_when_tls_on() {
-    let e = Config::from_map(&without_tls()).expect_err("no CA file");
+    let e = Config::from_map(&verify_full()).expect_err("no CA file");
     let text = e.to_string();
     for (ca, tls) in [
         (
@@ -798,7 +808,7 @@ fn database_ca_file_required_when_tls_on() {
     let junk = dir.path().join("junk.pem");
     std::fs::write(&junk, "not a certificate\n").expect("write");
     for bad in [dir.path().join("absent.pem"), junk] {
-        let mut v = with_ca(without_tls());
+        let mut v = with_ca(verify_full());
         v.insert(
             "SIGILLR_INDEX_DATABASE_CA_FILE".into(),
             bad.to_str().expect("utf-8").into(),
@@ -865,14 +875,14 @@ fn database_url_sslmode_conflict_refused() {
     Config::from_map(&v).expect("sslmode=disable with TLS off");
     // TLS verify-full: only sslmode=verify-full, and no other ssl parameter
     for query in ["sslmode=disable", "sslmode=require", "sslrootcert=/ca.crt"] {
-        let mut v = with_ca(without_tls());
+        let mut v = with_ca(verify_full());
         v.insert(
             "SIGILLR_PRIVATE_DATABASE_URL".into(),
             format!("{PRIVATE_URL}?{query}"),
         );
         refused(&v, "SIGILLR_PRIVATE_DATABASE_URL");
     }
-    let mut v = with_ca(without_tls());
+    let mut v = with_ca(verify_full());
     v.insert(
         "SIGILLR_INDEX_DATABASE_URL".into(),
         format!("{INDEX_URL}?sslmode=verify-full"),

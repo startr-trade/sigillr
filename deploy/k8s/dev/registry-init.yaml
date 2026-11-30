@@ -55,7 +55,7 @@ spec:
                 configMapKeyRef: { name: sigillr, key: SIGILLR_PUBLIC_ORIGIN }
             - name: SIGILLR_PRIVATE_DATABASE_URL_FILE
               value: /run/secrets/sigillr-db/SIGILLR_PRIVATE_DATABASE_URL
-            # MNT-004: TLS to the private store as ConfigMap sigillr says (off with dev_postgres).
+            # MNT-004: TLS to the private store as ConfigMap sigillr says (always off with dev_postgres).
             - name: SIGILLR_PRIVATE_DATABASE_TLS
               valueFrom: { configMapKeyRef: { name: sigillr, key: SIGILLR_PRIVATE_DATABASE_TLS, optional: true } }
             - name: SIGILLR_PRIVATE_DATABASE_CA_FILE
