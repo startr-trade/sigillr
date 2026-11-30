@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use http::{HeaderMap, Request, StatusCode, header};
+use http::{HeaderMap, Request, StatusCode};
 use secrecy::SecretString;
 use serde_json::Value;
 use sigillr_api::ApiState;
@@ -396,7 +396,7 @@ async fn not_found_and_refused_lookups_get_pages() {
     );
     assert!(html.contains(&head[..12]), "{html}");
 
-    let (st, h, html) = get(&e.pages, "/id/ab").await;
+    let (st, h, html) = get(&e.pages, "/id/a%20b").await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert!(is_html(&h));
     assert!(
@@ -463,7 +463,7 @@ async fn pages_carry_the_lookup_cache_lifetime() {
         );
     }
 
-    let (st, h, _) = get(&e.pages, "/id/ab").await;
+    let (st, h, _) = get(&e.pages, "/id/a%20b").await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(hdr(&h, "cache-control"), "no-store");
     let (_, h, _) = get(&e.pages, "/lookup?q=alice").await;

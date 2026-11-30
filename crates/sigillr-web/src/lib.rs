@@ -262,12 +262,13 @@ pub(crate) mod tests {
         out
     }
 
-    /// `value` without its askama expressions and tags (`{{ … }}`, `{% … %}`).
+    /// `value` with each askama expression or tag (`{{ … }}`, `{% … %}`) replaced by a space.
     fn without_template_code(value: &str) -> String {
         let mut out = String::new();
         let mut rest = value;
         while let Some(i) = rest.find('{') {
             out.push_str(&rest[..i]);
+            out.push(' ');
             let close = match rest.as_bytes().get(i + 1) {
                 Some(b'{') => "}}",
                 Some(b'%') => "%}",
@@ -349,8 +350,8 @@ pub(crate) mod tests {
         assert!(css_has_class(".py-1\\.5{x}", "py-1.5"));
         assert!(!css_has_class(".border-b{x}", "border"));
         assert_eq!(
-            class_tokens(r#"<a class="a {{ x.badge }} b{% if y %} c{% endif %}">"#),
-            ["a", "b", "c"]
+            class_tokens(r#"<a class="a {{ x.badge }} b{% if y %}c{% else %}d{% endif %}">"#),
+            ["a", "b", "c", "d"]
         );
     }
 
