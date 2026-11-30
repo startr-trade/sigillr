@@ -181,20 +181,49 @@ fn readme_status_matches_version() {
         show(v)
     );
 
-    // From 0.2.0 the README names the public instance, and claims no uptime.
+    // From 0.2.0 the README names the public instance with the sentence of the snippet's state
+    // (DOC-007): `pending` needs the pending sentence, `live` the live one, and only the live
+    // sentence is held to claiming no uptime.
     if v >= (0, 2, 0) {
-        let sentence = "The public instance is run by provr at sigillr.provr.dev.";
+        let (state, sentence) = public_instance();
         let line = status
             .lines()
-            .find(|l| l.contains(sentence))
-            .expect("Status names the public instance");
-        for word in ["live", "available", "up", "online"] {
-            assert!(
-                !has_word(line, word),
-                "public instance line claims `{word}`"
-            );
+            .find(|l| *l == sentence)
+            .expect("Status holds the snippet's sentence as a line");
+        match state.as_str() {
+            "pending" => assert_eq!(line, PENDING_SENTENCE, "the pending sentence"),
+            "live" => {
+                assert_eq!(line, LIVE_SENTENCE, "the live sentence");
+                for word in ["live", "available", "up", "online"] {
+                    assert!(
+                        !has_word(line, word),
+                        "public instance line claims `{word}`"
+                    );
+                }
+            }
+            other => panic!("the snippet's state is `{other}`"),
         }
     }
+}
+
+/// The public instance's sentence while it is being deployed (DOC-007).
+const PENDING_SENTENCE: &str = "The public instance, sigillr.provr.dev, is run by provr and is being deployed; the addresses in this guide's examples answer once it runs.";
+
+/// The public instance's sentence once it runs.
+const LIVE_SENTENCE: &str = "The public instance is run by provr at sigillr.provr.dev.";
+
+/// The snippet `docs/guide/snippets/public-instance.txt`: its state (line 1, `state: <state>`)
+/// and its sentence (line 2).
+fn public_instance() -> (String, String) {
+    let text = read("docs/guide/snippets/public-instance.txt");
+    let mut lines = text.lines();
+    let state = lines
+        .next()
+        .and_then(|l| l.strip_prefix("state: "))
+        .expect("line 1 of the snippet is `state: <state>`")
+        .to_owned();
+    let sentence = lines.next().expect("line 2 is the sentence").to_owned();
+    (state, sentence)
 }
 
 /// The live board's milestones, where `kanbanr` and the board are present.
@@ -299,6 +328,9 @@ fn guide_has_comparison_and_threat_model() {
         .and_then(|s| s.split("<!-- milestones:end -->").next())
         .expect("roadmap has the milestone markers");
     let found: Vec<&str> = table.lines().filter(|l| l.starts_with("| MS-")).collect();
+    let releases = milestone_releases(&read(
+        "crates/sigillr-archtest/tests/fixtures/milestones.json",
+    ));
     let expected: Vec<String> = milestones_fixture()
         .into_iter()
         .map(|(code, name, deps)| {
@@ -307,7 +339,8 @@ fn guide_has_comparison_and_threat_model() {
             } else {
                 deps.join(", ")
             };
-            format!("| {code} | {name} | {deps} |")
+            let cell = releases_cell(releases.get(&code).map_or(&[][..], Vec::as_slice));
+            format!("| {code} | {name} | {deps} | {cell} |")
         })
         .collect();
     assert_eq!(
@@ -393,9 +426,10 @@ fn readme_and_introduction_describe_working_release() {
     for word in ["register", "look up", "openid connect"] {
         assert!(status.contains(word), "Status names `{word}`");
     }
+    let (_, sentence) = public_instance();
     assert!(
-        readme.contains("The public instance is run by provr at sigillr.provr.dev."),
-        "README has the public-instance sentence"
+        readme.lines().any(|l| l == sentence),
+        "README has line 2 of the public-instance snippet: {sentence}"
     );
 }
 
@@ -686,4 +720,237 @@ fn guide_and_readme_describe_generated_secrets() {
         readme.contains("unless a generation switch is on"),
         "the example README does not condition what the state holds"
     );
+}
+
+/// The `releases` field of each milestone in the fixture (`v<version> released` or
+/// `v<version> planned`; an empty list is shown as `later`), by code (DOC-007).
+fn milestone_releases(text: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let value: serde_json::Value = serde_json::from_str(text).expect("milestones are JSON");
+    value
+        .as_array()
+        .expect("milestones are a JSON array")
+        .iter()
+        .map(|m| {
+            let code = m["code"].as_str().expect("milestone has `code`").to_owned();
+            let releases = m["releases"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{code} has a `releases` list"))
+                .iter()
+                .map(|r| r.as_str().expect("a release is a string").to_owned())
+                .collect();
+            (code, releases)
+        })
+        .collect()
+}
+
+/// The roadmap table's Releases cell for a milestone's `releases` list.
+fn releases_cell(releases: &[String]) -> String {
+    if releases.is_empty() {
+        "later".to_owned()
+    } else {
+        releases.join(", ")
+    }
+}
+
+/// Every version with a notes page `docs/guide/releases/v<version>.md`.
+fn notes_versions() -> std::collections::BTreeSet<Version> {
+    std::fs::read_dir(repo_root().join("docs/guide/releases"))
+        .expect("the release notes folder")
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            parse_version(name.strip_prefix('v')?.strip_suffix(".md")?)
+        })
+        .collect()
+}
+
+/// What is wrong with the fixture's `releases` fields: MS-008 is listed; each entry is
+/// `v<version> released` or `v<version> planned`, in version order, released exactly when its
+/// notes page exists.
+fn milestone_release_problems(
+    fixture: &str,
+    notes: &std::collections::BTreeSet<Version>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let value: serde_json::Value = match serde_json::from_str(fixture) {
+        Ok(v) => v,
+        Err(e) => return vec![format!("not JSON: {e}")],
+    };
+    let Some(list) = value.as_array() else {
+        return vec!["not a JSON array".to_owned()];
+    };
+    if !list.iter().any(|m| m["code"] == "MS-008") {
+        out.push("MS-008 is not listed".to_owned());
+    }
+    for m in list {
+        let code = m["code"].as_str().unwrap_or("?");
+        let Some(releases) = m["releases"].as_array() else {
+            out.push(format!("{code} has no `releases` list"));
+            continue;
+        };
+        let mut last: Option<Version> = None;
+        for r in releases {
+            let r = r.as_str().unwrap_or_default();
+            let parsed = r
+                .split_once(' ')
+                .and_then(|(v, state)| Some((parse_version(v.strip_prefix('v')?)?, state)));
+            let Some((v, state)) = parsed else {
+                out.push(format!(
+                    "{code}: `{r}` is not `v<version> released|planned`"
+                ));
+                continue;
+            };
+            let want = if notes.contains(&v) {
+                "released"
+            } else {
+                "planned"
+            };
+            if state != want {
+                out.push(format!("{code}: `{r}` should say {want}"));
+            }
+            if last.is_some_and(|l| l >= v) {
+                out.push(format!("{code}: `{r}` is out of version order"));
+            }
+            last = Some(v);
+        }
+    }
+    out
+}
+
+/// Each milestone's releases from the board: the `release` fields of its items.
+fn board_milestone_releases()
+-> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<Version>>> {
+    let root = repo_root();
+    let board_present = std::env::var_os("KANBANR_DATA_DIR").is_some()
+        || root
+            .parent()
+            .is_some_and(|p| p.join("sigillr.kanbanr").is_dir());
+    if !board_present {
+        return None;
+    }
+    let out = Command::new("kanbanr")
+        .args(["feature", "list", "--json"])
+        .current_dir(&root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let items: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut map: std::collections::BTreeMap<String, std::collections::BTreeSet<Version>> =
+        std::collections::BTreeMap::new();
+    for f in items.as_array()? {
+        let (Some(ms), Some(rel)) = (f["milestone"].as_str(), f["release"].as_str()) else {
+            continue;
+        };
+        if let Some(v) = rel.strip_prefix('v').and_then(parse_version) {
+            map.entry(ms.to_owned()).or_default().insert(v);
+        }
+    }
+    Some(map)
+}
+
+/// DOC-007 R-4: the milestones fixture lists MS-008 and, per milestone, each release that holds
+/// its items, marked released or planned by its notes page; where the board is present, the
+/// releases are those of the items' release fields.
+#[test]
+fn roadmap_table_says_releases_per_milestone() {
+    let notes: std::collections::BTreeSet<Version> = [(0, 2, 0)].into();
+    let fault = r#"[{"code": "MS-002", "name": "x", "depends_on": [], "releases": ["v0.2.0 released", "v0.2.1 released"]}]"#;
+    let found = milestone_release_problems(fault, &notes);
+    assert!(
+        found.iter().any(|p| p.contains("v0.2.1 released")),
+        "a planned release marked released passes: {found:?}"
+    );
+    assert!(
+        found.iter().any(|p| p.contains("MS-008")),
+        "a fixture without MS-008 passes: {found:?}"
+    );
+
+    let fixture = read("crates/sigillr-archtest/tests/fixtures/milestones.json");
+    let found = milestone_release_problems(&fixture, &notes_versions());
+    assert!(found.is_empty(), "milestones.json: {found:#?}");
+
+    match board_milestone_releases() {
+        Some(board) => {
+            for (code, releases) in milestone_releases(&fixture) {
+                let listed: std::collections::BTreeSet<Version> = releases
+                    .iter()
+                    .filter_map(|r| parse_version(r.split(' ').next()?.strip_prefix('v')?))
+                    .collect();
+                let want = board.get(&code).cloned().unwrap_or_default();
+                assert_eq!(
+                    listed, want,
+                    "{code}: the releases of its items on the board"
+                );
+            }
+        }
+        None => println!("board not available, the board half skipped"),
+    }
+}
+
+/// What is wrong once the notes page of the workspace's version exists: the README's version line,
+/// the roadmap's first Released entry and the `State:` line of that version's section (if the
+/// roadmap has one) all name it.
+fn release_files_problems(
+    workspace: Version,
+    notes_exist: bool,
+    readme: &str,
+    roadmap: &str,
+) -> Vec<String> {
+    if !notes_exist {
+        return Vec::new();
+    }
+    let w = show(workspace);
+    let mut out = Vec::new();
+    let line = format!("Released version: {w}");
+    if !readme.lines().any(|l| l == line) {
+        out.push(format!("the README lacks `{line}`"));
+    }
+    let released = roadmap
+        .split_once("\n## Released")
+        .map(|(_, rest)| rest.split("\n## ").next().unwrap_or_default());
+    let first = released.and_then(|r| r.lines().find(|l| l.starts_with("- ")));
+    if !first.is_some_and(|l| l.contains(&format!("](releases/v{w}.md)"))) {
+        out.push(format!(
+            "the roadmap's first Released entry is not v{w}: {first:?}"
+        ));
+    }
+    let head = format!("\n### v{w}\n");
+    if let Some((_, rest)) = roadmap.split_once(&head) {
+        let body = rest.split("\n#").next().unwrap_or_default();
+        if !body.lines().any(|l| l.trim() == "State: released") {
+            out.push(format!("the roadmap's `### v{w}` lacks `State: released`"));
+        }
+    }
+    out
+}
+
+/// DOC-007 R-3: once the notes page of the workspace's version exists, the README's version line,
+/// the roadmap's newest Released entry and the workspace version agree.
+#[test]
+fn release_files_agree_once_notes_exist() {
+    let roadmap_fault = "# Roadmap\n\n## Released\n\n- [v0.2.1](releases/v0.2.1.md)\n\n### v0.2.1\n\nState: released\n";
+    let readme_fault = "## Status\n\nReleased version: 0.2.0\n";
+    let found = release_files_problems((0, 2, 1), true, readme_fault, roadmap_fault);
+    assert_eq!(
+        found.len(),
+        1,
+        "a README at the older version passes: {found:?}"
+    );
+    assert!(release_files_problems((0, 2, 1), false, readme_fault, "").is_empty());
+
+    let manifest = read("Cargo.toml");
+    let workspace = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
+        .and_then(parse_version)
+        .expect("workspace version");
+    let found = release_files_problems(
+        workspace,
+        notes_versions().contains(&workspace),
+        &read("README.md"),
+        &read("docs/guide/roadmap.md"),
+    );
+    assert!(found.is_empty(), "{found:#?}");
 }

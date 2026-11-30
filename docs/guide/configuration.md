@@ -145,10 +145,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | decided appeals kept (days) | `SIGILLR_APPEAL_RETENTION_DAYS` | `30` | read |
 | unused name allowances kept (days) | `SIGILLR_ALLOWANCE_DAYS` | `30` | read |
 
-Status `read` means this release's binary reads and checks the setting; `reserved` means the name
-is documented and accepted, but not read yet. Some settings are read and checked now but used
-only by a later release: the code, token and refresh lifetimes, and the
-OCSP/CRL cache limit.
+Status `read` means the binary reads and checks the setting; `reserved` means the name
+is documented and accepted, but nothing reads it. Every setting listed here is `read`.
 
 Audit events go to an object-locked S3-compatible bucket when `SIGILLR_AUDIT_S3_ENDPOINT` is set
 (`https://…`; `http://` only for a local test store). `SIGILLR_AUDIT_S3_BUCKET`,

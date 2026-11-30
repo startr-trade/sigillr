@@ -52,7 +52,7 @@ jobs:
       - name: Check the built pages hold their diagrams
         run: |
           set -eu
-          for p in introduction registering threat-model looking-up-keys running; do
+          for p in introduction registering threat-model looking-up-keys running keys roadmap; do
             grep -q '<svg' "target/book/$p.html" || { echo "no diagram in $p"; exit 1; }
           done
 

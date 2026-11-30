@@ -2,7 +2,7 @@
 
 Sigillr is a pseudonymous, self-asserted identity registry. An answer from it says that a key is bound to a `user_id`, and in what state. It does not say who the person is.
 
-This page says what a verifier may conclude, what it may not, and which threats the design covers. Most of the defences below run in this release, and the Status column says which. A defence that is still to come is marked planned, with its milestone on the [roadmap](roadmap.md).
+This page says what a verifier may conclude, what it may not, and which threats the design covers. Most of the defences below run in this release; the Status column says which, and the [roadmap](roadmap.md) holds the milestones.
 
 ## What a verifier may conclude
 
@@ -56,7 +56,7 @@ The design covers these threats. The Status column says whether the defence runs
 |---|---|---|---|
 | Login without holding the key | The login is mutual TLS, so it proves possession of the key | [Registering and logging in](registering.md) | In this release |
 | A revoked certificate is still trusted | OCSP is checked first, then the CRL, at every login and every token refresh. With no fresh answer the login is refused (fail closed) | [Registering and logging in](registering.md) and [OpenID Connect](oidc.md) | In this release |
-| Stale revocation | Worst-case exposure: about 10 minutes after a key or grant revocation, and about 70 minutes after a CA revocation. A relying party that needs it at once uses introspection | [OpenID Connect](oidc.md) | Planned, MS-002 and MS-003 |
+| Stale revocation | Worst-case exposure: about 10 minutes after a key or grant revocation, and about 70 minutes after a CA revocation. A relying party that needs it at once uses introspection | [OpenID Connect](oidc.md) | v0.2.1 (MS-002, MS-003) |
 | Token theft or replay | Tokens are short-lived and sender-constrained. Refresh tokens rotate, and reuse of an old one revokes the grant | [OpenID Connect](oidc.md) | In this release |
 | Tampering with the registry | Only the service writes to it, and its commits are signed with the service key | [Verifying the registry](verifying-the-registry.md) | In this release |
 | An email-like `user_id` | It is refused | [Choosing a user_id and pseudonym](choosing-a-user-id.md) | In this release |
@@ -66,11 +66,11 @@ The design covers these threats. The Status column says whether the defence runs
 
 | Milestone | What it adds to the model |
 |---|---|
-| MS-002 | The registry, login with the certificate, revocation checks, and the OpenID Connect provider |
-| MS-003 | Users revoke their own authorisations and keys, and relying parties get logout, token revocation and introspection |
+| MS-002 (v0.2.0 released, v0.2.1 planned) | The registry, login with the certificate, revocation checks, and the OpenID Connect provider |
+| MS-003 (v0.2.0 released, v0.2.1 and v0.2.2 planned) | Users revoke their own authorisations (v0.2.1) and keys (v0.2.2), and relying parties get logout, token revocation and introspection (v0.2.1) |
 | MS-004 | A second factor and recovery |
 | MS-005 | Voluntary irrevocable disable, and the permanence notice shown before anything is published |
-| MS-006 | SSH and GPG signing keys, did:web documents and Sigstore identities |
+| MS-006 | SSH signing keys (v0.2.1), did:web documents and Sigstore identities |
 | MS-007 | Organisations and abuse handling |
 
 A proofing level (self-asserted or verified) is planned. Until it ships, every identity is self-asserted. The [roadmap](roadmap.md) lists each milestone by name.

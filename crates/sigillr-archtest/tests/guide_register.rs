@@ -5,10 +5,18 @@ use sigillr_archtest::read;
 
 const PAGE: &str = "docs/guide/register-in-five-minutes.md";
 
-/// DOC-005 R-1: the page's headings are the five steps, in order, and the summary lists it.
-#[test]
-fn register_page_has_five_steps_in_order() {
-    let page = read(PAGE);
+/// The five steps, as the page's `##` headings must start, in order.
+const STEPS: [&str; 5] = [
+    "1. Make a certificate",
+    "2. Load it into your browser",
+    "3. Sign up",
+    "4. Check your account",
+    "5. Look yourself up",
+];
+
+/// What is wrong with the page's headings: its first `##` headings are the five steps, in order,
+/// so a box (DOC-007) sits above the first heading and never under a heading of its own.
+fn five_steps_problems(page: &str) -> Vec<String> {
     let mut in_fence = false;
     let mut headings = Vec::new();
     for line in page.lines() {
@@ -18,21 +26,32 @@ fn register_page_has_five_steps_in_order() {
             headings.push(h.to_owned());
         }
     }
-    let steps = [
-        "1. Make a certificate",
-        "2. Load it into your browser",
-        "3. Sign up",
-        "4. Check your account",
-        "5. Look yourself up",
-    ];
-    assert!(
-        headings.len() >= steps.len(),
-        "the page has its headings: {headings:?}"
-    );
-    for (h, s) in headings.iter().zip(steps) {
-        assert!(h.starts_with(s), "heading `{h}` should start with `{s}`");
+    let mut out = Vec::new();
+    if !page.starts_with("# Register in five minutes") {
+        out.push("the page's title is not `Register in five minutes`".to_owned());
     }
-    assert!(page.starts_with("# Register in five minutes"));
+    if headings.len() < STEPS.len() {
+        out.push(format!("the page has too few headings: {headings:?}"));
+    }
+    for (h, s) in headings.iter().zip(STEPS) {
+        if !h.starts_with(s) {
+            out.push(format!("heading `{h}` should start with `{s}`"));
+        }
+    }
+    out
+}
+
+/// DOC-005 R-1: the page's headings are the five steps, in order, and the summary lists it.
+#[test]
+fn register_page_has_five_steps_in_order() {
+    // The fault, once (DOC-007): the six-row box placed under a heading of its own.
+    let fault = "# Register in five minutes\n\n## At a glance\n\n| | |\n|---|---|\n| **Who** | you |\n\n## 1. Make a certificate\n\n## 2. Load it into your browser\n\n## 3. Sign up\n\n## 4. Check your account\n\n## 5. Look yourself up\n";
+    assert!(
+        !five_steps_problems(fault).is_empty(),
+        "a box under a heading passes"
+    );
+    let found = five_steps_problems(&read(PAGE));
+    assert!(found.is_empty(), "{found:#?}");
     assert!(
         read("docs/guide/SUMMARY.md").contains("(register-in-five-minutes.md)"),
         "the page is in SUMMARY.md"

@@ -125,6 +125,14 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             "Passkeys",
         ),
         load(
+            "signing-keys-1280.png",
+            "signing keys",
+            "/me/signing-keys",
+            Registered,
+            1280,
+            "Signing keys",
+        ),
+        load(
             "sign-up-1280.png",
             "sign up",
             "/signup",
@@ -297,13 +305,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 12);
-        assert_eq!(screens(true).len(), 14);
+        assert_eq!(screens(false).len(), 13);
+        assert_eq!(screens(true).len(), 15);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 14, "file names are unique");
+        assert_eq!(files.len(), 15, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);

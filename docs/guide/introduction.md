@@ -16,14 +16,23 @@ Sigillr is a public registry that says which key belongs to which user_id.
 
 <!-- recording goes here: see docs/media/README.md -->
 
+**At a glance.**
+
+| | |
+|---|---|
+| **Who** | Person, maintainer or operator: whoever holds a key, checks one, or runs Sigillr. |
+| **What** | Binds a public key to a pseudonymous user_id; anyone can look it up. |
+| **When** | Once to register; whenever a key is accepted; at each upgrade. |
+| **Where** | On your own servers, or on the public instance named below. |
+| **Why** | No email or name; private keys never stored; what you publish stays public. |
+| **How** | Register with a certificate, look up by key, run with one script. |
+
 ## Pick your door
 
-- **I want an identity.** Make a certificate, log in with it, and your key is registered. [Register in five minutes](register-in-five-minutes.md)
-- **I maintain a project.** Check who a key belongs to, with no email address collected. [Use Sigillr in your project](use-sigillr-in-your-project.md)
-- **I run servers.** Start Sigillr with one command, then run it for real. [Quickstart](quickstart.md), [Running an instance](running.md)
+- **I want an identity.** [Register in five minutes](register-in-five-minutes.md)
+- **I maintain a project.** [Use Sigillr in your project](use-sigillr-in-your-project.md)
+- **I run servers.** [Quickstart](quickstart.md), [Running an instance](running.md)
 
-> Status: this release works. You can register a key with a certificate, log in with it, look up keys and identities, use Sigillr as an OpenID Connect provider, add a second factor and recovery, and verify the registry.
+Released version: 0.2.0
 
-Sigillr is open-source (MIT OR Apache-2.0). The public instance is run by provr at `sigillr.provr.dev`.
-It is not a certificate authority, it never stores private keys, and it holds no personal data.
-Values you publish stay in the public history for good; you are told so before anything is published.
+{{#include snippets/public-instance.txt:2:}}

@@ -45,7 +45,7 @@ The released version has each of these properties. The other guide pages show ho
 - It is an OpenID Connect provider whose ID tokens carry only the issuer and the `user_id`.
 - It issues no certificates and never stores private keys.
 
-A directory with user-chosen tags, organisations, SSH and GPG signing keys, and use as the identity behind code signing in a git server are planned. See the [roadmap](roadmap.md).
+A directory with user-chosen tags, organisations and git-server use are planned; SSH signing keys come with v0.2.1; GPG keys are not planned (FTR-018). See the [roadmap](roadmap.md).
 
 ## Which should I use
 
