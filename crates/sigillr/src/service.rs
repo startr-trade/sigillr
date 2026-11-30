@@ -291,6 +291,9 @@ impl Service {
                 }
                 StartError::Registry(e)
             })?;
+        // the registry records its packing and commit metrics (DEF-026) through the service's
+        let mut registry = registry;
+        registry.set_metrics(metrics.clone());
         let registry = Arc::new(registry);
 
         // 5. the index at the head
@@ -485,6 +488,8 @@ impl Service {
                 every: REHASH_EVERY,
             }),
         );
+        // packs what is loose at start, such as a registry an earlier release left unpacked
+        registry.housekeep_in_background();
 
         Ok(Service {
             config: Arc::new(config),

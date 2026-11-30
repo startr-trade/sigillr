@@ -24,7 +24,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | registry repository location | `SIGILLR_REGISTRY_PATH` | required | read |
 | registry signing key | `SIGILLR_REGISTRY_SIGNING_KEY_FILE` | required | read |
 | extra trusted registry signers | `SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE` | unset | read |
-| registry housekeeping interval | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| commits between registry packing passes | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| registry pack grace | `SIGILLR_REGISTRY_PACK_GRACE` | `24h` | read |
 | index database (*secret*) | `SIGILLR_INDEX_DATABASE_URL` | required | read |
 | index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
 | index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
