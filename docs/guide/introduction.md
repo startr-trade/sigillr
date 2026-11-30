@@ -19,7 +19,7 @@ Sigillr is a public registry that says which key belongs to which user_id.
 ## Pick your door
 
 - **I want an identity.** Make a certificate, log in with it, and your key is registered. [Register in five minutes](register-in-five-minutes.md)
-- **I maintain a project.** Check who a key belongs to, with no email address collected. Use Sigillr in your project
+- **I maintain a project.** Check who a key belongs to, with no email address collected. [Use Sigillr in your project](use-sigillr-in-your-project.md)
 - **I run servers.** Start Sigillr with one command, then run it for real. [Quickstart](quickstart.md), [Running an instance](running.md)
 
 > Status: this release works. You can register a key with a certificate, log in with it, look up keys and identities, use Sigillr as an OpenID Connect provider, add a second factor and recovery, and verify the registry.
