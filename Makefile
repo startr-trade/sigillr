@@ -44,7 +44,7 @@ TAILWIND ?= tailwindcss
 WEB := crates/sigillr-web
 
 help: ## List the targets.
-	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
 
 ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first (no-c only on a dependency change).
 	@$(MAKE) --no-print-directory fmt
@@ -188,6 +188,10 @@ clients: ## Generate the Go, TypeScript and Python transport clients into target
 
 image: ## Build the container image as sigillr:dev (and the ghcr.io name the kind manifests use).
 	$(HEAVY_EXCL) docker build -t sigillr:dev -t $(IMAGE_DEV) .
+
+.PHONY: image-arm64
+image-arm64: ## Build a linux/arm64 test image as sigillr:dev-arm64 on an x86_64 machine: cross-compiled in the bookworm builder image, no emulation; not the release's build.
+	$(HEAVY_EXCL) scripts/image-arm64.sh
 
 kind-up: ## Create the local kind cluster (127.0.0.1:8443 only) and load the dev image.
 	$(HEAVY_DOCKER) kind create cluster --name sigillr --config deploy/kind/kind.yaml

@@ -145,6 +145,12 @@ variable "migrate_copy_storage_class" {
   default     = ""
 }
 
+variable "node_selector" {
+  description = "Labels a node must carry for Sigillr's pods: the server, the migration Job, with dev_postgres the registry-init Job, and with openbao OpenBao's StatefulSet (a Kubernetes nodeSelector). Empty means any node: the image runs on linux/amd64 and linux/arm64. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
+  type        = map(string)
+  default     = {}
+}
+
 variable "transit_addr" {
   description = "DEF-027: the Transit engine's https:// address (OpenBao or Vault), which seals TOTP secrets and passkeys. Empty means none: two-factor, recovery codes and passkeys answer \"not available\" (a plan-time warning says so). The token comes from Secret transit_secret_name (key token)."
   type        = string

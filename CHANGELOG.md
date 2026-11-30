@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The container image is published for linux/arm64 as well as linux/amd64, under the same tags (FTR-023).
+- A Linux arm64 archive (`aarch64-unknown-linux-gnu`) with its checksum; `install.sh` installs it (FTR-023).
+- The server refuses to start, with exit 69 naming the missing CPU features, on a processor its TLS library cannot use (FTR-023).
 - The quickstart as a PowerShell script, `scripts/quickstart.ps1`, for Windows (PowerShell 7 and Windows PowerShell 5.1) with Docker Desktop: the same steps, options and output as the bash script, run end to end under PowerShell 7 in the release pipeline, with a Windows preflight (FTR-014).
 - Binding an SSH signing key to an identity by signing a single-use challenge, and looking a key up by its SSH fingerprint (FEAT-041).
 - Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).

@@ -27,9 +27,18 @@ locals {
   # The raft volume's size and class from the inputs (a text edit of its one claim template,
   # the last lines of the StatefulSet's document).
   openbao_claim = "        resources:\n          requests:\n            storage: 50Gi"
-  openbao = [for t in local.openbao_docs : yamldecode(replace(t, local.openbao_claim,
+  openbao_sized = [for t in local.openbao_docs : yamldecode(replace(t, local.openbao_claim,
     "        resources:\n          requests:\n            storage: ${var.openbao_storage_size}${var.openbao_storage_class == "" ? "" : "\n        storageClassName: ${var.openbao_storage_class}"}"
   ))]
+
+  # FTR-023: OpenBao's pods go where the server's do (var.node_selector), so on a mixed cluster
+  # they run on the platform openbao_platform pinned the plugin for. Both branches go through
+  # yamlencode, as in local.placed.
+  openbao = [for d in local.openbao_sized : yamldecode(
+    length(var.node_selector) == 0 || d.kind != "StatefulSet" ? yamlencode(d) :
+    yamlencode(merge(d, { spec = merge(d.spec, { template = merge(d.spec.template, {
+    spec = merge(d.spec.template.spec, { nodeSelector = var.node_selector }) }) }) }))
+  )]
 }
 
 resource "kubernetes_manifest" "openbao" {

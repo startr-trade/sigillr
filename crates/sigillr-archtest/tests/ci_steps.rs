@@ -482,32 +482,58 @@ fn installed_pg_client_majors(text: &str, job: &str) -> Vec<u32> {
 
 /// DEF-018 R-1. The integration job's PostgreSQL client tools have the major version of its
 /// PostgreSQL service, are first on the path, and are installed before `make test-pg`:
-/// `pg_dump` refuses a server newer than itself.
+/// `pg_dump` refuses a server newer than itself. FTR-023: the same for `test-arm64`, and where the
+/// PGDG script is missing, both install `postgresql-common` and then run it.
 #[test]
 fn integration_job_installs_pg_client_of_service_major() {
     let ci = read(".github/workflows/ci.yml");
-    let service = service_postgres_major(&ci, "integration")
-        .expect("ci.yml's integration job has a postgres:<major> service image");
-    assert_eq!(
-        installed_pg_client_majors(&ci, "integration"),
-        vec![service],
-        "the integration job must install exactly one postgresql-client, of the service's major version"
-    );
-    let job = job_lines(&ci, "integration");
-    let pos = |needle: &str| {
-        job.iter()
-            .position(|l| !l.trim_start().starts_with('#') && l.contains(needle))
-    };
-    let path = pos(&format!(
-        "echo /usr/lib/postgresql/{service}/bin >> \"$GITHUB_PATH\""
-    ))
-    .expect("the client's folder is added to $GITHUB_PATH");
-    let install = pos("apt-get install").expect("an install step");
-    let tests = pos("run: make test-pg").expect("the make test-pg step");
-    assert!(
-        install < path && path < tests,
-        "the client is installed and put on the path before `make test-pg`"
-    );
+    for name in ["integration", "test-arm64"] {
+        let service = service_postgres_major(&ci, name)
+            .unwrap_or_else(|| panic!("ci.yml's {name} job has a postgres:<major> service image"));
+        let job = job_lines(&ci, name);
+        let pos = |needle: &str| {
+            job.iter()
+                .position(|l| !l.trim_start().starts_with('#') && l.contains(needle))
+        };
+        let path = pos(&format!(
+            "echo /usr/lib/postgresql/{service}/bin >> \"$GITHUB_PATH\""
+        ))
+        .expect("the client's folder is added to $GITHUB_PATH");
+        let install = pos(&format!("postgresql-client-{service}"))
+            .unwrap_or_else(|| panic!("{name} installs postgresql-client-{service}"));
+        let tests = pos("run: make test-pg").expect("the make test-pg step");
+        assert!(
+            install < path && path < tests,
+            "{name}: the client is installed and put on the path before `make test-pg`"
+        );
+        let common = pos("apt-get install -y --no-install-recommends postgresql-common")
+            .unwrap_or_else(|| {
+                panic!("{name} installs postgresql-common when the script is missing")
+            });
+        let script = job
+            .iter()
+            .position(|l| {
+                l.trim() == "sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y"
+            })
+            .unwrap_or_else(|| panic!("{name} runs the PGDG script"));
+        assert!(
+            common < script && script < install,
+            "{name}: postgresql-common, then the PGDG script, then the client"
+        );
+    }
+    let service = service_postgres_major(&ci, "integration").expect("a service");
+    for name in ["integration", "test-arm64"] {
+        let clients: Vec<u32> = job_lines(&ci, name)
+            .into_iter()
+            .filter(|l| !l.trim_start().starts_with('#') && l.contains("apt-get install"))
+            .flat_map(|l| majors_after(&[l], "postgresql-client-"))
+            .collect();
+        assert_eq!(
+            clients,
+            vec![service],
+            "the {name} job must install exactly one postgresql-client, of the service's major version"
+        );
+    }
 
     // The helpers read the versions, not the surrounding text.
     let sample = "jobs:\n  integration:\n    services:\n      postgres:\n        image: postgres:18-alpine@sha256:00\n    steps:\n      - run: sudo apt-get install -y postgresql-client-17\n";
@@ -618,4 +644,133 @@ fn integration_and_observability_need_only_the_linux_tests() {
             .collect();
         assert_eq!(needs, ["needs: test"], "{job} needs only `test`");
     }
+}
+
+/// FTR-023 R-6. `test-arm64` runs the workspace tests and the PostgreSQL tests on an arm64 runner:
+/// on `ubuntu-24.04-arm`, needing no other job, with the `integration` job's PostgreSQL service
+/// image, it installs cargo-deny and actionlint before `make test`, and its `make` steps are
+/// exactly `test-archive`, `test` and `test-pg`, in that order.
+#[test]
+fn ci_runs_tests_and_pg_tests_on_arm64() {
+    let ci = read(".github/workflows/ci.yml");
+    let job = job_lines(&ci, "test-arm64");
+    assert!(!job.is_empty(), "ci.yml has a job `test-arm64`");
+    let live: Vec<&str> = job
+        .iter()
+        .copied()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    assert!(
+        live.iter().any(|l| l.trim() == "runs-on: ubuntu-24.04-arm"),
+        "test-arm64 runs on ubuntu-24.04-arm"
+    );
+    assert!(
+        !live.iter().any(|l| l.trim_start().starts_with("needs:")),
+        "test-arm64 needs no other job"
+    );
+    let image = |name: &str| -> String {
+        job_lines(&ci, name)
+            .into_iter()
+            .find_map(|l| l.trim().strip_prefix("image: postgres:"))
+            .unwrap_or_else(|| panic!("{name} has a postgres service"))
+            .to_string()
+    };
+    assert_eq!(
+        image("test-arm64"),
+        image("integration"),
+        "test-arm64 uses the integration job's PostgreSQL image"
+    );
+    assert_eq!(
+        workflow_make_steps(&ci, "test-arm64"),
+        ["test-archive", "test", "test-pg"],
+        "test-arm64's make steps"
+    );
+    let make_test = live
+        .iter()
+        .position(|l| l.trim() == "run: make test")
+        .expect("make test");
+    let before = &live[..make_test];
+    assert!(
+        before
+            .iter()
+            .any(|l| l.trim().starts_with("tool:") && l.contains("cargo-deny")),
+        "test-arm64 installs cargo-deny before make test"
+    );
+    assert!(
+        before
+            .iter()
+            .any(|l| l.contains("scripts/download-actionlint.bash")),
+        "test-arm64 installs actionlint before make test"
+    );
+}
+
+/// The lines of no-c.yml's `no-c` job.
+fn no_c_job() -> Vec<String> {
+    job_lines(&read(".github/workflows/no-c.yml"), "no-c")
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// FTR-023 R-9. no-c.yml's job runs on x86_64 and on arm64: an `os` matrix of `ubuntu-24.04` and
+/// `ubuntu-24.04-arm`, `runs-on: ${{ matrix.os }}`, and a `make no-c` step that no leg skips.
+#[test]
+fn no_c_runs_on_arm64() {
+    let job = no_c_job();
+    let trimmed: Vec<&str> = job.iter().map(|l| l.trim()).collect();
+    assert!(
+        trimmed.contains(&"os: [ubuntu-24.04, ubuntu-24.04-arm]"),
+        "no-c has the os matrix [ubuntu-24.04, ubuntu-24.04-arm]"
+    );
+    assert!(trimmed.contains(&"fail-fast: false"));
+    assert!(
+        trimmed.contains(&"runs-on: ${{ matrix.os }}"),
+        "no-c runs on the matrix os"
+    );
+    let step = trimmed
+        .iter()
+        .position(|l| *l == "- name: make no-c")
+        .expect("a make no-c step");
+    assert_eq!(trimmed.get(step + 1), Some(&"run: make no-c"));
+    assert!(
+        !trimmed.iter().any(|l| l.starts_with("if:")),
+        "no leg of no-c skips the proof"
+    );
+}
+
+/// FTR-023 R-9 (decided 2026-11-30: the arm64 proof runs once now, on main after this item, and then
+/// nightly). no-c.yml runs on a push to main that changes it or the dependencies, on a nightly
+/// schedule and on demand, and the arm64 leg is skipped on none of them.
+#[test]
+fn no_c_arm64_runs_nightly_and_on_demand() {
+    let text = read(".github/workflows/no-c.yml");
+    let on: Vec<&str> = text
+        .lines()
+        .skip_while(|l| *l != "on:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .collect();
+    let has = |needle: &str| on.iter().any(|l| l.trim() == needle);
+    assert!(has("schedule:"), "no-c.yml runs on a schedule");
+    let cron = on
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("- cron: "))
+        .expect("a cron line")
+        .trim_matches('"');
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    assert!(
+        fields.len() == 5 && fields[2..] == ["*", "*", "*"],
+        "the schedule is daily: {cron}"
+    );
+    assert!(has("workflow_dispatch:"), "no-c.yml runs on demand");
+    assert!(
+        has("- .github/workflows/no-c.yml"),
+        "a push that changes no-c.yml runs it, so this item's push runs the arm64 proof once"
+    );
+    let job = no_c_job().join("\n");
+    assert!(job.contains("ubuntu-24.04-arm"), "no-c has an arm64 leg");
+    assert!(
+        !job.contains("github.event_name"),
+        "no leg is chosen by the event: arm64 runs nightly and on demand too"
+    );
 }
