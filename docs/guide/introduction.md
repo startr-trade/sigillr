@@ -16,7 +16,7 @@ Sigillr is a public registry that says which key belongs to which user_id.
 
 ## Pick your door
 
-- **I want an identity.** Make a certificate, log in with it, and your key is registered. Register in five minutes
+- **I want an identity.** Make a certificate, log in with it, and your key is registered. [Register in five minutes](register-in-five-minutes.md)
 - **I maintain a project.** Check who a key belongs to, with no email address collected. Use Sigillr in your project
 - **I run servers.** Start Sigillr with one command, then run it for real. [Quickstart](quickstart.md), [Running an instance](running.md)
 
