@@ -1,7 +1,7 @@
 # The client library
 
 `sigillr-client` is a Rust crate for programs that verify keys against a Sigillr registry: it
-looks up a key fingerprint or a user_id, online or from a mirror, and keeps the answers in a
+looks up a key fingerprint or a user_id, against an instance, and keeps the answers in a
 bounded in-memory cache. It is blocking, reads the REST `/v1` lookups only, and depends on no
 other Sigillr crate.
 
@@ -48,31 +48,29 @@ let client = Client::builder("https://sigillr.provr.dev")
 ```
 
 A pin is `sha256//` and the base64 of the SHA-256 of the certificate's SubjectPublicKeyInfo,
-the form `curl --pinnedpubkey` takes. Take the pins from the instance document and from a
-second channel, and compare the two. Several pins may be set, so the next key can be pinned
+the form `curl --pinnedpubkey` takes. Take the pins from the instance's operator, through two
+channels you trust, and compare them (the operator can also publish them in an instance
+document, planned in FTR-006). Several pins may be set, so the next key can be pinned
 before a certificate is renewed. With pins set, a server whose key is not one of them fails
 every lookup with `ServerKeyNotPinned`; there is no fallback. An empty list is refused.
 
 A private instance behind a private CA works: add its root with `add_root_certificates_pem`,
 on top of the operating system's trust store.
 
-## Online or mirror
+## Online, and mirrors later
 
 By default the client asks the instance origin itself. `online(url)` sends the lookups to
-another address of the same instance. `mirror(url)` sends them only to a mirror
-(`sigillr serve --mirror`): the online service is then never asked, and an answer
-without a `mirror` block is refused with `NotAMirror`.
-
-```rust,no_run
-# use sigillr_client::Client;
-let client = Client::builder("https://sigillr.provr.dev")
-    .mirror("https://sigillr-mirror.example.org")
-    .accept_stale_mirror(false)
-    .build()?;
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
+another address of the same instance (for example an internal address).
 
 Plain `http` is refused except on a loopback address.
+
+A mirror, a read-only copy of the registry that answers lookups, is planned (FTR-002) and
+does not exist yet: no released program serves one. The builder already has `mirror(url)` and
+`accept_stale_mirror(bool)` for it; do not use them before a mirror is released.
+
+To keep a verified local copy of the registry today, use `sigillr sync` (see
+[Verifying the registry](verifying-the-registry.md)). The client does not read it: it only
+makes HTTP lookups.
 
 ## The cache rule
 
@@ -85,12 +83,6 @@ only.
 When the registry cannot answer and the cached answer is past its lifetime, the lookup fails
 with `Stale`. A stale answer is never returned. `clear_cache` drops every cached answer.
 
-## Stale mirrors
-
-A mirror marks its answers `mirror.stale` once it has not synced for its limit (24 h by
-default). Such answers are returned, with `mirror.stale` set, unless you build the client with
-`accept_stale_mirror(false)`, which refuses them with `MirrorStale`.
-
 ## What each error means
 
 | Error | Meaning |
@@ -100,8 +92,8 @@ default). Such answers are returned, with `mirror.stale` set, unless you build t
 | `Unavailable` | The server answered 503, and no cached answer to speak of. |
 | `Stale` | The registry could not answer, and the cached answer is past its lifetime. |
 | `WrongInstance` | The answer names another instance than the pinned one. |
-| `NotAMirror` | Mirror mode, and the answer has no `mirror` block. |
-| `MirrorStale` | The mirror is stale and `accept_stale_mirror(false)` is set. |
+| `NotAMirror` | Mirror mode, and the answer has no `mirror` block. Only in mirror mode, which has no server yet. |
+| `MirrorStale` | The mirror is stale and `accept_stale_mirror(false)` is set. Only in mirror mode, which has no server yet. |
 | `ServerKeyNotPinned` | Server keys are pinned and the server's TLS key is not one of them. |
 | `Protocol` | Bad JSON, a bad commit id, or an unexpected status, a redirect included: no redirect is followed. |
 
