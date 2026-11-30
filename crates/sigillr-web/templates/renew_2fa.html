@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Replace your second factor{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Replace your second factor</h1>
 <p class="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="note">This replaces your old authenticator entry and all your old recovery codes once you confirm. Until then they keep working.</p>
