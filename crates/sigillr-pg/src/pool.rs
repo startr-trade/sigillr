@@ -33,9 +33,10 @@ pub enum SearchPath {
     AfterConnect(&'static str),
 }
 
-/// A pool for `url` under `tls`. Makes no connection. Logs once, at info:
-/// `database connection mode` with fields `database`, `tls` ("verify-full" | "off") and, for
-/// verify-full, `ca_file`. Errors never contain the URL.
+/// A pool for `url` under `tls`. Makes no connection. Logs once: at info,
+/// `database connection mode` with fields `database`, `tls` ("verify-full") and `ca_file`; with
+/// TLS off, at warning, `database connection mode: not encrypted (TLS off)` with `database` and
+/// `tls`. Errors never contain the URL.
 pub fn pool(url: &SecretString, tls: &DbTls, opts: PoolOptions) -> Result<Pool, DbConfigError> {
     let mut pg = config(url, tls.kind())?;
     if let SearchPath::Startup(path) = opts.search_path {
@@ -71,10 +72,11 @@ pub fn pool(url: &SecretString, tls: &DbTls, opts: PoolOptions) -> Result<Pool, 
             ca_file = %ca_file.display(),
             "database connection mode"
         ),
-        DbTls::Off => tracing::info!(
+        // Off is the operator's choice, but never a quiet one.
+        DbTls::Off => tracing::warn!(
             database = opts.name,
             tls = tls.mode(),
-            "database connection mode"
+            "database connection mode: not encrypted (TLS off)"
         ),
     }
     Ok(pool)

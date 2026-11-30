@@ -9,6 +9,8 @@ use std::process::ExitCode;
 use secrecy::SecretString;
 use sigillr_index::{Index, IndexConfig, IndexError};
 use sigillr_pg::DbTls;
+
+use crate::config::Database;
 use sigillr_store::{AllowedSigners, Reader, StoreError, layout};
 
 use crate::cli::EXIT_CONFIG;
@@ -41,11 +43,11 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
         let path = from
             .or_else(|| std::env::var_os("SIGILLR_REGISTRY_PATH").map(PathBuf::from))
             .ok_or_else(|| "SIGILLR_REGISTRY_PATH is not set (or pass --from)".to_owned())?;
-        // As `serve` reads it: the variable or `SIGILLR_INDEX_DATABASE_URL_FILE`.
-        let url = crate::config::setting_from_env("SIGILLR_INDEX_DATABASE_URL")?;
-        Ok::<_, String>((path, url))
+        // As `serve` reads them: the URL (or `SIGILLR_INDEX_DATABASE_URL_FILE`) and its TLS.
+        let db = crate::config::database_from_env(Database::Index)?;
+        Ok::<_, String>((path, db))
     })();
-    let (path, url) = match setup {
+    let (path, (url, tls)) = match setup {
         Ok(v) => v,
         Err(e) => {
             eprintln!("{e}");
@@ -64,8 +66,7 @@ pub fn run(cmd: IndexCommand) -> ExitCode {
     };
     let result = runtime.block_on(async {
         let reader = open_reader(&path).map_err(IndexError::Store)?;
-        // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
-        let index = Index::connect(IndexConfig::new(SecretString::from(url), DbTls::Off)).await?;
+        let index = Index::connect(IndexConfig::new(url, tls)).await?;
         if prepare {
             prepare_on(&index, &reader).await
         } else {
@@ -96,13 +97,11 @@ async fn prepare_on(index: &Index, reader: &Reader) -> Result<String, IndexError
 
 /// The body `Prepare` runs, over a reader the caller opened (the migrate job's verified copy,
 /// opened with the pinned signers).
-pub(crate) async fn prepare_with(reader: &Reader, index_url: &str) -> Result<String, IndexError> {
-    // MNT-004 T6 wires SIGILLR_INDEX_DATABASE_TLS
-    let index = Index::connect(IndexConfig::new(
-        SecretString::from(index_url.to_owned()),
-        DbTls::Off,
-    ))
-    .await?;
+pub(crate) async fn prepare_with(
+    reader: &Reader,
+    (index_url, tls): (SecretString, DbTls),
+) -> Result<String, IndexError> {
+    let index = Index::connect(IndexConfig::new(index_url, tls)).await?;
     prepare_on(&index, reader).await
 }
 

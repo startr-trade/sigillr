@@ -51,6 +51,9 @@ chmod -R a+rX "$tmp"
 # shellcheck disable=SC2054 # the commas are --tmpfs mount options
 run_args=(
   --network host
+  # MNT-004: the release job's PostgreSQL is a service container on 127.0.0.1, so no TLS.
+  -e SIGILLR_INDEX_DATABASE_TLS=off
+  -e SIGILLR_PRIVATE_DATABASE_TLS=off
   --read-only
   --user 65532:65532
   --cap-drop ALL

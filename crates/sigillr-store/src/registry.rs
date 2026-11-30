@@ -7,6 +7,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use gix::ObjectId;
@@ -114,8 +115,21 @@ pub struct Registry {
     head: RwLock<CommitId>,
     housekeeping: Housekeeping,
     metrics: sigillr_telemetry::Metrics,
+    /// How every written object, ref and their directories are synced: `fsync_path`, or a
+    /// test's injected function.
+    sync: SyncFn,
+    /// Set by the first failed sync (DEF-014): from then on every write is refused until the
+    /// registry is opened again (the service restarted); reads go on.
+    stopped: AtomicBool,
     _lock: WriterLock,
 }
+
+/// The sync the writer uses for each path it makes durable (DEF-014).
+pub(crate) type SyncFn = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+
+/// The refusal of every write after a failed sync.
+const STOPPED: &str =
+    "registry writes are stopped after a failed sync; check the disk and restart the service";
 
 /// The writer's lock on `<path>/sigillr.lock`, released explicitly on drop.
 ///
@@ -210,7 +224,9 @@ fn write_marker(path: &Path, head: CommitId) -> Result<(), StoreError> {
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path.join(VERIFIED_MARKER))?;
-    sync_dir(path);
+    // best effort: the commit is durable by now, and a stale marker only lengthens the next
+    // `open`'s verification (DEF-014)
+    sync_dir_best_effort(path);
     Ok(())
 }
 
@@ -222,25 +238,37 @@ fn read_marker(path: &Path) -> Option<CommitId> {
         .ok()
 }
 
-/// fsync a directory, on Unix only (elsewhere it is not supported).
-fn sync_dir(_dir: &Path) {
+/// fsync a directory, on Unix only (elsewhere it is not supported), ignoring a failure: used
+/// only for the verified marker's directory.
+fn sync_dir_best_effort(_dir: &Path) {
     #[cfg(unix)]
     if let Ok(d) = File::open(_dir) {
         let _ = d.sync_all();
     }
 }
 
-/// fsync the loose object file of `id`, if the object is loose.
-fn sync_object(objects: &Path, id: &gix::oid) {
+/// `sync(path)`, its error naming the path.
+fn sync_at(sync: &dyn Fn(&Path) -> io::Result<()>, path: &Path) -> io::Result<()> {
+    sync(path).map_err(|e| io::Error::new(e.kind(), format!("sync {}: {e}", path.display())))
+}
+
+/// fsync the loose object file of `id` and its fan-out directory, if the object is loose; an
+/// object that is packed or not present is skipped. A failed sync is returned (DEF-014).
+fn sync_object(
+    sync: &dyn Fn(&Path) -> io::Result<()>,
+    objects: &Path,
+    id: &gix::oid,
+) -> io::Result<()> {
     let hex = id.to_hex().to_string();
     let dir = objects.join(&hex[..2]);
     let file = dir.join(&hex[2..]);
     if file.is_file() {
-        // through the handle the system allows (DEF-013): a read-only one on Unix, a writable
-        // one elsewhere
-        let _ = crate::clone::fsync_path(&file);
-        sync_dir(&dir);
+        // `fsync_path` syncs through the handle the system allows (DEF-013): a read-only one
+        // on Unix, a writable one elsewhere; a directory only on Unix
+        sync_at(sync, &file)?;
+        sync_at(sync, &dir)?;
     }
+    Ok(())
 }
 
 fn message(kinds: &[OpKind], user_id: &UserId) -> String {
@@ -256,6 +284,27 @@ impl Registry {
     /// Creates the registry in an empty or missing directory: a bare repository whose `main`
     /// holds one signed root commit (README, `.sigillr/format`, `.sigillr/allowed_signers`).
     pub fn init(cfg: &RegistryConfig) -> Result<CommitId, StoreError> {
+        Registry::init_with(cfg, &crate::clone::fsync_path)
+    }
+
+    /// [`Registry::init`] with the sync it uses for every object and the ref. A failed sync
+    /// fails the init and leaves the half-made directory, which the next `init` refuses as
+    /// already initialised: the error says to remove it and run again.
+    pub(crate) fn init_with(
+        cfg: &RegistryConfig,
+        sync: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<CommitId, StoreError> {
+        let sync = |p: &Path| {
+            sync(p).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "{e}; the registry at {} is incomplete: remove the directory and run init again",
+                        cfg.path.display()
+                    ),
+                )
+            })
+        };
         if cfg.path.exists() && std::fs::read_dir(&cfg.path)?.next().is_some() {
             return Err(StoreError::AlreadyInitialised);
         }
@@ -287,7 +336,7 @@ impl Registry {
         let objects = cfg.path.join("objects");
         for (path, bytes) in &files {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
-            sync_object(&objects, &id);
+            sync_object(&sync, &objects, &id)?;
             editor
                 .upsert(path.split('/'), gix::objs::tree::EntryKind::Blob, id)
                 .map_err(|e| odb.into_error(e))?;
@@ -295,9 +344,9 @@ impl Registry {
         let tree = editor
             .write(|t| repo.write_object(t).map(|id| id.detach()))
             .map_err(git)?;
-        sync_object(&objects, &tree);
+        sync_object(&sync, &objects, &tree)?;
         if let Some(e) = checked_entry(&repo, &integrity, tree, ".sigillr")? {
-            sync_object(&objects, &e);
+            sync_object(&sync, &objects, &e)?;
         }
         let now = OffsetDateTime::now_utc();
         let who = signature(cfg, now);
@@ -314,9 +363,9 @@ impl Registry {
             .commit(&mut commit)
             .map_err(|e| StoreError::Git(e.to_string()))?;
         let id = repo.write_object(&commit).map_err(git)?.detach();
-        sync_object(&objects, &id);
+        sync_object(&sync, &objects, &id)?;
         move_main(&repo, &who, None, id, "sigillr: init")?;
-        sync_ref(&cfg.path);
+        sync_ref(&sync, &cfg.path)?;
         let root = CommitId::new(id);
         write_marker(&cfg.path, root)?;
         Ok(root)
@@ -387,8 +436,35 @@ impl Registry {
             head: RwLock::new(head),
             housekeeping: Housekeeping::new(&cfg.path, cfg.gc_every),
             metrics: sigillr_telemetry::Metrics::noop(),
+            sync: Box::new(crate::clone::fsync_path),
+            stopped: AtomicBool::new(false),
             _lock: lock,
         })
+    }
+
+    /// Replaces the sync the writer uses (the test seam of DEF-014).
+    #[cfg(test)]
+    pub(crate) fn with_sync(mut self, f: SyncFn) -> Self {
+        self.sync = f;
+        self
+    }
+
+    /// Passes a sync's result on; a failure stops every later write until the registry is
+    /// opened again (DEF-014 R-4), and is logged once here.
+    fn synced(&self, r: io::Result<()>) -> Result<(), StoreError> {
+        r.map_err(|e| {
+            self.stopped.store(true, Ordering::SeqCst);
+            tracing::error!(error = %e, "registry sync failed: writes stopped until restart");
+            StoreError::Io(e)
+        })
+    }
+
+    /// The refusal of a write once a sync has failed; checked under the write mutex.
+    fn check_not_stopped(&self) -> Result<(), StoreError> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(StoreError::Io(io::Error::other(STOPPED)));
+        }
+        Ok(())
     }
 
     /// Sets the recorders; until then nothing is recorded.
@@ -541,6 +617,7 @@ impl Registry {
         f: impl FnOnce(&mut Edit<'_>) -> Result<(), StoreError>,
     ) -> Result<Committed, StoreError> {
         let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        self.check_not_stopped()?;
         // 1. old head; anything not seen is verified first (a tampered ref fails here)
         let old = self.reader.head()?;
         if old != state.head {
@@ -585,6 +662,7 @@ impl Registry {
         at: OffsetDateTime,
     ) -> Result<Committed, StoreError> {
         let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        self.check_not_stopped()?;
         let old = self.reader.head()?;
         if old != state.head {
             self.reader.verify_chain(Some(state.head), old)?;
@@ -673,7 +751,7 @@ impl Registry {
         let mut dirs: Vec<&str> = Vec::new();
         for (path, bytes) in staged {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
-            sync_object(&objects, &id);
+            self.synced(sync_object(&*self.sync, &objects, &id))?;
             editor
                 .upsert(
                     path.as_str().split('/'),
@@ -690,12 +768,12 @@ impl Registry {
         let tree = editor
             .write(|t| repo.write_object(t).map(|id| id.detach()))
             .map_err(git)?;
-        sync_object(&objects, &tree);
+        self.synced(sync_object(&*self.sync, &objects, &tree))?;
         dirs.sort_unstable();
         dirs.dedup();
         for d in dirs {
             if let Some(e) = checked_entry(&repo, integrity, tree, d)? {
-                sync_object(&objects, &e);
+                self.synced(sync_object(&*self.sync, &objects, &e))?;
             }
         }
         // 5-6. the commit, signed
@@ -713,7 +791,7 @@ impl Registry {
             .commit(&mut commit)
             .map_err(|e| StoreError::Git(e.to_string()))?;
         let id = repo.write_object(&commit).map_err(git)?.detach();
-        sync_object(&objects, &id);
+        self.synced(sync_object(&*self.sync, &objects, &id))?;
         // 7. compare-and-swap of refs/heads/main (R-4)
         if let Err(e) = move_main(&repo, &who, Some(old.object_id()), id, reflog) {
             let found = self.reader.head()?;
@@ -725,8 +803,9 @@ impl Registry {
             }
             return Err(e);
         }
-        // 8. durability, then the floor (DEF-008)
-        sync_ref(&self.cfg.path);
+        // 8. durability, then the floor (DEF-008). The ref has moved and is never moved back:
+        // a failed sync leaves head, floor and marker where they were and stops the writer
+        self.synced(sync_ref(&*self.sync, &self.cfg.path))?;
         let new = CommitId::new(id);
         self.reader.advance_floor_written(old, new)?;
         // 9. the verified marker (still written for the previous release; only `open` reads it)
@@ -771,15 +850,15 @@ fn checked_entry(
     Ok(Some(id))
 }
 
-/// fsync the ref file and its reflog.
-fn sync_ref(path: &Path) {
+/// fsync the ref file and its reflog, where each is a file, then `refs/heads`. A failed sync
+/// is returned (DEF-014).
+fn sync_ref(sync: &dyn Fn(&Path) -> io::Result<()>, path: &Path) -> io::Result<()> {
     for p in [path.join(MAIN), path.join("logs").join(MAIN)] {
         if p.is_file() {
-            // through the handle the system allows (DEF-013)
-            let _ = crate::clone::fsync_path(&p);
+            sync_at(sync, &p)?;
         }
     }
-    sync_dir(&path.join("refs/heads"));
+    sync_at(sync, &path.join("refs/heads"))
 }
 
 #[cfg(test)]
@@ -1047,5 +1126,211 @@ pub(crate) mod tests {
 
     fn count_loose(path: &Path) -> usize {
         loose_ids(path).len()
+    }
+
+    // DEF-014: a failed sync fails the write, and stops the writer.
+
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    /// A sync that records each path, then does the real sync.
+    fn recording(log: Arc<Mutex<Vec<PathBuf>>>) -> SyncFn {
+        Box::new(move |p: &Path| {
+            log.lock().expect("log").push(p.to_path_buf());
+            crate::clone::fsync_path(p)
+        })
+    }
+
+    /// A sync that fails for the paths `fails` picks, counting every call, and otherwise does
+    /// the real sync.
+    fn failing(
+        calls: Arc<AtomicUsize>,
+        fails: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    ) -> SyncFn {
+        Box::new(move |p: &Path| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            if fails(p) {
+                return Err(io::Error::other("injected sync failure"));
+            }
+            crate::clone::fsync_path(p)
+        })
+    }
+
+    fn io_text(r: Result<Committed, StoreError>) -> String {
+        match r {
+            Err(StoreError::Io(e)) => e.to_string(),
+            other => panic!("expected StoreError::Io, got {other:?}"),
+        }
+    }
+
+    fn ref_on_disk(cfg: &RegistryConfig) -> String {
+        std::fs::read_to_string(cfg.path.join(MAIN)).expect("refs/heads/main is a file")
+    }
+
+    #[test]
+    fn commit_syncs_objects_then_ref_in_order() {
+        let (_dir, cfg, reg) = fresh();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let reg = reg.with_sync(recording(log.clone()));
+        let new = add(&reg, "alice-1").expect("commit").commit;
+        let log = log.lock().expect("log").clone();
+        let objects = cfg.path.join("objects");
+        let refs = [
+            cfg.path.join(MAIN),
+            cfg.path.join("logs").join(MAIN),
+            cfg.path.join("refs/heads"),
+        ];
+        assert!(log.len() > refs.len(), "objects were synced: {log:?}");
+        let (objs, tail) = log.split_at(log.len() - refs.len());
+        assert_eq!(tail, refs, "ref, reflog and refs/heads come last");
+        assert!(objs.iter().all(|p| p.starts_with(&objects)), "{objs:?}");
+        // every loose file is followed by its fan-out directory
+        for pair in objs.chunks(2) {
+            assert_eq!(pair[0].parent(), Some(pair[1].as_path()), "{pair:?}");
+        }
+        let hex = new.to_string();
+        assert!(
+            objs.contains(&objects.join(&hex[..2]).join(&hex[2..])),
+            "the new commit is synced"
+        );
+        assert_eq!(reg.head(), new);
+    }
+
+    #[test]
+    fn commit_fails_when_a_directory_sync_fails() {
+        let (_dir, cfg, reg) = fresh();
+        let old = reg.head();
+        let before = ref_on_disk(&cfg);
+        let reg = reg.with_sync(failing(Arc::new(AtomicUsize::new(0)), |p| p.is_dir()));
+        io_text(add(&reg, "alice-1"));
+        assert_eq!(reg.head(), old);
+        assert_eq!(ref_on_disk(&cfg), before);
+    }
+
+    #[test]
+    fn commit_fails_and_head_stays_when_an_object_sync_fails() {
+        let (_dir, cfg, reg) = fresh();
+        let old = reg.head();
+        let before = ref_on_disk(&cfg);
+        let objects = cfg.path.join("objects");
+        let first: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let seen = first.clone();
+        let reg = reg.with_sync(failing(Arc::new(AtomicUsize::new(0)), move |p| {
+            let mut slot = seen.lock().expect("seen");
+            if slot.is_none() && p.starts_with(&objects) {
+                *slot = Some(p.to_path_buf());
+                return true;
+            }
+            false
+        }));
+        let text = io_text(add(&reg, "alice-1"));
+        let failed = first
+            .lock()
+            .expect("first")
+            .clone()
+            .expect("an object was synced");
+        assert!(
+            text.contains(&failed.display().to_string()),
+            "the error names {}: {text}",
+            failed.display()
+        );
+        assert_eq!(reg.head(), old);
+        assert_eq!(reg.reader().head().expect("head"), old);
+        assert_eq!(ref_on_disk(&cfg), before);
+    }
+
+    #[test]
+    fn init_fails_when_an_object_sync_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key = dir.path().join("key");
+        sigillr_testkit::write_ed25519_key(&key);
+        let cfg = RegistryConfig {
+            path: dir.path().join("registry.git"),
+            signing_key: key,
+            extra_signers: None,
+            origin: "https://sigillr.test".to_owned(),
+            committer_host: "sigillr.test".to_owned(),
+            gc_every: 1000,
+        };
+        let objects = cfg.path.join("objects");
+        let sync = move |p: &Path| {
+            if p.starts_with(&objects) {
+                return Err(io::Error::other("injected sync failure"));
+            }
+            crate::clone::fsync_path(p)
+        };
+        match Registry::init_with(&cfg, &sync) {
+            Err(StoreError::Io(e)) => {
+                assert!(e.to_string().contains("remove the directory"), "{e}")
+            }
+            other => panic!("expected StoreError::Io, got {other:?}"),
+        }
+        assert!(!cfg.path.join(VERIFIED_MARKER).exists());
+        assert!(matches!(
+            Registry::init(&cfg),
+            Err(StoreError::AlreadyInitialised)
+        ));
+    }
+
+    /// A registry whose ref sync has failed once: (dir, cfg, writer, old head, calls).
+    fn ref_sync_failed() -> (
+        tempfile::TempDir,
+        RegistryConfig,
+        Registry,
+        CommitId,
+        Arc<AtomicUsize>,
+    ) {
+        let (dir, cfg, reg) = fresh();
+        let old = reg.head();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let main = cfg.path.join(MAIN);
+        let reg = reg.with_sync(failing(calls.clone(), move |p| p == main.as_path()));
+        io_text(add(&reg, "alice-1"));
+        (dir, cfg, reg, old, calls)
+    }
+
+    #[test]
+    fn commit_is_not_acknowledged_when_the_ref_sync_fails() {
+        let (_dir, cfg, reg, old, _calls) = ref_sync_failed();
+        assert_eq!(reg.head(), old, "the writer's head did not move");
+        assert_eq!(read_marker(&cfg.path), Some(old), "nor the marker");
+        drop(reg);
+        // the ref moved (it is never moved back): a new writer at the old floor opens on the
+        // new commit, verified as its first-parent descendant
+        let reg = Registry::open_at(&cfg, &[old]).expect("open at the old floor");
+        let new = reg.head();
+        assert_ne!(new, old);
+        assert_eq!(reg.reader().head().expect("head"), new);
+        assert!(
+            reg.reader()
+                .snapshot(new)
+                .expect("snapshot")
+                .identity(&UserId::from_registry("alice-1").expect("uid"))
+                .expect("read")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn writer_refuses_writes_after_a_failed_sync() {
+        let (_dir, cfg, reg, old, calls) = ref_sync_failed();
+        let n = calls.load(Ordering::SeqCst);
+        let text = io_text(add(&reg, "bob-2"));
+        assert!(text.contains(STOPPED), "{text}");
+        let at = OffsetDateTime::from_unix_timestamp(1_795_000_000).expect("time");
+        let text = io_text(reg.write_restore_notice(old, at));
+        assert!(text.contains(STOPPED), "{text}");
+        assert_eq!(calls.load(Ordering::SeqCst), n, "no sync was attempted");
+        // reads go on
+        let head = reg.reader().head().expect("head");
+        reg.reader()
+            .snapshot(head)
+            .expect("snapshot")
+            .origin()
+            .expect("origin");
+        drop(reg);
+        // a new writer (the restart) accepts writes again
+        let reg = Registry::open_at(&cfg, &[old]).expect("reopen");
+        add(&reg, "bob-2").expect("commit after restart");
     }
 }

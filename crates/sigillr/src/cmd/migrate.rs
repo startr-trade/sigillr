@@ -135,9 +135,9 @@ pub fn outcome(r: Result<SyncReport, SyncError>, upstream: &str) -> (PrebuildOut
 
 /// Runs `sigillr migrate`.
 pub fn run() -> ExitCode {
-    // As `serve` reads it: the variable or `SIGILLR_PRIVATE_DATABASE_URL_FILE`.
-    let url = match crate::config::setting_from_env("SIGILLR_PRIVATE_DATABASE_URL") {
-        Ok(url) => url,
+    // As `serve` reads them: the URL (or `SIGILLR_PRIVATE_DATABASE_URL_FILE`) and its TLS.
+    let (url, tls) = match crate::config::database_from_env(crate::config::Database::Private) {
+        Ok(db) => db,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(EXIT_CONFIG);
@@ -171,8 +171,8 @@ pub fn run() -> ExitCode {
     };
     let index_url = match &source {
         RegistrySource::Clone(_) => {
-            match crate::config::setting_from_env("SIGILLR_INDEX_DATABASE_URL") {
-                Ok(u) => Some(u),
+            match crate::config::database_from_env(crate::config::Database::Index) {
+                Ok(db) => Some(db),
                 Err(e) => {
                     eprintln!("{e}");
                     return ExitCode::from(EXIT_CONFIG);
@@ -192,9 +192,7 @@ pub fn run() -> ExitCode {
         }
     };
     let result = runtime.block_on(async {
-        // MNT-004 T6 wires SIGILLR_PRIVATE_DATABASE_TLS
-        let cfg = PrivateConfig::new(SecretString::from(url), sigillr_pg::DbTls::Off);
-        let store = PrivateStore::connect(cfg).await?;
+        let store = PrivateStore::connect(PrivateConfig::new(url, tls)).await?;
         store.migrate().await?;
         store.check_migrated().await
     });
@@ -221,8 +219,8 @@ pub fn run() -> ExitCode {
             return index::run(IndexCommand::Prepare { from: None });
         }
         RegistrySource::Clone(opts) => {
-            let index_url = index_url.unwrap_or_default();
-            runtime.block_on(prebuild_from_copy(&opts, &index_url))
+            let index = index_url.expect("read above for a clone source");
+            runtime.block_on(prebuild_from_copy(&opts, index))
         }
     };
     drop(runtime);
@@ -257,7 +255,10 @@ where
     }
 }
 
-async fn prebuild_from_copy(opts: &SyncOptions, index_url: &str) -> ExitCode {
+async fn prebuild_from_copy(
+    opts: &SyncOptions,
+    index_url: (SecretString, sigillr_pg::DbTls),
+) -> ExitCode {
     let upstream = opts.upstream.as_str().to_owned();
     if let Some((host, port)) = &opts.connect_to {
         // Still failing after the tries: the sync's own lookup fails the same way, and the

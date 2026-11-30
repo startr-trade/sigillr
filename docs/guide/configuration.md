@@ -29,6 +29,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
 | index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
 | index catch-up timeout | `SIGILLR_INDEX_CATCHUP_TIMEOUT` | `2s` | read |
+| index database TLS | `SIGILLR_INDEX_DATABASE_TLS` | `off` | read |
+| index database CA certificates | `SIGILLR_INDEX_DATABASE_CA_FILE` | unset | read |
 | registry clone address | `SIGILLR_SYNC_UPSTREAM` | unset | read |
 | pinned registry instance | `SIGILLR_SYNC_INSTANCE` | unset | read |
 | pinned registry signers | `SIGILLR_SYNC_TRUSTED_SIGNERS` | unset | read |
@@ -42,6 +44,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
 | private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
 | ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
+| private store database TLS | `SIGILLR_PRIVATE_DATABASE_TLS` | `off` | read |
+| private store database CA certificates | `SIGILLR_PRIVATE_DATABASE_CA_FILE` | unset | read |
 | public origin (OIDC issuer) | `SIGILLR_PUBLIC_ORIGIN` | required | read |
 | listen address | `SIGILLR_LISTEN` | `0.0.0.0:8443` | read |
 | certificate host origin | `SIGILLR_CERT_ORIGIN` | unset | read |
@@ -265,6 +269,51 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   (default `sigillr`). `OTEL_EXPORTER_OTLP_HEADERS` carries credentials for the collector and is
   never logged. An unparsable endpoint or interval stops the server, naming the variable. On
   shutdown the last metrics are flushed (at most five seconds).
+
+## TLS to PostgreSQL
+
+Each database has its own TLS setting and CA file: `SIGILLR_INDEX_DATABASE_TLS` with
+`SIGILLR_INDEX_DATABASE_CA_FILE`, and `SIGILLR_PRIVATE_DATABASE_TLS` with
+`SIGILLR_PRIVATE_DATABASE_CA_FILE`. A TLS setting is exactly `off` (the default) or `verify-full`;
+any other value is refused.
+
+- `off`: no TLS, as in 0.2.0. A CA file is then refused, so no one believes TLS is on when it is
+  not. Each process logs a warning at start: `database connection mode: not encrypted (TLS off)`.
+- `verify-full`: the connection is encrypted, the server's certificate must chain to a certificate
+  in the CA file, and its name (or IP address) must match the URL's host. The CA file is required
+  and is read at start; it is the only trust: there are no built-in roots. Without it the start is
+  refused: `missing setting SIGILLR_…_CA_FILE (required while SIGILLR_…_TLS is verify-full; give
+  the CA file, or set SIGILLR_…_TLS to off for a connection without TLS)`.
+
+**When `off` is acceptable.** The database runs on the same node as Sigillr, or on a network you
+alone control (the instance's own cluster namespace), with the NetworkPolicy limiting who reaches
+port 5432 and SCRAM-SHA-256 passwords. `off` to a remote database is your responsibility: Sigillr
+does not check where the database is.
+
+**When TLS is required.** Use `verify-full` for any database reached over a network you do not
+control, a managed or remote database in particular, with the provider's CA bundle in the CA file
+setting. Use the endpoint host name the certificate names, never an IP address it does not list.
+
+**Turning it on.** By hand, for each database: `SIGILLR_…_DATABASE_TLS=verify-full` and
+`SIGILLR_…_DATABASE_CA_FILE=<path of the CA certificate>`. On Kubernetes, put the CA certificate in
+ConfigMap `sigillr-db-ca` (key `ca.crt`), which the Deployment and the Jobs mount at
+`/run/sigillr-db-ca`, and add the four rows to ConfigMap `sigillr` as its comment shows. With the
+OpenTofu module it is one variable: `database_tls = "verify-full"` with `database_ca_configmap`
+naming that ConfigMap; the module sets the rows and refuses verify-full with `dev_postgres`.
+
+- A provider whose server certificates chain to public CAs may point the setting at the image's
+  system bundle, `/etc/ssl/certs/ca-certificates.crt`.
+- A provider whose certificate does not carry the connection host name cannot pass verification.
+  Use its DNS-name certificate mode or its proxy.
+
+**Upgrading from 0.2.0.** Nothing to do: the default is `off`, as 0.2.0 connected, so an
+instance starts with its 0.2.0 environment. Turn verified TLS on when you are ready, as above.
+
+Sigillr has no unverified mode. A URL may say `sslmode=verify-full` with TLS on, or
+`sslmode=disable` with TLS off, so one URL can serve `pg_dump`. Any other `sslmode`, and any other
+`ssl…` parameter in the URL (`sslrootcert`, `sslcert`, …), is refused at start. Each process logs
+its choice once per database: `database connection mode database="index" tls="verify-full"
+ca_file="/run/sigillr-db-ca/ca.crt"`, or the warning above for `off`.
 
 ## Metrics
 

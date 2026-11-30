@@ -130,11 +130,16 @@ fn sync_through_write_handle(path: &Path) -> io::Result<()> {
     synced
 }
 
-/// fsync a directory, on Unix only.
-fn sync_dir(_dir: &Path) {
+/// fsync a directory on Unix, where a failure (including a directory that cannot be opened)
+/// is returned. Elsewhere a directory cannot be opened to sync, and the call succeeds without
+/// doing anything.
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    if let Ok(d) = File::open(_dir) {
-        let _ = d.sync_all();
+    return File::open(dir)?.sync_all();
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
     }
 }
 
@@ -324,7 +329,7 @@ impl LocalCopy {
             "sigillr sync: fast-forward",
         ) {
             Ok(_) => {
-                sync_dir(&self.path.join("refs").join("heads"));
+                sync_dir(&self.path.join("refs").join("heads"))?;
                 Ok(())
             }
             Err(e) => {
@@ -540,6 +545,24 @@ impl Drop for Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DEF-014 R-3: on Unix a directory sync reports a failure (here a missing directory) and
+    /// succeeds for an existing one; elsewhere a directory is not synced and both succeed.
+    #[test]
+    fn sync_dir_reports_failure_where_supported() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing");
+        #[cfg(unix)]
+        {
+            assert!(sync_dir(&missing).is_err(), "a missing directory fails");
+            sync_dir(dir.path()).expect("an existing directory is synced");
+        }
+        #[cfg(not(unix))]
+        {
+            sync_dir(&missing).expect("no directory sync here, so no error");
+            sync_dir(dir.path()).expect("no directory sync here, so no error");
+        }
+    }
 
     /// DEF-013 R-2: a read-only file (a loose object) and a directory are synced without an
     /// error, and the file stays read-only; the write-handle path Windows takes runs here too.

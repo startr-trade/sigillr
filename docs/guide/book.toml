@@ -14,7 +14,7 @@ preferred-dark-theme = "coal"
 additional-css = ["theme/brand.css"]
 git-repository-url = "https://github.com/startr-trade/sigillr"
 edit-url-template = "https://github.com/startr-trade/sigillr/edit/main/docs/guide/{path}"
-site-url = "/sigillr/"
+site-url = "/"
 
 [output.html.search]
 enable = true

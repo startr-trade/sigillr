@@ -2,6 +2,8 @@
 # a real instance: there the database is the operator's. No persistence: data goes with the pod.
 # Password authentication is SCRAM-SHA-256 (the stored hashes and pg_hba's method), and the
 # NetworkPolicy of deploy/k8s/networkpolicy.yaml admits only Sigillr's pods (MNT-006).
+# Development only, in the instance's own namespace: Sigillr reaches it without TLS
+# (SIGILLR_*_DATABASE_TLS=off), protected by the NetworkPolicy and SCRAM. No certificate (MNT-004).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -14,6 +14,11 @@ pg_dump --schema=sigillr_private --format=custom --no-owner \
   --file=sigillr-private.dump "$SIGILLR_PRIVATE_DATABASE_URL"
 ```
 
+For a database reached with TLS (`SIGILLR_PRIVATE_DATABASE_TLS=verify-full`), give `pg_dump` and
+`pg_restore` the URL with `sslmode=verify-full&sslrootcert=<ca.crt>`. Sigillr refuses
+`sslrootcert` in its own URL (the CA comes from `SIGILLR_PRIVATE_DATABASE_CA_FILE`), so strip it
+before giving the URL to Sigillr, or keep two URLs.
+
 The dump holds token hashes and grant records. Keep it as carefully as the database itself,
 and encrypt it at rest.
 
