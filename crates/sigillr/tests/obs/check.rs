@@ -1161,13 +1161,17 @@ gate dashboards-provisioned: refused (missing: sigillr_ca_status_unknown_keys)";
 
     #[test]
     fn registry_verified_is_a_declared_healthy_gauge() {
-        let g = DRIVEN
+        let g = super::super::scenario::DRIVEN
             .gauges
             .iter()
             .find(|g| g.metric == "sigillr_registry_verified")
             .expect("declared");
         assert_eq!(g.healthy, 1.0);
-        assert!(!DRIVEN.metrics.contains(&"sigillr_registry_verified"));
+        assert!(
+            !super::super::scenario::DRIVEN
+                .metrics
+                .contains(&"sigillr_registry_verified")
+        );
     }
 
     #[test]
