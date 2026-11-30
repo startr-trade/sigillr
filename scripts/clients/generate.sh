@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate the Go, TypeScript and Python transport clients (FTR-017) from the verifier contract,
-# crates/sigillr-api/openapi-verifier.json, with the OpenAPI Generator image pinned in
+# crates/sigillr-api/openapi-verifier.json (as rewritten to 3.0.3 by spec30.sh), with the OpenAPI Generator image pinned in
 # clients/generator.lock. Each tree is labelled transport only.
 #
 # Usage: scripts/clients/generate.sh <outdir>     (writes <outdir>/go, typescript, python)
@@ -23,7 +23,9 @@ out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$root/crates/sigillr-api/openapi-verifier.json" "$work/openapi.json"
+# OpenAPI Generator mis-handles the 3.1 file (typescript-fetch), so every generator reads the
+# 3.0.3 rewrite of scripts/clients/spec30.sh.
+"$root/scripts/clients/spec30.sh" "$root/crates/sigillr-api/openapi-verifier.json" > "$work/openapi.json"
 
 for lang in go typescript python; do
   case $lang in
