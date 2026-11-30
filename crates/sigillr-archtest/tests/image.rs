@@ -1472,6 +1472,9 @@ fn generated_secret_wiring_anchors_exist() {
         "        - name: signing-key\n          secret:\n            secretName: sigillr\n".to_owned(),
         "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n".to_owned(),
     ));
+    let mount =
+        "            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }\n";
+    anchors.push((&init, mount.to_owned(), mount.to_owned()));
     for (text, in_yaml, in_module) in anchors {
         assert_eq!(
             text.matches(&in_yaml).count(),

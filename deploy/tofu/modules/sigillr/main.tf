@@ -56,13 +56,17 @@ locals {
     "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
   "            - { name: generated, mountPath: /run/secrets/sigillr-generated, readOnly: true }\n            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n")
   # The development registry-init Job (the only dev_files entry) reads the signing key from the
-  # generated Secret.
+  # generated Secret, mounted where ConfigMap sigillr's SIGILLR_REGISTRY_SIGNING_KEY_FILE then
+  # points (generated_file_rows), as in the Deployment.
   adapted = {
     for name, text in local.raw : name => (
       name == "deployment" ? local.deployment :
       !var.generate_registry_signing_key || !contains(local.dev_files, name) ? text :
-      replace(text, "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n",
-      "        - name: signing-key\n          secret:\n            secretName: ${var.generated_secret_name}\n")
+      replace(replace(text,
+        "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n",
+        "        - name: signing-key\n          secret:\n            secretName: ${var.generated_secret_name}\n"),
+        "            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }\n",
+      "            - { name: signing-key, mountPath: /run/secrets/sigillr-generated, readOnly: true }\n")
     )
   }
   doc = { for name, text in local.adapted : name => yamldecode(text) }
