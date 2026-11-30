@@ -166,6 +166,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/passkey.js"),
     ),
+    // FTR-020: the copy buttons (same origin; the CSP is unchanged).
+    (
+        "copy.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/copy.js"),
+    ),
 ];
 
 /// `GET /assets/{name}`.
@@ -222,6 +228,32 @@ pub(crate) mod tests {
         let body = to_bytes(r.into_body(), 1 << 20).await.unwrap();
         let js = std::str::from_utf8(&body).unwrap();
         assert!(js.contains("navigator.credentials"));
+        for banned in ["eval(", "innerHTML", "new Function", "document.write"] {
+            assert!(!js.contains(banned), "{banned}");
+        }
+    }
+
+    /// FTR-020: `copy.js` is served as JavaScript, uses the clipboard API and none of the
+    /// calls that run or write markup.
+    #[tokio::test]
+    async fn copy_js_is_served_and_safe() {
+        let r = assets()
+            .oneshot(
+                http::Request::get("/assets/copy.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), http::StatusCode::OK);
+        assert_eq!(
+            r.headers()[http::header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let body = to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let js = std::str::from_utf8(&body).unwrap();
+        assert!(js.contains("navigator.clipboard"));
+        assert!(js.contains("textContent"));
         for banned in ["eval(", "innerHTML", "new Function", "document.write"] {
             assert!(!js.contains(banned), "{banned}");
         }

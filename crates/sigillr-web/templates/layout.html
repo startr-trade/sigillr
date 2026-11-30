@@ -26,5 +26,7 @@
 {% block footer %}{% endblock %}
 </div>
 </footer>
+{#- The scripts slot: same-origin scripts only (the CSP forbids inline ones); FTR-020. -#}
+{% block scripts %}{% endblock %}
 </body>
 </html>
