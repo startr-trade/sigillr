@@ -436,7 +436,7 @@ impl Packer {
             match checked::find_unrecorded(&repo, *id, integrity) {
                 Ok(obj) => {
                     let count = output::Count::from_data(*id, None);
-                    let data = gix::objs::Data::new(obj.kind, &obj.data);
+                    let data = gix::objs::Data::new(&obj.data, obj.kind, gix::hash::Kind::Sha1);
                     let entry =
                         output::Entry::from_data(&count, &data, gix::zlib::Compression::DEFAULT)
                             .map_err(git)?;
@@ -677,7 +677,7 @@ impl Packer {
             for id in &ids[pos..end] {
                 let entry = checked::find_unrecorded(&repo, *id, &integrity).and_then(|obj| {
                     let count = output::Count::from_data(*id, None);
-                    let data = gix::objs::Data::new(obj.kind, &obj.data);
+                    let data = gix::objs::Data::new(&obj.data, obj.kind, gix::hash::Kind::Sha1);
                     output::Entry::from_data(&count, &data, gix::zlib::Compression::DEFAULT)
                         .map_err(git)
                 });
