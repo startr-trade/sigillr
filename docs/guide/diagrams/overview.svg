@@ -1,0 +1,22 @@
+<svg class="diagram-svg" viewBox="0 0 960 350" role="img" aria-labelledby="overview-t overview-d">
+<title id="overview-t">How Sigillr works, in one picture</title>
+<desc id="overview-d">Three boxes. You, with your certificate, log in to Sigillr, the public registry, and register the key. Anyone who checks asks Sigillr whose key this is. Sigillr answers with the user_id, the status and the history. Your private key stays with you.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-public" x="20" y="20" width="920" height="90" rx="8"/>
+<text class="d-label" x="480" y="58" text-anchor="middle">Sigillr, the public registry</text>
+<text class="d-text" x="480" y="82" text-anchor="middle">user_id and public key, status, history</text>
+<rect class="d-box" x="20" y="240" width="380" height="90" rx="8"/>
+<text class="d-label" x="210" y="278" text-anchor="middle">You and your certificate</text>
+<text class="d-text" x="210" y="302" text-anchor="middle">your private key stays with you</text>
+<rect class="d-box" x="560" y="240" width="380" height="90" rx="8"/>
+<text class="d-label" x="750" y="278" text-anchor="middle">Anyone who checks</text>
+<text class="d-text" x="750" y="302" text-anchor="middle">a person or a program</text>
+<path class="d-arrow" d="M120 240 V112"/>
+<text class="d-text" x="135" y="168" text-anchor="start">1. Log in with the certificate</text>
+<text class="d-text" x="135" y="192" text-anchor="start">and register its key</text>
+<path class="d-arrow" d="M640 240 V112"/>
+<text class="d-text" x="625" y="168" text-anchor="end">2. Ask whose key this is</text>
+<path class="d-arrow" d="M860 112 V240"/>
+<text class="d-text" x="845" y="168" text-anchor="end">3. Answer: user_id,</text>
+<text class="d-text" x="845" y="192" text-anchor="end">status, history</text>
+</svg>

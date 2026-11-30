@@ -1,25 +1,40 @@
 # Summary
 
 - [Introduction](introduction.md)
+
+# Start here
+
 - [Quickstart](quickstart.md)
-- [How Sigillr compares](comparison.md)
-- [Threat model](threat-model.md)
-- [Roadmap](roadmap.md)
-- [Taking part](contributing.md)
-- [Running an instance](running.md)
-- [Configuration](configuration.md)
-- [Choosing a user_id and pseudonym](choosing-a-user-id.md)
+
+# Use
+
 - [Registering and logging in](registering.md)
+- [Choosing a user_id and pseudonym](choosing-a-user-id.md)
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
-- [Verifying the registry](verifying-the-registry.md)
 - [Looking up keys](looking-up-keys.md)
-- [The client library](client-library.md)
 - [OpenID Connect](oidc.md)
+
+# Check
+
+- [The client library](client-library.md)
+- [Verifying the registry](verifying-the-registry.md)
+- [Threat model](threat-model.md)
+- [How Sigillr compares](comparison.md)
+
+# Operate
+
+- [Running an instance](running.md)
+- [Configuration](configuration.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)
 - [The observability check](observability-check.md)
+
+# Project
+
+- [Roadmap](roadmap.md)
+- [Taking part](contributing.md)
 - [Release notes](releases/README.md)
   - [v0.2.0](releases/v0.2.0.md)
   - [v0.1.1](releases/v0.1.1.md)

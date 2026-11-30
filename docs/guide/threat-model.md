@@ -6,6 +6,12 @@ This page says what a verifier may conclude, what it may not, and which threats 
 
 ## What a verifier may conclude
 
+<figure class="diagram">
+{{#include diagrams/answer-proves.svg}}
+<figcaption>What an answer tells you and what it does not.</figcaption>
+</figure>
+
+
 - Whoever holds the bound certificate controlled that key when it was registered, and has since logged in with it.
 - The binding's status: active, revoked or expired.
 - The history of the binding, which is a public git history.
@@ -18,6 +24,12 @@ This page says what a verifier may conclude, what it may not, and which threats 
 - That the subject of a certificate issued by a certificate authority matches anything Sigillr publishes.
 
 ## Assets
+
+<figure class="diagram">
+{{#include diagrams/public-private.svg}}
+<figcaption>Where each kind of data lives: public and permanent, rebuildable, private, and never stored.</figcaption>
+</figure>
+
 
 - The registry repository of YAML records and public keys. It is public and permanent.
 - The relational index. It is disposable and rebuilt from the registry.

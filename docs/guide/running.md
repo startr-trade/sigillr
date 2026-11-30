@@ -210,6 +210,12 @@ image is scanned before it is published, and the latest one is scanned again eve
 
 ### Deploy to Kubernetes
 
+<figure class="diagram">
+{{#include diagrams/deployment.svg}}
+<figcaption>One instance on Kubernetes: what it talks to and what runs before each release.</figcaption>
+</figure>
+
+
 `deploy/k8s` holds plain manifests: a namespace with the restricted Pod Security level, the
 ConfigMap, the registry volume, a migration Job that runs before each new release starts (it
 holds no key, does not mount the registry volume, and keeps its verified copy of the public
