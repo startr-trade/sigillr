@@ -82,8 +82,10 @@ fn release_image_is_multi_platform_from_native_binaries() {
             steps(&image.body)
                 .iter()
                 .any(|s| s.contains("actions/download-artifact@")
-                    && s.contains(&format!("name: image-binary-{arch}\n"))
-                    && s.contains(&format!("path: prebuilt/{arch}\n"))),
+                    && s.lines()
+                        .any(|l| l.trim() == format!("name: image-binary-{arch}"))
+                    && s.lines()
+                        .any(|l| l.trim() == format!("path: prebuilt/{arch}"))),
             "the image job downloads image-binary-{arch} into prebuilt/{arch}"
         );
     }
