@@ -349,3 +349,6 @@ The guide is built with [mdBook](https://rust-lang.github.io/mdBook/) (`make doc
 `mdbook build docs/guide`) and published to GitHub Pages by `.github/workflows/docs.yml`. GitHub
 Pages must be enabled once for the repository: Settings, Pages, Source "GitHub Actions". That
 switch belongs to the repository owner.
+
+The guide is served at `https://sigillr.startr.trade`, at the root of that host. For that reason
+`site-url` in `docs/guide/book.toml` must stay `/`.

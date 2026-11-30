@@ -568,3 +568,59 @@ fn guide_pages_describe_the_working_release() {
         assert!(!cites_question, "{page} cites an internal question number");
     }
 }
+
+fn guide_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("guide folder is readable") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == "releases") {
+                continue;
+            }
+            guide_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "md") {
+            out.push(path);
+        }
+    }
+}
+
+/// DEF-011 R-1: the guide's site URL is the root of the host that serves it, and no page links to
+/// the old `/sigillr/` path.
+#[test]
+fn guide_site_url_is_the_host_root() {
+    let book: toml::Value =
+        toml::from_str(&read("docs/guide/book.toml")).expect("book.toml parses");
+    let site_url = book["output"]["html"]["site-url"]
+        .as_str()
+        .expect("output.html.site-url is a string");
+    assert_eq!(site_url, "/", "site-url is the root of the host");
+
+    let mut files = Vec::new();
+    guide_files(&repo_root().join("docs/guide"), &mut files);
+    assert!(!files.is_empty(), "the guide has pages");
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("page is readable");
+        let mut in_code = false;
+        for (n, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("```") {
+                in_code = !in_code;
+            }
+            if in_code {
+                continue;
+            }
+            // Link targets are written `](target)`; code spans sit between backticks.
+            let mut rest = line;
+            while let Some(i) = rest.find("](") {
+                let after = &rest[i + 2..];
+                let end = after.find(')').unwrap_or(after.len());
+                let target = &after[..end];
+                assert!(
+                    !target.contains("/sigillr/") || target.contains("startr-trade/sigillr"),
+                    "{}:{} links to the old /sigillr/ path: {target}",
+                    file.display(),
+                    n + 1
+                );
+                rest = &after[end..];
+            }
+        }
+    }
+}
