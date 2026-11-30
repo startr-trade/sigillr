@@ -121,6 +121,98 @@ jobs:
       - name: make test
         run: make test
 
+  # FTR-023: the workspace tests and the PostgreSQL tests on an arm64 Linux runner, so a fault only
+  # ARM shows is found before a release. It builds the test programs once (`make test-archive`) and
+  # runs both sets from the archives; it needs no other job and is not part of the `make ci` mirror
+  # (`make ci` runs on the developer's own processor).
+  test-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SIGILLR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: rustup show
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: mdbook,cargo-nextest,cargo-deny
+      # install-action cannot install actionlint; use the lint job's pinned script.
+      - name: install actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+          pwd >> "$GITHUB_PATH"
+      # FTR-001: the audit sink's object store; the harness (crates/sigillr-audit/tests/support/
+      # versitygw.rs) starts it with the docker CLI, by this digest (versitygw v1.11.0).
+      - name: docker pull versitygw
+        run: docker pull versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+      # DEF-018: pg_dump refuses a server newer than itself, and the runner's own client is older
+      # than the service above. The client's major version equals the service image's.
+      - name: PostgreSQL 17 client (pg_dump must not be older than the service)
+        run: |
+          if [ ! -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-common
+          fi
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/pg_dump --version
+      - name: make test-archive
+        run: make test-archive
+      - name: make test
+        run: make test
+      - name: make test-pg
+        run: make test-pg
+
+  # FTR-023 T1: a probe of GitHub's hosted arm64 runner for this repository and the tools the arm64
+  # jobs use. It fails on the arm leg unless the processor is aarch64, and prints each tool's
+  # version (or that it is missing). Removed once its first run on main has been read.
+  arm64-runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: the processor
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          uname -m
+          if [ "$OS" = ubuntu-24.04-arm ]; then test "$(uname -m)" = aarch64; fi
+      - name: the tools
+        run: |
+          rustup --version
+          docker version
+          strip --version
+          jq --version
+          if command -v skopeo >/dev/null 2>&1; then skopeo --version; fi
+          command -v skopeo || echo "no skopeo"
+          test -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh || echo "no PGDG script"
+
   # The PostgreSQL tests (FEAT-012): the `#[ignore]`d tests run against a service container.
   integration:
     needs: test
@@ -165,11 +257,11 @@ jobs:
       # than the service above. The client's major version equals the service image's.
       - name: PostgreSQL 17 client (pg_dump must not be older than the service)
         run: |
-          if [ -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh ]; then
-            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          else
+          if [ ! -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh ]; then
             sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-common
           fi
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-17
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
           /usr/lib/postgresql/17/bin/pg_dump --version

@@ -6,6 +6,7 @@
 //! sealing secrets at rest ([`seal`], and [`seal_transit`] for a Transit KMS).
 
 pub mod cert;
+pub mod cpu;
 pub mod crypto;
 pub mod fingerprint;
 pub mod provider;

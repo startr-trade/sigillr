@@ -31,3 +31,6 @@ state_encryption_configured   = false
 # }
 # registry_volume_size   = "50Gi"
 # registry_storage_class = "oci-bv"
+
+# Place Sigillr's pods on nodes with these labels; empty (the default) means any node.
+# node_selector = { "kubernetes.io/arch" = "arm64" }

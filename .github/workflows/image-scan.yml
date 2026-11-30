@@ -23,7 +23,12 @@ permissions:
   contents: read
 
 jobs:
+  # FTR-023: each platform's image of the release, on its own.
   scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -76,12 +81,38 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: trivy image over the published image
+      # The release's image is an index of linux/amd64 and linux/arm64 (FTR-023), or a single
+      # linux/amd64 image (0.2.0 and earlier): take this leg's platform by digest.
+      - name: platform image
+        id: platform
         if: steps.exists.outputs.found == 'true'
+        shell: bash
+        env:
+          REF: ${{ steps.latest.outputs.ref }}
+          TAG: ${{ steps.latest.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="${REF%:*}"
+          raw="$(skopeo inspect --raw "docker://${REF}")"
+          if jq -e 'has("manifests")' <<<"$raw" >/dev/null; then
+            digest="$(jq -r --arg arch "$ARCH" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else empty end' <<<"$raw")"
+            if [ -z "$digest" ]; then
+              echo "release ${TAG}'s image index has no single linux/${ARCH} entry"
+              exit 1
+            fi
+          elif [ "$ARCH" = amd64 ]; then
+            digest="sha256:$(printf '%s' "$raw" | sha256sum | cut -d' ' -f1)"
+          else
+            echo "::notice::release ${TAG} has no linux/${ARCH} image; nothing to scan"
+            exit 0
+          fi
+          echo "ref=${image}@${digest}" >> "$GITHUB_OUTPUT"
+      - name: trivy image over the published image
+        if: steps.exists.outputs.found == 'true' && steps.platform.outputs.ref != ''
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ steps.latest.outputs.ref }}
+          image-ref: ${{ steps.platform.outputs.ref }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"

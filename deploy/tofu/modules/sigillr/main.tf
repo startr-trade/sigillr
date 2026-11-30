@@ -108,8 +108,19 @@ locals {
     spec = merge(local.doc["pvc"].spec, var.registry_storage_class == "" ? {} : { storageClassName = var.registry_storage_class })
   })
 
+  # FTR-023: the server's and the Jobs' pods go where var.node_selector says; empty leaves every
+  # document as it is. Both branches go through yamlencode, because OpenTofu refuses a conditional
+  # whose two object types differ.
+  # The development registry-init Job is placed too, when dev_postgres makes it (local.dev_files).
+  placed_docs = concat(["deployment", "migrate-job"], local.dev_files)
+  placed = { for name, d in local.doc : name => yamldecode(
+    length(var.node_selector) == 0 || !contains(local.placed_docs, name) ? yamlencode(d) :
+    yamlencode(merge(d, { spec = merge(d.spec, { template = merge(d.spec.template, {
+    spec = merge(d.spec.template.spec, { nodeSelector = var.node_selector }) }) }) }))
+  ) }
+
   # Development only: empty unless dev_postgres is on.
-  registry_init = [for n in local.dev_files : local.doc[n]]
+  registry_init = [for n in local.dev_files : local.placed[n]]
 
   configmap = merge(local.doc["configmap"], {
     # DEF-027: the Transit rows on top.
@@ -255,7 +266,7 @@ resource "kubernetes_manifest" "registry_init" {
 
 # The Job's name carries the release; it must complete before the new version rolls out.
 resource "kubernetes_manifest" "migrate" {
-  manifest = local.doc["migrate-job"]
+  manifest = local.placed["migrate-job"]
   # The Job controller adds its own labels and selector.
   computed_fields = ["metadata.labels", "metadata.annotations", "spec.selector", "spec.template.metadata.labels"]
 
@@ -282,7 +293,7 @@ resource "kubernetes_manifest" "migrate" {
 }
 
 resource "kubernetes_manifest" "deployment" {
-  manifest   = local.doc["deployment"]
+  manifest   = local.placed["deployment"]
   depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao]
 }
 

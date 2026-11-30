@@ -12,3 +12,5 @@ deploy/quickstart/state/
 # The screenshot tool's build output and its quickstart state (FTR-021)
 /tools/screenshots/target
 /tools/screenshots/state
+# Per-platform binaries for a local multi-platform image build (FTR-023)
+/prebuilt/

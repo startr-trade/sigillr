@@ -89,11 +89,32 @@ const PLANNED: &str = "Commands arrive in later releases: lookup (check a key or
 /// The exit code for a refused configuration (EX_CONFIG).
 pub const EXIT_CONFIG: u8 = 78;
 
+/// The exit code for a processor the TLS library cannot use (EX_UNAVAILABLE).
+pub const EXIT_UNAVAILABLE: u8 = 69;
+
+/// Turns a failed CPU check into the refusal at start: the message on standard error and exit 69.
+fn refuse_unsupported_cpu(
+    check: Result<(), sigillr_pki::cpu::MissingCpuFeatures>,
+) -> Option<ExitCode> {
+    match check {
+        Ok(()) => None,
+        Err(e) => {
+            eprintln!("{e}");
+            Some(ExitCode::from(EXIT_UNAVAILABLE))
+        }
+    }
+}
+
 /// Parses the command line and runs the chosen command.
 ///
 /// clap handles `--version`, `--help` and argument errors itself (exit 0 or 2).
 pub fn run() -> ExitCode {
     let cli = <Cli as clap::Parser>::parse();
+    // Every command may open TLS: refuse a processor graviola cannot use before anything is
+    // read, opened or bound (after parse, so --help and --version still answer).
+    if let Some(code) = refuse_unsupported_cpu(sigillr_pki::cpu::check()) {
+        return code;
+    }
     match cli.command {
         None => ExitCode::SUCCESS,
         Some(Command::Serve) => serve(),
@@ -251,4 +272,30 @@ pub(crate) fn init_logging(log: &crate::config::LogConfig) {
 #[cfg(test)]
 pub(crate) fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_refuses_a_processor_without_tls_features() {
+        let refused = refuse_unsupported_cpu(Err(sigillr_pki::cpu::MissingCpuFeatures {
+            missing: vec!["aes"],
+        }));
+        assert_eq!(refused, Some(ExitCode::from(EXIT_UNAVAILABLE)));
+        assert_eq!(EXIT_UNAVAILABLE, 69);
+        assert_eq!(refuse_unsupported_cpu(Ok(())), None);
+
+        // The check runs in run() before its match on the command.
+        let src = include_str!("cli.rs");
+        let body = &src[src.find("pub fn run() -> ExitCode {").expect("run()")..];
+        let call = body
+            .find("refuse_unsupported_cpu(sigillr_pki::cpu::check())")
+            .expect("run() calls the CPU check");
+        let dispatch = body
+            .find("match cli.command")
+            .expect("run() matches the command");
+        assert!(call < dispatch, "the CPU check comes before the match");
+    }
 }

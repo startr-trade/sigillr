@@ -1237,7 +1237,8 @@ fn audit_sink_manifests_name_secret_settings_and_spool() {
 
 /// DEF-019 R-1. The release's `image-scan` job unpacks the OCI archive into a folder before the
 /// first Trivy step, and every Trivy step reads that folder: Trivy takes a `.tar` as a
-/// `docker save` archive and cannot open an OCI archive.
+/// `docker save` archive and cannot open an OCI archive. FTR-023: the folder is made by
+/// `skopeo copy … oci:sigillr-image-oci`, which takes the leg's platform out of the index.
 #[test]
 fn release_image_scan_reads_unpacked_oci_archive() {
     let text = read(".github/workflows/release.yml");
@@ -1245,8 +1246,21 @@ fn release_image_scan_reads_unpacked_oci_archive() {
     let scan = job(&jobs, "image-scan");
     let unpack = scan
         .body
-        .find("tar -xf sigillr-image.tar -C sigillr-image-oci")
-        .expect("image-scan unpacks sigillr-image.tar into sigillr-image-oci");
+        .lines()
+        .position(|l| {
+            let t = l.trim();
+            t.starts_with("run: skopeo copy ")
+                && t.contains(" oci-archive:sigillr-image.tar ")
+                && t.ends_with(" oci:sigillr-image-oci")
+        })
+        .map(|i| {
+            scan.body
+                .lines()
+                .take(i)
+                .map(|l| l.len() + 1)
+                .sum::<usize>()
+        })
+        .expect("image-scan makes sigillr-image-oci out of sigillr-image.tar");
     let first_trivy = scan
         .body
         .find("aquasecurity/trivy-action@")
@@ -1284,8 +1298,8 @@ fn release_image_scan_reads_unpacked_oci_archive() {
 
 /// DEF-019 R-2. The runtime stage is built on the distroless base without OpenSSL; the one library
 /// the binary loads beyond the C library, `libgcc_s.so.1`, is copied from the builder with its
-/// Debian package record, so the scan checks it; and the release builds for linux/amd64 only, which
-/// the copied path assumes.
+/// Debian package record, so the scan checks it. FTR-023: the library lands at the built platform's
+/// own library path (`COPY --from=bin /out/lib/ /lib/`), so no platform is assumed.
 #[test]
 fn runtime_image_has_no_openssl_and_records_libgcc() {
     let ins = instructions(&read("Dockerfile"));
@@ -1300,7 +1314,7 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         runtime[0]
     );
     for copy in [
-        "COPY --from=bin /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
+        "COPY --from=bin /out/lib/ /lib/",
         "COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
     ] {
         assert!(
@@ -1311,20 +1325,89 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
     // MNT-007: the runtime stage's source is `${BIN}`, which defaults to the stage that builds.
     let builder = ins[..last_from].join("\n");
     assert!(
-        builder.contains("cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1")
+        builder.contains(r#"cp "/lib/$triple/libgcc_s.so.1" "/out/lib/$triple/""#)
             && builder.contains("dpkg-query -s libgcc-s1 > /out/libgcc-s1.status"),
         "the builder stage writes the library and its package record to /out"
     );
-    let release = read(".github/workflows/release.yml");
-    let platforms: Vec<&str> = release
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| l.strip_prefix("platforms:"))
-        .map(str::trim)
-        .collect();
+}
+
+/// The instructions of the Dockerfile stage named `name` (its `FROM` line first), up to the next
+/// `FROM`.
+fn stage<'a>(ins: &'a [String], name: &str) -> &'a [String] {
+    let start = ins
+        .iter()
+        .position(|l| l.starts_with("FROM ") && l.ends_with(&format!(" AS {name}")))
+        .unwrap_or_else(|| panic!("the Dockerfile has no `{name}` stage"));
+    let end = ins[start + 1..]
+        .iter()
+        .position(|l| l.starts_with("FROM "))
+        .map_or(ins.len(), |e| start + 1 + e);
+    &ins[start..end]
+}
+
+/// FTR-023 R-4. Each platform's image takes `libgcc_s.so.1` and its package record from that
+/// platform's own builder, at that platform's library path: the builder and the release's Debian
+/// build ask `gcc -print-multiarch` for the folder, the runtime stage copies the whole `lib/` tree,
+/// and the Dockerfile names no processor anywhere.
+#[test]
+fn runtime_image_takes_libgcc_from_the_built_platform() {
+    let text = read("Dockerfile");
+    let ins = instructions(&text);
+    let builder = stage(&ins, "builder").join("\n");
     assert!(
-        !platforms.is_empty() && platforms.iter().all(|p| *p == "linux/amd64"),
-        "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
+        builder.contains(r#"triple="$(gcc -print-multiarch)""#)
+            && builder.contains(r#"mkdir -p "/out/lib/$triple""#)
+            && builder.contains(r#"cp "/lib/$triple/libgcc_s.so.1" "/out/lib/$triple/""#),
+        "the builder copies libgcc_s.so.1 from its own multiarch folder"
+    );
+    assert!(
+        stage(&ins, "runtime")
+            .iter()
+            .any(|l| l == "COPY --from=bin /out/lib/ /lib/"),
+        "the runtime stage copies /out/lib/ into /lib/"
+    );
+    for (i, line) in text.lines().enumerate() {
+        for word in ["x86_64-linux-gnu", "aarch64-linux-gnu", "amd64", "arm64"] {
+            assert!(
+                !line.contains(word),
+                "Dockerfile line {} names `{word}`: {line}",
+                i + 1
+            );
+        }
+    }
+    let release = read(".github/workflows/release.yml");
+    let jobs = jobs(&release);
+    let build = &job(&jobs, "build").body;
+    let step = build
+        .find("name: build (Debian builder)")
+        .expect("the build job has the `build (Debian builder)` step");
+    let rest = &build[step..];
+    let end = rest[1..].find("- name:").map_or(rest.len(), |e| e + 1);
+    assert!(
+        rest[..end].contains(r#"triple="$(gcc -print-multiarch)""#)
+            && rest[..end].contains(r#"cp "/lib/$triple/libgcc_s.so.1""#)
+            && rest[..end].contains("dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status"),
+        "the release's Debian build takes the library from its own multiarch folder"
+    );
+}
+
+/// FTR-023 R-1. Assembling the image runs no instruction of any platform: the stages
+/// `bin-prebuilt`, `bin` and `runtime` hold no `RUN`, and `bin-prebuilt` takes the platform's
+/// folder by `TARGETARCH`, so a multi-platform build on one processor needs no emulator.
+#[test]
+fn image_assembly_runs_no_instruction() {
+    let ins = instructions(&read("Dockerfile"));
+    for name in ["bin-prebuilt", "bin", "runtime"] {
+        let runs: Vec<&String> = stage(&ins, name)
+            .iter()
+            .filter(|l| l.starts_with("RUN "))
+            .collect();
+        assert!(runs.is_empty(), "stage `{name}` runs {runs:?}");
+    }
+    assert_eq!(
+        &stage(&ins, "bin-prebuilt")[1..],
+        ["ARG TARGETARCH", "COPY prebuilt/${TARGETARCH}/ /out/"],
+        "bin-prebuilt takes prebuilt/<TARGETARCH>/"
     );
 }
 
@@ -1351,10 +1434,9 @@ fn image_copies_the_prebuilt_binary() {
         .iter()
         .position(|l| l == "FROM scratch AS bin-prebuilt")
         .expect("a `bin-prebuilt` stage");
-    assert_eq!(
-        ins[prebuilt + 1],
-        "COPY prebuilt/sigillr prebuilt/libgcc_s.so.1 prebuilt/libgcc-s1.status /out/"
-    );
+    // FTR-023: one folder per platform, chosen by TARGETARCH.
+    assert_eq!(ins[prebuilt + 1], "ARG TARGETARCH");
+    assert_eq!(ins[prebuilt + 2], "COPY prebuilt/${TARGETARCH}/ /out/");
     let last_from = ins.iter().rposition(|l| l.starts_with("FROM ")).unwrap();
     assert!(
         prebuilt < last_from,
@@ -1385,10 +1467,15 @@ fn image_copies_the_prebuilt_binary() {
         image.body.contains("BIN=bin-prebuilt"),
         "the image job passes BIN=bin-prebuilt"
     );
-    assert!(
-        image.body.contains("name: image-binary") && image.body.contains("path: prebuilt"),
-        "the image job downloads image-binary into prebuilt/"
-    );
+    // FTR-023: one download per platform, into that platform's folder.
+    for arch in ["amd64", "arm64"] {
+        assert!(
+            image.body.contains(&format!(
+                "          name: image-binary-{arch}\n          path: prebuilt/{arch}\n"
+            )),
+            "the image job downloads image-binary-{arch} into prebuilt/{arch}"
+        );
+    }
     assert!(
         !image.body.contains("cargo build") && !image.body.contains("rustup"),
         "the image job compiles nothing"
