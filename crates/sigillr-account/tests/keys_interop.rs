@@ -52,7 +52,6 @@ fn path(p: &Path) -> &str {
 }
 
 #[test]
-#[ignore = "runs the real ssh-keygen: heavy tier (--ignored)"]
 fn interop_ssh_keygen_signatures_verify() {
     let dir = TempDir::new();
     let msg = dir.0.join("sigillr-challenge.txt");
