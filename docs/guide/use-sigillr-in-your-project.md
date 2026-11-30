@@ -2,6 +2,15 @@
 
 Sigillr tells you which public key belongs to which pseudonym, in the open, with no email address collected.
 
+| | |
+|---|---|
+| **Who** | Someone who accepts keys or signatures in a project and wants to know whose they are. |
+| **What** | A lookup that returns the bound user_id and the key's status, a client library, and a verified copy of the registry. |
+| **When** | At the moment your project accepts a key or a signature. |
+| **Where** | The lookup answers from the public instance; a copy of the registry can live in your project. |
+| **Why** | No email addresses are collected. Limit: an answer says a key is bound to a pseudonym, not who the person is. |
+| **How** | One lookup call: `GET /v1/keys/{fingerprint}`, no login. |
+
 ## What you get
 
 - A public answer to "whose key is this?": the user_id, the status (active, revoked or expired) and the history of the binding.
