@@ -112,7 +112,7 @@ variable "generated_secret_name" {
 }
 
 variable "transit_addr" {
-  description = "The Transit engine's https:// address (OpenBao or Vault), for two-factor, recovery codes and passkeys; empty means none (a plan-time warning says so)."
+  description = "The Transit engine's https address (OpenBao or Vault), for two-factor, recovery codes and passkeys; empty means none (a plan-time warning says so)."
   type        = string
   default     = ""
 }

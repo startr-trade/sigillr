@@ -527,7 +527,11 @@ fn k8s_manifests_meet_baseline() {
     // the module applies it; the development PostgreSQL authenticates with SCRAM-SHA-256.
     let policies: Vec<&(String, String)> = docs
         .iter()
-        .filter(|(_, d)| kind_of(d) == Some("NetworkPolicy"))
+        // DEF-027 T13: the public OpenBao's own policy (deploy/k8s/openbao) guards OpenBao, not
+        // PostgreSQL.
+        .filter(|(p, d)| {
+            kind_of(d) == Some("NetworkPolicy") && !p.starts_with("deploy/k8s/openbao/")
+        })
         .collect();
     assert_eq!(
         policies.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
