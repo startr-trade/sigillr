@@ -170,6 +170,18 @@ impl CertClient {
         self.send(req).await
     }
 
+    /// `DELETE path`, asking for JSON, with `headers` (none: a command-line client).
+    pub async fn delete_with(&self, path: &str, headers: &[(&str, &str)]) -> Answer {
+        let mut req = self
+            .http
+            .delete(self.url(path))
+            .header(ACCEPT, "application/json");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        self.send(req).await
+    }
+
     /// This client's origin, `https://<certificate host>:<port>`, as a browser names it.
     pub fn origin(&self) -> &str {
         &self.base

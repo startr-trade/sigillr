@@ -52,6 +52,7 @@
 <li><a class="font-semibold text-seal underline" href="/me/2fa">Two-factor</a><p class="mt-1 text-sm">A one-time code from an authenticator app, with recovery codes, to recover your identity if you lose your certificate.</p></li>
 <li><a class="font-semibold text-seal underline" href="/me/passkeys">Passkeys</a><p class="mt-1 text-sm">A passkey can recover your identity instead of a code. It stays in this instance's private store, not in the public registry.</p></li>
 <li><a class="font-semibold text-seal underline" href="/me/signing-keys">Signing keys</a><p class="mt-1 text-sm">SSH keys that sign your commits and files, so that verifiers can find your identity from a signature.</p></li>
+<li><a class="font-semibold text-seal underline" href="/me/authorisations">Authorised services</a><p class="mt-1 text-sm">The services you let log you in with your identity. You can see and revoke them here; they stay in this instance's private store, not in the public registry.</p></li>
 </ul>
 <form method="post" action="/me/keys/tickets" class="mt-6">
 <input type="hidden" name="csrf" value="{{ open_csrf }}">
