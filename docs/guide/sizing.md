@@ -64,6 +64,8 @@ cannot be taken back.
 | Job `registry-init` (development only) | 50m / none | 64Mi / 256Mi | one commit |
 | PostgreSQL 17 (yours, in the namespace) | 500m / none | 256Mi / 1Gi | about 0.75 ms of CPU per lookup; 53–70 MiB working set |
 | OpenBao (Transit) | 50m / none | 64Mi / 256Mi | 13 ms per seal |
+| Deployment `sigillr-audit-store` (`audit_store`, 1 replica, `Recreate`) | 50m / none | 64Mi / 256Mi | versitygw, about 11 MiB when idle; at most one 1 MiB upload per batch |
+| Job `sigillr-audit-store-init` (each release, seconds) | 50m + 10m / none | 32Mi + 16Mi / 128Mi | one `init-bucket` run and the store's two users |
 | otel-lgtm (`observability_lgtm`) | 200m / none | 512Mi / 1Gi | Grafana's all-in-one metrics stack; a 50Gi claim |
 | Measurement pods (only during a run) | as `deploy/measure` sets them | | |
 
@@ -79,6 +81,13 @@ cannot be taken back.
   about 180,000 identities at 18 loose files each: watch `df -i` on the volume until packing is
   deployed (F-19).
 - **PostgreSQL volume:** 50Gi on `oci-bv`; about 20 KB per identity across both databases.
+- **Audit store volume** (`audit_store`): the module's default is 50Gi (`audit_store_volume_size`);
+  the public instance uses **200Gi** on `oci-bv`. The store keeps one file per object, so inodes
+  bound it before bytes do. With the store on, the module sets `SIGILLR_AUDIT_BATCH_MAX_AGE` to
+  60 s: at most 1,440 objects a day, about 6.3 years of objects on 50Gi (ext4's one inode per
+  16 KiB, about 3.3 M inodes), and four times that on 200Gi, which outlasts the seven-year
+  retention. Watch `df -i /vgw` in the store's pod
+  ([the audit store in the namespace](running.md#the-audit-store-in-the-namespace)).
 
 The OpenTofu module takes this sizing as variables. Their defaults are the shipped manifests'
 values, so an apply without them changes nothing:
@@ -89,6 +98,9 @@ values, so an apply without them changes nothing:
 | `migrate_resources` | requests 100m / 128Mi, limit 512Mi | the same |
 | `registry_volume_size` | `1Gi` | `50Gi` |
 | `registry_storage_class` | `""` (the cluster's default) | `oci-bv` |
+| `audit_store_resources` | requests 50m / 64Mi, limit 256Mi | the same |
+| `audit_store_volume_size` | `50Gi` | `200Gi` |
+| `audit_store_storage_class` | `""` (the cluster's default) | `oci-bv` |
 
 `deploy/tofu/envs/example/terraform.tfvars.example` has the measured values as a commented
 block. `observability_lgtm = true` runs otel-lgtm in the namespace and sends the service's

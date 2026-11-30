@@ -753,7 +753,8 @@ volume snapshots also work where the cluster has the snapshot controller.
 **Sizing.** The store requests 50m CPU and 64Mi memory, with a 256Mi memory limit and no CPU
 limit (`audit_store_resources`); it uses about 11 MiB when idle. The set-up Job runs for seconds at
 each release. With batches closing after 60 s, the worst case is 1,440 objects a day: about 6.3
-years of objects on 50Gi of ext4, so the public instance uses 200Gi to hold its seven years.
+years of objects on 50Gi of ext4, so the public instance uses 200Gi to hold its seven years
+([Sizing](sizing.md)).
 
 To remove the store on purpose, first take the claim out of OpenTofu's state
 (`tofu state rm 'module.sigillr.kubernetes_manifest.audit_store_pvc[0]'`), then turn `audit_store`
