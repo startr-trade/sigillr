@@ -420,9 +420,11 @@ impl TlsListener {
     }
 }
 
-/// The router as a hyper service that gives every request `info` as an extension.
+/// The router as a hyper service that gives every request `info` and the peer's address
+/// ([`ClientAddr`](sigillr_api::ratelimit::ClientAddr), FEAT-048) as extensions.
 fn connection_service(
     info: ConnInfo,
+    peer: std::net::IpAddr,
     router: Router,
 ) -> TowerToHyperService<
     impl tower::Service<
@@ -434,6 +436,8 @@ fn connection_service(
 > {
     TowerToHyperService::new(router.map_request(move |mut req: http::Request<Incoming>| {
         req.extensions_mut().insert(info.clone());
+        req.extensions_mut()
+            .insert(sigillr_api::ratelimit::ClientAddr(peer));
         req
     }))
 }
@@ -522,7 +526,7 @@ pub async fn serve_with_grace(
                     let builder = auto::Builder::new(TokioExecutor::new());
                     let conn = builder.serve_connection_with_upgrades(
                         TokioIo::new(stream),
-                        connection_service(info, router),
+                        connection_service(info, peer.ip(), router),
                     );
                     if let Err(e) = watcher.watch(conn.into_owned()).await {
                         tracing::debug!(error = %e, "connection ended with an error");

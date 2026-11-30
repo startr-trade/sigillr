@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path};
+use axum::handler::Handler;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::{StatusCode, header};
@@ -50,6 +51,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The recorders (FEAT-024).
     pub metrics: Metrics,
+    /// The process's one rate limiter (FEAT-048).
+    pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
     /// The two hosts' origins, so a page can link to the other host (FTR-019).
     pub origins: Origins,
 }
@@ -71,11 +74,14 @@ pub struct Origins {
 /// GET and HEAD is refused 503 `audit_unavailable`.
 pub fn cert_host_routes(state: AppState) -> Router {
     let audit = Arc::clone(&state.account.audit);
+    let limiter = Arc::clone(&state.limiter);
+    let limit = move |class| sigillr_api::ratelimit::layer(Arc::clone(&limiter), class);
     Router::new()
         .route("/", get(pages::home::index))
         .route(
             "/signup",
-            get(pages::signup::show).post(pages::signup::submit),
+            get(pages::signup::show)
+                .post(pages::signup::submit.layer(limit(sigillr_api::ratelimit::Class::Signup))),
         )
         .route("/me", get(pages::me::show))
         .route("/me/2fa", get(pages::two_factor::show))
@@ -130,6 +136,39 @@ pub fn cert_host_routes(state: AppState) -> Router {
             post(pages::signing_keys::issue),
         )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
+        .route(
+            "/report",
+            get(pages::moderation::report_form).post(
+                pages::moderation::report_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Report)),
+            ),
+        )
+        .route(
+            "/appeal",
+            get(pages::moderation::appeal_form).post(
+                pages::moderation::appeal_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Appeal)),
+            ),
+        )
+        .route(
+            "/appeal/status",
+            get(pages::moderation::status_form).post(
+                pages::moderation::status_submit
+                    .layer(limit(sigillr_api::ratelimit::Class::Appeal)),
+            ),
+        )
+        .route(
+            "/v1/reports",
+            post(api::moderation::file_report.layer(limit(sigillr_api::ratelimit::Class::Report))),
+        )
+        .route(
+            "/v1/appeals",
+            post(api::moderation::file_appeal.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
+        )
+        .route(
+            "/v1/appeals/{appeal_id}",
+            get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
@@ -172,7 +211,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/passkey.js"),
     ),
-    // FTR-020: the copy buttons (same origin; the CSP is unchanged).
+    // FTR-020 and FEAT-048: the copy buttons (same origin; the CSP is unchanged).
     (
         "copy.js",
         "text/javascript; charset=utf-8",
@@ -503,7 +542,9 @@ pub(crate) mod tests {
                     .rfind(char::is_whitespace)
                     .map_or(before, |s| &before[s + 1..]);
                 let attr = attr.split('=').next().unwrap_or_default();
-                if !["name", "id", "for", "action"].contains(&attr) {
+                // an <option>'s value is what the form submits, never shown (FEAT-048's appeal)
+                let option_value = attr == "value" && chunk.starts_with("<option");
+                if !["name", "id", "for", "action"].contains(&attr) && !option_value {
                     found.push(chunk.to_owned());
                 }
             }
@@ -527,6 +568,8 @@ pub(crate) mod tests {
         assert!(visible_user_id(r#"<label for="user_id">User ID</label><input id="user_id" name="user_id" value="{{ user_id }}"><code>user_id</code>"#).is_empty());
         assert_eq!(visible_user_id("<label>user_id</label>").len(), 1);
         assert_eq!(visible_user_id(r#"<input placeholder="user_id">"#).len(), 1);
+        assert!(visible_user_id(r#"<option value="user_id">User ID</option>"#).is_empty());
+        assert_eq!(visible_user_id(r#"<input value="user_id">"#).len(), 1);
         let signup = include_str!("../templates/signup.html");
         assert!(signup.contains(">User ID</label>"));
     }

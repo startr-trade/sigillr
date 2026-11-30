@@ -136,3 +136,22 @@ fn release_index_has_no_stale_text() {
         "releases/README.md still says there is no release yet"
     );
 }
+
+/// FEAT-048 R-3: the guide's "Use" part links the page on reporting and appeals.
+#[test]
+fn guide_lists_reporting_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    assert!(
+        link_targets(use_part).iter().any(|t| t == "reporting.md"),
+        "the \"Use\" part of SUMMARY.md does not link reporting.md"
+    );
+    let page = read("docs/guide/reporting.md");
+    assert!(page.starts_with("# Reporting and appeals"));
+    for must in ["/report", "/appeal", "token", "sigillr moderation"] {
+        assert!(page.contains(must), "reporting.md does not mention {must}");
+    }
+}

@@ -61,14 +61,25 @@ fn ack_detail(version: u32) -> Mapping {
 /// brought up to it.
 pub async fn publish_new(
     d: &AccountDeps,
+    reg: Register,
+    ack: Option<&NoticeAck>,
+) -> Result<Committed, PublishError> {
+    publish_new_with(d, reg, ack, sigillr_store::Allow::default()).await
+}
+
+/// [`publish_new`] with the name rules an upheld appeal overrode (FEAT-048), which the
+/// registry's own check at the commit skips too.
+pub async fn publish_new_with(
+    d: &AccountDeps,
     mut reg: Register,
     ack: Option<&NoticeAck>,
+    allow: sigillr_store::Allow,
 ) -> Result<Committed, PublishError> {
     notice::require(None, ack)?;
     reg.notice_version = Some(CURRENT.version);
     let registry = std::sync::Arc::clone(&d.registry);
     let now = d.clock.now();
-    let committed = blocking(move || registry.register(reg, now)).await?;
+    let committed = blocking(move || registry.register_allowing(reg, now, allow)).await?;
     d.index_to(&committed).await;
     Ok(committed)
 }

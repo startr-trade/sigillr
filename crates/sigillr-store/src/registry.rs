@@ -50,6 +50,16 @@ pub struct RegistryConfig {
     pub gc_every: u32,
 }
 
+/// The name rules an upheld appeal overrides for one registration (FEAT-048): at most one
+/// refusal reason per field. The default allows nothing, which is [`Registry::register`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Allow {
+    /// The rule the user_id may break.
+    pub user_id: Option<names::Reason>,
+    /// The rule the pseudonym may break.
+    pub pseudonym: Option<names::Reason>,
+}
+
 /// A registration request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Register {
@@ -496,6 +506,18 @@ impl Registry {
     /// (self-asserted, R-2), the key file, the fingerprint file, op 1 `acknowledge` when
     /// `notice_version` is given, and the `bind` op with its signature.
     pub fn register(&self, req: Register, now: OffsetDateTime) -> Result<Committed, StoreError> {
+        self.register_allowing(req, now, Allow::default())
+    }
+
+    /// [`Registry::register`], with the one name rule per field that an upheld appeal
+    /// overrode skipped (FEAT-048); every other rule still applies, and hidden characters and
+    /// the user_id grammar are never skipped.
+    pub fn register_allowing(
+        &self,
+        req: Register,
+        now: OffsetDateTime,
+        allow: Allow,
+    ) -> Result<Committed, StoreError> {
         let Register {
             user_id,
             kind,
@@ -505,9 +527,19 @@ impl Registry {
             notice_version,
         } = req;
         // the naming rules of FEAT-013: an email-like or otherwise refused name never reaches git
-        let user_id = names::check_user_id(user_id.as_str()).map_err(StoreError::NameRefused)?;
+        let user_id = match &allow.user_id {
+            Some(r) => names::check_user_id_allowing(user_id.as_str(), r),
+            None => names::check_user_id(user_id.as_str()),
+        }
+        .map_err(StoreError::NameRefused)?;
         let pseudonym = match pseudonym {
-            Some(p) => Some(names::check_pseudonym(p.as_str()).map_err(StoreError::NameRefused)?),
+            Some(p) => Some(
+                match &allow.pseudonym {
+                    Some(r) => names::check_pseudonym_allowing(p.as_str(), r),
+                    None => names::check_pseudonym(p.as_str()),
+                }
+                .map_err(StoreError::NameRefused)?,
+            ),
             None => None,
         };
         let uid = user_id.clone();

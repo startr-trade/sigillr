@@ -56,5 +56,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 name = "lookup"
 harness = false
 
+[[bench]]
+name = "ratelimit"
+harness = false
+
 [lints]
 workspace = true

@@ -9,13 +9,14 @@ use sigillr_model::{
     Actor, AuditEvent, CommitId, Issuer, KeyType, KeyUsage, Kind, Subject, UserId, format,
 };
 use sigillr_pki::{CertKind, ClientCert, KeyAlg};
-use sigillr_store::{NewKey, Register, StoreError};
+use sigillr_store::{Allow, NewKey, Register, StoreError};
 
 use crate::AccountDeps;
 use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, Refusal};
+use crate::moderation::{self, ModerationDeps};
 use crate::notice::{self, NoticeAck, NoticeRequired};
-use crate::publish::{PublishError, publish_new};
+use crate::publish::{PublishError, publish_new_with};
 
 /// The sign-up form: what the person types.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,22 +103,79 @@ fn algorithm_name(alg: KeyAlg) -> String {
     }
 }
 
+/// The rule an upheld appeal lets `value` break, if `refusal` is that rule (FEAT-048);
+/// otherwise the refusal itself. A store that cannot be asked keeps the refusal.
+async fn allowance(
+    deps: &AccountDeps,
+    value: &str,
+    refusal: NameError,
+) -> Result<names::Reason, SignUpError> {
+    let m = ModerationDeps::from(deps);
+    match moderation::allowed_name(&m, refusal.field, value, &refusal.reason).await {
+        Ok(true) => Ok(refusal.reason),
+        Ok(false) => Err(SignUpError::Name(refusal)),
+        Err(e) => {
+            tracing::warn!(error = %e, "name allowances unreadable: the refusal stands");
+            Err(SignUpError::Name(refusal))
+        }
+    }
+}
+
+/// Spends the allowances a committed sign-up used. A failure is logged: the identity is
+/// committed, and the unspent allowance ends with its retention.
+async fn spend_allowances(deps: &AccountDeps, form: &SignUp, used: &Allow) {
+    let m = ModerationDeps::from(deps);
+    let mut spend = Vec::new();
+    if used.user_id.is_some() {
+        spend.push((names::Field::UserId, form.user_id.as_str()));
+    }
+    if used.pseudonym.is_some()
+        && let Some(p) = form.pseudonym.as_deref()
+    {
+        spend.push((names::Field::Pseudonym, p.trim()));
+    }
+    for (field, value) in spend {
+        if let Err(e) = moderation::consume_allowance(&m, field, value).await {
+            tracing::warn!(error = %e, "name allowance not spent");
+        }
+    }
+}
+
 /// Registers a new person identity with the checked certificate's key as its first login key.
 ///
 /// Names are checked first (FEAT-013), then the index says whether the key is bound (an
 /// unreachable index refuses with [`Refusal::Unavailable`]), then one registry commit, which
 /// itself refuses a taken user_id or a bound key if a racing sign-up got there first. The
 /// form must carry the acknowledgement of the current permanence notice; the commit goes
-/// through [`publish_new`], which records it first. The index is brought up to the commit
+/// through [`publish_new_with`], which records it first. The index is brought up to the commit
 /// before this returns.
 pub async fn register(
     deps: &AccountDeps,
     cert: CheckedCert,
     form: SignUp,
 ) -> Result<RegisteredIdentity, SignUpError> {
-    let user_id = names::check_user_id(&form.user_id).map_err(SignUpError::Name)?;
+    let mut allow = Allow::default();
+    let user_id = match names::check_user_id(&form.user_id) {
+        Ok(u) => u,
+        Err(r) => {
+            let reason = allowance(deps, &form.user_id, r).await?;
+            let checked =
+                names::check_user_id_allowing(&form.user_id, &reason).map_err(SignUpError::Name)?;
+            allow.user_id = Some(reason);
+            checked
+        }
+    };
     let pseudonym = match form.pseudonym.as_deref().map(str::trim) {
-        Some(p) if !p.is_empty() => Some(names::check_pseudonym(p).map_err(SignUpError::Name)?),
+        Some(p) if !p.is_empty() => Some(match names::check_pseudonym(p) {
+            Ok(p) => p,
+            Err(r) => {
+                let reason = allowance(deps, p, r).await?;
+                let checked =
+                    names::check_pseudonym_allowing(p, &reason).map_err(SignUpError::Name)?;
+                allow.pseudonym = Some(reason);
+                checked
+            }
+        }),
         _ => None,
     };
     let key = new_key(&cert.cert);
@@ -158,7 +216,8 @@ pub async fn register(
         key,
         notice_version: None,
     };
-    let committed = publish_new(deps, req, form.notice.as_ref())
+    let used = allow.clone();
+    let committed = publish_new_with(deps, req, form.notice.as_ref(), allow)
         .await
         .map_err(|e| match e {
             PublishError::NoticeRequired(n) => SignUpError::NoticeRequired(n),
@@ -169,6 +228,8 @@ pub async fn register(
             PublishError::Store(StoreError::NameRefused(r)) => SignUpError::Name(r),
             PublishError::Store(other) => SignUpError::Store(other),
         })?;
+    // An allowance an upheld appeal granted is spent once the commit stands (FEAT-048).
+    spend_allowances(deps, &form, &used).await;
     // The audit gate refused the sign-up before this point if the sink did not accept (FTR-001).
     // The events carry the user_id, the fingerprint, the issuer's kind and the commit, and
     // nothing of the certificate's subject or alternative names (B-078).
