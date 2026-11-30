@@ -9,6 +9,7 @@ This page lists releases and milestones, not dates or promises. The board is the
 
 ## Released
 
+- [v0.2.1](releases/v0.2.1.md)
 - [v0.2.0](releases/v0.2.0.md)
 - [v0.1.1](releases/v0.1.1.md)
 - [v0.1.0](releases/v0.1.0.md)
@@ -17,7 +18,7 @@ This page lists releases and milestones, not dates or promises. The board is the
 
 ### v0.2.1
 
-State: planned
+State: released
 
 #### For a person
 
@@ -66,11 +67,11 @@ Each milestone builds on the one it depends on. The last column lists the releas
 | Milestone | Name | Depends on | Releases |
 |---|---|---|---|
 | MS-001 | Open-source shape and CI | none | v0.1.0 released, v0.1.1 released |
-| MS-002 | Minimum working release | MS-001 | v0.2.0 released, v0.2.1 planned |
-| MS-003 | Authorisations and revocation | MS-002 | v0.2.0 released, v0.2.1 planned, v0.2.2 planned |
+| MS-002 | Minimum working release | MS-001 | v0.2.0 released, v0.2.1 released, v0.2.2 planned |
+| MS-003 | Authorisations and revocation | MS-002 | v0.2.0 released, v0.2.1 released, v0.2.2 planned |
 | MS-004 | Second factor and recovery | MS-003 | v0.2.0 released, v0.2.2 planned |
 | MS-005 | Disable, permanence and certificate education | MS-004 | v0.2.2 planned |
-| MS-006 | Signing keys and interoperability | MS-005 | v0.2.0 released, v0.2.1 planned, v0.2.2 planned |
-| MS-007 | Organisations and the directory | MS-006 | v0.2.1 planned, v0.2.2 planned |
-| MS-008 | Operating the public instance | MS-002 | v0.2.1 planned, v0.2.2 planned |
+| MS-006 | Signing keys and interoperability | MS-005 | v0.2.0 released, v0.2.1 released, v0.2.2 planned |
+| MS-007 | Organisations and the directory | MS-006 | v0.2.1 released, v0.2.2 planned |
+| MS-008 | Operating the public instance | MS-002 | v0.2.1 released, v0.2.2 planned |
 <!-- milestones:end -->

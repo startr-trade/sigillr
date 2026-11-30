@@ -39,12 +39,15 @@ fn tls_rows(ca: &std::path::Path) -> Vec<(String, String)> {
 
 /// Runs the `sigillr` binary with exactly `env`.
 fn sigillr(args: &[&str], env: Vec<(String, String)>) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(args)
-        .env_clear()
-        .envs(env)
-        .output()
-        .expect("sigillr runs")
+    Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(args)
+    .env_clear()
+    .envs(env)
+    .output()
+    .expect("sigillr runs")
 }
 
 fn said(o: &Output) -> String {

@@ -984,7 +984,7 @@ checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "zeroize",
 ]
@@ -2893,7 +2893,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2907,7 +2907,7 @@ dependencies = [
  "fiat-crypto",
  "primefield",
  "primeorder",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2921,7 +2921,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -3124,7 +3124,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.4",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "stringprep",
 ]
 
@@ -3571,7 +3571,7 @@ dependencies = [
  "digest 0.11.3",
  "hmac 0.13.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "signature",
  "zeroize",
 ]
@@ -3894,9 +3894,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -3920,7 +3920,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigillr"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3968,7 +3968,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-account"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4008,7 +4008,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "criterion",
@@ -4045,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-archtest"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -4054,7 +4054,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-audit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "reqwest",
@@ -4103,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-index"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-model"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "gix-hash",
@@ -4145,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-oidc"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-pg"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "deadpool-postgres",
  "rustls",
@@ -4195,7 +4195,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-pki"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-private"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4251,7 +4251,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "gix",
@@ -4271,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-telemetry"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4290,7 +4290,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-testkit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-web"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "askama",
  "axum",
@@ -4461,7 +4461,7 @@ dependencies = [
  "rand_core 0.10.1",
  "rsa",
  "sec1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "signature",
  "ssh-cipher",
  "ssh-encoding",
@@ -4724,7 +4724,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c2ad44aa0ae96db89c4742212ed41645b2f597311ff6e1945542a4d9fadc2fb"
 dependencies = [
  "rustls",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "tokio-rustls",

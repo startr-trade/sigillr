@@ -3,6 +3,7 @@
 
 mod support;
 
+#[cfg(unix)] // used only by the Unix-only renewal test
 use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use std::sync::{Arc, Mutex, OnceLock};
 

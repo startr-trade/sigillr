@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
 ### Added
 
 - An optional S3-compatible audit store (versitygw) in the namespace with the OpenTofu module's `audit_store`, and `sigillr audit init-bucket` (FTR-026).

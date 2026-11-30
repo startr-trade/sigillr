@@ -250,12 +250,15 @@ fn secret_file_variant_is_read_and_never_printed() {
     );
 
     // `config show` prints the same, from the real environment.
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(["config", "show"])
-        .env_clear()
-        .envs(&required())
-        .output()
-        .unwrap();
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(["config", "show"])
+    .env_clear()
+    .envs(&required())
+    .output()
+    .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -378,13 +381,16 @@ fn unknown_sigillr_variable_warns() {
         ]
     );
 
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(["config", "show"])
-        .env_clear()
-        .envs(&required())
-        .env("SIGILLR_LISTENN", "0.0.0.0:1")
-        .output()
-        .unwrap();
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(["config", "show"])
+    .env_clear()
+    .envs(&required())
+    .env("SIGILLR_LISTENN", "0.0.0.0:1")
+    .output()
+    .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("SIGILLR_LISTENN"), "{stderr}");
@@ -400,12 +406,15 @@ fn free_addr() -> std::net::SocketAddr {
 
 fn serve(vars: &[(&str, &str)]) -> (std::process::Output, Duration) {
     let started = std::time::Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("serve")
-        .env_clear()
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap();
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("serve")
+    .env_clear()
+    .envs(vars.iter().copied())
+    .output()
+    .unwrap();
     (out, started.elapsed())
 }
 

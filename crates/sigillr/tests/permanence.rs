@@ -6,10 +6,10 @@ mod support;
 
 use serde_json::json;
 use sigillr_account::new_key;
-use sigillr_account::notice::{sha256_hex, CURRENT};
+use sigillr_account::notice::{CURRENT, sha256_hex};
 use sigillr_model::{Kind, UserId};
 use sigillr_pki::PresentedChain;
-use sigillr_store::{layout, Register};
+use sigillr_store::{Register, layout};
 use support::client::{csrf_for, first_csrf};
 use support::{CertClient, TestCa, TestServer};
 

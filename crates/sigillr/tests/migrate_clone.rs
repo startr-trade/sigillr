@@ -114,12 +114,15 @@ impl Upstream {
 
 async fn migrate(env: Vec<(String, String)>) -> Output {
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_sigillr"))
-            .arg("migrate")
-            .env_clear()
-            .envs(env)
-            .output()
-            .expect("sigillr runs")
+        std::process::Command::new(sigillr_testkit::bin_exe(
+            "sigillr",
+            env!("CARGO_BIN_EXE_sigillr"),
+        ))
+        .arg("migrate")
+        .env_clear()
+        .envs(env)
+        .output()
+        .expect("sigillr runs")
     })
     .await
     .expect("join")

@@ -91,13 +91,15 @@ fn untimed(path: &str, text: &str) -> Vec<String> {
     }
     let mut found = vec![];
     for (at, _) in text.match_indices("Command::new(") {
-        let arg = &text[at + "Command::new(".len()..];
+        // rustfmt may break a long argument onto the next line
+        let arg = text[at + "Command::new(".len()..].trim_start();
         let before = text[..at]
             .trim_end_matches("std::process::")
             .trim_end_matches("process::")
             .trim_end();
         // the crate's own binaries and cargo
         if arg.starts_with("env!(\"CARGO_BIN_EXE_")
+            || arg.starts_with("sigillr_testkit::bin_exe(")
             || arg.starts_with("\"cargo\"")
             || arg.starts_with("std::env::var(\"CARGO\")")
         {
@@ -180,5 +182,50 @@ fn outside_tools_in_tests_have_a_timeout() {
     assert_eq!(untimed(p, named_unrun).len(), 1);
     let own = "Command::new(env!(\"CARGO_BIN_EXE_sigillr\")).output();\nCommand::new(\"cargo\").output();\n";
     assert!(untimed(p, own).is_empty());
+    let own_split = "std::process::Command::new(\n    sigillr_testkit::bin_exe(\"sigillr\", env!(\"CARGO_BIN_EXE_sigillr\")),\n)\n.output();\n";
+    assert!(untimed(p, own_split).is_empty());
     assert!(untimed(HELPER, plain).is_empty());
+}
+
+/// The `Command::new` sites of `text` (the file at `path`) that start one of the crate's own
+/// binaries by the path fixed at compile time, as `path:line`.
+fn compile_time_binary(path: &str, text: &str) -> Vec<String> {
+    text.match_indices("Command::new(")
+        .filter(|(at, _)| {
+            text[at + "Command::new(".len()..]
+                .trim_start()
+                .starts_with("env!(\"CARGO_BIN_EXE_")
+        })
+        .map(|(at, _)| format!("{path}:{}", text[..at].matches('\n').count() + 1))
+        .collect()
+}
+
+/// DEF-032 R-1. Tests start the crate's own binaries through `sigillr_testkit::bin_exe`, which
+/// reads the path nextest gives at run time, so a test run from an archive in another job (CI's
+/// integration job) finds the binary where the build's `target` folder does not exist.
+#[test]
+fn own_binary_found_at_run_time() {
+    // the rule itself
+    let p = "crates/x/tests/t.rs";
+    let fixed = "let a = 1;\nCommand::new(env!(\"CARGO_BIN_EXE_sigillr\")).output();\n";
+    assert_eq!(compile_time_binary(p, fixed), vec![format!("{p}:2")]);
+    let fixed_split = "std::process::Command::new(\n    env!(\"CARGO_BIN_EXE_sigillr\"),\n)";
+    assert_eq!(compile_time_binary(p, fixed_split).len(), 1);
+    let run_time =
+        "Command::new(sigillr_testkit::bin_exe(\"sigillr\", env!(\"CARGO_BIN_EXE_sigillr\")))";
+    assert!(compile_time_binary(p, run_time).is_empty());
+    let run_time_split = "Command::new(\n    sigillr_testkit::bin_exe(\"sigillr\", env!(\"CARGO_BIN_EXE_sigillr\")),\n)";
+    assert!(compile_time_binary(p, run_time_split).is_empty());
+
+    let code = test_code();
+    assert!(code.len() > 50, "only {} files were checked", code.len());
+    let mut found = vec![];
+    for (path, text) in &code {
+        found.extend(compile_time_binary(path, text));
+    }
+    assert!(
+        found.is_empty(),
+        "tests start an own binary by its compile-time path; use sigillr_testkit::bin_exe:\n{}",
+        found.join("\n")
+    );
 }

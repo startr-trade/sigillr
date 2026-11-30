@@ -196,7 +196,10 @@ fn assert_rolled_back(e: &StartError, recorded: CommitId, head: CommitId) {
 
 /// `sigillr <args>` with exactly `vars` (and `extra`) as its `SIGILLR_*` settings.
 fn sigillr(vars: &BTreeMap<String, String>, args: &[&str], extra: &[(&str, &str)]) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+    let mut c = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ));
     for (k, _) in std::env::vars() {
         if k.starts_with("SIGILLR_") {
             c.env_remove(k);

@@ -802,7 +802,11 @@ mod tests {
             &["sigillr_registry_loose_objects"],
             &[],
         ),
-        ("max(sigillr_registry_packs)", &["sigillr_registry_packs"], &[]),
+        (
+            "max(sigillr_registry_packs)",
+            &["sigillr_registry_packs"],
+            &[],
+        ),
         (
             "max(sigillr_registry_disk_bytes)",
             &["sigillr_registry_disk_bytes"],
