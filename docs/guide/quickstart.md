@@ -1,5 +1,14 @@
 # Quickstart
 
+| | |
+|---|---|
+| **Who** | Someone who runs a service for a team or for the public and wants to see Sigillr work first. |
+| **What** | One command starts a local Sigillr, registers a certificate you made, and prints the lookup answer. |
+| **When** | Before you plan an instance, and again after each upgrade you want to try. |
+| **Where** | On your own machine only, in Docker. It is not a deployment. |
+| **Why** | You see an identity bound and looked up in minutes. Cost: Docker, `openssl`, `ssh-keygen` and `curl`, and a pull of three images. |
+| **How** | Run `scripts/quickstart.sh` on macOS, Linux or WSL 2, or `scripts\quickstart.ps1` in PowerShell on Windows. |
+
 ## What you get
 
 One command starts a local Sigillr on your machine and registers an identity you can look up. It makes a self-signed certificate, signs up with it over mutual TLS, looks its key up, and prints the answer.
