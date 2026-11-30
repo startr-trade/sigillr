@@ -14,7 +14,7 @@ locals {
   # Each manifest with the IMAGE_TAG sentinel, the namespace and the TLS Secret name filled in.
   raw = {
     for name in concat(["configmap", "pvc", "sync-configmap", "migrate-pvc", "migrate-job", "deployment", "service"], local.dev_files) :
-    name => replace(replace(replace(replace(replace(replace(replace(
+    name => replace(replace(replace(replace(replace(replace(replace(replace(replace(
       file("${local.dir}/${name}.yaml"),
       "IMAGE_TAG", var.image_tag),
       "namespace: sigillr\n", "namespace: ${var.namespace}\n"),
@@ -23,8 +23,27 @@ locals {
       "secretName: sigillr\n", "secretName: ${var.secret_name}\n"),
       "secretKeyRef: { name: sigillr,", "secretKeyRef: { name: ${var.secret_name},"),
       # MNT-004: the database CA ConfigMap the Deployment and the Jobs mount (optional).
-    "name: sigillr-db-ca\n", "name: ${local.database_ca_configmap}\n")
+      "name: sigillr-db-ca\n", "name: ${local.database_ca_configmap}\n"),
+      # DEF-027: the Transit token's Secret and the engine's CA ConfigMap (both optional volumes).
+      "secretName: sigillr-transit\n", "secretName: ${var.transit_secret_name}\n"),
+    "name: sigillr-transit-ca\n", "name: ${local.transit_ca_configmap}\n")
   }
+
+  # DEF-027: the Transit engine. With dev_transit, the development OpenBao in the namespace.
+  transit_addr         = var.dev_transit ? "https://openbao.${var.namespace}.svc:8201" : var.transit_addr != "" ? var.transit_addr : var.openbao ? "https://openbao.${var.namespace}.svc:8200" : ""
+  transit_ca_configmap = var.transit_ca_configmap == "" ? "sigillr-transit-ca" : var.transit_ca_configmap
+  transit_rows = local.transit_addr == "" ? {} : merge({
+    SIGILLR_TRANSIT_ADDR       = local.transit_addr
+    SIGILLR_TRANSIT_TOKEN_FILE = "/run/secrets/sigillr-transit/token"
+    }, var.transit_ca_configmap == "" ? {} : {
+    SIGILLR_TRANSIT_CA_FILE = "/run/sigillr-transit-ca/ca.crt"
+  })
+
+  # DEF-027, development only: the in-memory OpenBao (empty unless dev_transit is on).
+  dev_transit = [
+    for d in(var.dev_transit ? split("\n---\n", replace(file("${local.dir}/dev/openbao.yaml"),
+    "namespace: sigillr\n", "namespace: ${var.namespace}\n")) : []) : yamldecode(d)
+  ]
 
   database_ca_configmap = var.database_ca_configmap == "" ? "sigillr-db-ca" : var.database_ca_configmap
 
@@ -86,10 +105,11 @@ locals {
   registry_init = [for n in local.dev_files : local.placed[n]]
 
   configmap = merge(local.doc["configmap"], {
-    data = merge(local.doc["configmap"].data, {
+    # DEF-027: the Transit rows on top.
+    data = merge(merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows)
+    }, local.database_tls_rows), local.transit_rows)
   })
 
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
@@ -255,7 +275,16 @@ resource "kubernetes_manifest" "migrate" {
 
 resource "kubernetes_manifest" "deployment" {
   manifest   = local.placed["deployment"]
-  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret]
+  depends_on = [kubernetes_manifest.registry_init, kubernetes_manifest.migrate, kubernetes_manifest.generated_secret, kubernetes_manifest.dev_transit, kubernetes_manifest.openbao]
+}
+
+# DEF-027: without a Transit engine the instance runs, but two-factor does not. A failed check is
+# a warning in OpenTofu: the plan still applies.
+check "two_factor" {
+  assert {
+    condition     = local.transit_addr != ""
+    error_message = "No Transit engine (transit_addr): two-factor, recovery codes and passkeys will answer 'not available'. See the guide's running page."
+  }
 }
 
 resource "kubernetes_manifest" "service" {

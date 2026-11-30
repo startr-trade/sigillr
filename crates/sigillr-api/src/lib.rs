@@ -13,6 +13,7 @@ pub mod docs;
 mod fresh;
 pub mod grpc;
 pub mod health;
+pub mod instance;
 pub mod key_query;
 mod lookup;
 pub mod ratelimit;
@@ -55,6 +56,8 @@ pub struct ApiState {
     pub ca_status: Option<std::sync::Arc<dyn ca::CaStatusSource>>,
     /// The process's one rate limiter (FEAT-048), for the routes that are limited.
     pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
+    /// Where the instance document comes from (FTR-006).
+    pub instance: std::sync::Arc<dyn instance::InstanceSource>,
 }
 
 /// The contract's fixed part: its title and version.
@@ -67,7 +70,10 @@ pub struct ApiState {
                        and the registry commit the answer was read at.",
         license(name = "MIT OR Apache-2.0", identifier = "MIT OR Apache-2.0")
     ),
-    tags((name = "lookup", description = "Public, anonymous lookups"))
+    tags(
+        (name = "lookup", description = "Public, anonymous lookups"),
+        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys")
+    )
 )]
 struct ApiDoc;
 
@@ -75,6 +81,7 @@ fn api() -> OpenApiRouter<ApiState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
+        .routes(routes!(instance::get_instance))
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -124,5 +131,6 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
     vec![
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
+        (Method::GET, instance::INSTANCE_PATH),
     ]
 }

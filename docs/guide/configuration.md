@@ -24,7 +24,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | registry repository location | `SIGILLR_REGISTRY_PATH` | required | read |
 | registry signing key | `SIGILLR_REGISTRY_SIGNING_KEY_FILE` | required | read |
 | extra trusted registry signers | `SIGILLR_REGISTRY_EXTRA_SIGNERS_FILE` | unset | read |
-| registry housekeeping interval | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| commits between registry packing passes | `SIGILLR_REGISTRY_GC_EVERY` | `1000` | read |
+| registry pack grace | `SIGILLR_REGISTRY_PACK_GRACE` | `24h` | read |
 | index database (*secret*) | `SIGILLR_INDEX_DATABASE_URL` | required | read |
 | index connections | `SIGILLR_INDEX_MAX_CONNECTIONS` | `10` | read |
 | index follow interval | `SIGILLR_INDEX_FOLLOW_INTERVAL` | `5s` | read |
@@ -53,6 +54,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | public host TLS key | `SIGILLR_TLS_KEY_FILE` | required | read |
 | certificate host TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_CERT_FILE` | unset | read |
 | certificate host TLS key | `SIGILLR_CERT_ORIGIN_TLS_KEY_FILE` | unset | read |
+| public host next TLS certificate | `SIGILLR_TLS_NEXT_CERT_FILE` | unset | read |
+| certificate host next TLS certificate | `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` | unset | read |
 | form token key (*secret*) | `SIGILLR_CSRF_KEY` | required | read |
 | key ticket lifetime | `SIGILLR_KEY_TICKET_TTL` | `10m` | read |
 | signing-key challenge lifetime | `SIGILLR_KEY_CHALLENGE_TTL` | `10m` | read |
@@ -75,6 +78,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
 | pushed request lifetime | `SIGILLR_PAR_LIFETIME` | `60s` | read |
 | every client must push its requests | `SIGILLR_REQUIRE_PAR` | `false` | read |
+| longest token introspected or revoked (bytes) | `SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES` | `8192` | read |
+| revocation and introspection requests per client per second | `SIGILLR_OIDC_CLIENT_RPS` | `50` | read |
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |
@@ -184,6 +189,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - **The registry signing key** is the path of an OpenSSH Ed25519 private key file. Its content is
   never printed.
 - **The log format** is `json` or `text`.
+- **The log filter** (`SIGILLR_LOG`): a successful run of a scheduled job whose interval is under
+  five minutes, and that took under a second, is logged at DEBUG (logout delivery, the operation
+  outbox, the recovery finaliser); `SIGILLR_LOG=info,sigillr_account::jobs=debug` brings those lines
+  back.
 
 ## Notes
 
@@ -248,6 +257,11 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - `SIGILLR_TLS_CERT_FILE` and `SIGILLR_TLS_KEY_FILE` are the public host's PEM server
   certificate chain and key, such as a mounted Kubernetes Secret; changed files are picked up
   without a restart.
+- `SIGILLR_TLS_NEXT_CERT_FILE` and `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE` name the certificate
+  each host will change to next. They are read only for its pin, which the instance document
+  lists beside the one in use so clients can pin it before the change; the listener never serves
+  them. The second is valid only with `SIGILLR_CERT_ORIGIN` set. A file that is not a
+  certificate makes the instance document unavailable until it is fixed.
 - `SIGILLR_CSRF_KEY` is 32 random bytes in base64 (for example `openssl rand -base64 32`); it
   signs the form tokens.
 - `SIGILLR_SEALER` is `local`, the only sealer so far: the OIDC signing keys are sealed at rest
@@ -352,3 +366,5 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   bind by challenge (FEAT-041).
 - `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
   signing-key challenge issued (FEAT-041).
+- `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
+  label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

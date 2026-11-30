@@ -32,6 +32,8 @@ docker compose version >/dev/null 2>&1 || { echo "quickstart-test: docker compos
 
 postgres="$(sed -n 's/^ *image: \(postgres:.*@sha256:[0-9a-f]*\)$/\1/p' "$compose" | head -n1)"
 [ -n "$postgres" ] || { echo "quickstart-test: no pinned postgres image in $compose" >&2; exit 1; }
+openbao="$(sed -n 's/^ *image: \(openbao\/openbao:.*@sha256:[0-9a-f]*\)$/\1/p' "$compose" | head -n1)"
+[ -n "$openbao" ] || { echo "quickstart-test: no pinned openbao image in $compose" >&2; exit 1; }
 
 tmp_dirs=()
 down_cmds=()
@@ -49,6 +51,7 @@ fail() { echo "quickstart-test: FAIL: $*" >&2; exit 1; }
 
 # Image pulls are the runtime's (Q-E) and are not timed.
 docker pull -q "$postgres" >/dev/null
+docker pull -q "$openbao" >/dev/null
 docker image inspect "$image" >/dev/null 2>&1 || fail "setup: the image $image is not here (make image)"
 
 git_state() { git -C "$root" status --porcelain --ignored --untracked-files=all; }
@@ -170,6 +173,46 @@ variant="$shell"
   grep -q 'already registered' "$base/second.out" || fail "quickstart_registers_and_looks_up $variant: the rerun did not print already registered"
   echo "ok ${prefix}quickstart_registers_and_looks_up $variant"
 
+  # DEF-026 R-6: image_packs_the_registry — started again with no grace, the service packs the
+  # registry in-process (the image has no git): no loose object is left, git checks it as whole,
+  # and the published repository still clones to the same head.
+  QS_UID="$(id -u)"
+  QS_GID="$(id -g)"
+  case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+    *rootless*) QS_UID=0; QS_GID=0 ;;
+  esac
+  QS_DB_PASSWORD="$(cat "$dir/secrets/db-password")"
+  export QS_DIR="$dir" QS_PORT="$port" QS_IMAGE="$image" QS_UID QS_GID QS_DB_PASSWORD
+  QS_PACK_GRACE=0s docker compose -p "$project" -f "$compose" up -d --force-recreate --no-deps sigillr \
+    >/dev/null 2>"$base/pack.err" || { cat "$base/pack.err" >&2; fail "image_packs_the_registry $variant: the restart failed"; }
+  loose_left() { find "$dir/registry/objects" -mindepth 2 -path "$dir/registry/objects/[0-9a-f][0-9a-f]/*" -type f | wc -l; }
+  deadline=$(( $(date +%s) + 60 ))
+  until [ "$(loose_left)" -eq 0 ]; do
+    [ "$(date +%s)" -lt "$deadline" ] ||
+      { docker compose -p "$project" -f "$compose" logs --tail 40 sigillr >&2 || true
+        fail "image_packs_the_registry $variant: $(loose_left) loose objects left after 60 s"; }
+    sleep 2
+  done
+  git -C "$dir/registry" fsck --strict >/dev/null 2>"$base/fsck.err" ||
+    { cat "$base/fsck.err" >&2; fail "image_packs_the_registry $variant: git fsck --strict failed"; }
+  counts="$(git -C "$dir/registry" count-objects -v)"
+  printf '%s\n' "$counts" | grep -qx 'count: 0' || fail "image_packs_the_registry $variant: loose objects left: $counts"
+  [ "$(printf '%s\n' "$counts" | sed -n 's/^packs: //p')" -ge 1 ] || fail "image_packs_the_registry $variant: no pack: $counts"
+  deadline=$(( $(date +%s) + 60 ))
+  until code="$(curl -sS --noproxy '*' --resolve "sigillr.localhost:$port:127.0.0.1" --cacert "$dir/tls/public.crt" \
+      -o /dev/null -w '%{http_code}' "https://sigillr.localhost:$port/v1/identities/$user_id" 2>/dev/null)" && [ "$code" = 200 ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || fail "image_packs_the_registry $variant: GET /v1/identities/$user_id answered ${code:-nothing}"
+    sleep 2
+  done
+  env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
+    GIT_SSL_CAINFO="$dir/tls/public.crt" GIT_TERMINAL_PROMPT=0 \
+    git -c "http.curloptResolve=sigillr.localhost:$port:127.0.0.1" \
+    clone -q "https://sigillr.localhost:$port/registry.git" "$base/clone" 2>"$base/clone.err" ||
+    { cat "$base/clone.err" >&2; fail "image_packs_the_registry $variant: git clone of /registry.git failed"; }
+  [ "$(git -C "$base/clone" rev-parse HEAD)" = "$(git -C "$dir/registry" rev-parse refs/heads/main)" ] ||
+    fail "image_packs_the_registry $variant: the clone's head is not the registry's"
+  echo "ok ${prefix}image_packs_the_registry $variant"
+
   # R-2: quickstart_stays_local — exactly the documented files, with their modes.
   if ! diff <(expected_listing | LC_ALL=C sort) <(state_listing "$dir") >"$base/listing.diff"; then
     cat "$base/listing.diff" >&2
@@ -186,9 +229,14 @@ variant="$shell"
   export QS_DB_PASSWORD
   config="$(docker compose -p "$project" -f "$compose" config --format json)"
   bad_env="$(printf '%s' "$config" | jq -r '.services.sigillr.environment | keys[]
-    | select(test("^(OTEL_|SIGILLR_AUDIT_S3_|SIGILLR_TRANSIT_ADDR|SIGILLR_ACCEPTED_ISSUERS)")
-             or test("^SIGILLR_(.*_DATABASE_URL|CSRF_KEY|SEAL_KEY)$"))')"
+    | select(test("^(OTEL_|SIGILLR_AUDIT_S3_|SIGILLR_ACCEPTED_ISSUERS)")
+             or test("^SIGILLR_(.*_DATABASE_URL|CSRF_KEY|SEAL_KEY|TRANSIT_TOKEN)$"))')"
   [ -z "$bad_env" ] || fail "quickstart_stays_local $variant: sigillr's environment sets $bad_env"
+  # DEF-027: the only Transit engine is the project's own development OpenBao, on the internal network.
+  printf '%s' "$config" | jq -e '.services.sigillr.environment.SIGILLR_TRANSIT_ADDR == "https://openbao:8200"' >/dev/null ||
+    fail "quickstart_stays_local $variant: sigillr's Transit engine is not the project's openbao"
+  printf '%s' "$config" | jq -e '((.services.openbao.ports // []) | length == 0) and (.services.openbao.networks | keys) == ["db"]' >/dev/null ||
+    fail "quickstart_stays_local $variant: openbao publishes a port or is not only on the internal network db"
   printf '%s' "$config" | jq -e '[.services.sigillr.ports[] | .host_ip] | length > 0 and all(. == "127.0.0.1")' >/dev/null ||
     fail "quickstart_stays_local $variant: sigillr publishes a port beyond 127.0.0.1"
   printf '%s' "$config" | jq -e '(.services.postgres.ports // []) | length == 0' >/dev/null ||
@@ -201,6 +249,13 @@ variant="$shell"
     "$(cat "$dir/secrets/seal-key")" "$(sed -n 2p "$dir/secrets/registry-signing-key")"; do
     if grep -qF -- "$secret" "$base/logs.txt"; then fail "quickstart_stays_local $variant: a secret value appears in the logs"; fi
   done
+  # DEF-027 quickstart_second_factor_available: the development OpenBao seals TOTP secrets.
+  grep -qF "two-factor available" "$base/logs.txt" ||
+    fail "quickstart_second_factor_available $variant: sigillr's log does not say \"two-factor available\""
+  if grep -qF "two-factor, recovery codes and passkeys are unavailable" "$base/logs.txt"; then
+    fail "quickstart_second_factor_available $variant: sigillr's log says two-factor is unavailable"
+  fi
+  echo "ok ${prefix}quickstart_second_factor_available $variant"
   # --down removes the project's containers and volume, and the state folder.
   start=$(date +%s)
   run_quickstart "$variant" "$dir" "$port" "$project" "$down_arg" >/dev/null 2>"$base/down.err" ||

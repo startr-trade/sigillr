@@ -211,6 +211,37 @@ message naming the missing features, rather than crashing at its first TLS hands
 Kubernetes, a pod in `CrashLoopBackOff` with that message in its log needs other nodes: choose them
 with a node selector.
 
+### The registry packs itself
+
+The service packs the registry repository in-process: the image has no `git`, and needs none. A
+packing pass runs at start, every `SIGILLR_REGISTRY_GC_EVERY` commits (default 1000), and every 10
+minutes as the scheduler job `registry-pack` (`sigillr jobs run registry-pack` runs one now). A
+pass writes the loose objects into packs of at most 25 000 objects and makes them durable. Loose
+copies are removed only after `SIGILLR_REGISTRY_PACK_GRACE` (default `24h`), a few hundred at a
+time, so a commit waits for at most one small batch. Small packs are merged: packs older than a
+week geometrically, and the young ones once there are more than eight. A pack a merge replaced
+moves to `sigillr-superseded/` inside the repository and is still served for the grace, then
+deleted. Nothing in the history, the refs or the objects changes. A pack sync that fails stops
+registry writes until a restart, as a failed commit sync does.
+
+What a copy downloads changes with this. A fresh clone fetches a few packs and their indexes, not
+one request per object. A mirror less than the grace behind still fetches loose objects. One that
+is further behind fetches the packs that hold what it lacks.
+
+The metrics `sigillr_registry_loose_objects`, `sigillr_registry_packs`,
+`sigillr_registry_disk_bytes` and `sigillr_registry_pack_last_success_timestamp_seconds` show the
+packing, and the alert `RegistryPackStale` fires when no pass has succeeded for two hours.
+
+Packs hold each object whole (no deltas), without the filesystem block each loose file takes. These
+are estimates until the packed size is measured on a cluster:
+
+| Identities | Loose | Packed |
+|---|---|---|
+| 901 | 16 323 files, 70 MiB (measured, cluster, 2026-11-30) | about 12 MB |
+| 10 000 | about 0.18 M files, 0.8 GiB | about 0.14 GB |
+| 100 000 | about 1.9 M files, 9 GiB | about 1.7 GB |
+| 1 000 000 | about 21 M files, 100 GiB | about 22 GB |
+
 ### Check the image you run
 
 The release notes list the image's digest: the digest of the image index, which names the
@@ -255,6 +286,129 @@ bucket. It does not create the registry: do that once by hand first (see above).
 The image runs on any node, x86_64 or arm64. To keep Sigillr's pods on some nodes, set the
 module's `node_selector` (for example `{ "kubernetes.io/arch" = "arm64" }`), which places the
 server and its Jobs; with the plain manifests, add a `nodeSelector` to the Deployment and the Jobs.
+
+### What the cluster must provide
+
+| What | Needed for | Where it goes |
+|---|---|---|
+| Two PostgreSQL databases (index and private store) | everything | Secret `sigillr` (`SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_PRIVATE_DATABASE_URL`) |
+| One ReadWriteOnce volume for the registry | everything | `deploy/k8s/pvc.yaml` (claim `sigillr-registry`) |
+| The two TLS certificates, public and login | everything | Secrets `sigillr-tls` and `sigillr-login-tls` |
+| A TCP load balancer or TLS passthrough to port 443 | login with a certificate | the Service `sigillr` |
+| A Transit engine (OpenBao or Vault) | two-factor, recovery codes, passkeys | Secret `sigillr-transit`, module input `transit_addr` (or `openbao = true`) |
+| An object store bucket | the audit log | Secret `sigillr-audit` |
+| An OTLP collector | metrics | `OTEL_EXPORTER_OTLP_ENDPOINT` in ConfigMap `sigillr` |
+
+Every pod the repository ships sets `enableServiceLinks: false`, so a Service named `sigillr`
+injects no `SIGILLR_*` variables into it. If your own manifests leave service links on, the
+server warns about each such variable at start and reads none of them as a setting.
+
+### The Transit engine
+
+Only a key service may seal a TOTP secret or a passkey, so two-factor, recovery codes and
+passkeys need an OpenBao or Vault Transit engine reachable over `https` from the pod. Without
+one, certificate login and every lookup work, those pages answer "not available on this
+instance", and the server's start says so: `two-factor, recovery codes and passkeys are
+unavailable: no Transit engine (set SIGILLR_TRANSIT_ADDR)`. With one, it logs `two-factor
+available` with the engine's host.
+
+The engine needs:
+
+- a Transit mount (`SIGILLR_TRANSIT_MOUNT`, default `transit`) and a key
+  (`SIGILLR_TRANSIT_TOTP_KEY`, default `sigillr-totp`) created with `derived=true` and type
+  `aes256-gcm96`: the server sends a context, which only a derived key accepts;
+- a token whose policy allows only `update` on the key's encrypt and decrypt paths, kept fresh in
+  Secret `sigillr-transit` (key `token`): a periodic token renewed by your platform, or an agent
+  that writes the Secret. The kubelet updates the mounted file (within about a minute) and the
+  server re-reads it when it changes;
+- its CA certificate in ConfigMap `sigillr-transit-ca` (key `ca.crt`), unless the engine's
+  certificate chains to a public CA.
+
+The key must outlive the instance's private store: losing it makes every sealed TOTP secret and
+passkey unreadable.
+
+```sh
+bao secrets enable transit
+bao write -f transit/keys/sigillr-totp derived=true type=aes256-gcm96
+cat > sigillr-transit.hcl <<'HCL'
+path "transit/encrypt/sigillr-totp" {
+  capabilities = ["update"]
+}
+path "transit/decrypt/sigillr-totp" {
+  capabilities = ["update"]
+}
+HCL
+bao policy write sigillr-transit sigillr-transit.hcl
+bao token create -policy=sigillr-transit -orphan -period=768h -field=token > token
+kubectl -n sigillr create secret generic sigillr-transit --from-file=token
+kubectl -n sigillr create configmap sigillr-transit-ca --from-file=ca.crt
+```
+
+Then give the module the engine: `transit_addr = "https://openbao.example.org:8200"`, and
+`transit_ca_configmap = "sigillr-transit-ca"` when it has its own CA (`transit_secret_name`
+names the token's Secret if it is not `sigillr-transit`). The module writes
+`SIGILLR_TRANSIT_ADDR`, `SIGILLR_TRANSIT_TOKEN_FILE` and `SIGILLR_TRANSIT_CA_FILE` into ConfigMap
+`sigillr`. Without `transit_addr` the plan warns that two-factor will be unavailable, applies
+anyway, and outputs `two_factor_available = false`.
+
+### OpenBao in the cluster
+
+The module can run the engine itself, as the public instance does: `openbao = true` applies
+`deploy/k8s/openbao` (OpenBao 2.7.3, MPL-2.0, pinned by digest) in the namespace: one server on
+raft storage on a block volume (`openbao_storage_class`, `openbao_storage_size`, default `50Gi`),
+a TLS listener on 8200 (Secret `openbao_tls`, default `openbao-tls`, for
+`openbao.<namespace>.svc`), and a NetworkPolicy that admits only Sigillr's server. With
+`transit_addr` empty, Sigillr uses it.
+
+It unseals itself through Oracle's key service (OCI KMS): the seal `ocikms` comes from the
+kms-oci v0.1.1 plugin of openbao-plugins (MPL-2.0), which OpenBao fetches at each start from its
+OCI artifact, pinned by digest, and checks against the binary's SHA-256 for
+`openbao_platform` (`linux/arm64` by default, or `linux/amd64`). The pod needs egress to
+`ghcr.io`. Give the key's OCID and the vault's endpoints (`openbao_oci_kms_key_id`,
+`openbao_oci_kms_crypto_endpoint`, `openbao_oci_kms_management_endpoint`); it authenticates as
+the node (instance principal), so the nodes' dynamic group needs a policy that lets it use that
+key. No API key is kept in the cluster.
+
+Once, after the first apply, initialise it and make the mount, the key, the policy and Sigillr's
+token (the policy is in the pod at `/etc/openbao/sigillr-transit.hcl`):
+
+```sh
+kubectl -n sigillr exec -it openbao-0 -- sh
+export BAO_ADDR=https://127.0.0.1:8200 BAO_SKIP_VERIFY=true
+bao operator init          # keep the recovery keys and the root token offline
+export BAO_TOKEN=<the root token>
+bao secrets enable transit
+bao write -f transit/keys/sigillr-totp derived=true type=aes256-gcm96
+bao policy write sigillr-transit /etc/openbao/sigillr-transit.hcl
+bao token create -policy=sigillr-transit -orphan -period=768h -field=token
+```
+
+Put that token in Secret `sigillr-transit` and renew it before its period ends
+(`bao token renew`). A restart unseals by itself; check with `bao status` (`Seal Type ocikms`,
+`Sealed false`).
+
+### Applying the manifests by hand
+
+The module writes rows of ConfigMap `sigillr` from its inputs: the two origins
+(`SIGILLR_PUBLIC_ORIGIN` and `SIGILLR_CERT_ORIGIN`, `https://host[:port]`) and the Transit rows.
+Applying `deploy/k8s` without it, add those rows yourself (the ConfigMap's comments name them).
+Without the public origin the development registry-init Job starts and exits naming the setting.
+
+### The index build at start
+
+A start whose index database already holds this release's index applies only the commits since
+the index's commit, in milliseconds. A full build runs at start only with a new or emptied index
+database, or a release whose index migrations changed and whose migration Job could not
+pre-build. Measured at about 4 ms an identity (an ARM node, PostgreSQL limited to 500m), it takes
+about 400 seconds (7 minutes) at 100,000 identities and about 4,000 seconds (67 minutes) at
+1,000,000.
+
+Two shipped limits stop such a build beyond about 75,000 identities: the Deployment's startup
+probe allows 300 seconds, and a pod it kills starts the build again from nothing; and the module
+waits 5 minutes for the migration Job, whose pre-build takes as long. Past that size, scale the
+Deployment to 0, run `sigillr index prepare` once as a pod on the registry volume (or let the
+migration Job pre-build from the public copy, with a longer wait), then start it: the server swaps
+the prepared index in.
 
 ### The secrets to create
 
@@ -366,6 +520,14 @@ the first apply has three steps:
 | `SIGILLR_SEAL_KEY` | **Cannot be rotated in this release.** A new key cannot open what the old one sealed (the stored OIDC signing keys and any sealed TOTP secret), and there is no re-seal command. The module refuses a plan that would replace it. Keep the old key, and if a replacement was applied by mistake, restore the old value into the Secret |
 | `registry-signing-key` | `tofu apply -replace='module.sigillr.tls_private_key.registry_signing[0]'`, then add the old public line to `registry_allowed_signers` and keep it for as long as commits it signed are in the registry, as [The migration Job's copy](#the-migration-jobs-copy) says for any rotation. The module wires no extra-signers file for the service in this release |
 | TLS certificates, `sigillr-audit` credentials | theirs: cert-manager or your CA; your object store |
+
+**Publish the instance document before a key changes.** Clients pin the TLS keys and mirrors pin
+the registry signing key, and they take both from the
+[instance document](instance-document.md). Before you renew a TLS certificate or rotate the
+signing key, set `SIGILLR_TLS_NEXT_CERT_FILE` (and `SIGILLR_CERT_ORIGIN_TLS_NEXT_CERT_FILE`) to the
+new certificate, run `sigillr instance` with the instance's configuration, check the pins it
+prints, and publish its output through your second channel. Change the key only once clients
+have had time to pin the next one.
 
 **Back up the keys.** If you lose the state, the keys still exist in Secret `sigillr-generated`:
 recover them with `kubectl`, not from the state. Back up the sealing key and the signing key from

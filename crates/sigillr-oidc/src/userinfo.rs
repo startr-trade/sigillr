@@ -1,8 +1,8 @@
 //! Userinfo (R-4), `GET` or `POST /oauth2/userinfo`: on the public host for DPoP-bound tokens
 //! and on the certificate host's alias for certificate-bound ones. The token must pass
 //! [`crate::rs::verify_bound_token`] with the issuer as its audience, and its row must be present
-//! with its grant not revoked. The body is exactly `{"sub":"<user_id>"}`. Any origin may read it;
-//! nothing is cached. A failure is `401` with `WWW-Authenticate`.
+//! with neither it (FEAT-029) nor its grant revoked. The body is exactly `{"sub":"<user_id>"}`.
+//! Any origin may read it; nothing is cached. A failure is `401` with `WWW-Authenticate`.
 
 use std::sync::Arc;
 
@@ -157,7 +157,7 @@ async fn userinfo(
             }
         };
     match p.account.private.access_tokens().get(&claims.jti).await {
-        Ok(Some(row)) if !row.grant_revoked => {}
+        Ok(Some(row)) if !row.grant_revoked && !row.token_revoked => {}
         Ok(_) => return refused(dpop),
         Err(e) => {
             tracing::warn!(error = %e, "access token rows unavailable");

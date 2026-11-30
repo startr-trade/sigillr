@@ -7,6 +7,7 @@
 pub mod labels;
 mod metrics;
 
+pub use labels::CommitResult;
 pub use labels::{
     CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
     LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
@@ -19,6 +20,11 @@ pub use metrics::{
     KEY_BINDS, KEY_CHALLENGES, KMS_ERRORS, LOGOUT_DELIVERIES, LOOKUPS, Metrics, RECOVERIES,
     REGISTRATIONS, REGISTRY_REHASH_DURATION, REGISTRY_REHASH_LAST_SUCCESS, REGISTRY_VERIFIED,
     REVOCATION_CHECKS, REVOCATIONS, SECOND_FACTOR_RENEWALS, TOKEN_REVOCATIONS,
+};
+pub use metrics::{
+    REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION, REGISTRY_COMMIT_SYNC_BOUNDARIES,
+    REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES, REGISTRY_LOOSE_OBJECTS,
+    REGISTRY_PACK_DURATION, REGISTRY_PACK_FAILURES, REGISTRY_PACK_LAST_SUCCESS, REGISTRY_PACKS,
 };
 
 use std::fmt::Display;

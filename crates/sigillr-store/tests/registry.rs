@@ -332,7 +332,7 @@ fn write_outside_service_refused() {
 
 #[test]
 fn store_only_fast_forwards_head() {
-    // housekeeping runs every 7 commits, alongside the writers
+    // a packing pass runs every 7 commits, alongside the writers
     let mut tr = TempRegistry::new();
     tr.close();
     let mut cfg = tr.config().clone();
@@ -353,10 +353,10 @@ fn store_only_fast_forwards_head() {
         t.join().unwrap();
     }
     reg.wait_for_housekeeping();
-    assert!(
-        tr.path().join("info/refs").exists(),
-        "update-server-info ran"
-    );
+    let packed = std::fs::read_dir(tr.path().join("objects/pack"))
+        .unwrap()
+        .any(|e| e.unwrap().path().extension().is_some_and(|x| x == "pack"));
+    assert!(packed, "a packing pass ran");
     let repo = repo(&tr);
 
     // linear: 50 commits, each the parent of the next, down to the root
@@ -606,7 +606,9 @@ fn preconditions_checked_at_fast_forward() {
     }
     let carol = user_id(3);
     let c = reg
-        .commit(&carol, NOW, |e| e.require(&Precondition::IdentityAbsent))
+        .commit(&carol, NOW, |e| {
+            e.require(&sigillr_store::Precondition::IdentityAbsent)
+        })
         .unwrap();
     assert_eq!(reg.head(), c.commit);
 }
@@ -675,5 +677,68 @@ fn revoke_records_revocation_metric() {
     assert!(
         seen.iter().any(|(b, v)| b == &["ca"] && *v == 1),
         "{seen:?}"
+    );
+}
+
+/// DEF-027 R-6: each commit records the time it held the writer in the histogram
+/// `sigillr.registry.commit.duration`, labelled `result=committed`, with the fourteen designed
+/// boundaries; a commit its edit refused wrote nothing and records nothing.
+#[test]
+fn registry_commit_duration_is_recorded() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(
+            PeriodicReader::builder(exporter.clone())
+                .with_interval(std::time::Duration::from_secs(3600))
+                .build(),
+        )
+        .build();
+    let mut tr = TempRegistry::new();
+    tr.registry_mut()
+        .set_metrics(sigillr_telemetry::Metrics::new(&provider.meter("sigillr")));
+    let reg = tr.registry();
+    let first = register_request(1, NOW);
+    let alice = first.user_id.clone();
+    reg.register(first, NOW).unwrap();
+    reg.register(register_request(2, NOW), NOW).unwrap();
+    // refused by its edit: nothing written, nothing recorded
+    assert!(
+        reg.commit(&alice, NOW, |e| e
+            .require(&sigillr_store::Precondition::IdentityAbsent))
+            .is_err()
+    );
+
+    provider.force_flush().unwrap();
+    let rm = exporter.get_finished_metrics().unwrap().pop().unwrap();
+    let mut points = Vec::new();
+    for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+        if m.name() != sigillr_telemetry::REGISTRY_COMMIT_DURATION {
+            continue;
+        }
+        assert_eq!(m.unit(), "s");
+        let AggregatedMetrics::F64(MetricData::Histogram(h)) = m.data() else {
+            panic!("{} is not an f64 histogram", m.name());
+        };
+        for p in h.data_points() {
+            let attrs: Vec<(String, String)> = p
+                .attributes()
+                .map(|kv| (kv.key.as_str().to_string(), kv.value.as_str().to_string()))
+                .collect();
+            let bounds: Vec<f64> = p.bounds().collect();
+            points.push((attrs, p.count(), p.sum(), bounds));
+        }
+    }
+    assert_eq!(points.len(), 1, "{points:?}");
+    let (attrs, count, sum, bounds) = &points[0];
+    assert_eq!(attrs, &[("result".to_string(), "committed".to_string())]);
+    assert_eq!(*count, 2);
+    assert!(*sum > 0.0, "sum {sum}");
+    assert_eq!(
+        bounds,
+        &sigillr_telemetry::REGISTRY_COMMIT_BOUNDARIES.to_vec()
     );
 }

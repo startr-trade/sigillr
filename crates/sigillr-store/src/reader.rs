@@ -27,6 +27,16 @@ use crate::sign::{self, AllowedSigners, VerifyError};
 /// The registry branch.
 pub const MAIN: &str = "refs/heads/main";
 
+/// Index slots of the object store (DEF-026). gix's default is fixed at open (32, or 1.1 times
+/// the packs found then) and every read fails once more packs exist. The packer bounds the packs
+/// in `objects/pack`: at most 8 young packs after a pass, plus at most 40 batch packs a single
+/// pass makes before its merge (an upgrade of a million loose objects); old packs merge
+/// geometrically, so a registry of `n` objects keeps about `log2(n / 25 000)` of them plus one
+/// per `merge_max_objects` (2 000 000): about 20 at 22 million objects (10^6 identities). With
+/// packs `sigillr sync` copies in, that stays well under 256; superseded packs are outside
+/// `objects/pack` and take no slot.
+const OBJECT_STORE_SLOTS: gix::odb::store::init::Slots = gix::odb::store::init::Slots::Given(256);
+
 /// A read-only view of a registry repository (the service's, a clone or a mirror).
 #[derive(Clone)]
 pub struct Reader {
@@ -62,9 +72,12 @@ impl Reader {
         if !path.exists() {
             return Err(StoreError::NotInitialised);
         }
-        let repo = gix::open_opts(path, gix::open::Options::isolated())
-            .map_err(|_| StoreError::NotInitialised)?
-            .into_sync();
+        let repo = gix::open_opts(
+            path,
+            gix::open::Options::isolated().object_store_slots(OBJECT_STORE_SLOTS),
+        )
+        .map_err(|_| StoreError::NotInitialised)?
+        .into_sync();
         Ok(Reader {
             repo,
             trusted: Arc::new(trusted.clone()),

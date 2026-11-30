@@ -114,6 +114,29 @@ pub enum CertError {
     BadSelfSignature,
 }
 
+/// The pin of the first certificate in `cert_pem`: `sha256//` and the padded standard base64 of
+/// the SHA-256 of its SubjectPublicKeyInfo, the form `curl --pinnedpubkey` and the client's
+/// `pin_server_keys` take.
+pub fn tls_pin(cert_pem: &[u8]) -> Result<String, CertError> {
+    use base64::Engine as _;
+    use rustls::pki_types::pem::PemObject as _;
+    let der = CertificateDer::pem_slice_iter(cert_pem)
+        .next()
+        .ok_or(CertError::Malformed)?
+        .map_err(|_| CertError::Malformed)?;
+    let cert = Certificate::from_der(der.as_ref()).map_err(|_| CertError::Malformed)?;
+    let spki = cert
+        .tbs_certificate
+        .subject_public_key_info
+        .to_der()
+        .map_err(|_| CertError::Malformed)?;
+    let digest = crypto::sha256(&spki);
+    Ok(format!(
+        "sha256//{}",
+        base64::engine::general_purpose::STANDARD.encode(digest)
+    ))
+}
+
 /// True when `der` parses as an X.509 v3 certificate: all the TLS layer asks of a client
 /// certificate. Validity, issuer and binding are the login check's.
 pub fn is_x509_v3(der: &[u8]) -> bool {
@@ -389,5 +412,25 @@ pub(crate) mod tests {
             intermediates: Vec::new(),
         };
         assert_eq!(parse_client_cert(&junk), Err(CertError::Malformed));
+    }
+
+    #[test]
+    fn tls_pin_matches_openssl_fixture() {
+        // `openssl x509 -in pin_a.cert.pem -pubkey -noout | openssl pkey -pubin -outform der
+        //  | openssl dgst -sha256 -binary | base64`
+        let pem = std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../sigillr-client/tests/fixtures/pin_a.cert.pem"),
+        )
+        .expect("fixture");
+        assert_eq!(
+            tls_pin(&pem).as_deref(),
+            Ok("sha256//kQ0Dg2NlQ1BqgjWl/9HCtS99SPp2edqtyzC4nHPz1OM=")
+        );
+        assert_eq!(tls_pin(b"not a certificate"), Err(CertError::Malformed));
+        assert_eq!(
+            tls_pin(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"),
+            Err(CertError::Malformed)
+        );
     }
 }

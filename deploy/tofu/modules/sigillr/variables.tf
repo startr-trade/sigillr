@@ -150,3 +150,83 @@ variable "node_selector" {
   type        = map(string)
   default     = {}
 }
+
+variable "transit_addr" {
+  description = "DEF-027: the Transit engine's https:// address (OpenBao or Vault), which seals TOTP secrets and passkeys. Empty means none: two-factor, recovery codes and passkeys answer \"not available\" (a plan-time warning says so). The token comes from Secret transit_secret_name (key token)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.transit_addr == "" || startswith(var.transit_addr, "https://")
+    error_message = "transit_addr must be an https address (the service refuses any other)."
+  }
+}
+
+variable "transit_secret_name" {
+  description = "DEF-027: the Secret holding the Transit token (key token), mounted at /run/secrets/sigillr-transit. The operator keeps the token fresh in it."
+  type        = string
+  default     = "sigillr-transit"
+}
+
+variable "transit_ca_configmap" {
+  description = "DEF-027: a ConfigMap holding the Transit engine's CA certificate (key ca.crt), mounted at /run/sigillr-transit-ca. Empty means the engine's certificate chains to a public CA."
+  type        = string
+  default     = ""
+}
+
+variable "dev_transit" {
+  description = "DEF-027, development only (kind, never a real instance): also run the in-memory development OpenBao of deploy/k8s/dev/openbao.yaml and use it as the Transit engine (https://openbao.<namespace>.svc:8201). Its Secrets openbao and sigillr-transit come from the environment. Needs dev_postgres."
+  type        = bool
+  default     = false
+}
+
+variable "openbao" {
+  description = "DEF-027 T13: also run OpenBao in the namespace as the Transit engine (deploy/k8s/openbao), unsealed by Oracle's key service through the kms-oci plugin with instance-principal authentication. With transit_addr empty, Sigillr uses it (https://openbao.<namespace>.svc:8200). Initialise it once by hand (docs/guide/running.md). Not with dev_transit."
+  type        = bool
+  default     = false
+}
+
+variable "openbao_oci_kms_key_id" {
+  description = "With openbao: the OCI KMS key's OCID that seals OpenBao's root key."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_crypto_endpoint" {
+  description = "With openbao: the vault's cryptographic endpoint (https://<id>-crypto.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_oci_kms_management_endpoint" {
+  description = "With openbao: the vault's management endpoint (https://<id>-management.kms.<region>.oraclecloud.com)."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_platform" {
+  description = "With openbao: the nodes' platform, which picks the kms-oci plugin binary's pinned SHA-256: linux/arm64 (default) or linux/amd64."
+  type        = string
+  default     = "linux/arm64"
+  validation {
+    condition     = contains(["linux/arm64", "linux/amd64"], var.openbao_platform)
+    error_message = "openbao_platform must be linux/arm64 or linux/amd64 (the platforms whose plugin digest is pinned)."
+  }
+}
+
+variable "openbao_storage_class" {
+  description = "With openbao: the storage class of its raft volume (a block volume); empty means the cluster's default."
+  type        = string
+  default     = ""
+}
+
+variable "openbao_storage_size" {
+  description = "With openbao: the size of its raft volume (50Gi is the smallest OCI block volume)."
+  type        = string
+  default     = "50Gi"
+}
+
+variable "openbao_tls_secret" {
+  description = "With openbao: the TLS Secret (tls.crt, tls.key) of its listener, for the name openbao.<namespace>.svc; its CA goes in ConfigMap transit_ca_configmap."
+  type        = string
+  default     = "openbao-tls"
+}

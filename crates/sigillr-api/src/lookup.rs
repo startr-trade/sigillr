@@ -100,30 +100,32 @@ async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState>
 
 /// The first key a candidate names: each candidate as a key's own fingerprint, then each as a
 /// subkey (`key_alias`). No OpenPGP key can be bound yet (FTR-018), so a GPG fingerprint answers
-/// not found, and the query syntax does not change when one can. The commit is the last read's.
+/// not found, and the query syntax does not change when one can. One statement reads every
+/// candidate, so the commit is the one they were all read at.
 async fn find_key(
     s: &ApiState,
     candidates: &[Fingerprint],
 ) -> Result<(Option<sigillr_index::KeyAnswer>, CommitId, MatchedVia), Problem> {
-    let mut last = None;
-    for (via, fp) in candidates
-        .iter()
-        .map(|f| (MatchedVia::Primary, f))
-        .chain(candidates.iter().map(|f| (MatchedVia::Subkey, f)))
-    {
-        let (answer, commit) = match via {
-            MatchedVia::Primary => s.index.key(fp).await,
-            MatchedVia::Subkey => s.index.key_by_subkey(fp).await,
-        }
-        .map_err(|e| index_problem(&e))?;
-        if answer.is_some() {
-            return Ok((answer, commit, via));
-        }
-        last = Some(commit);
-    }
     // parse_key_query returns at least one candidate.
-    let commit = last.ok_or_else(Problem::invalid_fingerprint)?;
-    Ok((None, commit, MatchedVia::Primary))
+    if candidates.is_empty() {
+        return Err(Problem::invalid_fingerprint());
+    }
+    // DEF-027: every form, as key and as subkey, in one statement.
+    let (found, commit) = s
+        .index
+        .key_by_any(candidates)
+        .await
+        .map_err(|e| index_problem(&e))?;
+    Ok(match found {
+        Some((answer, how)) => {
+            let via = match how {
+                sigillr_index::KeyMatch::Primary => MatchedVia::Primary,
+                sigillr_index::KeyMatch::Subkey => MatchedVia::Subkey,
+            };
+            (Some(answer), commit, via)
+        }
+        None => (None, commit, MatchedVia::Primary),
+    })
 }
 
 /// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
