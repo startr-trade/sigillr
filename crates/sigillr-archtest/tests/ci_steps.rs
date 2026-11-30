@@ -63,7 +63,7 @@ fn make_ci_matches_ci_workflow_steps() {
 
 /// MNT-007 R-1. The Makefile builds the test programs once, in one archive without and one with
 /// `sigillr/test-hooks`, and `test`, `test-pg` and `obs-check` run from an archive when it exists.
-/// (The workflow half is `ci_builds_test_archives_once_in_the_workflow`, added with the split job.)
+/// (The workflow half joins this test with the split job.)
 #[test]
 fn ci_builds_test_archives_once() {
     let makefile = read("Makefile");
@@ -86,7 +86,11 @@ fn ci_builds_test_archives_once() {
         .lines()
         .filter(|l| l.contains("cargo nextest archive"))
         .collect();
-    assert_eq!(archives.len(), 2, "test-archive runs cargo nextest archive twice");
+    assert_eq!(
+        archives.len(),
+        2,
+        "test-archive runs cargo nextest archive twice"
+    );
     assert_eq!(
         archives
             .iter()
