@@ -300,7 +300,7 @@ impl RateLimiter {
         let verdict = {
             let mut t = self.table.lock().unwrap_or_else(PoisonError::into_inner);
             t.calls = t.calls.wrapping_add(1);
-            if t.calls % SWEEP_EVERY == 0 {
+            if t.calls.is_multiple_of(SWEEP_EVERY) {
                 t.sweep(now);
             }
             let full = t.windows.len() >= self.cfg.max_entries;
