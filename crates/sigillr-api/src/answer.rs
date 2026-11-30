@@ -485,6 +485,19 @@ impl Problem {
         )
     }
 
+    /// 429 `rate_limited` (FEAT-048): too many requests of one kind from this client; the
+    /// window ends in `retry_after_secs` seconds (the limiter also sends `Retry-After`).
+    pub fn rate_limited(retry_after_secs: u64) -> Problem {
+        Problem::new(
+            429,
+            "Too Many Requests",
+            "rate_limited",
+            &format!(
+                "Too many requests of this kind from your network; try again in {retry_after_secs} seconds."
+            ),
+        )
+    }
+
     /// The seconds a client should wait before retrying, for a 503.
     pub fn retry_after(&self) -> Option<u32> {
         match self.code.as_str() {

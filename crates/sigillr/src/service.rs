@@ -122,6 +122,8 @@ pub struct StartOptions {
     /// The full-rehash schedule (DEF-007), a test hook; `None`: once 10 minutes after start,
     /// then every 24 hours.
     pub rehash: Option<RehashSchedule>,
+    /// The rate limiter's monotonic clock (FEAT-048); `None`: `Instant::now`.
+    pub monotonic: Option<Arc<dyn sigillr_api::ratelimit::MonotonicClock>>,
 }
 
 /// Which audit sink the service writes to.
@@ -155,6 +157,8 @@ pub struct Service {
     pub metrics: Metrics,
     /// The audit sink `account.audit` writes to.
     pub audit: AuditSinkKind,
+    /// The one rate limiter of the process (FEAT-048), shared by both hosts' limited routes.
+    pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
 }
 
 impl Service {
@@ -230,6 +234,14 @@ impl Service {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let fetch = opts.fetch;
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
+        let monotonic: Arc<dyn sigillr_api::ratelimit::MonotonicClock> = opts
+            .monotonic
+            .unwrap_or_else(|| Arc::new(sigillr_api::ratelimit::SystemMonotonic));
+        let limiter = Arc::new(sigillr_api::ratelimit::RateLimiter::new(
+            config.limits.clone(),
+            monotonic,
+            metrics.clone(),
+        ));
         let index_cfg = sigillr_index::IndexConfig {
             database_url: config.index.database_url.clone(),
             tls: config.index.tls.clone(),
@@ -448,6 +460,7 @@ impl Service {
                 },
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
                 signing_keys: signing_keys_config(&config.web, &config.public_origin),
+                moderation: config.moderation.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -482,6 +495,7 @@ impl Service {
             account,
             metrics,
             audit: audit_kind,
+            limiter,
         })
     }
 

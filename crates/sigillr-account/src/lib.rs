@@ -20,6 +20,7 @@ pub mod factor_policy;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
+pub mod moderation;
 pub mod notice;
 pub mod passkey;
 pub mod publish;
@@ -76,6 +77,8 @@ pub struct AccountConfig {
     pub passkey: PasskeyConfig,
     /// The signing-key settings (FEAT-041).
     pub signing_keys: signing_keys::SigningKeysConfig,
+    /// How long reports, appeals and allowances are kept (FEAT-048).
+    pub moderation: moderation::ModerationConfig,
 }
 
 impl Default for AccountConfig {
@@ -87,6 +90,7 @@ impl Default for AccountConfig {
             renewal: RenewalConfig::default(),
             passkey: PasskeyConfig::default(),
             signing_keys: signing_keys::SigningKeysConfig::default(),
+            moderation: moderation::ModerationConfig::default(),
         }
     }
 }

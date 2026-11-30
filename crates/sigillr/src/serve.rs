@@ -93,6 +93,7 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         csrf: Arc::new(web.csrf_key.clone()),
         clock: Arc::clone(&service.clock),
         metrics: service.metrics.clone(),
+        limiter: Arc::clone(&service.limiter),
     })
 }
 
@@ -268,6 +269,18 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         &service.account,
     )));
     jobs.add(purge_job(service));
+    // Reports, appeals and allowances (FEAT-048): the hourly purge, and the audit of decisions
+    // the moderation CLI recorded, within a minute.
+    jobs.add(sigillr_account::moderation::purge_job(
+        Arc::new(sigillr_account::moderation::ModerationDeps::from(
+            service.account.as_ref(),
+        )),
+        std::time::Duration::from_secs(3600),
+    ));
+    jobs.add(sigillr_account::moderation::audit_job(
+        Arc::clone(&service.account),
+        std::time::Duration::from_secs(60),
+    ));
     jobs
 }
 
@@ -433,6 +446,7 @@ pub fn public_routes(service: &Service) -> axum::Router {
         metrics: service.metrics.clone(),
         readiness: Arc::new(service.clone()),
         ca_status: Some(ca_status_source(service)),
+        limiter: service.limiter.clone(),
     });
     crate::contract::contract_router().fallback_service(api)
 }

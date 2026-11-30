@@ -110,6 +110,7 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
         metrics: Metrics::noop(),
         readiness: Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
     });
     let samples = keys.min(1000);
     let step = (keys / samples).max(1);

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path};
+use axum::handler::Handler;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::{StatusCode, header};
@@ -47,6 +48,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The recorders (FEAT-024).
     pub metrics: Metrics,
+    /// The process's one rate limiter (FEAT-048).
+    pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`, its renewal and
@@ -56,11 +59,14 @@ pub struct AppState {
 /// GET and HEAD is refused 503 `audit_unavailable`.
 pub fn cert_host_routes(state: AppState) -> Router {
     let audit = Arc::clone(&state.account.audit);
+    let limiter = Arc::clone(&state.limiter);
+    let limit = move |class| sigillr_api::ratelimit::layer(Arc::clone(&limiter), class);
     Router::new()
         .route("/", get(pages::home::index))
         .route(
             "/signup",
-            get(pages::signup::show).post(pages::signup::submit),
+            get(pages::signup::show)
+                .post(pages::signup::submit.layer(limit(sigillr_api::ratelimit::Class::Signup))),
         )
         .route("/me", get(pages::me::show))
         .route("/me/2fa", get(pages::two_factor::show))

@@ -88,6 +88,7 @@ impl Site {
             csrf: Arc::new(CsrfKey::new([7; 32])),
             clock,
             metrics: sigillr_telemetry::Metrics::noop(),
+            limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
         };
         Site {
             app: cert_host_routes(state),

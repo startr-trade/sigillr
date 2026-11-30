@@ -198,6 +198,16 @@ pub static SETTINGS: &[Setting] = &[
     s("logout retry waits (seconds)", "SIGILLR_LOGOUT_BACKOFF_SECS", Kind::Text, Value("10,60,300,1800,7200"), false, "FEAT-028"),
     s("logout deliveries in flight", "SIGILLR_LOGOUT_MAX_IN_FLIGHT", Kind::Count, Value("8"), false, "FEAT-028"),
     s("logout deliveries to private addresses", "SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", Kind::Text, Value("false"), false, "FEAT-028"),
+    s("sign-ups per client", "SIGILLR_LIMIT_SIGNUP", Kind::Text, Value("5/3600"), false, "FEAT-048"),
+    s("impersonation reports per client", "SIGILLR_LIMIT_REPORT", Kind::Text, Value("10/86400"), false, "FEAT-048"),
+    s("appeals per client", "SIGILLR_LIMIT_APPEAL", Kind::Text, Value("3/86400"), false, "FEAT-048"),
+    s("directory requests per client", "SIGILLR_LIMIT_DIRECTORY", Kind::Text, Value("120/60"), false, "FEAT-048"),
+    s("IPv4 client prefix (bits)", "SIGILLR_LIMIT_V4_PREFIX", Kind::Count, Value("32"), false, "FEAT-048"),
+    s("IPv6 client prefix (bits)", "SIGILLR_LIMIT_V6_PREFIX", Kind::Count, Value("64"), false, "FEAT-048"),
+    s("rate-limit table size", "SIGILLR_LIMIT_MAX_ENTRIES", Kind::Count, Value("100000"), false, "FEAT-048"),
+    s("decided reports kept (days)", "SIGILLR_REPORT_RETENTION_DAYS", Kind::Count, Value("90"), false, "FEAT-048"),
+    s("decided appeals kept (days)", "SIGILLR_APPEAL_RETENTION_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
+    s("unused name allowances kept (days)", "SIGILLR_ALLOWANCE_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

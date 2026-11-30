@@ -73,6 +73,7 @@ fn client_lookup_returns_identity_and_commit() {
         metrics: Metrics::noop(),
         readiness: Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
     });
 
     let client = Client::builder(TEST_ORIGIN)
