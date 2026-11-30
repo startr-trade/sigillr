@@ -202,3 +202,55 @@ fn guide_running_page_names_what_kubernetes_must_provide() {
         );
     }
 }
+
+/// FTR-026 R-5. The running page's "The audit store in the namespace" says what the store
+/// protects against and what it does not (it is as safe as the cluster's disks and
+/// administrators), how to turn it on and make its Secret, `init-bucket`, the reclaim policy,
+/// backups and `df -i`, and links the auditing page; the auditing page's "The bucket" names
+/// `init-bucket` and no longer says the platform provisions the bucket alone.
+#[test]
+fn guide_audit_store_says_what_it_protects() {
+    let page = read("docs/guide/running.md");
+    let heading = "\n### The audit store in the namespace\n";
+    let start = page
+        .find(heading)
+        .expect("running.md lacks \"The audit store in the namespace\"");
+    let body = &page[start + heading.len()..];
+    let section = &body[..body
+        .find("\n### ")
+        .or_else(|| body.find("\n## "))
+        .unwrap_or(body.len())];
+    for needle in [
+        "protects against",
+        "does not protect against",
+        "as safe as the cluster's disks and\nadministrators",
+        "audit_store = true",
+        "sigillr-audit-store",
+        "init-bucket",
+        "Retain",
+        "df -i",
+        "backup",
+        "(auditing.md)",
+    ] {
+        let flat = section.replace('\n', " ");
+        assert!(
+            section.contains(needle) || flat.contains(&needle.replace('\n', " ")),
+            "the audit store section lacks `{needle}`"
+        );
+    }
+
+    let auditing = read("docs/guide/auditing.md");
+    let start = auditing
+        .find("\n### The bucket\n")
+        .expect("auditing.md has \"The bucket\"");
+    let rest = &auditing[start + 1..];
+    let bucket = &rest[..rest[4..].find("\n### ").map_or(rest.len(), |i| i + 4)];
+    assert!(
+        bucket.contains("init-bucket"),
+        "The bucket names init-bucket"
+    );
+    assert!(
+        !bucket.contains("Provr's platform provisions the bucket."),
+        "The bucket no longer says the platform provisions it alone"
+    );
+}

@@ -507,6 +507,125 @@ SCRAM-SHA-256, and a network policy that lets only Sigillr's own pods reach the 
 A NetworkPolicy only takes effect where the cluster's network plugin enforces it. kind's default
 plugin may not, so on kind the policy is applied but not necessarily enforced.
 
+### The audit store in the namespace
+
+The audit sink needs an S3-compatible bucket with object lock in compliance mode
+([Auditing](auditing.md)). If your cloud's object store does not offer object lock, the OpenTofu
+module can run one in Sigillr's namespace: set `audit_store = true`.
+
+**What it is.** [versitygw](https://github.com/versity/versitygw) (Apache-2.0), pinned by digest
+to the version Sigillr's audit tests use, on its own block volume (claim `sigillr-audit-store`,
+`audit_store_volume_size`, default 50Gi; `audit_store_storage_class`), with a ClusterIP Service on
+port 7070 (S3) and 7080 (its admin API), and a NetworkPolicy. The manifests are in
+`deploy/k8s/audit-store/`. Before the server starts, at every release, the module runs the set-up
+Job `sigillr-audit-store-init-<release>`. It creates the writer and the audit role in the store
+(or sets their secrets, when they exist), then runs `sigillr audit init-bucket`, which creates the
+bucket with object lock (or finds it), sets a compliance-mode default retention at least as long
+as `SIGILLR_AUDIT_RETENTION` (it never shortens one), checks versioning, and puts the bucket policy
+that gives the writer and the audit role their rights. It prints one line per step:
+
+```text
+bucket sigillr-audit: created
+object lock: enabled
+default retention: COMPLIANCE 2557 days (set)
+versioning: enabled
+policy: writer sigillr-writer, auditor sigillr-auditor
+```
+
+At a later release the first line says `exists` and the retention line `(kept, <n> days)`. It
+exits 78 when a setting is missing or refused (naming it, never its value), and 1 when the store
+refuses a step or the bucket exists without object lock (make a new bucket then: object lock
+cannot be turned on later). It never deletes or weakens anything, so it is safe to run again.
+With the store on, the module also sets `SIGILLR_AUDIT_BATCH_MAX_AGE` to `60s`, so the store holds
+fewer, larger objects.
+
+**Set it up.** Create two Secrets before the apply:
+
+```sh
+kubectl -n sigillr create secret generic sigillr-audit-store \
+  --from-literal=root-access-key-id=sigillr-root \
+  --from-literal=root-secret-access-key="$(openssl rand -hex 32)" \
+  --from-literal=auditor-access-key-id=sigillr-auditor \
+  --from-literal=auditor-secret-access-key="$(openssl rand -hex 32)"
+kubectl -n sigillr create secret generic sigillr-audit \
+  --from-literal=SIGILLR_AUDIT_S3_ENDPOINT=http://sigillr-audit-store.sigillr.svc.cluster.local:7070 \
+  --from-literal=SIGILLR_AUDIT_S3_BUCKET=sigillr-audit \
+  --from-literal=SIGILLR_AUDIT_S3_REGION=us-east-1 \
+  --from-literal=SIGILLR_AUDIT_S3_ACCESS_KEY_ID=sigillr-writer \
+  --from-literal=SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE=/run/secrets/sigillr-audit/secret-access-key \
+  --from-literal=secret-access-key="$(openssl rand -hex 32)"
+```
+
+The endpoint is the module's output `audit_store_endpoint`. The root credential in
+`sigillr-audit-store` is yours: only the store and the set-up Job read it, and the server never
+mounts that Secret. Keep a copy of the audit role's credential for the people who audit.
+
+To change the writer's or the audit role's secret, change the Secret and apply: the set-up Job
+sets the new secret in the store; then restart the server for the writer
+(`kubectl -n sigillr rollout restart deploy/sigillr`). To change the root secret, change the
+Secret and restart the store (`kubectl -n sigillr rollout restart deploy/sigillr-audit-store`):
+the store reads its root credential only at start, and keeps its users and the bucket.
+
+**What it protects against.** The service, or anyone holding the writer credential (for example
+a compromised server pod), cannot read, overwrite or delete a stored event, or shorten its
+retention: the writer may only put new objects, extend their lock and read their lock. The audit
+role can read and list, and change nothing. Even the store's root credential cannot delete a
+locked event or shorten its lock through the S3 API.
+
+**What it does not protect against.** The store is as safe as the cluster's disks and
+administrators. The locks are attributes of files on the store's volume, so:
+
+- anyone who can run a pod that mounts the claim, exec into the store's pod, or reach the node or
+  the block volume, can delete events directly;
+- deleting the claim or the namespace deletes the volume, and every event with it, unless the
+  bound PersistentVolume's reclaim policy is `Retain`. Set it once the claim is bound:
+  `kubectl patch pv <name> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`
+  (`kubectl -n sigillr get pvc sigillr-audit-store` shows the name). The module itself refuses
+  a plan that would delete the claim (turning `audit_store` off, or destroying the environment);
+- the root credential can remove the bucket policy (uploads then stop, which `/readyz` and the
+  backlog alert show) or the default retention (locks already set stay, and the sink sends its
+  own lock with every upload);
+- losing the volume without a backup loses the events. The hash chain (`sigillr audit verify`)
+  detects a gap or an altered event between two stored ones, not the loss of the whole store.
+
+**Backups.** Back the volume up outside the cluster. On Oracle Cloud, assign a block volume backup
+policy to the volume behind the claim (its OCID is the PersistentVolume's `volumeHandle`), from the
+cluster's own Terraform or the console. These backups are scheduled and incremental, and copy the
+file system block by block, locks included. They are not write-once: whoever administers the
+tenancy can delete them. A restored volume holds the events up to the backup's time; the sink then
+uploads what its spool still holds, and starts a new chain only if its spool was lost too. CSI
+volume snapshots also work where the cluster has the snapshot controller.
+
+**Checking it.**
+
+- Verify the stored events with the audit role, by the verify Job (not applied by the module):
+
+  ```sh
+  kubectl -n sigillr exec deploy/sigillr -- /sigillr audit status   # the instance id
+  sed -e "s/IMAGE_TAG/<release>/" -e "s/AUDIT_INSTANCE/<instance>/" \
+    deploy/k8s/audit-store/verify-job.yaml | kubectl -n sigillr apply -f -
+  kubectl -n sigillr logs job/sigillr-audit-verify   # verified <n> events up to seq <s>
+  ```
+
+  Delete the Job before running it again.
+- Watch the volume's inodes as well as its bytes: `kubectl -n sigillr exec deploy/sigillr-audit-store
+  -- df -i /vgw` (and `df -h /vgw`). The store keeps one file per object, so the volume's file
+  slots bound it before its bytes do. A full volume shows as the sink's backlog alert: uploads
+  fail, the spool grows, and audited actions are refused when the spool limit is reached.
+- The NetworkPolicy `sigillr-audit-store` admits the S3 port only from the server's pods and the
+  set-up and verify Jobs, and the admin port only from the set-up Job. It takes effect only where
+  the cluster's network plugin enforces NetworkPolicy (see "What the cluster must provide"); where
+  it does not, the store still refuses any request that is not signed, except `/health`.
+
+**Sizing.** The store requests 50m CPU and 64Mi memory, with a 256Mi memory limit and no CPU
+limit (`audit_store_resources`); it uses about 11 MiB when idle. The set-up Job runs for seconds at
+each release. With batches closing after 60 s, the worst case is 1,440 objects a day: about 6.3
+years of objects on 50Gi of ext4, so the public instance uses 200Gi to hold its seven years.
+
+To remove the store on purpose, first take the claim out of OpenTofu's state
+(`tofu state rm 'module.sigillr.kubernetes_manifest.audit_store_pvc[0]'`), then turn `audit_store`
+off; the claim and its volume stay until you delete them yourself.
+
 ### Try it on kind
 
 With docker, [kind](https://kind.sigs.k8s.io/), kubectl and OpenTofu installed, from a checkout:
