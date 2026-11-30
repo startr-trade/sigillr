@@ -22,6 +22,11 @@ It runs the format check, the lint, the supply-chain check (`deny`), the cross-t
 
 Planned work is on the public board: <https://github.com/startr-trade/sigillr-board>. Items move through Plan, Design, Develop, Test, Review and Released. The [roadmap](roadmap.md) lists the milestones.
 
+## Use the pictures
+
+The guide's pictures are SVG files in `docs/guide/diagrams`. Copy one into your own page or talk
+under the licence above, and say where it came from. Each shows only released behaviour.
+
 ## Report a bug or idea
 
 Open an issue and use one of the templates. Say which version you run (`sigillr --version`).
