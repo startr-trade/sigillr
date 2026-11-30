@@ -14,6 +14,8 @@ Sigillr is a public registry that says which key belongs to which user_id.
 <figcaption>You register a key. Anyone can ask whose key it is and get an answer.</figcaption>
 </figure>
 
+<!-- recording goes here: see docs/media/README.md -->
+
 ## Pick your door
 
 - **I want an identity.** Make a certificate, log in with it, and your key is registered. [Register in five minutes](register-in-five-minutes.md)

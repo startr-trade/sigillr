@@ -89,3 +89,104 @@ fn register_page_has_no_email_address_or_private_key() {
         );
     }
 }
+
+const SHOTS: [&str; 4] = [
+    "01-certificate-prompt.png",
+    "02-sign-up.png",
+    "03-permanence-notice.png",
+    "04-account.png",
+];
+
+fn guide_path(rel: &str) -> std::path::PathBuf {
+    sigillr_archtest::repo_root().join("docs/guide").join(rel)
+}
+
+/// DOC-005 R-2: the four screenshots are PNG, 1280 pixels wide, at most 200 kilobytes, and each is
+/// used on the page with an alt text. Until the person has made them and no figure points at them,
+/// the test passes and says so; any partial set, or a figure without its file, fails.
+#[test]
+fn register_page_screenshots_exist_with_alt_text_and_size() {
+    let page = read(PAGE);
+    let present = SHOTS
+        .iter()
+        .filter(|f| guide_path(&format!("images/register/{f}")).exists())
+        .count();
+    let referenced = page.contains("images/register/");
+    if present == 0 && !referenced {
+        eprintln!("media not present");
+        return;
+    }
+    for name in SHOTS {
+        let path = guide_path(&format!("images/register/{name}"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name} is missing: {e}"));
+        assert!(
+            bytes.len() <= 200_000,
+            "{name} is {} bytes, over 200 000",
+            bytes.len()
+        );
+        assert!(
+            bytes.len() > 24 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a],
+            "{name} is a PNG"
+        );
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        assert_eq!(width, 1280, "{name} is 1280 pixels wide");
+        let target = format!("](images/register/{name})");
+        let line = page
+            .lines()
+            .find(|l| l.contains(&target))
+            .unwrap_or_else(|| panic!("the page shows {name}"));
+        let alt = line
+            .split("![")
+            .nth(1)
+            .and_then(|a| a.split("](").next())
+            .unwrap_or_default();
+        let n = alt.chars().count();
+        assert!(
+            (20..=160).contains(&n),
+            "{name}: alt text has {n} characters, not 20 to 160"
+        );
+    }
+}
+
+/// DOC-005 R-3: the recording is at most 3 MiB, has a poster and WebVTT captions, and the landing
+/// page and the quickstart page embed it with both. Passes, saying so, while no file exists and no
+/// page points at one.
+#[test]
+fn quickstart_recording_is_embedded_with_captions_and_size() {
+    let pages = [
+        ("introduction.md", read("docs/guide/introduction.md")),
+        ("quickstart.md", read("docs/guide/quickstart.md")),
+    ];
+    let files = [
+        "media/quickstart.webm",
+        "media/quickstart.vtt",
+        "media/quickstart-poster.png",
+    ];
+    let present = files.iter().filter(|f| guide_path(f).exists()).count();
+    let referenced = pages.iter().any(|(_, t)| t.contains("media/quickstart"));
+    if present == 0 && !referenced {
+        eprintln!("media not present");
+        return;
+    }
+    let video = std::fs::metadata(guide_path(files[0])).expect("quickstart.webm exists");
+    assert!(video.len() <= 3_145_728, "the recording is over 3 MiB");
+    let vtt = std::fs::read_to_string(guide_path(files[1])).expect("quickstart.vtt exists");
+    assert!(vtt.starts_with("WEBVTT"), "the captions are WebVTT");
+    let poster = std::fs::metadata(guide_path(files[2])).expect("the poster exists");
+    assert!(poster.len() <= 150_000, "the poster is over 150 000 bytes");
+    for (name, text) in &pages {
+        assert!(text.contains("<video"), "{name} embeds the video");
+        assert!(
+            text.contains("poster=\"media/quickstart-poster.png\""),
+            "{name} names the poster"
+        );
+        assert!(
+            text.contains("src=\"media/quickstart.webm\""),
+            "{name} names the recording"
+        );
+        assert!(
+            text.contains("<track kind=\"captions\" src=\"media/quickstart.vtt\""),
+            "{name} names the captions"
+        );
+    }
+}

@@ -46,3 +46,33 @@ Three files go in `docs/guide/media/`:
 - `quickstart-poster.png`: a still of the final output, 1280 by 720, at most 150 kilobytes.
 - `quickstart.vtt`: captions in WebVTT, one cue per step, in plain words (for example "The script
   asks you to acknowledge that published values are permanent.").
+
+## Landing the media
+
+Add the files, paste the blocks below where the comments in the pages say, then run
+`cargo nextest run -p sigillr-archtest --test guide_register`. Until the files exist, the two media
+tests print "media not present" and pass; once any file or block exists, they check everything.
+
+Screenshots, in `docs/guide/register-in-five-minutes.md` (01 and 02 after step 3's first
+paragraph, 03 where its comment is, 04 under step 4):
+
+```markdown
+![The browser asking which certificate to present to the login host](images/register/01-certificate-prompt.png)
+
+![The sign-up page showing the fingerprint of your key and a box to choose a user_id](images/register/02-sign-up.png)
+
+![The permanence notice with the box you tick before anything is published](images/register/03-permanence-notice.png)
+
+![The account page listing your user_id and your key with its status](images/register/04-account.png)
+```
+
+The recording, in `docs/guide/introduction.md` (under the diagram) and in
+`docs/guide/quickstart.md` (under "Run it"):
+
+```html
+<video controls preload="none" poster="media/quickstart-poster.png" width="960">
+  <source src="media/quickstart.webm" type="video/webm">
+  <track kind="captions" src="media/quickstart.vtt" srclang="en" label="English" default>
+  Your browser cannot play the recording. The commands are on this page.
+</video>
+```

@@ -30,13 +30,19 @@ Another browser or system: see [Registering and logging in](registering.md).
 
 Open the login address of your instance and go to `/signup`. For the quickstart that is `https://login.sigillr.localhost:8443/signup`. Choose your certificate when the browser asks.
 
+<!-- screenshots 01 and 02 go here: see docs/media/README.md -->
+
 The page shows the fingerprint of your key. Read the notice, tick the box, and type a user_id. It has 3 to 32 letters, digits and single hyphens, and it is never an email address. Then press Register.
+
+<!-- screenshot 03 goes here: see docs/media/README.md -->
 
 See [What you publish is permanent](permanence.md) for what the notice says, and [Choosing a user_id and pseudonym](choosing-a-user-id.md) for the rules.
 
 ## 4. Check your account
 
 Open `/me` on the same address. It lists your user_id and your key with its status.
+
+<!-- screenshot 04 goes here: see docs/media/README.md -->
 
 ## 5. Look yourself up
 
