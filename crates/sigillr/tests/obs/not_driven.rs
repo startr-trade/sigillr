@@ -79,7 +79,10 @@ pub fn parse_not_driven(md: &str) -> Result<Vec<Row>, String> {
             in_table = true;
             continue;
         }
-        if cells.iter().all(|c| c.chars().all(|ch| ch == '-' || ch == ':')) {
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+        {
             continue;
         }
         let id = cells
@@ -133,8 +136,10 @@ pub fn subject_ids(dashboards: &[serde_json::Value], rules: &[AlertRule]) -> BTr
 
 /// The ids of the shipped dashboards' panels and the shipped rules.
 pub fn shipped_ids(root: &Path) -> Result<BTreeSet<String>, String> {
-    let dashboards: Vec<serde_json::Value> =
-        load_repo_dashboards(root).into_iter().map(|(_, d)| d).collect();
+    let dashboards: Vec<serde_json::Value> = load_repo_dashboards(root)
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect();
     let rules = load_rules(&root.join("deploy/alerts/sigillr.rules.yaml"))?;
     Ok(subject_ids(&dashboards, &rules))
 }
@@ -300,8 +305,14 @@ mod tests {
         let checked = ids(&["d#1", "d#2", "d#3", "g/A", "g/B"]);
         let shipped = ids(&["d#1", "d#2", "d#3", "g/A", "g/B"]);
         let findings = vec![
-            note(panel("d", 1), "metric m stayed 0 (not driven by the scenario)"),
-            note(rule("g", "A"), "metric m stayed 0 (not driven by the scenario)"),
+            note(
+                panel("d", 1),
+                "metric m stayed 0 (not driven by the scenario)",
+            ),
+            note(
+                rule("g", "A"),
+                "metric m stayed 0 (not driven by the scenario)",
+            ),
             note(panel("d", 3), "metric m has no sample over the window"),
             Finding::fail(panel("d", 3), Some("m"), "metric m has no series"),
         ];
@@ -344,7 +355,13 @@ mod tests {
     fn subject_ids_name_shipped_panels_and_rules() {
         let s = shipped_ids(&repo_root()).expect("shipped files");
         assert!(s.contains("sigillr-service-health#24"), "{s:#?}");
-        assert!(s.contains("sigillr-capacity/SigillrDbPoolWaiting"), "{s:#?}");
-        assert!(!s.contains("sigillr-service-health#20"), "a row has no query");
+        assert!(
+            s.contains("sigillr-capacity/SigillrDbPoolWaiting"),
+            "{s:#?}"
+        );
+        assert!(
+            !s.contains("sigillr-service-health#20"),
+            "a row has no query"
+        );
     }
 }
