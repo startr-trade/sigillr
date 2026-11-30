@@ -98,3 +98,62 @@ printf %s "$code"
         }
     }
 }
+
+use sigillr_archtest::read;
+
+fn scan_workflow() -> String {
+    read(".github/workflows/image-scan.yml")
+}
+
+/// The steps of the scan job, each from its `- ` line.
+fn steps(text: &str) -> Vec<&str> {
+    text.split("\n      - ").skip(1).collect()
+}
+
+/// R-1: a release without an image is noticed and nothing is scanned: the `exists` step sits between
+/// `latest` and the login, names the tag in a notice for status 3, and gates the login and Trivy.
+#[test]
+fn weekly_image_scan_skips_when_the_image_is_absent() {
+    let text = scan_workflow();
+    let steps = steps(&text);
+    let at = |needle: &str| {
+        steps
+            .iter()
+            .position(|s| s.contains(needle))
+            .unwrap_or_else(|| panic!("no step with `{needle}`"))
+    };
+    let latest = at("id: latest");
+    let exists = at("id: exists");
+    let login = at("docker/login-action");
+    let trivy = at("trivy image");
+    assert!(latest < exists && exists < login && login < trivy);
+    let step = steps[exists];
+    assert!(step.contains("scripts/image-published.sh"));
+    assert!(step.contains("3) echo \"::notice::release ${TAG} has no published image"));
+    assert!(step.contains("found=false"));
+    for i in [login, trivy] {
+        assert!(
+            steps[i].contains("if: steps.exists.outputs.found == 'true'"),
+            "step {i} is not gated on found:\n{}",
+            steps[i]
+        );
+    }
+}
+
+/// R-2: any other answer fails the step, and a failure of `gh` is not hidden.
+#[test]
+fn weekly_image_scan_fails_when_the_check_or_gh_fails() {
+    let text = scan_workflow();
+    let steps = steps(&text);
+    let exists = steps
+        .iter()
+        .find(|s| s.contains("id: exists"))
+        .expect("no exists step");
+    assert!(exists.contains("*) exit 1 ;;"));
+    assert!(!text.contains("|| true"));
+    let gh = text
+        .lines()
+        .find(|l| l.contains("gh release view"))
+        .expect("no gh release view line");
+    assert!(!gh.contains("2>/dev/null"), "{gh}");
+}

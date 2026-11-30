@@ -38,20 +38,39 @@ jobs:
         id: latest
         shell: bash
         run: |
-          tag="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          tag="$(gh release view --json tagName --jq .tagName 2>release.err)" || { grep -q 'release not found' release.err && tag='' || { cat release.err; exit 1; }; }
           if [ -z "$tag" ]; then
             echo "::notice::no release yet, so no published image to scan"
             exit 0
           fi
-          echo "ref=ghcr.io/startr-trade/sigillr:${tag#v}" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          {
+            echo "tag=${tag}"
+            echo "ref=ghcr.io/startr-trade/sigillr:${tag#v}"
+          } >> "$GITHUB_OUTPUT"
+      - name: published image exists
+        id: exists
         if: steps.latest.outputs.ref != ''
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          rc=0
+          scripts/image-published.sh ghcr.io/startr-trade/sigillr "${TAG#v}" || rc=$?
+          case "$rc" in
+            0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "::notice::release ${TAG} has no published image (ghcr.io/startr-trade/sigillr:${TAG#v}); nothing to scan"
+               echo "found=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.exists.outputs.found == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: trivy image over the published image
-        if: steps.latest.outputs.ref != ''
+        if: steps.exists.outputs.found == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
