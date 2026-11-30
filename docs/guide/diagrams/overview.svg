@@ -1,22 +1,24 @@
-<svg class="diagram-svg" viewBox="0 0 960 350" role="img" aria-labelledby="overview-t overview-d">
+<svg class="diagram-svg" viewBox="0 0 960 340" role="img" aria-labelledby="overview-t overview-d">
 <title id="overview-t">How Sigillr works, in one picture</title>
-<desc id="overview-d">Three boxes. You, with your certificate, log in to Sigillr, the public registry, and register the key. Anyone who checks asks Sigillr whose key this is. Sigillr answers with the user_id, the status and the history. Your private key stays with you.</desc>
+<desc id="overview-d">Three boxes in a row. Your key: the public half is registered, the private half stays with you. The registry: a git history of public keys under user_ids. The verifier: anyone, with a lookup. An arrow labelled register runs from your key to the registry, and an arrow labelled ask runs from the verifier to the registry. Below them a band lists what is never stored: private keys, email addresses, legal names and photos. This picture may be reused under the licence of the repository, MIT or Apache-2.0.</desc>
 <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
-<rect class="d-public" x="20" y="20" width="920" height="90" rx="8"/>
-<text class="d-label" x="480" y="58" text-anchor="middle">Sigillr, the public registry</text>
-<text class="d-text" x="480" y="82" text-anchor="middle">user_id and public key, status, history</text>
-<rect class="d-box" x="20" y="240" width="380" height="90" rx="8"/>
-<text class="d-label" x="210" y="278" text-anchor="middle">You and your certificate</text>
-<text class="d-text" x="210" y="302" text-anchor="middle">your private key stays with you</text>
-<rect class="d-box" x="560" y="240" width="380" height="90" rx="8"/>
-<text class="d-label" x="750" y="278" text-anchor="middle">Anyone who checks</text>
-<text class="d-text" x="750" y="302" text-anchor="middle">a person or a program</text>
-<path class="d-arrow" d="M120 240 V112"/>
-<text class="d-text" x="135" y="168" text-anchor="start">1. Log in with the certificate</text>
-<text class="d-text" x="135" y="192" text-anchor="start">and register its key</text>
-<path class="d-arrow" d="M640 240 V112"/>
-<text class="d-text" x="625" y="168" text-anchor="end">2. Ask whose key this is</text>
-<path class="d-arrow" d="M860 112 V240"/>
-<text class="d-text" x="845" y="168" text-anchor="end">3. Answer: user_id,</text>
-<text class="d-text" x="845" y="192" text-anchor="end">status, history</text>
+<rect class="d-private" x="20" y="30" width="240" height="110" rx="8"/>
+<text class="d-label" x="140" y="70" text-anchor="middle">Your key</text>
+<text class="d-text" x="140" y="96" text-anchor="middle">the public half is registered</text>
+<text class="d-text" x="140" y="118" text-anchor="middle">the private half stays with you</text>
+<rect class="d-public" x="360" y="30" width="240" height="110" rx="8"/>
+<text class="d-label" x="480" y="70" text-anchor="middle">The registry</text>
+<text class="d-text" x="480" y="96" text-anchor="middle">a git history of public keys</text>
+<text class="d-text" x="480" y="118" text-anchor="middle">under user_ids</text>
+<rect class="d-box" x="700" y="30" width="240" height="110" rx="8"/>
+<text class="d-label" x="820" y="70" text-anchor="middle">The verifier</text>
+<text class="d-text" x="820" y="96" text-anchor="middle">anyone, with a lookup</text>
+<text class="d-text" x="820" y="118" text-anchor="middle">a person or a program</text>
+<path class="d-arrow" d="M262 85 H356"/>
+<text class="d-text" x="309" y="72" text-anchor="middle">register</text>
+<path class="d-arrow" d="M698 85 H604"/>
+<text class="d-text" x="651" y="72" text-anchor="middle">ask</text>
+<rect class="d-never" x="20" y="200" width="920" height="110" rx="8"/>
+<text class="d-label" x="480" y="242" text-anchor="middle">Never stored</text>
+<text class="d-text" x="480" y="272" text-anchor="middle">private keys, email addresses, legal names, photos</text>
 </svg>
