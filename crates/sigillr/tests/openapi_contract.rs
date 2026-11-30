@@ -86,3 +86,40 @@ fn contract_schema_names_are_unique() {
     );
     assert!(seen.contains_key("KeyRenewDone"), "{:?}", seen.keys());
 }
+
+/// FEAT-027 R-1: the user's authorisations are in the contract, `GET` (the list) and `DELETE`
+/// (the revoke, with its `204` and `404`), and routed by the provider.
+#[test]
+fn account_authorisations_in_openapi() {
+    let merged = sigillr::contract::openapi();
+    let in_contract = described(&merged);
+    for (m, p) in [
+        ("GET", "/v1/me/authorisations"),
+        ("DELETE", "/v1/me/authorisations/{client_id}"),
+    ] {
+        assert!(
+            in_contract.contains(&(m.to_owned(), p.to_owned())),
+            "{m} {p} is not in the contract"
+        );
+        assert!(
+            sigillr_oidc::route_table().contains(&(m, p)),
+            "{m} {p} is not routed"
+        );
+    }
+    let doc = serde_json::to_value(&merged).expect("serialise");
+    let revoke = &doc["paths"]["/v1/me/authorisations/{client_id}"]["delete"]["responses"];
+    assert!(revoke.get("204").is_some(), "{revoke}");
+    assert!(revoke.get("404").is_some(), "{revoke}");
+    let schemas = &doc["components"]["schemas"];
+    assert!(schemas.get("AuthorisationList").is_some());
+    let item = &schemas["AuthorisationJson"]["properties"];
+    for field in [
+        "client_id",
+        "client_name",
+        "scopes",
+        "consented_at",
+        "last_used_at",
+    ] {
+        assert!(item.get(field).is_some(), "{field} missing: {item}");
+    }
+}

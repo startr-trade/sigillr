@@ -13,6 +13,7 @@ use sigillr_account::AccountDeps;
 use sigillr_pki::TrustAnchors;
 use url::Url;
 
+pub mod authorisations;
 pub mod authorize;
 pub mod client_auth;
 pub mod clients;
@@ -65,7 +66,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         token::token,
         par::push,
         userinfo::userinfo_get,
-        userinfo::userinfo_post
+        userinfo::userinfo_post,
+        authorisations::api_list,
+        authorisations::api_revoke
     ))]
     struct Doc;
     <Doc as utoipa::OpenApi>::openapi()
@@ -82,6 +85,8 @@ pub fn route_table() -> Vec<(&'static str, &'static str)> {
         ("POST", "/oauth2/par"),
         ("GET", "/oauth2/userinfo"),
         ("POST", "/oauth2/userinfo"),
+        ("GET", "/v1/me/authorisations"),
+        ("DELETE", "/v1/me/authorisations/{client_id}"),
     ]
 }
 
