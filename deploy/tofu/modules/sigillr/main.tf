@@ -74,7 +74,8 @@ locals {
   # FTR-023: the server's and the Jobs' pods go where var.node_selector says; empty leaves every
   # document as it is. Both branches go through yamlencode, because OpenTofu refuses a conditional
   # whose two object types differ.
-  placed_docs = ["deployment", "migrate-job", "dev/registry-init"]
+  # The development registry-init Job is placed too, when dev_postgres makes it (local.dev_files).
+  placed_docs = concat(["deployment", "migrate-job"], local.dev_files)
   placed = { for name, d in local.doc : name => yamldecode(
     length(var.node_selector) == 0 || !contains(local.placed_docs, name) ? yamlencode(d) :
     yamlencode(merge(d, { spec = merge(d.spec, { template = merge(d.spec.template, {

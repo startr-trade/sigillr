@@ -1227,7 +1227,8 @@ fn audit_sink_manifests_name_secret_settings_and_spool() {
 
 /// DEF-019 R-1. The release's `image-scan` job unpacks the OCI archive into a folder before the
 /// first Trivy step, and every Trivy step reads that folder: Trivy takes a `.tar` as a
-/// `docker save` archive and cannot open an OCI archive.
+/// `docker save` archive and cannot open an OCI archive. FTR-023: the folder is made by
+/// `skopeo copy … oci:sigillr-image-oci`, which takes the leg's platform out of the index.
 #[test]
 fn release_image_scan_reads_unpacked_oci_archive() {
     let text = read(".github/workflows/release.yml");
@@ -1235,8 +1236,21 @@ fn release_image_scan_reads_unpacked_oci_archive() {
     let scan = job(&jobs, "image-scan");
     let unpack = scan
         .body
-        .find("tar -xf sigillr-image.tar -C sigillr-image-oci")
-        .expect("image-scan unpacks sigillr-image.tar into sigillr-image-oci");
+        .lines()
+        .position(|l| {
+            let t = l.trim();
+            t.starts_with("run: skopeo copy ")
+                && t.contains(" oci-archive:sigillr-image.tar ")
+                && t.ends_with(" oci:sigillr-image-oci")
+        })
+        .map(|i| {
+            scan.body
+                .lines()
+                .take(i)
+                .map(|l| l.len() + 1)
+                .sum::<usize>()
+        })
+        .expect("image-scan makes sigillr-image-oci out of sigillr-image.tar");
     let first_trivy = scan
         .body
         .find("aquasecurity/trivy-action@")
@@ -1443,10 +1457,15 @@ fn image_copies_the_prebuilt_binary() {
         image.body.contains("BIN=bin-prebuilt"),
         "the image job passes BIN=bin-prebuilt"
     );
-    assert!(
-        image.body.contains("name: image-binary") && image.body.contains("path: prebuilt"),
-        "the image job downloads image-binary into prebuilt/"
-    );
+    // FTR-023: one download per platform, into that platform's folder.
+    for arch in ["amd64", "arm64"] {
+        assert!(
+            image.body.contains(&format!(
+                "          name: image-binary-{arch}\n          path: prebuilt/{arch}\n"
+            )),
+            "the image job downloads image-binary-{arch} into prebuilt/{arch}"
+        );
+    }
     assert!(
         !image.body.contains("cargo build") && !image.body.contains("rustup"),
         "the image job compiles nothing"

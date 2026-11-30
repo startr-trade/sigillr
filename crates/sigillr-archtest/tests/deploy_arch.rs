@@ -94,8 +94,9 @@ fn tofu_module_applies_node_selector() {
 
     let main = read("deploy/tofu/modules/sigillr/main.tf");
     assert!(
-        main.contains(r#"placed_docs = ["deployment", "migrate-job", "dev/registry-init"]"#),
-        "local.placed_docs names exactly the Deployment and the two Jobs"
+        main.contains(r#"placed_docs = concat(["deployment", "migrate-job"], local.dev_files)"#),
+        "local.placed_docs names exactly the Deployment, the migration Job and, with dev_postgres, \
+         the registry-init Job (local.dev_files)"
     );
     let placed = main
         .find("  placed = { for name, d in local.doc : name => yamldecode(")
