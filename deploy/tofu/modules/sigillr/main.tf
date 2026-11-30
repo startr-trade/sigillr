@@ -28,11 +28,21 @@ locals {
   # Development only: empty unless dev_postgres is on.
   registry_init = [for n in local.dev_files : local.doc[n]]
 
+  # MNT-004: with dev_postgres the database runs in the instance's own namespace, on the same
+  # node class, reached only through the NetworkPolicy with SCRAM passwords: TLS is off for both
+  # databases and the two CA file keys are dropped (a CA file is refused while TLS is off).
   configmap = merge(local.doc["configmap"], {
-    data = merge(local.doc["configmap"].data, {
-      SIGILLR_PUBLIC_ORIGIN = var.public_origin
-      SIGILLR_CERT_ORIGIN   = var.login_origin
-    })
+    data = merge(
+      { for k, v in local.doc["configmap"].data : k => v if !(var.dev_postgres && endswith(k, "_DATABASE_CA_FILE")) },
+      {
+        SIGILLR_PUBLIC_ORIGIN = var.public_origin
+        SIGILLR_CERT_ORIGIN   = var.login_origin
+      },
+      var.dev_postgres ? {
+        SIGILLR_INDEX_DATABASE_TLS   = "off"
+        SIGILLR_PRIVATE_DATABASE_TLS = "off"
+      } : {},
+    )
   })
 
   # FTR-008: what the migration Job's `sigillr sync` reads. All public: the clone address, the

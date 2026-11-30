@@ -102,6 +102,7 @@ spec:
             - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
             - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
             - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }
+            - { name: db-ca, mountPath: /run/sigillr-db-ca, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: registry
@@ -128,5 +129,11 @@ spec:
             optional: true
             items:
               - { key: secret-access-key, path: secret-access-key }
+        # MNT-004: the database's CA certificate (public). Optional: while TLS is on and it is
+        # absent, start-up fails naming the CA file setting.
+        - name: db-ca
+          configMap:
+            name: sigillr-db-ca
+            optional: true
         - name: tmp
           emptyDir: {}
