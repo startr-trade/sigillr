@@ -5,6 +5,11 @@
 //! the certificate with `ssh-keygen -s <ca> -I test -n alice`. No private key is kept.
 //! `parsers_do_not_panic_on_arbitrary_input` is FEAT-041's fuzz check over `parse_ssh` and
 //! `verify_ssh` (R-3, supporting).
+//!
+//! The challenge and bind tests (FEAT-041 T2, T5, T8) run over a real registry, index and
+//! private store and need PostgreSQL, as `make test-pg` does.
+
+mod support;
 
 use proptest::prelude::*;
 use sigillr_account::signing_keys::ssh::{NAMESPACE, parse_ssh, verify_ssh};
@@ -244,4 +249,285 @@ proptest! {
         let _ = verify_ssh(&key, FIXTURE_MESSAGE, &armored);
         let _ = verify_ssh(&key, &text, P256_SIG);
     }
+}
+
+// ---- Challenges and binding (T2, T5, T8), over PostgreSQL ----
+
+use std::sync::Arc;
+
+use sigillr_account::signing_keys::SigningKind;
+use sigillr_account::signing_keys::bind::{BindError, BoundKeyInput, bind, plan_bind};
+use sigillr_account::signing_keys::challenge::{self, ChallengeError};
+use sigillr_account::{AccountConfig, AccountDeps, LoggedIn, SignUp, register};
+use sigillr_model::{IdentityStatus, MemoryAuditSink, OpKind};
+use sigillr_store::{Precondition, StoreError};
+use support::{Env, NOW, chain};
+
+async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
+    register(
+        &env.deps,
+        env.checked(cert).await,
+        SignUp {
+            user_id: user_id.to_owned(),
+            pseudonym: None,
+            notice: Some(sigillr_account::NoticeAck::of(
+                &sigillr_account::notice::CURRENT,
+            )),
+        },
+    )
+    .await
+    .expect("registered");
+    env.login
+        .login(Some(&chain(cert)), None)
+        .await
+        .expect("login")
+}
+
+/// `env.deps` with the signing-key settings changed by `f`.
+fn deps_with(env: &Env, f: impl FnOnce(&mut AccountConfig)) -> AccountDeps {
+    let mut cfg = (*env.deps.cfg).clone();
+    cfg.signing_keys.instance = "https://sigillr.example".into();
+    f(&mut cfg);
+    AccountDeps {
+        cfg: Arc::new(cfg),
+        ..env.deps.clone()
+    }
+}
+
+/// Issues a challenge to `who` and returns its id and the signature of `key` over it.
+async fn signed_challenge(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    key: &PrivateKey,
+) -> (uuid::Uuid, String) {
+    let c = challenge::issue(d, &who.user_id, SigningKind::Ssh)
+        .await
+        .expect("issued");
+    (c.id, sign(key, NAMESPACE, &c.message))
+}
+
+fn line(key: &PrivateKey) -> String {
+    key.public_key().to_openssh().expect("openssh")
+}
+
+/// R-3: of many concurrent consumes of one challenge exactly one gets its message; the others
+/// are told it was used.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn challenge_consume_is_atomic_under_concurrency() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let d = deps_with(&env, |_| {});
+    let c = challenge::issue(&d, &who.user_id, SigningKind::Ssh)
+        .await
+        .expect("issued");
+    assert!(c.message.starts_with(
+        "sigillr-bind-v1\ninstance: https://sigillr.example\nuser: alice\nkind: ssh\n"
+    ));
+    assert!(c.message.contains(&format!("\nid: {}\n", c.id)));
+    assert!(c.message.ends_with('\n'));
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let d = d.clone();
+        let user = who.user_id.clone();
+        tasks.push(tokio::spawn(async move {
+            challenge::consume(&d, c.id, &user, SigningKind::Ssh).await
+        }));
+    }
+    let mut won = 0;
+    for t in tasks {
+        match t.await.expect("task") {
+            Ok(m) => {
+                assert_eq!(m, c.message);
+                won += 1;
+            }
+            Err(ChallengeError::Reused) => {}
+            Err(e) => panic!("unexpected {e:?}"),
+        }
+    }
+    assert_eq!(won, 1);
+}
+
+/// R-3: `delete_user` removes the identity's challenges.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn key_challenges_purged_on_disable() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let d = deps_with(&env, |_| {});
+    let a = challenge::issue(&d, &who.user_id, SigningKind::Ssh)
+        .await
+        .expect("issued");
+    let b = challenge::issue(&d, &who.user_id, SigningKind::Ssh)
+        .await
+        .expect("issued");
+    let n = d.private.delete_user(&who.user_id).await.expect("deleted");
+    assert!(n >= 2, "deleted {n}");
+    for id in [a.id, b.id] {
+        assert!(matches!(
+            challenge::consume(&d, id, &who.user_id, SigningKind::Ssh).await,
+            Err(ChallengeError::Unknown)
+        ));
+    }
+}
+
+/// R-1: a bind is one commit holding the key record (comment gone) and one `bind` op naming
+/// the challenge and the login key; `plan_bind` requires `KeyUnbound` and `OpsHeadIs`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn bind_plan_is_one_change_with_preconditions() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let d = deps_with(&env, |_| {});
+    let key = ed25519(11, "alice@example.org");
+    let before = d.registry.head();
+    let (id, sig) = signed_challenge(&d, &who, &key).await;
+    let fp = bind(&d, &who, id, &line(&key), &sig, None)
+        .await
+        .expect("bound");
+    let head = d.registry.head();
+    assert_ne!(head, before);
+    let snap = d.reader.snapshot(head).expect("snapshot");
+    let dir = snap
+        .identity(&who.user_id)
+        .expect("read")
+        .expect("identity");
+    let rec = dir.keys.iter().find(|k| k.fingerprint == fp).expect("key");
+    assert_eq!(rec.key_type, sigillr_model::KeyType::Ssh);
+    assert_eq!(rec.usage, sigillr_model::KeyUsage::Signing);
+    assert_eq!(rec.algorithm, "ssh-ed25519");
+    assert!(!rec.public_key.contains("example.org"), "comment kept");
+    let op = dir.ops.last().expect("op");
+    assert_eq!(op.op, OpKind::BIND);
+    assert_eq!(op.key, Some(fp));
+    assert_eq!(rec.bound.op, op.seq);
+    let text = |k: &str| {
+        op.detail
+            .get(k)
+            .and_then(sigillr_model::Value::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(text("via").as_deref(), Some("challenge"));
+    assert_eq!(text("challenge"), Some(id.to_string()));
+    assert_eq!(text("login_key"), Some(who.key_fingerprint.to_string()));
+    assert_eq!(
+        snap.owner_of(&fp).expect("owner"),
+        Some(who.user_id.clone())
+    );
+    // One commit: its parent is the head before the bind.
+    let ops_before = d
+        .reader
+        .snapshot(before)
+        .expect("snapshot")
+        .identity(&who.user_id)
+        .expect("read")
+        .expect("identity")
+        .ops
+        .len();
+    assert_eq!(dir.ops.len(), ops_before + 1);
+
+    // The preconditions, straight through the plan.
+    let input = BoundKeyInput::Ssh(parse_ssh(&line(&key), &POLICY).expect("parses"));
+    let seen = dir.ops.last().map(|o| o.seq);
+    let login = who.key_fingerprint;
+    let again = input.clone();
+    let r = d.registry.commit(&who.user_id, NOW, move |e| {
+        plan_bind(e, seen, &login, &again, uuid::Uuid::nil(), NOW, 20)
+    });
+    assert!(matches!(
+        r,
+        Err(StoreError::PreconditionFailed(Precondition::KeyUnbound(_)))
+    ));
+    let other = BoundKeyInput::Ssh(parse_ssh(&line(&ed25519(12, "")), &POLICY).expect("parses"));
+    let stale = dir.ops.first().map(|o| o.seq);
+    let r = d.registry.commit(&who.user_id, NOW, move |e| {
+        plan_bind(e, stale, &login, &other, uuid::Uuid::nil(), NOW, 20)
+    });
+    assert!(matches!(
+        r,
+        Err(StoreError::PreconditionFailed(Precondition::OpsHeadIs(_)))
+    ));
+    assert_eq!(d.registry.head(), head);
+}
+
+/// R-1: the bind's audit events name the user, the key and a reason, never key bytes, the
+/// key's comment or the signature.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn key_bind_emits_audit_without_key_bytes() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let sink = Arc::new(MemoryAuditSink::new());
+    let d = AccountDeps {
+        audit: sink.clone(),
+        ..deps_with(&env, |_| {})
+    };
+    let key = ed25519(13, "alice@example.org");
+    let (id, sig) = signed_challenge(&d, &who, &key).await;
+    bind(&d, &who, id, &line(&key), &sig, None)
+        .await
+        .expect("bound");
+    let refused = bind(&d, &who, id, &line(&key), &sig, None).await;
+    assert!(matches!(
+        refused,
+        Err(BindError::Challenge(ChallengeError::Reused))
+    ));
+    let events = sink.events();
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        ["key.challenge.issued", "key.bound", "key.bind_refused"]
+    );
+    let dump = format!("{events:?}");
+    let body = line(&key);
+    let body = body.split(' ').nth(1).expect("base64");
+    assert!(!dump.contains(body), "key bytes in the audit");
+    assert!(!dump.contains("example.org"), "key comment in the audit");
+    for l in sig.lines().filter(|l| !l.starts_with("-----")) {
+        assert!(!dump.contains(l), "signature in the audit");
+    }
+    assert!(dump.contains("reused_challenge"));
+}
+
+/// The bind refuses an identity login would refuse (disabled), with nothing committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn bind_refused_for_unusable_identity() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let d = deps_with(&env, |_| {});
+    let key = ed25519(14, "");
+    let (id, sig) = signed_challenge(&d, &who, &key).await;
+    d.registry
+        .commit(&who.user_id, NOW, |e| {
+            let mut r = e.identity().cloned().expect("identity");
+            r.status = IdentityStatus::Disabled;
+            e.put_identity(r)
+        })
+        .expect("disabled");
+    let head = d.registry.head();
+    assert!(matches!(
+        bind(&d, &who, id, &line(&key), &sig, None).await,
+        Err(BindError::NotUsable)
+    ));
+    assert_eq!(d.registry.head(), head);
+}
+
+/// The per-identity key cap (`SIGILLR_MAX_KEYS_PER_IDENTITY`) refuses through `bind`, with
+/// nothing committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn bind_refused_over_key_cap() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    // The login key is the identity's one key.
+    let d = deps_with(&env, |c| c.signing_keys.max_keys = 1);
+    let key = ed25519(15, "");
+    let (id, sig) = signed_challenge(&d, &who, &key).await;
+    let head = d.registry.head();
+    assert!(matches!(
+        bind(&d, &who, id, &line(&key), &sig, None).await,
+        Err(BindError::TooManyKeys)
+    ));
+    assert_eq!(d.registry.head(), head);
 }
