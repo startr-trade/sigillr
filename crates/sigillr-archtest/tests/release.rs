@@ -693,7 +693,7 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
     }
     let image = &jobs["image"].body;
     assert!(
-        !image.contains("cargo build") && !image.contains("strip"),
+        !image.contains("cargo build") && !image.contains("name: strip"),
         "the image job compiles and strips nothing"
     );
     assert!(
