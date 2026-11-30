@@ -74,7 +74,7 @@ async fn add_key_with_unrelated_cert_refused() {
     assert_eq!(opened.status, 200, "{}", opened.body);
     let ticket = text_after(
         &opened.body,
-        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd class=\"font-mono\">",
+        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd><span class=\"font-mono\">",
     )
     .to_owned();
     let code = text_after(
@@ -161,7 +161,7 @@ async fn open_ticket_as(client: &CertClient) -> (String, String) {
     assert_eq!(opened.status, 200, "{}", opened.body);
     let ticket = text_after(
         &opened.body,
-        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd class=\"font-mono\">",
+        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd><span class=\"font-mono\">",
     )
     .to_owned();
     let code = text_after(
