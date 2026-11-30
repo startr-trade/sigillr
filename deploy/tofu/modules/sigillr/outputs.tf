@@ -15,3 +15,13 @@ output "dns_names" {
     regex("^https://([^:/]+)", var.login_origin)[0],
   ]
 }
+
+output "generated_secret_name" {
+  description = "The Secret holding the keys the module generated; null when nothing is generated."
+  value       = local.generate_any ? var.generated_secret_name : null
+}
+
+output "registry_allowed_signers" {
+  description = "The pinned registry signer lines (public): the generated key's line first, then registry_allowed_signers. Pin the generated key out of band from this."
+  value       = local.signers
+}

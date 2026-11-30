@@ -46,8 +46,9 @@ variable "namespace" {
 }
 
 variable "registry_allowed_signers" {
-  description = "The registry signing key's public line, as allowed_signers: sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAA... (taken out of band; the migration Job verifies its copy against it). Keep a rotated key's old line while its commits are in the copy."
+  description = "The registry signing key's public line, as allowed_signers: sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAA... (taken out of band; the migration Job verifies its copy against it). Keep a rotated key's old line while its commits are in the copy. May be empty only with generate_registry_signing_key (the generated key's line is pinned; lines given here are added after it)."
   type        = string
+  default     = ""
 }
 
 variable "sync_ca_pem" {
@@ -78,4 +79,34 @@ variable "database_ca_configmap" {
   description = "The ConfigMap holding the database's CA certificate (key ca.crt), created beforehand; see the README's prerequisites."
   type        = string
   default     = "sigillr-db-ca"
+}
+
+variable "generate_secrets" {
+  description = "Let the module make the form-token key (SIGILLR_CSRF_KEY). The value is then in the state."
+  type        = bool
+  default     = false
+}
+
+variable "generate_seal_key" {
+  description = "Let the module make the sealing key (SIGILLR_SEAL_KEY). Needs state_encryption_configured. The value is then in the state; a sealing key cannot be rotated in this release."
+  type        = bool
+  default     = false
+}
+
+variable "generate_registry_signing_key" {
+  description = "Let the module make the registry signing key (Ed25519). Needs state_encryption_configured. The private key is then in the state."
+  type        = bool
+  default     = false
+}
+
+variable "state_encryption_configured" {
+  description = "Your statement that main.tf's encryption block is uncommented, with enforced = true for state and plan. Set it true only with that block on."
+  type        = bool
+  default     = false
+}
+
+variable "generated_secret_name" {
+  description = "The Secret the module makes for the keys it generates."
+  type        = string
+  default     = "sigillr-generated"
 }

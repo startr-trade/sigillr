@@ -84,12 +84,43 @@ variable "login_tls_secret_name" {
 }
 
 variable "registry_allowed_signers" {
-  description = "The pinned registry signers the migration Job's sync verifies against (FTR-008): OpenSSH allowed_signers lines for the registry signing key, taken out of band. Public; never a Secret."
+  description = "The pinned registry signers the migration Job's sync verifies against (FTR-008): OpenSSH allowed_signers lines for the registry signing key, taken out of band. Public; never a Secret. Empty only when generate_registry_signing_key is on (the generated key's line is pinned); then lines given here are added after it (for example a rotated key's old line)."
   type        = string
+  default     = ""
   validation {
-    condition     = length(trimspace(var.registry_allowed_signers)) > 0 && startswith(var.registry_allowed_signers, "sigillr namespaces=\"git,sigillr-op\" ")
-    error_message = "registry_allowed_signers must be allowed_signers lines starting `sigillr namespaces=\"git,sigillr-op\" `."
+    condition     = trimspace(var.registry_allowed_signers) == "" || startswith(var.registry_allowed_signers, "sigillr namespaces=\"git,sigillr-op\" ")
+    error_message = "registry_allowed_signers must be empty or allowed_signers lines starting `sigillr namespaces=\"git,sigillr-op\" `."
   }
+}
+
+variable "generate_secrets" {
+  description = "Make the form-token key (SIGILLR_CSRF_KEY) in the module, into Secret generated_secret_name. Off by default: the operator creates it in Secret secret_name. The value is then in the OpenTofu state."
+  type        = bool
+  default     = false
+}
+
+variable "generate_seal_key" {
+  description = "Make the sealing key (SIGILLR_SEAL_KEY) in the module. Off by default. Needs state_encryption_configured: the value is written to the state, and whoever reads the state could unseal every stored OIDC signing key and TOTP secret."
+  type        = bool
+  default     = false
+}
+
+variable "generate_registry_signing_key" {
+  description = "Make the registry signing key (an Ed25519 key) in the module. Off by default. Needs state_encryption_configured: the private half is written to the state, and whoever reads the state could sign registry commits that verifiers accept."
+  type        = bool
+  default     = false
+}
+
+variable "state_encryption_configured" {
+  description = "The operator's statement that the root module configures OpenTofu state encryption with enforced = true for state and plan (envs/example shows the block). A module cannot read the root's encryption block, so this is an assertion; generate_seal_key and generate_registry_signing_key are refused without it."
+  type        = bool
+  default     = false
+}
+
+variable "generated_secret_name" {
+  description = "Secret the module makes to hold the keys it generates (only those); the Deployment reads them from it. Unused when nothing is generated."
+  type        = string
+  default     = "sigillr-generated"
 }
 
 variable "sync_ca_pem" {
