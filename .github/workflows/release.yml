@@ -475,6 +475,7 @@ jobs:
   # FTR-014: what differs on Windows (parsing under Windows PowerShell 5.1, Git for Windows' tools, exit 69
   # without Docker, the help text). No container runs here: the quickstart's services are Linux images.
   quickstart-windows-preflight:
+    needs: ci-green
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
