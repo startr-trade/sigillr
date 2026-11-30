@@ -141,6 +141,13 @@ function Get-CurlTls([string]$VersionLine) {
   return 'schannel'
 }
 
+# Whether a curl --version first line names curl 7.68 or later (Schannel honours --cacert from 7.60 and
+# reads PKCS#12 reliably from about 7.68; Windows 10's own 7.55 curl.exe is too old).
+function Test-CurlVersion([string]$VersionLine) {
+  if ($VersionLine -notmatch '^curl (\d+)\.(\d+)') { return $false }
+  return ([int]$Matches[1] -gt 7) -or ([int]$Matches[1] -eq 7 -and [int]$Matches[2] -ge 68)
+}
+
 # Exports the client certificate and key to a PKCS#12 file for a Schannel curl, with the password
 # kept in a file of the state folder (never printed). Triple-DES and SHA-1 are what every OpenSSL
 # (1.1.1 and 3.x) writes without its legacy provider and Windows reads.
@@ -179,6 +186,7 @@ if ($onWindows) {
     $ErrorActionPreference = 'Continue'
     $first = (& $found --version 2>$null | Where-Object { "$_" -match '^curl ' } | Select-Object -First 1)
     $ErrorActionPreference = 'Stop'
+    if (-not (Test-CurlVersion "$first")) { continue }
     $tls = Get-CurlTls "$first"
     if (-not $curl -or $tls -eq 'openssl') { $curl = $found; $curlTls = $tls }
     if ($tls -eq 'openssl') { break }
@@ -192,7 +200,7 @@ if ($onWindows) {
 if (-not (Find-Tool @('docker'))) { Fail 69 "docker is required and was not found$gitHint" }
 if (-not $openssl) { Fail 69 "openssl is required and was not found$gitHint" }
 if (-not $sshkeygen) { Fail 69 "ssh-keygen is required and was not found$gitHint" }
-if (-not $curl) { Fail 69 "curl is required and was not found$gitHint" }
+if (-not $curl) { Fail 69 "curl 7.68 or later is required and was not found$gitHint" }
 $ErrorActionPreference = 'Continue'
 $composeVersion = "$(& docker compose version --short 2>$null)".Trim()
 $ErrorActionPreference = 'Stop'

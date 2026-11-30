@@ -109,6 +109,7 @@ function Import-ScriptFunction([string]$Name) {
   Invoke-Expression ($def.Extent.Text -replace '^function ', 'function script:')
 }
 Import-ScriptFunction 'Get-CurlTls'
+Import-ScriptFunction 'Test-CurlVersion'
 Import-ScriptFunction 'New-ClientP12'
 foreach ($case in @(
     @('curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3', 'openssl'),
@@ -117,6 +118,9 @@ foreach ($case in @(
     @('curl 8.4.0 (Windows) libcurl/8.4.0 Schannel', 'schannel'))) {
   $got = Get-CurlTls $case[0]
   if ($got -ne $case[1]) { Fail "Get-CurlTls said $got, not $($case[1]), for: $($case[0])" }
+}
+foreach ($case in @(@('curl 7.55.1 (Windows) libcurl/7.55.1 WinSSL', $false), @('curl 7.68.0 (x) libcurl/7.68.0 OpenSSL/1.1.1', $true), @('curl 8.23.0 (x) libcurl/8.23.0 Schannel', $true), @('WARNING: this libcurl is Debug-enabled', $false))) {
+  if ((Test-CurlVersion $case[0]) -ne $case[1]) { Fail "Test-CurlVersion is wrong for: $($case[0])" }
 }
 [Console]::Out.WriteLine('quickstart-windows-check: the script tells an OpenSSL curl from a Schannel one')
 
@@ -151,6 +155,7 @@ if ($onWindows -and (Test-Path -LiteralPath $gitUsr)) {
       $ErrorActionPreference = 'Continue'
       $first = & $curlPath --version 2>$null | Where-Object { "$_" -match '^curl ' } | Select-Object -First 1
       $ErrorActionPreference = 'Stop'
+      if (-not (Test-CurlVersion "$first")) { [Console]::Out.WriteLine("quickstart-windows-check: $curlPath is older than curl 7.68; skipped"); continue }
       $tls = Get-CurlTls "$first"
       $base = @('-sS', '--noproxy', '*', '--resolve', "sigillr.localhost:${port}:127.0.0.1", '--cacert', "$tmp/server.crt", '-o', "$tmp/out.txt", '-w', '%{http_code}')
       if ($tls -eq 'schannel') {
