@@ -1530,7 +1530,7 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
     }
     for block in ["state {", "plan {"] {
         let at = uncommented
-            .find(&format!("\n    {block}"))
+            .find(&format!("\n{block}"))
             .unwrap_or_else(|| panic!("the encryption block has no `{block}`"));
         let body = &uncommented[at..];
         let body = &body[..body.find('}').unwrap_or(body.len())];
