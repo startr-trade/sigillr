@@ -123,12 +123,15 @@ fn environment(dir: &std::path::Path) -> BTreeMap<String, String> {
 async fn instance_document_matches_cli_output() {
     let dir = tempfile::tempdir().expect("temp dir");
     let vars = environment(dir.path());
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("instance")
-        .env_clear()
-        .envs(&vars)
-        .output()
-        .expect("run sigillr instance");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("instance")
+    .env_clear()
+    .envs(&vars)
+    .output()
+    .expect("run sigillr instance");
     assert!(
         out.status.success(),
         "{}",
@@ -167,12 +170,15 @@ async fn instance_document_matches_cli_output() {
             .expect("utf-8")
             .into(),
     );
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("instance")
-        .env_clear()
-        .envs(&broken)
-        .output()
-        .expect("run sigillr instance");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("instance")
+    .env_clear()
+    .envs(&broken)
+    .output()
+    .expect("run sigillr instance");
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -184,11 +190,14 @@ async fn instance_document_matches_cli_output() {
     // A configuration error: exit 78.
     let mut bad = vars;
     bad.remove("SIGILLR_PUBLIC_ORIGIN");
-    let out = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .arg("instance")
-        .env_clear()
-        .envs(&bad)
-        .output()
-        .expect("run sigillr instance");
+    let out = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .arg("instance")
+    .env_clear()
+    .envs(&bad)
+    .output()
+    .expect("run sigillr instance");
     assert_eq!(out.status.code(), Some(78));
 }

@@ -9,11 +9,14 @@ use sigillr_testkit::fixtures::register_n;
 use time::macros::datetime;
 
 fn sigillr(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(args)
-        .env_remove("SIGILLR_REGISTRY_PATH")
-        .output()
-        .expect("sigillr binary runs")
+    Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(args)
+    .env_remove("SIGILLR_REGISTRY_PATH")
+    .output()
+    .expect("sigillr binary runs")
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -83,13 +86,16 @@ fn registry_init_if_absent_is_idempotent() {
             "https://sigillr.example.org",
         ];
         args.extend_from_slice(extra);
-        Command::new(env!("CARGO_BIN_EXE_sigillr"))
-            .args(&args)
-            .env_remove("SIGILLR_REGISTRY_PATH")
-            .env_remove("SIGILLR_PRIVATE_DATABASE_URL_FILE")
-            .env("SIGILLR_PRIVATE_DATABASE_URL", db.url())
-            .output()
-            .expect("sigillr binary runs")
+        Command::new(sigillr_testkit::bin_exe(
+            "sigillr",
+            env!("CARGO_BIN_EXE_sigillr"),
+        ))
+        .args(&args)
+        .env_remove("SIGILLR_REGISTRY_PATH")
+        .env_remove("SIGILLR_PRIVATE_DATABASE_URL_FILE")
+        .env("SIGILLR_PRIVATE_DATABASE_URL", db.url())
+        .output()
+        .expect("sigillr binary runs")
     };
 
     let first = init(&repo, &["--if-absent"]);
@@ -118,13 +124,16 @@ fn registry_init_if_absent_is_idempotent() {
 /// Runs `sigillr` and fails the test if it has not exited within `secs` (a substituted commit
 /// whose parent is itself would otherwise loop the chain walk forever).
 fn sigillr_within(args: &[&str], secs: u64) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args(args)
-        .env_remove("SIGILLR_REGISTRY_PATH")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("sigillr binary runs");
+    let mut child = Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(args)
+    .env_remove("SIGILLR_REGISTRY_PATH")
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("sigillr binary runs");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     while child.try_wait().expect("wait").is_none() {
         if std::time::Instant::now() > deadline {

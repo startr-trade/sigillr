@@ -8,18 +8,21 @@ use std::process::Command;
 use std::sync::Arc;
 
 fn healthcheck(addr: std::net::SocketAddr) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_sigillr"))
-        .args([
-            "healthcheck",
-            "--timeout-secs",
-            "3",
-            "--addr",
-            &addr.to_string(),
-        ])
-        .env_remove("SIGILLR_HEALTHCHECK_ADDR")
-        .env_remove("SIGILLR_PUBLIC_ORIGIN")
-        .output()
-        .expect("sigillr binary runs")
+    Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args([
+        "healthcheck",
+        "--timeout-secs",
+        "3",
+        "--addr",
+        &addr.to_string(),
+    ])
+    .env_remove("SIGILLR_HEALTHCHECK_ADDR")
+    .env_remove("SIGILLR_PUBLIC_ORIGIN")
+    .output()
+    .expect("sigillr binary runs")
 }
 
 /// R-1: no listener on the port gives exit 1 within the timeout.
@@ -117,7 +120,10 @@ fn two_host_stub(public: &'static str) -> std::net::SocketAddr {
 fn healthcheck_names_the_public_host() {
     let addr = two_host_stub("sigillr.test");
     let run = |origin: Option<&str>| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+        let mut c = Command::new(sigillr_testkit::bin_exe(
+            "sigillr",
+            env!("CARGO_BIN_EXE_sigillr"),
+        ));
         c.args([
             "healthcheck",
             "--timeout-secs",

@@ -35,7 +35,10 @@ fn table_ids(md: &str) -> Result<Vec<String>, String> {
             in_table = true;
             continue;
         }
-        if cells.iter().all(|c| c.chars().all(|ch| ch == '-' || ch == ':')) {
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+        {
             continue;
         }
         let id = cells
@@ -112,13 +115,19 @@ fn guide_not_driven_list_matches_dashboards_and_rules() {
     let release = read("deploy/dashboards/release-view.json");
     let rules = read("deploy/alerts/sigillr.rules.yaml");
     let shipped = shipped_ids(&[&service, &release], &rules);
-    assert!(shipped.contains("sigillr-service-health#24"), "{shipped:#?}");
+    assert!(
+        shipped.contains("sigillr-service-health#24"),
+        "{shipped:#?}"
+    );
     assert!(shipped.contains("sigillr-release-view#4"), "{shipped:#?}");
     assert!(
         shipped.contains("sigillr-capacity/SigillrDbPoolWaiting"),
         "{shipped:#?}"
     );
-    assert!(!shipped.contains("sigillr-service-health#20"), "a row is not a panel");
+    assert!(
+        !shipped.contains("sigillr-service-health#20"),
+        "a row is not a panel"
+    );
 
     let guide = read(GUIDE);
     let ids = table_ids(&guide).unwrap_or_else(|e| panic!("{GUIDE}: {e}"));
@@ -136,11 +145,19 @@ fn guide_not_driven_list_matches_dashboards_and_rules() {
     // A stale id, a row without a reason and a missing table are refused.
     let head = format!("{SECTION}\n\n| Panel or rule | Why |\n|---|---|\n");
     assert_eq!(
-        stale(&format!("{head}| `sigillr-service-health#99` | gone |\n"), &shipped).unwrap(),
+        stale(
+            &format!("{head}| `sigillr-service-health#99` | gone |\n"),
+            &shipped
+        )
+        .unwrap(),
         ["sigillr-service-health#99"]
     );
     assert_eq!(
-        stale(&format!("{head}| `sigillr-capacity/NoSuchAlert` | gone |\n"), &shipped).unwrap(),
+        stale(
+            &format!("{head}| `sigillr-capacity/NoSuchAlert` | gone |\n"),
+            &shipped
+        )
+        .unwrap(),
         ["sigillr-capacity/NoSuchAlert"]
     );
     assert!(table_ids(&format!("{head}| `sigillr-service-health#2` |  |\n")).is_err());

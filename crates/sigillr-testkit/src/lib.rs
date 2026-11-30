@@ -248,3 +248,15 @@ pub mod fixtures {
             .collect()
     }
 }
+
+/// The path of one of the crate's own binaries, for a test to start it (DEF-032).
+///
+/// nextest sets `NEXTEST_BIN_EXE_<name>` when it runs a test, from an archive too, where the
+/// compile-time path `built` (pass `env!("CARGO_BIN_EXE_<name>")`) may not exist: CI's integration
+/// job runs the archive the test job built. Without the variable (plain `cargo test`), `built`.
+pub fn bin_exe(name: &str, built: &str) -> PathBuf {
+    match std::env::var_os(format!("NEXTEST_BIN_EXE_{name}")) {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => PathBuf::from(built),
+    }
+}
