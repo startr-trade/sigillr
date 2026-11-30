@@ -667,6 +667,8 @@ fn release_linux_binary_is_built_once_in_the_builder_image() {
     assert!(
         build
             .lines()
+            .collect::<Vec<_>>()
+            .into_iter()
             .take(host_build)
             .rev()
             .take(3)
