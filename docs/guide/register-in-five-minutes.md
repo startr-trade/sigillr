@@ -4,6 +4,17 @@ You will end with a user_id that anyone can look up, bound to a key that only yo
 
 > You need: `openssl`, a web browser (these steps show Firefox), and an instance. To practise, start one on your machine with the [quickstart](quickstart.md).
 
+**At a glance.**
+
+| | |
+|---|---|
+| **Who** | Someone who holds a key and wants it recognised under a pseudonym. |
+| **What** | Binds your key to a user_id. Anyone can look the key up and see the user_id and its status. |
+| **When** | Once to register. Again to add a key or recover. |
+| **Where** | On the instance's login host, in your browser. Your key and user_id are public; everything private stays on the instance. |
+| **Why** | You are recognised without an email address or a name. Cost: what you publish stays in a public history for good. |
+| **How** | Five steps, a few commands and a browser: under 5 minutes. |
+
 ## 1. Make a certificate
 
 Run these three commands in an empty folder:
@@ -18,6 +29,10 @@ The third command packs the key and the certificate into one file for the browse
 
 Keep `client.key` private. Nothing in the certificate's name is stored or published. The subject above says nothing about you.
 
+**Takes:** under 1 minute.
+
+**If it goes wrong:** the third command asks for a password and nothing shows as you type; type it anyway.
+
 ## 2. Load it into your browser
 
 In Firefox, open Settings, then Privacy and Security, then View Certificates. Under Your Certificates choose Import, pick `client.p12` and type the password.
@@ -25,6 +40,10 @@ In Firefox, open Settings, then Privacy and Security, then View Certificates. Un
 If the instance uses its own local authority, as the quickstart does, also import `deploy/quickstart/state/tls/public.crt`. Do that under Authorities, and tick "Trust this CA to identify websites".
 
 Another browser or system: see [Registering and logging in](registering.md).
+
+**Takes:** about 1 minute.
+
+**If it goes wrong:** no certificate prompt appears at step 3: the import failed, or the browser does not trust the instance's authority.
 
 ## 3. Sign up
 
@@ -34,17 +53,25 @@ The browser asks which certificate to present to the login host. This certificat
 
 ![The sign-up page showing the fingerprint of your key and a box to choose a user_id](images/screens/sign-up-1280.png)
 
-The page shows the fingerprint of your key. Read the notice, tick the box, and type a user_id. It has 3 to 32 letters, digits and single hyphens, and it is never an email address. Then press Register.
+The page shows the fingerprint of your key. Read the notice, tick the box, and type a user_id. It has 3 to 32 lowercase letters, digits and single hyphens, and it is never an email address. Then press Register.
 
 ![The permanence notice with the box you tick before anything is published](images/screens/permanence-notice-1280.png)
 
 See [What you publish is permanent](permanence.md) for what the notice says, and [Choosing a user_id and pseudonym](choosing-a-user-id.md) for the rules.
+
+**Takes:** about 1 minute.
+
+**If it goes wrong:** "Nothing was published" means the notice's box is not ticked. "This User ID is taken" means choose another. A refused name links to an appeal. "This form has expired": submit again.
 
 ## 4. Check your account
 
 Open `/me` on the same address. It lists your user_id and your key with its status.
 
 ![The account page listing your user_id and your key with its status](images/screens/account-1280.png)
+
+**Takes:** under 1 minute.
+
+**If it goes wrong:** if sign-up said your key is already registered, you land here; your account is bound already.
 
 ## 5. Look yourself up
 
@@ -62,6 +89,10 @@ curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state
 ```
 
 You get JSON. `status` is `active`, and `user_id` is yours. Against a public instance the command is just `curl https://<instance>/v1/keys/sha256-<digits>`. The answer is explained in [Looking up keys](looking-up-keys.md).
+
+**Takes:** under 1 minute.
+
+**If it goes wrong:** `curl` fails on the certificate: pass the instance's authority file with `--cacert`. A 404 means the fingerprint is not registered; check the 64 digits.
 
 ## If something goes wrong
 
