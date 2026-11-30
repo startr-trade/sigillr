@@ -4,6 +4,7 @@
 
 # Start here
 
+- [Register in five minutes](register-in-five-minutes.md)
 - [Quickstart](quickstart.md)
 
 # Use

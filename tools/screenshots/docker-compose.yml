@@ -1,0 +1,17 @@
+# Alternative to capture.sh's `docker run`: start the browser grid by hand with
+#   docker compose -f tools/screenshots/docker-compose.yml up -d
+# then run the tool with `cargo run` from this directory, and `... down` when finished.
+# capture.sh reads the image digest from this file, so it lives in one place.
+#
+# Host networking lets the in-container Chromium reach the quickstart on localhost and exposes the
+# WebDriver endpoint on the host's :4444 (what the tool connects to). The policy file makes the browser
+# present its client certificate to the login host without a prompt.
+services:
+  chromium:
+    image: selenium/standalone-chromium@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
+    network_mode: host
+    shm_size: 2g
+    environment:
+      SE_START_VNC: "false"
+    volumes:
+      - "./grid/policy.json:/etc/chromium/policies/managed/sigillr.json:ro"
