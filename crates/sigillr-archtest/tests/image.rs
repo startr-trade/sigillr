@@ -111,7 +111,8 @@ fn dockerfile_is_hardened() {
             !image.to_ascii_lowercase().contains(":latest"),
             "`{l}` uses a latest tag"
         );
-        if !stages.iter().any(|s| s == image) {
+        // `${BIN}` names one of the stages, chosen by a build argument.
+        if !stages.iter().any(|s| s == image) && *image != "scratch" && *image != "${BIN}" {
             assert!(is_sha256_pin(image), "`{l}` is not pinned by @sha256:");
         }
         if let Some(pos) = words.iter().position(|w| w.eq_ignore_ascii_case("AS")) {
@@ -1242,14 +1243,15 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
         runtime[0]
     );
     for copy in [
-        "COPY --from=builder /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "COPY --from=builder /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
+        "COPY --from=bin /out/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1",
+        "COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1",
     ] {
         assert!(
             runtime.iter().any(|l| l == copy),
             "the runtime stage lacks `{copy}`"
         );
     }
+    // MNT-007: the runtime stage's source is `${BIN}`, which defaults to the stage that builds.
     let builder = ins[..last_from].join("\n");
     assert!(
         builder.contains("cp /lib/x86_64-linux-gnu/libgcc_s.so.1 /out/libgcc_s.so.1")
@@ -1266,6 +1268,77 @@ fn runtime_image_has_no_openssl_and_records_libgcc() {
     assert!(
         !platforms.is_empty() && platforms.iter().all(|p| *p == "linux/amd64"),
         "the copied library path is for linux/amd64 only; the release builds {platforms:?}"
+    );
+}
+
+/// MNT-007 R-3 (image half). The runtime stage copies the binary, the library and its package
+/// record from `${BIN}`; `BIN` defaults to `bin-source` (the builder, so `docker build .` compiles as
+/// before); `bin-prebuilt` takes them from `prebuilt/`; and the release's `image` job passes
+/// `BIN=bin-prebuilt` and compiles nothing.
+#[test]
+fn image_copies_the_prebuilt_binary() {
+    let ins = instructions(&read("Dockerfile"));
+    let first_from = ins
+        .iter()
+        .position(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    assert!(
+        ins[..first_from].iter().any(|l| l == "ARG BIN=bin-source"),
+        "a global `ARG BIN=bin-source` precedes the first FROM"
+    );
+    assert!(
+        ins.iter().any(|l| l == "FROM builder AS bin-source"),
+        "`bin-source` names the existing builder"
+    );
+    let prebuilt = ins
+        .iter()
+        .position(|l| l == "FROM scratch AS bin-prebuilt")
+        .expect("a `bin-prebuilt` stage");
+    assert_eq!(
+        ins[prebuilt + 1],
+        "COPY prebuilt/sigillr prebuilt/libgcc_s.so.1 prebuilt/libgcc-s1.status /out/"
+    );
+    let last_from = ins.iter().rposition(|l| l.starts_with("FROM ")).unwrap();
+    assert!(
+        prebuilt < last_from,
+        "bin-prebuilt comes before the runtime stage"
+    );
+    let runtime = &ins[last_from..];
+    assert!(
+        ins.iter().any(|l| l == "FROM ${BIN} AS bin"),
+        "a `bin` stage names the chosen source, as `COPY --from` takes no variable"
+    );
+    let from_bin: Vec<&String> = runtime
+        .iter()
+        .filter(|l| l.starts_with("COPY --from=bin /out/"))
+        .collect();
+    assert_eq!(
+        from_bin.len(),
+        3,
+        "three runtime COPYs take from the bin stage: {from_bin:?}"
+    );
+    assert!(
+        !runtime.iter().any(|l| l.starts_with("COPY --from=builder")),
+        "no runtime COPY names the builder directly"
+    );
+    let release = read(".github/workflows/release.yml");
+    let jobs = jobs(&release);
+    let image = job(&jobs, "image");
+    assert!(
+        image.body.contains("BIN=bin-prebuilt"),
+        "the image job passes BIN=bin-prebuilt"
+    );
+    assert!(
+        image.body.contains("name: image-binary") && image.body.contains("path: prebuilt"),
+        "the image job downloads image-binary into prebuilt/"
+    );
+    assert!(
+        !image.body.contains("cargo build") && !image.body.contains("rustup"),
+        "the image job compiles nothing"
+    );
+    assert!(
+        image.needs.iter().any(|n| n == "build"),
+        "the image job needs the build job"
     );
 }
 
@@ -1322,4 +1395,372 @@ fn release_downloads_name_what_they_take() {
             }
         }
     }
+}
+
+/// The body of `resource "<kind>" "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).
+fn tf_resource<'a>(text: &'a str, kind: &str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("resource \"{kind}\" \"{name}\" {{"))?;
+    let body = &text[start..];
+    let end = body.find("\n}").map_or(body.len(), |e| e + 2);
+    Some(&body[..end])
+}
+
+/// FTR-016 R-1. The form-token key is made by the module only when `generate_secrets` is on (off
+/// by default), and the example Secret still lists the key for an operator who brings it.
+#[test]
+fn module_generates_form_token_key_only_when_asked() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let body = tf_variable(&vars, "generate_secrets").expect("variable generate_secrets");
+    assert!(
+        body.contains("default     = false"),
+        "generate_secrets must default to false"
+    );
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    let res = tf_resource(&secrets, "random_bytes", "csrf_key").expect("random_bytes csrf_key");
+    assert!(
+        res.contains("count  = var.generate_secrets ? 1 : 0"),
+        "random_bytes.csrf_key is not counted on generate_secrets"
+    );
+    assert!(res.contains("length = 32"));
+    let example = read("deploy/k8s/secrets.example.yaml");
+    assert!(
+        example.contains("\n  SIGILLR_CSRF_KEY: \"\""),
+        "secrets.example.yaml no longer lists SIGILLR_CSRF_KEY"
+    );
+}
+
+/// FTR-016 R-2 (supporting). The two high-value keys and the encryption assertion default to
+/// false, and each key's resource refuses to plan without the assertion.
+#[test]
+fn high_value_keys_have_preconditions_and_default_off() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    for name in [
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("variable {name}"));
+        assert!(body.contains("type        = bool"), "{name} is not a bool");
+        assert!(
+            body.contains("default     = false"),
+            "{name} must default to false"
+        );
+    }
+    let secrets = read("deploy/tofu/modules/sigillr/secrets.tf");
+    for (kind, name, switch) in [
+        ("random_bytes", "seal_key", "generate_seal_key"),
+        (
+            "tls_private_key",
+            "registry_signing",
+            "generate_registry_signing_key",
+        ),
+    ] {
+        let res = tf_resource(&secrets, kind, name).unwrap_or_else(|| panic!("{kind}.{name}"));
+        assert!(
+            res.contains(&format!("count     = var.{switch} ? 1 : 0"))
+                || res.contains(&format!("count  = var.{switch} ? 1 : 0"))
+        );
+        assert!(
+            res.contains("precondition {"),
+            "{kind}.{name} has no precondition"
+        );
+        assert!(
+            res.contains("condition     = var.state_encryption_configured"),
+            "{kind}.{name}: the precondition does not test var.state_encryption_configured"
+        );
+        assert!(
+            res.contains("state encryption"),
+            "{kind}.{name}: the message must name state encryption"
+        );
+    }
+    let seal = tf_resource(&secrets, "random_bytes", "seal_key").expect("seal_key");
+    assert!(
+        seal.contains("prevent_destroy = true"),
+        "the sealing key must not be replaceable by a plan (no re-seal command)"
+    );
+    let refuse = tf_resource(&secrets, "terraform_data", "refuse_unusable_combinations")
+        .expect("refuse_unusable_combinations");
+    assert!(
+        refuse.contains("local.signers != \"\"") && refuse.contains("registry_allowed_signers")
+    );
+}
+
+/// FTR-016 R-3. The module makes no certificate, no audit credential and no database address; its
+/// only `tls_private_key` is the registry signing key.
+#[test]
+fn module_generates_no_certificates_or_audit_credentials() {
+    for file in ["secrets.tf", "main.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        for bad in [
+            "tls_self_signed_cert",
+            "tls_locally_signed_cert",
+            "tls_cert_request",
+            "SIGILLR_AUDIT_S3",
+            "_DATABASE_URL",
+        ] {
+            assert!(!text.contains(bad), "{file} contains {bad}");
+        }
+    }
+    let mut keys = vec![];
+    for file in ["secrets.tf", "main.tf", "outputs.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        keys.extend(
+            text.lines()
+                .filter(|l| l.starts_with("resource \"tls_private_key\""))
+                .map(str::to_owned),
+        );
+    }
+    assert_eq!(
+        keys,
+        ["resource \"tls_private_key\" \"registry_signing\" {"],
+        "the module's only tls_private_key is registry_signing"
+    );
+}
+
+/// FTR-016 R-4 (supporting). Every text anchor the module replaces is present exactly once in the
+/// manifest it edits, and the module names the same anchor.
+#[test]
+fn generated_secret_wiring_anchors_exist() {
+    let deployment = read("deploy/k8s/deployment.yaml");
+    let init = read("deploy/k8s/dev/registry-init.yaml");
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    // (manifest text, the anchor in it, the anchor as the module writes it).
+    let mut anchors: Vec<(&str, String, String)> = vec![];
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        let a = format!("              - {{ key: {k}, path: {k} }}\n");
+        anchors.push((&deployment, a.clone(), a));
+    }
+    for a in [
+        "        - name: audit\n          secret:\n",
+        "            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }\n",
+    ] {
+        anchors.push((&deployment, a.to_owned(), a.to_owned()));
+    }
+    anchors.push((
+        &init,
+        "        - name: signing-key\n          secret:\n            secretName: sigillr\n".to_owned(),
+        "        - name: signing-key\n          secret:\n            secretName: ${var.secret_name}\n".to_owned(),
+    ));
+    let mount =
+        "            - { name: signing-key, mountPath: /run/secrets/sigillr, readOnly: true }\n";
+    anchors.push((&init, mount.to_owned(), mount.to_owned()));
+    for (text, in_yaml, in_module) in anchors {
+        assert_eq!(
+            text.matches(&in_yaml).count(),
+            1,
+            "manifest anchor is not present exactly once: {in_yaml:?}"
+        );
+        let escaped = in_module.replace('\n', "\\n");
+        assert!(
+            main.contains(&escaped),
+            "main.tf does not name the anchor {escaped:?}"
+        );
+    }
+    // The three keys the module can generate are keys of the example Secret.
+    let example = read("deploy/k8s/secrets.example.yaml");
+    for k in [
+        "SIGILLR_CSRF_KEY",
+        "SIGILLR_SEAL_KEY",
+        "registry-signing-key",
+    ] {
+        assert!(
+            example.contains(&format!("\n  {k}: \"\"")),
+            "secrets.example.yaml lacks {k}"
+        );
+    }
+}
+
+/// FTR-016 R-5 (supporting). The example environment ties the module's encryption assertion to a
+/// real block: the `encryption` block (commented, ready to uncomment) enforces encryption of state
+/// and plan with a passphrase of at least 16 characters; the assertion is passed through from a
+/// variable that defaults to false and is never a literal `true` in `main.tf`; every generation
+/// switch defaults to false and is shown false in the tfvars example.
+#[test]
+fn example_env_ties_state_encryption_to_the_module_assertion() {
+    let main = read("deploy/tofu/envs/example/main.tf");
+    let vars = read("deploy/tofu/envs/example/variables.tf");
+    let tfvars = read("deploy/tofu/envs/example/terraform.tfvars.example");
+    // The block with its leading comment marks removed, as an operator would uncomment it.
+    let uncommented: String = main
+        .lines()
+        .map(|l| l.trim_start().strip_prefix("# ").unwrap_or(l.trim_start()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in [
+        "encryption {",
+        "key_provider \"pbkdf2\" \"state\" {",
+        "passphrase = var.state_passphrase",
+        "method \"aes_gcm\" \"state\" {",
+        "variable \"state_passphrase\" {",
+        "sensitive   = true",
+        "length(var.state_passphrase) >= 16",
+    ] {
+        assert!(
+            uncommented.contains(needle),
+            "envs/example/main.tf lacks `{needle}`"
+        );
+    }
+    for block in ["state {", "plan {"] {
+        let at = uncommented
+            .find(&format!("\n  {block}"))
+            .unwrap_or_else(|| panic!("the encryption block has no `{block}`"));
+        let body = &uncommented[at..];
+        let body = &body[..body.find('}').unwrap_or(body.len())];
+        assert!(
+            body.contains("enforced = true"),
+            "`{block}` of the encryption block is not enforced"
+        );
+    }
+    assert!(
+        main.contains("KMS") || main.contains("kms"),
+        "the block's comment names no KMS provider"
+    );
+    assert!(
+        main.contains("state_encryption_configured   = var.state_encryption_configured"),
+        "the assertion must be passed through from a variable"
+    );
+    for l in main.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        assert!(
+            !(l.contains("state_encryption_configured") && l.contains("= true")),
+            "envs/example/main.tf sets the encryption assertion to a literal true: {l}"
+        );
+    }
+    for name in [
+        "generate_secrets",
+        "generate_seal_key",
+        "generate_registry_signing_key",
+        "state_encryption_configured",
+    ] {
+        let body = tf_variable(&vars, name).unwrap_or_else(|| panic!("envs/example lacks {name}"));
+        assert!(
+            body.contains("default     = false"),
+            "envs/example: {name} must default to false"
+        );
+        assert!(
+            tfvars.contains(&format!("{name}"))
+                && tfvars
+                    .lines()
+                    .any(|l| l.starts_with(name) && l.trim_end().ends_with("= false")),
+            "terraform.tfvars.example does not show {name} = false"
+        );
+    }
+}
+
+/// FTR-016 R-2. With `tofu` on PATH (skipped otherwise, like `tofu_module_validates`): in a copy of
+/// `deploy/`, a targeted plan of each high-value key with `state_encryption_configured` false
+/// exits non-zero and names state encryption; with it true the plan gets past the precondition. A
+/// targeted plan of the module's `refuse_unusable_combinations` fails when no signer is pinned and
+/// passes with the signing key generated. Targeted plans need no cluster.
+#[test]
+fn module_refuses_high_value_keys_without_state_encryption() {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if std::process::Command::new(&tofu)
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        println!(
+            "module_refuses_high_value_keys_without_state_encryption: skipped, `{tofu}` is not on PATH"
+        );
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-refuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{home}/.cache/sigillr-tofu-plugins")
+    });
+    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    let dir = work.join("tofu/envs/example");
+    // The plugin cache is shared with the other tofu tests, which run at the same time: a provider
+    // binary still being written is "text file busy"; try again.
+    let run = |args: &[&str]| {
+        let mut out;
+        let mut tries = 0;
+        loop {
+            out = std::process::Command::new(&tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", &cache)
+                .env("TF_IN_AUTOMATION", "1")
+                .output()
+                .expect("run tofu");
+            tries += 1;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.success() || !text.contains("text file busy") || tries >= 5 {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+    };
+    let init = run(&["init", "-backend=false", "-input=false", "-no-color"]);
+    assert!(init.status.success(), "tofu init failed");
+    let plan = |target: &str, vars: &[&str]| {
+        let mut args = vec![
+            "plan",
+            "-no-color",
+            "-input=false",
+            "-var=image_tag=0.2.0",
+            "-var=public_origin=https://sigillr.example.org",
+            "-var=login_origin=https://login.sigillr.example.org",
+            "-var=database_url_secret=sigillr",
+            "-var=tls_secret_name=sigillr-tls",
+            "-var=login_tls_secret_name=sigillr-login-tls",
+            "-var=kubeconfig_path=/nonexistent/kubeconfig",
+        ];
+        args.extend(vars.iter().copied());
+        let target = format!("-target=module.sigillr.{target}");
+        args.push(&target);
+        let out = run(&args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+    for (switch, target) in [
+        ("generate_seal_key", "random_bytes.seal_key"),
+        (
+            "generate_registry_signing_key",
+            "tls_private_key.registry_signing",
+        ),
+    ] {
+        let on = format!("-var={switch}=true");
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=false"]);
+        assert!(!ok, "{switch} without state encryption planned:\n{text}");
+        assert!(
+            text.replace('\n', " ").contains("state encryption")
+                || text
+                    .replace('\n', " ")
+                    .contains("OpenTofu state encryption"),
+            "{switch}: the refusal does not name state encryption:\n{text}"
+        );
+        let (ok, text) = plan(target, &[&on, "-var=state_encryption_configured=true"]);
+        assert!(ok, "{switch} with state encryption did not plan:\n{text}");
+    }
+    let (ok, text) = plan("terraform_data.refuse_unusable_combinations", &[]);
+    assert!(!ok, "no signer and no generated key planned:\n{text}");
+    assert!(text.contains("registry_allowed_signers") || text.contains("signer"));
+    let (ok, text) = plan(
+        "terraform_data.refuse_unusable_combinations",
+        &[
+            "-var=generate_registry_signing_key=true",
+            "-var=state_encryption_configured=true",
+        ],
+    );
+    assert!(
+        ok,
+        "a generated signing key did not satisfy the signer rule:\n{text}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
 }

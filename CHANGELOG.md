@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Binding an SSH signing key to an identity by signing a single-use challenge, and looking a key up by its SSH fingerprint (FEAT-041).
 - Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).
+- The OpenTofu module can generate the form-token key, the sealing key and the registry signing key into a second Secret, each behind its own switch (off by default); the sealing key and the signing key only when the operator states that the state is encrypted (FTR-016).
 
 ### Fixed
 

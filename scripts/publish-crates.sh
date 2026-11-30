@@ -27,6 +27,9 @@ UNINDEXED_WAIT_SECONDS="${UNINDEXED_WAIT_SECONDS:-60}"
 UNINDEXED_WAIT_MAX="${UNINDEXED_WAIT_MAX:-10}"
 VERIFY_WAIT_SECONDS="${VERIFY_WAIT_SECONDS:-30}"
 VERIFY_WAIT_MAX="${VERIFY_WAIT_MAX:-20}"
+# MNT-007: with SKIP_VERIFY=1 `publish` passes --no-verify, because the dry run of this commit has
+# already built every package; `dry-run` ignores it.
+SKIP_VERIFY="${SKIP_VERIFY:-}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -67,11 +70,16 @@ index_has() {
   done
 }
 
+no_verify=()
+if [ "$mode" = publish ] && [ "$SKIP_VERIFY" = 1 ]; then
+  no_verify=(--no-verify)
+fi
+
 publish_one() {
   local crate="$1" version="$2" limit=0 unindexed=0 rc log="$tmp/publish.log"
   while :; do
     rc=0
-    "$CARGO" publish -p "$crate" --locked >"$log" 2>&1 || rc=$?
+    "$CARGO" publish -p "$crate" --locked ${no_verify[@]+"${no_verify[@]}"} >"$log" 2>&1 || rc=$?
     cat "$log"
     if [ "$rc" -eq 0 ]; then
       echo "$crate $version: published"
@@ -139,6 +147,9 @@ case "$mode" in
     "$CARGO" publish --dry-run --locked "${args[@]}"
     ;;
   publish)
+    if [ "${#no_verify[@]}" -gt 0 ]; then
+      echo "verification skipped: the dry run of this commit verified the packages"
+    fi
     for crate in $PUBLISH_ORDER; do
       version="$(version_of "$crate")"
       if index_has "$crate" "$version"; then

@@ -8,3 +8,11 @@ login_tls_secret_name = "sigillr-login-tls"
 kubeconfig_path       = "~/.kube/config"
 # The registry signing key's public line (placeholder key, not a real one).
 registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLACEHOLDER"
+
+# FTR-016: let the module make secrets (all false by default: you create them in Secret
+# database_url_secret). The sealing key and the registry signing key also need the state
+# encryption block of main.tf uncommented, and state_encryption_configured = true.
+generate_secrets              = false
+generate_seal_key             = false
+generate_registry_signing_key = false
+state_encryption_configured   = false

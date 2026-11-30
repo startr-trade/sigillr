@@ -624,3 +624,66 @@ fn guide_site_url_is_the_host_root() {
         }
     }
 }
+
+/// FTR-016 R-5. The guide says, under "The secrets to create", who makes each of the five secrets
+/// the service reads from Secret `sigillr` (you, or the module and with which switch), has a
+/// subsection "Encrypt the state" with `enforced = true`, and carries the rotation rows (the
+/// sealing key cannot be rotated); the example README no longer says the state holds no secret
+/// values without a condition.
+#[test]
+fn guide_and_readme_describe_generated_secrets() {
+    let guide = read("docs/guide/running.md");
+    let start = guide
+        .find("### The secrets to create")
+        .expect("running.md lacks `The secrets to create`");
+    let section = &guide[start..];
+    let section = &section[..section[4..]
+        .find("\n### Protecting")
+        .map_or(section.len(), |e| e + 4)];
+    assert!(
+        section.contains("| Made by |"),
+        "the secrets table has no `Made by` column"
+    );
+    for (key, switch) in [
+        ("SIGILLR_INDEX_DATABASE_URL", "you, always"),
+        ("SIGILLR_PRIVATE_DATABASE_URL", "you, always"),
+        ("SIGILLR_CSRF_KEY", "`generate_secrets`"),
+        ("SIGILLR_SEAL_KEY", "`generate_seal_key`"),
+        ("registry-signing-key", "`generate_registry_signing_key`"),
+    ] {
+        let row = section
+            .lines()
+            .find(|l| l.starts_with("| `sigillr` | `") && l.contains(&format!("`{key}`")))
+            .unwrap_or_else(|| panic!("the secrets table has no row for {key}"));
+        assert!(
+            row.contains(switch),
+            "the row for {key} does not say `{switch}`: {row}"
+        );
+    }
+    let rest = &guide[start..];
+    let enc = rest
+        .find("Encrypt the state")
+        .expect("running.md has no `Encrypt the state` subsection");
+    assert!(
+        rest[enc..].contains("enforced = true"),
+        "`Encrypt the state` lacks `enforced = true`"
+    );
+    for needle in [
+        "-replace='module.sigillr.random_bytes.csrf_key[0]'",
+        "-replace='module.sigillr.tls_private_key.registry_signing[0]'",
+        "Cannot be rotated in this release",
+        "kubernetes_manifest.generated_secret",
+        "sigillr-generated",
+    ] {
+        assert!(rest.contains(needle), "running.md lacks `{needle}`");
+    }
+    let readme = read("deploy/tofu/envs/example/README.md");
+    assert!(
+        !readme.contains("state holds no secret values"),
+        "the example README still says the state holds no secret values"
+    );
+    assert!(
+        readme.contains("unless a generation switch is on"),
+        "the example README does not condition what the state holds"
+    );
+}

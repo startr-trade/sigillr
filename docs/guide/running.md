@@ -239,18 +239,19 @@ bucket. It does not create the registry: do that once by hand first (see above).
 
 Every secret is a key of a Kubernetes Secret, mounted as a file and named by a `_FILE` entry of
 the ConfigMap; none is put in a container's environment. Create these before the first
-`tofu apply` (their shape is `deploy/k8s/secrets.example.yaml`):
+`tofu apply` (their shape is `deploy/k8s/secrets.example.yaml`), except the three the OpenTofu
+module can make for you if you switch it on (the "Made by" column; [below](#let-the-module-make-the-secrets)):
 
-| Secret | Key | What it is | How to make it |
-|---|---|---|---|
-| `sigillr` | `SIGILLR_INDEX_DATABASE_URL` | the index database | `postgres://user:password@host:5432/db` from your PostgreSQL |
-| `sigillr` | `SIGILLR_PRIVATE_DATABASE_URL` | the private store database | the same form |
-| `sigillr` | `SIGILLR_CSRF_KEY` | the form token key | `openssl rand -base64 32` |
-| `sigillr` | `SIGILLR_SEAL_KEY` | the local sealer's key (`SIGILLR_SEALER=local`, the default) | `openssl rand -base64 32` |
-| `sigillr` | `registry-signing-key` | the registry signing key | `ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key` |
-| `sigillr-tls` | `tls.crt`, `tls.key`, `client-ca.crt` | the public host's certificate | cert-manager or your CA |
-| `sigillr-login-tls` | `tls.crt`, `tls.key` | the login host's certificate | cert-manager or your CA |
-| `sigillr-audit` | see [Auditing](auditing.md) | the audit bucket and its writer | your object store |
+| Secret | Key | What it is | Made by | How to make it |
+|---|---|---|---|---|
+| `sigillr` | `SIGILLR_INDEX_DATABASE_URL` | the index database | you, always | `postgres://user:password@host:5432/db` from your PostgreSQL |
+| `sigillr` | `SIGILLR_PRIVATE_DATABASE_URL` | the private store database | you, always | the same form |
+| `sigillr` | `SIGILLR_CSRF_KEY` | the form token key | you, or the module with `generate_secrets` | `openssl rand -base64 32` |
+| `sigillr` | `SIGILLR_SEAL_KEY` | the local sealer's key (`SIGILLR_SEALER=local`, the default) | you, or the module with `generate_seal_key` and encrypted state | `openssl rand -base64 32` |
+| `sigillr` | `registry-signing-key` | the registry signing key | you, or the module with `generate_registry_signing_key` and encrypted state | `ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key` |
+| `sigillr-tls` | `tls.crt`, `tls.key`, `client-ca.crt` | the public host's certificate | you, always | cert-manager or your CA |
+| `sigillr-login-tls` | `tls.crt`, `tls.key` | the login host's certificate | you, always | cert-manager or your CA |
+| `sigillr-audit` | see [Auditing](auditing.md) | the audit bucket and its writer | you, always | your object store |
 
 ```sh
 ssh-keygen -q -t ed25519 -N '' -C sigillr-registry -f registry-signing-key
@@ -264,6 +265,90 @@ kubectl -n sigillr create secret generic sigillr \
 
 Keep the seal key apart from the private store's backups ([Configuration](configuration.md)).
 The kind environment generates its own for each cluster.
+
+### Let the module make the secrets
+
+The module never makes TLS certificates, the audit store's credentials or the database addresses:
+those are yours. It can make the three keys that are only random values or a key pair, each behind
+its own switch, all off by default:
+
+- `generate_secrets` makes the form token key (`SIGILLR_CSRF_KEY`, 32 random bytes).
+- `generate_seal_key` makes the sealing key (`SIGILLR_SEAL_KEY`, 32 random bytes).
+- `generate_registry_signing_key` makes the registry signing key (Ed25519, OpenSSH format) and pins
+  its public line for the migration Job, ahead of any lines in `registry_allowed_signers`.
+
+The module puts what it makes in a second Secret, `sigillr-generated` (`generated_secret_name`),
+and the Deployment reads those keys from it. Your Secret `sigillr` then holds only what you
+supply, so a value you bring never enters the OpenTofu state, and a key is never in both.
+
+**What it means for the state.** A generated value is written to the OpenTofu state (the
+Secret's `data` is in it too). With `generate_seal_key`, whoever can read the state could unseal
+every stored OIDC signing key and TOTP secret; with `generate_registry_signing_key`, they could
+sign registry commits that verifiers accept. So the module makes those two only when you state,
+with `state_encryption_configured = true`, that the state is encrypted, and otherwise stops at
+`tofu plan` with a message saying why. It cannot check your statement (it cannot read the root
+module's `encryption` block): the example environment ties it to a real block. Create the key
+yourself and leave the switch off if you cannot encrypt the state.
+
+#### Encrypt the state
+
+OpenTofu encrypts its state and its plan files with the `encryption` block of the root module.
+`deploy/tofu/envs/example/main.tf` carries one, commented out and ready to use: uncomment it,
+export `TF_VAR_state_passphrase` (at least 16 characters, kept out of the repository), and set
+`state_encryption_configured = true`.
+
+```hcl
+terraform {
+  encryption {
+    key_provider "pbkdf2" "state" {
+      passphrase = var.state_passphrase
+    }
+    method "aes_gcm" "state" {
+      keys = key_provider.pbkdf2.state
+    }
+    state {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+    plan {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+  }
+}
+```
+
+`enforced = true` makes OpenTofu refuse a plain state or plan. Plan files are encrypted only
+when the block has a `plan` part, so keep both. A passphrase is only as strong as where you keep
+it; a KMS key provider is the stronger choice. Never send the state or a plan to a shared place
+without encryption.
+
+#### First apply with a generated signing key
+
+The registry must exist before the Deployment starts, and creating it needs the signing key. So
+the first apply has three steps:
+
+1. `tofu apply -target=module.sigillr.kubernetes_manifest.generated_secret` makes the keys.
+2. Read the signing key from the cluster and create the registry as in
+   [Create the registry, once](#create-the-registry-once):
+   `kubectl -n sigillr get secret sigillr-generated -o jsonpath='{.data.registry-signing-key}' | base64 -d > registry-signing-key`.
+   Delete that file when the registry exists.
+3. Run the full `tofu apply`. The module's output `registry_allowed_signers` prints the pinned
+   line (public); take it out of band as the pin verifiers use.
+
+#### Rotating a generated secret
+
+| Secret key | Rotation |
+|---|---|
+| `SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_PRIVATE_DATABASE_URL` | yours: change the Secret, then `kubectl rollout restart deploy/sigillr` |
+| `SIGILLR_CSRF_KEY` | `tofu apply -replace='module.sigillr.random_bytes.csrf_key[0]'`, then `kubectl rollout restart deploy/sigillr` (the service reads the file at start). Form pages open at that moment must be reloaded |
+| `SIGILLR_SEAL_KEY` | **Cannot be rotated in this release.** A new key cannot open what the old one sealed (the stored OIDC signing keys and any sealed TOTP secret), and there is no re-seal command. The module refuses a plan that would replace it. Keep the old key, and if a replacement was applied by mistake, restore the old value into the Secret |
+| `registry-signing-key` | `tofu apply -replace='module.sigillr.tls_private_key.registry_signing[0]'`, then add the old public line to `registry_allowed_signers` and keep it for as long as commits it signed are in the registry, as [The migration Job's copy](#the-migration-jobs-copy) says for any rotation. The module wires no extra-signers file for the service in this release |
+| TLS certificates, `sigillr-audit` credentials | theirs: cert-manager or your CA; your object store |
+
+**Back up the keys.** If you lose the state, the keys still exist in Secret `sigillr-generated`:
+recover them with `kubectl`, not from the state. Back up the sealing key and the signing key from
+that Secret, apart from the database backups.
 
 ### Protecting the database connection
 
