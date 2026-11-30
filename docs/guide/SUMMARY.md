@@ -13,6 +13,7 @@
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
+- [Adding SSH signing keys](keys.md)
 - [Verifying the registry](verifying-the-registry.md)
 - [Looking up keys](looking-up-keys.md)
 - [The client library](client-library.md)

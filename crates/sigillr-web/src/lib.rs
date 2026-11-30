@@ -106,6 +106,14 @@ pub fn cert_host_routes(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(PASSKEY_FORM_LIMIT)),
         )
         .route("/me/passkeys/{id}/remove", post(pages::passkeys::remove))
+        .route(
+            "/me/signing-keys",
+            get(pages::signing_keys::show).post(pages::signing_keys::submit),
+        )
+        .route(
+            "/me/signing-keys/challenge",
+            post(pages::signing_keys::issue),
+        )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))

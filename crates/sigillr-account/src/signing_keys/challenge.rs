@@ -10,7 +10,7 @@ use sigillr_model::{Actor, AuditEvent, Subject, UserId};
 use sigillr_private::{ConsumeOutcome, NewKeyChallenge, PrivateError};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
-use uuid::Uuid;
+pub use uuid::Uuid;
 
 use super::SigningKind;
 use crate::AccountDeps;
