@@ -149,7 +149,8 @@ if ($onWindows) {
   $openssl = Find-Tool @('openssl.exe', (Join-Path $gitRoot 'usr\bin\openssl.exe'))
   $sshkeygen = Find-Tool @((Join-Path "$env:SystemRoot" 'System32\OpenSSH\ssh-keygen.exe'), 'ssh-keygen.exe', (Join-Path $gitRoot 'usr\bin\ssh-keygen.exe'))
   $curl = $null
-  foreach ($candidate in @('curl.exe', (Join-Path $gitRoot 'mingw64\bin\curl.exe'))) {
+  # Git for Windows keeps curl in mingw64\bin, or in ucrt64\bin (clangarm64\bin on ARM) in newer releases.
+  foreach ($candidate in @('curl.exe', (Join-Path $gitRoot 'mingw64\bin\curl.exe'), (Join-Path $gitRoot 'ucrt64\bin\curl.exe'), (Join-Path $gitRoot 'clangarm64\bin\curl.exe'))) {
     $found = Find-Tool @($candidate)
     if (-not $found) { continue }
     $first = (& $found --version | Select-Object -First 1)
