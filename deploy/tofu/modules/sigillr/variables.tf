@@ -144,3 +144,9 @@ variable "migrate_copy_storage_class" {
   type        = string
   default     = ""
 }
+
+variable "node_selector" {
+  description = "Labels a node must carry for Sigillr's pods: the server, the migration Job and, with dev_postgres, the registry-init Job (a Kubernetes nodeSelector). Empty means any node: the image runs on linux/amd64 and linux/arm64. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
+  type        = map(string)
+  default     = {}
+}

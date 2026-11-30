@@ -16,3 +16,5 @@ generate_secrets              = false
 generate_seal_key             = false
 generate_registry_signing_key = false
 state_encryption_configured   = false
+# Place Sigillr's pods on nodes with these labels; empty (the default) means any node.
+# node_selector = { "kubernetes.io/arch" = "arm64" }

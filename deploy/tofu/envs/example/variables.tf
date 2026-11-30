@@ -110,3 +110,9 @@ variable "generated_secret_name" {
   type        = string
   default     = "sigillr-generated"
 }
+
+variable "node_selector" {
+  description = "Labels a node must carry for Sigillr's pods (a Kubernetes nodeSelector); empty means any node. Example: { \"kubernetes.io/arch\" = \"arm64\" }."
+  type        = map(string)
+  default     = {}
+}
