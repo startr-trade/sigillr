@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The registry is packed again: the service packs it in-process, at start, every `SIGILLR_REGISTRY_GC_EVERY` commits and every 10 minutes (job `registry-pack`), where it used to run a `git` the image does not have. Loose copies are removed after `SIGILLR_REGISTRY_PACK_GRACE` (default 24 hours), and new metrics and the alert `RegistryPackStale` show the packing (DEF-026).
 - The guide's 404 page and the links built from its site URL now point to the root of `sigillr.startr.trade` (DEF-011).
 - A failed file or directory sync in the registry writer now fails the write instead of being ignored, so an acknowledged commit is always on disk; after such a failure the writer refuses further writes until the service is restarted, while lookups go on (DEF-014).
 - A browser can submit the forms on the certificate host again: the same-origin guard accepts the `Origin: null` a browser sends with `Sec-Fetch-Site: same-origin`, and pages are served with `Referrer-Policy: same-origin` so browsers send their real origin (DEF-025).
