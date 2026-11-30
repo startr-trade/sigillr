@@ -77,6 +77,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | client assertion lifetime, at most | `SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME` | `5m` | read |
 | pushed request lifetime | `SIGILLR_PAR_LIFETIME` | `60s` | read |
 | every client must push its requests | `SIGILLR_REQUIRE_PAR` | `false` | read |
+| longest token introspected or revoked (bytes) | `SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES` | `8192` | read |
+| revocation and introspection requests per client per second | `SIGILLR_OIDC_CLIENT_RPS` | `50` | read |
 | refresh idle limit | `SIGILLR_REFRESH_IDLE` | `7d` | read |
 | refresh absolute limit | `SIGILLR_REFRESH_ABSOLUTE` | `30d` | read |
 | cached OCSP/CRL answer reuse, at most | `SIGILLR_REVOCATION_CACHE_MAX` | `1h` | read |

@@ -347,3 +347,59 @@ GET https://login.sigillr.provr.dev/oauth2/logout
   with your `state` and nothing else, whatever the person chose. On any error the person sees a
   page and is not sent back.
 - **No back-channel notice** goes to your application: it asked, so it already knows.
+
+### 9. Revoking and introspecting tokens
+
+Two more endpoints, both `POST` with `application/x-www-form-urlencoded` bodies, both
+authenticated exactly as the token endpoint is: a public client on the public host with its
+`client_id` and a DPoP proof (`htu` is the endpoint's URL), a confidential client on the
+certificate host's alias from `mtls_endpoint_aliases` over mTLS. Neither answer is ever cached.
+
+**Revocation** (RFC 7009), at `revocation_endpoint`:
+
+```text
+POST https://sigillr.provr.dev/oauth2/revoke
+DPoP: <proof>
+Content-Type: application/x-www-form-urlencoded
+
+token=srt_...&token_type_hint=refresh_token&client_id=spa
+```
+
+- A **refresh token** ends the whole authorisation: every refresh token of it stops working at
+  once, its access tokens read inactive, and the person is asked for consent again at the next
+  login. No back-channel notice is sent to you.
+- An **access token** is revoked on its own; userinfo and introspection refuse it from then on,
+  and the refresh token still works.
+- The answer is always `200` with an empty body: for a token that is unknown, expired, already
+  revoked or another client's, nothing changes and you cannot tell the difference.
+- `token_type_hint` (`access_token` or `refresh_token`) only says which kind to look for first;
+  any other value is ignored.
+
+**Introspection** (RFC 7662), at `introspection_endpoint`, for confidential clients only (a
+public client gets `401 invalid_client`). A client may introspect its own tokens, and access
+tokens whose audience is its client id (a resource server registered as a client):
+
+```text
+POST https://login.sigillr.provr.dev/oauth2/introspect
+Content-Type: application/x-www-form-urlencoded
+
+token=eyJ...&client_id=server
+```
+
+```json
+{"active":true,"sub":"alice","client_id":"server","scope":"openid offline_access","exp":1800000000}
+```
+
+- An active token is answered with exactly these five members; `sub` is the user_id and nothing
+  else about the person is ever given.
+- Anything else is exactly `{"active":false}`: an unknown, expired or revoked token, one whose
+  authorisation has ended or been idle for 7 days, a used refresh token, another client's token,
+  and a token whose login key Sigillr cannot vouch for right now (revoked, expired, on hold by
+  its CA, or no fresh answer). Introspection fails closed and never ends the authorisation
+  itself.
+- For a refresh token, `exp` is the earlier of the authorisation's end and its idle limit.
+
+Tokens longer than `SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES` (8192) are treated as unknown. Each
+client may make `SIGILLR_OIDC_CLIENT_RPS` (50) requests a second to the two endpoints on each
+replica; above that the answer is `429` with `Retry-After`. If the private store cannot be
+reached the answer is `503` with `Retry-After: 5`.

@@ -241,6 +241,78 @@
         }
       }
     },
+    "/oauth2/introspect": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/introspect`.",
+        "description": "Token introspection (RFC 7662), for confidential clients only, on the certificate host's alias (`mtls_endpoint_aliases.introspection_endpoint`) over mTLS. A client may introspect its own tokens, and tokens whose audience names it. An active token is answered with exactly `active`, `sub` (the user_id), `client_id`, `scope` and `exp`; anything else (unknown, expired, revoked, its grant or login key revoked, idle, another client's, or not vouched for now) is exactly `{\"active\":false}`. Never cached. Limited per client (`SIGILLR_OIDC_CLIENT_RPS`).",
+        "operationId": "introspect",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentedTokenForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the token is active and, if it is, only `sub`, `client_id`, `scope` and `exp`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntrospectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`, also for a public client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the client's request rate (with `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the private store cannot be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth2/jwks.json": {
       "get": {
         "tags": [
@@ -395,6 +467,71 @@
           },
           "503": {
             "description": "`temporarily_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth2/revoke": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "`POST /oauth2/revoke`.",
+        "description": "Token revocation (RFC 7009). The client authenticates as at the token endpoint: a public client on the public host with `client_id` and a DPoP proof, a confidential client on the certificate host's alias (`mtls_endpoint_aliases.revocation_endpoint`) over mTLS. A refresh token ends the whole authorisation, its access tokens included; an access token is revoked on its own. An unknown, expired or another client's token is answered the same `200` and changes nothing. Limited per client (`SIGILLR_OIDC_CLIENT_RPS`).",
+        "operationId": "revoke",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentedTokenForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked, or nothing to revoke; the body is empty."
+          },
+          "400": {
+            "description": "`invalid_request` (no `token`, or a confidential client on the public host) or `invalid_dpop_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the client's request rate (with `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` (with `Retry-After`): the private store cannot be reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -1527,7 +1664,11 @@
           "backchannel_logout_session_supported",
           "pushed_authorization_request_endpoint",
           "require_pushed_authorization_requests",
-          "end_session_endpoint"
+          "end_session_endpoint",
+          "revocation_endpoint",
+          "revocation_endpoint_auth_methods_supported",
+          "introspection_endpoint",
+          "introspection_endpoint_auth_methods_supported"
         ],
         "properties": {
           "acr_values_supported": {
@@ -1584,6 +1725,17 @@
               "type": "string"
             }
           },
+          "introspection_endpoint": {
+            "type": "string",
+            "description": "Token introspection (RFC 7662, FEAT-029), for confidential clients, which use the mTLS\nalias."
+          },
+          "introspection_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How a client authenticates at introspection: confidential methods only."
+          },
           "issuer": {
             "type": "string"
           },
@@ -1627,6 +1779,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "revocation_endpoint": {
+            "type": "string",
+            "description": "Token revocation (RFC 7009, FEAT-029), on the public host for public clients;\nconfidential clients use the mTLS alias."
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How a client authenticates at revocation: as at the token endpoint."
           },
           "scopes_supported": {
             "type": "array",
@@ -1876,6 +2039,48 @@
           "tls_pins": {
             "$ref": "#/components/schemas/TlsPins",
             "description": "The pins of each host's TLS keys."
+          }
+        }
+      },
+      "IntrospectionResponse": {
+        "type": "object",
+        "description": "An introspection answer (RFC 7662 §2.2): `active`, and only when it is true `sub`,\n`client_id`, `scope` and `exp`; nothing else (R-2, B-044).",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether the token is active."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client the token was issued to."
+          },
+          "exp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the token stops being active, in Unix seconds."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scopes, space-separated."
+          },
+          "sub": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user_id."
           }
         }
       },
@@ -2271,12 +2476,22 @@
         "required": [
           "token_endpoint",
           "userinfo_endpoint",
-          "pushed_authorization_request_endpoint"
+          "pushed_authorization_request_endpoint",
+          "revocation_endpoint",
+          "introspection_endpoint"
         ],
         "properties": {
+          "introspection_endpoint": {
+            "type": "string",
+            "description": "The introspection endpoint for clients that authenticate with a certificate (FEAT-029)."
+          },
           "pushed_authorization_request_endpoint": {
             "type": "string",
             "description": "The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009)."
+          },
+          "revocation_endpoint": {
+            "type": "string",
+            "description": "The revocation endpoint for clients that authenticate with a certificate (FEAT-029)."
           },
           "token_endpoint": {
             "type": "string",
@@ -2592,6 +2807,47 @@
             "type": "string",
             "format": "date-time",
             "description": "When it was requested."
+          }
+        }
+      },
+      "PresentedTokenForm": {
+        "type": "object",
+        "description": "The form of a revocation (RFC 7009 §2.1) or an introspection (RFC 7662 §2.1).",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client assertion (`private_key_jwt`)."
+          },
+          "client_assertion_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer` (`private_key_jwt`)."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client (a public client always sends it; an mTLS client names itself)."
+          },
+          "token": {
+            "type": "string",
+            "description": "The token."
+          },
+          "token_type_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`access_token` or `refresh_token`: which kind to look for first. Any other value is\nignored."
           }
         }
       },
