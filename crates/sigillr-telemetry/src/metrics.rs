@@ -7,8 +7,8 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Meter};
 
 use crate::labels::{
-    ACTIVE, BY, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome,
-    KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME, RESULT,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome,
+    KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RateClass,
     RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind,
     active_as_str,
 };
@@ -58,6 +58,14 @@ pub const REGISTRY_REHASH_DURATION: &str = "sigillr.registry.rehash.duration";
 /// `sigillr.registry.rehash.last_success_timestamp`
 /// (`sigillr_registry_rehash_last_success_timestamp_seconds`, unix seconds), DEF-007.
 pub const REGISTRY_REHASH_LAST_SUCCESS: &str = "sigillr.registry.rehash.last_success_timestamp";
+/// `sigillr.ratelimit.refused` (`sigillr_ratelimit_refused_total`), FEAT-048.
+pub const RATELIMIT_REFUSED: &str = "sigillr.ratelimit.refused";
+/// `sigillr.reports` (`sigillr_reports_total`), FEAT-048.
+pub const REPORTS: &str = "sigillr.reports";
+/// `sigillr.appeals` (`sigillr_appeals_total`), FEAT-048.
+pub const APPEALS: &str = "sigillr.appeals";
+/// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
+pub const REPORTS_OPEN: &str = "sigillr.reports.open";
 
 struct Instruments {
     registrations: Counter<u64>,
@@ -82,6 +90,10 @@ struct Instruments {
     registry_verified: Gauge<u64>,
     rehash_duration: Gauge<f64>,
     rehash_last_success: Gauge<f64>,
+    ratelimit_refused: Counter<u64>,
+    reports: Counter<u64>,
+    appeals: Counter<u64>,
+    reports_open: Gauge<u64>,
 }
 
 /// The recorders. Cloning is cheap (one `Arc`); a [`Metrics::noop`] records nothing.
@@ -153,6 +165,10 @@ fn key_bind_attrs(kind: SigningKeyKind, outcome: KeyBindOutcome) -> [KeyValue; 2
 
 fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
     [KeyValue::new(KIND, kind.as_str())]
+}
+
+fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
+    [KeyValue::new(CLASS, class.as_str())]
 }
 
 impl Metrics {
@@ -272,6 +288,26 @@ impl Metrics {
                 .with_unit("s")
                 .with_description("Unix time the last full registry rehash passed")
                 .build(),
+            ratelimit_refused: meter
+                .u64_counter(RATELIMIT_REFUSED)
+                .with_unit("{request}")
+                .with_description("Requests refused by a rate limit, by class")
+                .build(),
+            reports: meter
+                .u64_counter(REPORTS)
+                .with_unit("{report}")
+                .with_description("Impersonation reports filed")
+                .build(),
+            appeals: meter
+                .u64_counter(APPEALS)
+                .with_unit("{appeal}")
+                .with_description("Name-refusal appeals filed")
+                .build(),
+            reports_open: meter
+                .u64_gauge(REPORTS_OPEN)
+                .with_unit("{report}")
+                .with_description("Impersonation reports not yet decided")
+                .build(),
         };
         for o in RegistrationOutcome::ALL {
             i.registrations.add(0, &registration_attrs(o));
@@ -323,6 +359,12 @@ impl Metrics {
         i.registry_verified.record(1, &[]);
         i.rehash_duration.record(0.0, &[]);
         i.rehash_last_success.record(0.0, &[]);
+        for c in RateClass::ALL {
+            i.ratelimit_refused.add(0, &rate_class_attrs(c));
+        }
+        i.reports.add(0, &[]);
+        i.appeals.add(0, &[]);
+        i.reports_open.record(0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -481,6 +523,34 @@ impl Metrics {
             i.key_challenges.add(1, &key_challenge_attrs(kind));
         }
     }
+
+    /// A request was refused by a rate limit of `class` (FEAT-048).
+    pub fn ratelimit_refused(&self, class: RateClass) {
+        if let Some(i) = &self.inner {
+            i.ratelimit_refused.add(1, &rate_class_attrs(class));
+        }
+    }
+
+    /// An impersonation report was filed (FEAT-048).
+    pub fn report_filed(&self) {
+        if let Some(i) = &self.inner {
+            i.reports.add(1, &[]);
+        }
+    }
+
+    /// A name-refusal appeal was filed (FEAT-048).
+    pub fn appeal_filed(&self) {
+        if let Some(i) = &self.inner {
+            i.appeals.add(1, &[]);
+        }
+    }
+
+    /// The number of impersonation reports not yet decided (FEAT-048).
+    pub fn reports_open(&self, n: u64) {
+        if let Some(i) = &self.inner {
+            i.reports_open.record(n, &[]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -581,6 +651,12 @@ mod tests {
             }
             m.key_challenge(k);
         }
+        for c in RateClass::ALL {
+            m.ratelimit_refused(c);
+        }
+        m.report_filed();
+        m.appeal_filed();
+        m.reports_open(4);
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -598,6 +674,7 @@ mod tests {
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -629,7 +706,7 @@ mod tests {
             }
         }
         let expected: BTreeSet<String> = [
-            OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION, EVENT,
+            OUTCOME, BY, KEY, RESULT, ACTIVE, KIND, SOURCE, OPERATION, EVENT, CLASS,
         ]
         .iter()
         .map(|k| k.to_string())

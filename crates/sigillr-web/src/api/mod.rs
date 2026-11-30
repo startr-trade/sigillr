@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::pages::{keys, notice, signup};
 
+pub mod moderation;
 pub mod second_factor;
 
 /// Each JSON route of the certificate host, with its description, on its own.
@@ -27,6 +28,9 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(notice::show)),
         OpenApiRouter::new().routes(routes!(second_factor::renew)),
         OpenApiRouter::new().routes(routes!(second_factor::confirm)),
+        OpenApiRouter::new().routes(routes!(moderation::file_report)),
+        OpenApiRouter::new().routes(routes!(moderation::file_appeal)),
+        OpenApiRouter::new().routes(routes!(moderation::appeal_status)),
     ]
 }
 

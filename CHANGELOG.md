@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verified TLS to PostgreSQL as an option, per database (`SIGILLR_<DB>_DATABASE_TLS=verify-full` with a CA file); the default is no TLS, as before (MNT-004).
 - A home page and lookup pages for people on the public host: look up a user_id or a key fingerprint in a browser and see the same facts as the JSON answer, revoked and expired keys included; the account page links to the person's own public page (FTR-019).
 - The OpenTofu module can generate the form-token key, the sealing key and the registry signing key into a second Secret, each behind its own switch (off by default); the sealing key and the signing key only when the operator states that the state is encrypted (FTR-016).
+- Rate limits per client network on sign-up, impersonation reports and appeals (`SIGILLR_LIMIT_*`, `429` with `Retry-After`); anonymous impersonation reports (`/report`, `POST /v1/reports`) and appeals against a refused user_id or pseudonym (`/appeal`, `POST /v1/appeals`), kept only in the private store and decided by maintainers with `sigillr moderation`; an upheld appeal lets the value be registered once (FEAT-048).
 
 ### Fixed
 

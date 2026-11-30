@@ -271,6 +271,10 @@ pub struct Config {
     /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
     /// logged (development only).
     pub audit: Option<sigillr_audit::AuditConfig>,
+    /// The rate limits (FEAT-048).
+    pub limits: sigillr_api::ratelimit::RateLimitConfig,
+    /// How long reports, appeals and allowances are kept (FEAT-048).
+    pub moderation: sigillr_account::moderation::ModerationConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -376,6 +380,59 @@ impl Raw {
         }
         Some(d)
     }
+}
+
+/// The organisation-invite limit until its own setting (FEAT-046) sets it: 50 a day.
+const INVITE_LIMIT: sigillr_api::ratelimit::Limit = sigillr_api::ratelimit::Limit {
+    max: 50,
+    window: Duration::from_secs(86_400),
+};
+
+fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
+    use sigillr_api::ratelimit::{Class, RateLimitConfig, parse_limit};
+    let limit =
+        |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
+    let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let report = limit(raw, "SIGILLR_LIMIT_REPORT");
+    let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
+    let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
+    let prefix = |raw: &mut Raw, env: &str, max: u32| {
+        raw.parse(env, |t| {
+            let n = parse::count(t)?;
+            if n > max {
+                return Err(format!("must be at most {max}"));
+            }
+            u8::try_from(n).map_err(|_| format!("must be at most {max}"))
+        })
+    };
+    let v4 = prefix(raw, "SIGILLR_LIMIT_V4_PREFIX", 32);
+    let v6 = prefix(raw, "SIGILLR_LIMIT_V6_PREFIX", 128);
+    let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
+    Some(RateLimitConfig {
+        limits: [
+            (Class::Signup, signup?),
+            (Class::Report, report?),
+            (Class::Appeal, appeal?),
+            (Class::Directory, directory?),
+            (Class::Invite, INVITE_LIMIT),
+        ]
+        .into_iter()
+        .collect(),
+        v4_prefix: v4?,
+        v6_prefix: v6?,
+        max_entries: usize::try_from(max_entries?).unwrap_or(usize::MAX),
+    })
+}
+
+fn moderation(raw: &mut Raw) -> Option<sigillr_account::moderation::ModerationConfig> {
+    let reports = raw.parse("SIGILLR_REPORT_RETENTION_DAYS", parse::count);
+    let appeals = raw.parse("SIGILLR_APPEAL_RETENTION_DAYS", parse::count);
+    let allowances = raw.parse("SIGILLR_ALLOWANCE_DAYS", parse::count);
+    Some(sigillr_account::moderation::ModerationConfig {
+        report_retention_days: reports?,
+        appeal_retention_days: appeals?,
+        allowance_days: allowances?,
+    })
 }
 
 /// The second factor's settings: the Transit engine when `SIGILLR_TRANSIT_ADDR` is set (its
@@ -924,6 +981,8 @@ impl Config {
         });
         let logout_in_flight = raw.parse("SIGILLR_LOGOUT_MAX_IN_FLIGHT", parse::count);
         let logout_private = raw.parse("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", parse::boolean);
+        let limits = limits(raw);
+        let moderation = moderation(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1048,6 +1107,8 @@ impl Config {
                 sig_max_bytes: sig_max_bytes?,
                 shutdown_grace: shutdown_grace?,
             },
+            limits: limits?,
+            moderation: moderation?,
             public_origin,
             unknown,
             sources,

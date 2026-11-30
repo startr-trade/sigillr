@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Appeal decision{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Appeal decision</h1>
+{% if let Some(s) = status %}
+<p class="mt-4" role="status">The appeal <code class="font-mono">{{ appeal_id }}</code> is <strong data-status>{{ s }}</strong>.</p>
+{% if let Some(n) = decision_note %}<p class="mt-2">The maintainers wrote: {{ n }}</p>{% endif %}
+{% if s == "upheld" %}<p class="mt-2">Sign up again with the same value: it is accepted once. What you register is published permanently.</p>{% endif %}
+{% else %}
+<p class="mt-4">Enter the appeal id and the token from your receipt.</p>
+{% if let Some(e) = error %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+{% endif %}
+<form method="post" action="/appeal/status" class="mt-6 space-y-4">
+<div>
+<label for="appeal_id" class="block text-sm font-semibold">Appeal id</label>
+<input id="appeal_id" name="appeal_id" value="{{ appeal_id }}" required autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+<div>
+<label for="token" class="block text-sm font-semibold">Token</label>
+<input id="token" name="token" type="password" required autocomplete="off" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Read the decision</button>
+</form>
+{% endif %}
+<p class="mt-6 text-sm text-muted" data-private-line>{{ private_line }}</p>
+{% endblock %}

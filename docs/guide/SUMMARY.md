@@ -15,6 +15,7 @@
 - [Recovering an identity](recovery.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
+- [Reporting and appeals](reporting.md)
 - [OpenID Connect](oidc.md)
 
 # Check

@@ -15,6 +15,7 @@ pub mod grpc;
 pub mod health;
 pub mod key_query;
 mod lookup;
+pub mod ratelimit;
 pub mod registry_git;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -52,6 +53,8 @@ pub struct ApiState {
     pub readiness: health::ReadyState,
     /// Where CA-issued keys' CA status comes from (FEAT-017); `None`: every one is `unknown`.
     pub ca_status: Option<std::sync::Arc<dyn ca::CaStatusSource>>,
+    /// The process's one rate limiter (FEAT-048), for the routes that are limited.
+    pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
 }
 
 /// The contract's fixed part: its title and version.

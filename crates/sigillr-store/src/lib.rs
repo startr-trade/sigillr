@@ -22,6 +22,6 @@ pub use edit::{Edit, Precondition};
 pub use error::StoreError;
 pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{
-    Committed, LOCK_FILE, NewKey, Register, Registry, RegistryConfig, VERIFIED_MARKER,
+    Allow, Committed, LOCK_FILE, NewKey, Register, Registry, RegistryConfig, VERIFIED_MARKER,
 };
 pub use sign::{AllowedSigner, AllowedSigners, Signer};

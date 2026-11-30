@@ -129,6 +129,16 @@ or file). Secrets are printed as `(set)`, never their value.
 | logout retry waits (seconds) | `SIGILLR_LOGOUT_BACKOFF_SECS` | `10,60,300,1800,7200` | read |
 | logout deliveries in flight | `SIGILLR_LOGOUT_MAX_IN_FLIGHT` | `8` | read |
 | logout deliveries to private addresses | `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS` | `false` | read |
+| sign-ups per client | `SIGILLR_LIMIT_SIGNUP` | `5/3600` | read |
+| impersonation reports per client | `SIGILLR_LIMIT_REPORT` | `10/86400` | read |
+| appeals per client | `SIGILLR_LIMIT_APPEAL` | `3/86400` | read |
+| directory requests per client | `SIGILLR_LIMIT_DIRECTORY` | `120/60` | read |
+| IPv4 client prefix (bits) | `SIGILLR_LIMIT_V4_PREFIX` | `32` | read |
+| IPv6 client prefix (bits) | `SIGILLR_LIMIT_V6_PREFIX` | `64` | read |
+| rate-limit table size | `SIGILLR_LIMIT_MAX_ENTRIES` | `100000` | read |
+| decided reports kept (days) | `SIGILLR_REPORT_RETENTION_DAYS` | `90` | read |
+| decided appeals kept (days) | `SIGILLR_APPEAL_RETENTION_DAYS` | `30` | read |
+| unused name allowances kept (days) | `SIGILLR_ALLOWANCE_DAYS` | `30` | read |
 
 Status `read` means this release's binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but not read yet. Some settings are read and checked now but used
@@ -149,6 +159,13 @@ and 2 h, `SIGILLR_LOGOUT_BACKOFF_SECS`, a comma-separated list of seconds), then
 Receivers must be `https` with a certificate from a public CA, on a public address;
 `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS=true` also allows internal addresses and loopback `http`,
 for tests and local clusters only.
+
+Rate limits are written `<requests>/<seconds>`: `5/3600` allows five in an hour. A client is its
+connection's address, grouped by the first `SIGILLR_LIMIT_V4_PREFIX` bits of an IPv4 address and
+`SIGILLR_LIMIT_V6_PREFIX` bits of an IPv6 one; no forwarded-for header is read. The counters are
+kept in memory, per replica, and never stored or logged. A client over a limit is answered `429`
+with `Retry-After` until its window ends. Past `SIGILLR_LIMIT_MAX_ENTRIES` live windows, a new
+client is refused for its window.
 
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
 OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The

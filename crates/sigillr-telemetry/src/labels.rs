@@ -19,6 +19,8 @@ pub const SOURCE: &str = "source";
 pub const OPERATION: &str = "operation";
 /// The attribute key of [`HoldEvent`].
 pub const EVENT: &str = "event";
+/// The attribute key of [`RateClass`] (FEAT-048).
+pub const CLASS: &str = "class";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -328,6 +330,44 @@ impl KeyBindOutcome {
             Self::Reused => "reused",
             Self::AlreadyBound => "already_bound",
             Self::RefusedKey => "refused_key",
+        }
+    }
+}
+
+/// The rate-limit class a refusal was counted under (FEAT-048); `class` on
+/// `sigillr_ratelimit_refused_total`. Never a client address or any other free text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateClass {
+    /// Sign-up attempts.
+    Signup,
+    /// Impersonation reports.
+    Report,
+    /// Refusal appeals.
+    Appeal,
+    /// Organisation invitations.
+    Invite,
+    /// Directory listings.
+    Directory,
+}
+
+impl RateClass {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Signup,
+        Self::Report,
+        Self::Appeal,
+        Self::Invite,
+        Self::Directory,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Signup => "signup",
+            Self::Report => "report",
+            Self::Appeal => "appeal",
+            Self::Invite => "invite",
+            Self::Directory => "directory",
         }
     }
 }

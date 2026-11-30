@@ -18,6 +18,7 @@ pub mod end_session;
 pub mod home;
 pub mod keys;
 pub mod me;
+pub mod moderation;
 pub mod notice;
 pub mod passkeys;
 pub mod recover;

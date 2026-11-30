@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block title %}Appeal recorded{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Appeal recorded</h1>
+<p class="mt-4">The maintainers will review your appeal. To read their decision, you need its id and this token. The token is shown only now: keep it.</p>
+<p class="mt-4 text-sm font-semibold">Appeal id</p>
+<p><code class="font-mono">{{ appeal_id }}</code></p>
+<p class="mt-4 text-sm font-semibold">Token</p>
+<p><code id="appeal-token" class="font-mono" data-token>{{ token }}</code></p>
+<p class="mt-2"><button type="button" data-copy="appeal-token" hidden class="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Copy the token</button></p>
+<p class="mt-4">If the appeal is upheld, sign up again with the same value: it is accepted once. What you register is published permanently.</p>
+<p class="mt-6 text-sm text-muted" data-private-line>{{ private_line }}</p>
+<p class="mt-2 text-sm"><a class="text-seal underline" href="/appeal/status">Read the decision later</a></p>
+<script src="/assets/copy.js" defer></script>
+{% endblock %}

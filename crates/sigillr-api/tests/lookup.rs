@@ -85,6 +85,7 @@ async fn env_with(metrics: Metrics) -> Env {
         metrics,
         readiness: std::sync::Arc::new(Ready),
         ca_status: None,
+        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
     });
     Env {
         tr,
