@@ -144,6 +144,8 @@ pub static SETTINGS: &[Setting] = &[
     s("client assertion lifetime, at most", "SIGILLR_CLIENT_ASSERTION_MAX_LIFETIME", Kind::Duration, Value("5m"), false, "FEAT-019"),
     s("pushed request lifetime", "SIGILLR_PAR_LIFETIME", Kind::Duration, Value("60s"), false, "FTR-009"),
     s("every client must push its requests", "SIGILLR_REQUIRE_PAR", Kind::Text, Value("false"), false, "FTR-009"),
+    s("longest token introspected or revoked (bytes)", "SIGILLR_INTROSPECTION_MAX_TOKEN_BYTES", Kind::Count, Value("8192"), false, "FEAT-029"),
+    s("revocation and introspection requests per client per second", "SIGILLR_OIDC_CLIENT_RPS", Kind::Count, Value("50"), false, "FEAT-029"),
     s("refresh idle limit", "SIGILLR_REFRESH_IDLE", Kind::Duration, Value("7d"), false, "FEAT-020"),
     s("refresh absolute limit", "SIGILLR_REFRESH_ABSOLUTE", Kind::Duration, Value("30d"), false, "FEAT-020"),
     s("cached OCSP/CRL answer reuse, at most", "SIGILLR_REVOCATION_CACHE_MAX", Kind::Duration, Value("1h"), false, "FEAT-017"),

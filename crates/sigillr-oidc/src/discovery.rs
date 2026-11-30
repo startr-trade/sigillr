@@ -19,6 +19,10 @@ pub struct MtlsAliases {
     pub userinfo_endpoint: String,
     /// The PAR endpoint for clients that authenticate with a certificate (RFC 9126 §5, FTR-009).
     pub pushed_authorization_request_endpoint: String,
+    /// The revocation endpoint for clients that authenticate with a certificate (FEAT-029).
+    pub revocation_endpoint: String,
+    /// The introspection endpoint for clients that authenticate with a certificate (FEAT-029).
+    pub introspection_endpoint: String,
 }
 
 /// `/.well-known/openid-configuration`.
@@ -62,6 +66,16 @@ pub struct Discovery {
     /// RP-Initiated Logout 1.0 (FTR-009), on the certificate host: ends the client's
     /// authorisation for the person, who confirms with their certificate.
     pub end_session_endpoint: String,
+    /// Token revocation (RFC 7009, FEAT-029), on the public host for public clients;
+    /// confidential clients use the mTLS alias.
+    pub revocation_endpoint: String,
+    /// How a client authenticates at revocation: as at the token endpoint.
+    pub revocation_endpoint_auth_methods_supported: Vec<&'static str>,
+    /// Token introspection (RFC 7662, FEAT-029), for confidential clients, which use the mTLS
+    /// alias.
+    pub introspection_endpoint: String,
+    /// How a client authenticates at introspection: confidential methods only.
+    pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
 }
 
 /// The signing algorithms, everywhere one is advertised.
@@ -113,12 +127,27 @@ impl Discovery {
                 token_endpoint: cfg.cert_url("/oauth2/token"),
                 userinfo_endpoint: cfg.cert_url("/oauth2/userinfo"),
                 pushed_authorization_request_endpoint: cfg.cert_url("/oauth2/par"),
+                revocation_endpoint: cfg.cert_url("/oauth2/revoke"),
+                introspection_endpoint: cfg.cert_url("/oauth2/introspect"),
             },
             backchannel_logout_supported: true,
             backchannel_logout_session_supported: false,
             pushed_authorization_request_endpoint: cfg.public_url("/oauth2/par"),
             require_pushed_authorization_requests: cfg.flow.require_par,
             end_session_endpoint: cfg.cert_url("/oauth2/logout"),
+            revocation_endpoint: cfg.public_url("/oauth2/revoke"),
+            revocation_endpoint_auth_methods_supported: vec![
+                "none",
+                "private_key_jwt",
+                "tls_client_auth",
+                "self_signed_tls_client_auth",
+            ],
+            introspection_endpoint: cfg.public_url("/oauth2/introspect"),
+            introspection_endpoint_auth_methods_supported: vec![
+                "private_key_jwt",
+                "tls_client_auth",
+                "self_signed_tls_client_auth",
+            ],
         }
     }
 }
@@ -174,5 +203,49 @@ mod tests {
         let v = serde_json::to_value(Discovery::new(&cfg())).unwrap();
         assert_eq!(v["backchannel_logout_supported"], true);
         assert_eq!(v["backchannel_logout_session_supported"], false);
+    }
+
+    /// R-1 support: the revocation and introspection endpoints and their authentication
+    /// methods are advertised, on the public host and as mTLS aliases; introspection offers no
+    /// `none`.
+    #[test]
+    fn discovery_advertises_revocation_and_introspection() {
+        let v = serde_json::to_value(Discovery::new(&cfg())).unwrap();
+        assert_eq!(
+            v["revocation_endpoint"],
+            "https://sigillr.provr.dev/oauth2/revoke"
+        );
+        assert_eq!(
+            v["introspection_endpoint"],
+            "https://sigillr.provr.dev/oauth2/introspect"
+        );
+        assert_eq!(
+            v["mtls_endpoint_aliases"]["revocation_endpoint"],
+            "https://login.sigillr.provr.dev/oauth2/revoke"
+        );
+        assert_eq!(
+            v["mtls_endpoint_aliases"]["introspection_endpoint"],
+            "https://login.sigillr.provr.dev/oauth2/introspect"
+        );
+        let methods = |m: &str| -> Vec<String> {
+            serde_json::from_value(v[m].clone()).expect("a list of methods")
+        };
+        assert_eq!(
+            methods("revocation_endpoint_auth_methods_supported"),
+            [
+                "none",
+                "private_key_jwt",
+                "tls_client_auth",
+                "self_signed_tls_client_auth"
+            ]
+        );
+        assert_eq!(
+            methods("introspection_endpoint_auth_methods_supported"),
+            [
+                "private_key_jwt",
+                "tls_client_auth",
+                "self_signed_tls_client_auth"
+            ]
+        );
     }
 }
