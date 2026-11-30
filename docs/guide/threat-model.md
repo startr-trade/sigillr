@@ -2,7 +2,7 @@
 
 Sigillr is a pseudonymous, self-asserted identity registry. An answer from it says that a key is bound to a `user_id`, and in what state. It does not say who the person is.
 
-This page says what a verifier may conclude, what it may not, and which threats the design covers. Most of the defences below run in this release, and the Status column says which. A defence that is still to come is marked planned, with its milestone on the [roadmap](roadmap.md).
+This page says what a verifier may conclude, what it may not, and which threats the design covers. Most of the defences below run in this release; the Status column says which, and the [roadmap](roadmap.md) holds the milestones.
 
 ## What a verifier may conclude
 
@@ -70,7 +70,7 @@ The design covers these threats. The Status column says whether the defence runs
 | MS-003 (v0.2.1 planned) | Users revoke their own authorisations and keys, and relying parties get logout, token revocation and introspection |
 | MS-004 | A second factor and recovery |
 | MS-005 | Voluntary irrevocable disable, and the permanence notice shown before anything is published |
-| MS-006 | SSH signing keys (v0.2.1), did:web documents and Sigstore identities. GPG keys are not planned |
+| MS-006 | SSH signing keys (v0.2.1), did:web documents and Sigstore identities |
 | MS-007 | Organisations and abuse handling |
 
 A proofing level (self-asserted or verified) is planned. Until it ships, every identity is self-asserted. The [roadmap](roadmap.md) lists each milestone by name.
