@@ -420,6 +420,7 @@ pub(crate) mod tests {
             error: None,
             notice: NoticeView::current(false),
             public_ca: true,
+            appeal: None,
         }
         .render()
         .unwrap()
