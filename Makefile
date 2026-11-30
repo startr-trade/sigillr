@@ -214,15 +214,17 @@ KIND_TOFU_ENV := env "TF_ENCRYPTION=$$(cat deploy/tofu/envs/kind/local-state-enc
 KIND_TOFU_VARS := -var module_secrets=true
 endif
 
-kind-test: ## Deploy the dev image to kind with OpenTofu and run scripts/kind-smoke.sh (KIND_MODULE_SECRETS=true: the module makes the secrets).
-	$(HEAVY_DOCKER) $(KIND_TOFU_ENV) tofu -chdir=deploy/tofu/envs/kind init -input=false
-	$(HEAVY_DOCKER) $(KIND_TOFU_ENV) tofu -chdir=deploy/tofu/envs/kind apply -auto-approve -input=false -var image_tag=dev $(KIND_TOFU_VARS)
-	kubectl --context kind-sigillr -n sigillr wait --for=condition=Available deploy/sigillr --timeout=300s
-	$(HEAVY_DOCKER) scripts/kind-smoke.sh $(KIND_SMOKE_ARGS)
+kind-test: ## Deploy the dev image to kind with OpenTofu and run scripts/kind-smoke.sh (KIND_MODULE_SECRETS=true: the module makes the secrets); runs kind-down on exit, pass or fail (DEF-030).
+	rc=0; { \
+	$(HEAVY_DOCKER) $(KIND_TOFU_ENV) tofu -chdir=deploy/tofu/envs/kind init -input=false && \
+	$(HEAVY_DOCKER) $(KIND_TOFU_ENV) tofu -chdir=deploy/tofu/envs/kind apply -auto-approve -input=false -var image_tag=dev $(KIND_TOFU_VARS) && \
+	kubectl --context kind-sigillr -n sigillr wait --for=condition=Available deploy/sigillr --timeout=300s && \
+	$(HEAVY_DOCKER) scripts/kind-smoke.sh $(KIND_SMOKE_ARGS); } || rc=$$?; \
+	$(MAKE) --no-print-directory kind-down; exit $$rc
 
-kind-down: ## Delete the local kind cluster and the kind env's local state.
+kind-down: ## Delete the local kind cluster and the kind env's local state, including its lock file.
 	kind delete cluster --name sigillr
-	rm -f deploy/tofu/envs/kind/terraform.tfstate deploy/tofu/envs/kind/terraform.tfstate.backup
+	rm -f deploy/tofu/envs/kind/terraform.tfstate deploy/tofu/envs/kind/terraform.tfstate.backup deploy/tofu/envs/kind/.terraform.lock.hcl
 
 quickstart: ## Start a local Sigillr and register an identity (FTR-003; needs Docker).
 	scripts/quickstart.sh
