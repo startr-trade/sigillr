@@ -16,7 +16,8 @@
     ],
     "releases": [
       "v0.2.0 released",
-      "v0.2.1 planned"
+      "v0.2.1 released",
+      "v0.2.2 planned"
     ]
   },
   {
@@ -27,7 +28,7 @@
     ],
     "releases": [
       "v0.2.0 released",
-      "v0.2.1 planned",
+      "v0.2.1 released",
       "v0.2.2 planned"
     ]
   },
@@ -60,7 +61,7 @@
     ],
     "releases": [
       "v0.2.0 released",
-      "v0.2.1 planned",
+      "v0.2.1 released",
       "v0.2.2 planned"
     ]
   },
@@ -71,7 +72,7 @@
       "MS-006"
     ],
     "releases": [
-      "v0.2.1 planned",
+      "v0.2.1 released",
       "v0.2.2 planned"
     ]
   },
@@ -82,7 +83,7 @@
       "MS-002"
     ],
     "releases": [
-      "v0.2.1 planned",
+      "v0.2.1 released",
       "v0.2.2 planned"
     ]
   }
