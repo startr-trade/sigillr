@@ -1,0 +1,15 @@
+{#- FTR-019: one key on a public page. Needs `k` (a KeyCard). A key is never hidden, whatever its status.
+     The badge's classes come from view.rs (Tone::badge); named here so `make css` keeps them:
+     rounded-full border border-2 border-gray-300 border-amber-600 border-red-700 px-2 text-sm font-semibold -#}
+<li class="px-4 py-3">
+<div class="flex flex-wrap items-center gap-2">
+<span class="{{ k.badge }}">{{ k.status }}</span>
+<span class="text-sm">{{ k.key_type }} · {{ k.usage }}{% if let Some(a) = k.algorithm %} · {{ a }}{% endif %}</span>
+</div>
+<code class="mt-2 block font-mono text-sm break-all select-all">{{ k.fingerprint }}</code>
+<p class="mt-1 text-sm">{{ k.validity }}</p>
+<p class="mt-1 text-sm">{{ k.issuer }}</p>
+{% if let Some(r) = k.revocation %}<p class="mt-1 text-sm">{{ r }}</p>{% endif %}
+{% if let Some(c) = k.ca_status %}<p class="mt-1 text-sm">{{ c }}</p>{% endif %}
+{% if k.matched_subkey %}<p class="mt-1 text-sm">Matched as: subkey</p>{% endif %}
+</li>

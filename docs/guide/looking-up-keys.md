@@ -7,6 +7,10 @@ Anyone can ask a sigillr instance which identity a key is bound to, or which key
 <figcaption>How a lookup is answered, and how to keep your own checked copy.</figcaption>
 </figure>
 
+## In a browser
+
+A person needs no program: the public host's home page (`/`) has a lookup box that takes a user_id or a key fingerprint in any of the forms below. An identity's page is `/id/<user_id>` and a key's is `/key/<fingerprint>`. Each shows the same facts as the JSON answer, in words: the identity's pseudonym, proofing level and status, and every key with its status (a revoked, expired, not yet valid or held key is listed like any other), validity and issuer. It names the registry commit it was read at, links to the JSON answer, and is cached exactly as long as that answer. A logged-in person's account page links to their own public page ("How others see you"). Nothing about who looked up whom is logged.
+
 
 ## By key
 

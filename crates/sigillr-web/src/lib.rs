@@ -5,7 +5,8 @@
 //! host by SNI; [`conn::ConnInfo`] carries each connection's role and client certificate to its
 //! requests, and [`host_guard`] answers 421 to a request for the other host. [`auth`] has the
 //! certificate extractors and refusal pages, [`csrf`] the form tokens and request guards, and
-//! [`pages`] the screens of the certificate host ([`cert_host_routes`]).
+//! [`pages`] the screens of the certificate host ([`cert_host_routes`]). [`public`] has the
+//! public host's pages for people: the home and the lookup pages ([`public_page_routes`]).
 
 use std::sync::Arc;
 
@@ -25,12 +26,14 @@ pub mod conn;
 pub mod csrf;
 pub mod host_guard;
 pub mod pages;
+pub mod public;
 pub mod tls;
 
 pub use audit_gate::audit_gate;
 pub use auth::{CertSession, refusal_response};
 pub use conn::{ConnInfo, HostRole};
 pub use csrf::CsrfKey;
+pub use public::{PublicState, public_page_routes};
 pub use tls::{CertFiles, TlsError, TlsListener, TlsSettings, serve};
 
 /// What every handler of the web app shares. The remaining fields of the Design's `AppState`
@@ -47,6 +50,18 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The recorders (FEAT-024).
     pub metrics: Metrics,
+    /// The two hosts' origins, so a page can link to the other host (FTR-019).
+    pub origins: Origins,
+}
+
+/// The origins of the two hosts, each without a trailing `/`. In single-host mode both are the
+/// public origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origins {
+    /// `SIGILLR_PUBLIC_ORIGIN`: the public host (lookups, the public pages).
+    pub public: String,
+    /// `SIGILLR_CERT_ORIGIN`, or the public origin when unset: the certificate host.
+    pub cert: String,
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`, its renewal and
@@ -154,7 +169,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
 ];
 
 /// `GET /assets/{name}`.
-async fn asset(Path(name): Path<String>) -> Response {
+pub(crate) async fn asset(Path(name): Path<String>) -> Response {
     match ASSETS.iter().find(|(n, _, _)| *n == name) {
         Some((_, mime, bytes)) => ([(header::CONTENT_TYPE, *mime)], *bytes).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -225,6 +240,118 @@ pub(crate) mod tests {
         assert_eq!(
             r.headers()["content-security-policy"],
             "default-src 'self'; frame-ancestors 'none'"
+        );
+    }
+
+    /// Every `.html` file under `templates/`, with its path.
+    fn templates() -> Vec<(std::path::PathBuf, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut out = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "html") {
+                    let html = std::fs::read_to_string(&p).unwrap();
+                    out.push((p, html));
+                }
+            }
+        }
+        out
+    }
+
+    /// `value` with each askama expression or tag (`{{ … }}`, `{% … %}`) replaced by a space.
+    fn without_template_code(value: &str) -> String {
+        let mut out = String::new();
+        let mut rest = value;
+        while let Some(i) = rest.find('{') {
+            out.push_str(&rest[..i]);
+            out.push(' ');
+            let close = match rest.as_bytes().get(i + 1) {
+                Some(b'{') => "}}",
+                Some(b'%') => "%}",
+                _ => "}",
+            };
+            match rest[i..].find(close) {
+                Some(j) => rest = &rest[i + j + close.len()..],
+                None => return out,
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The class tokens of every `class="…"` attribute in `html`, template code left out.
+    fn class_tokens(html: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = html;
+        while let Some(i) = rest.find("class=\"") {
+            rest = &rest[i + 7..];
+            let end = rest.find('"').unwrap_or(rest.len());
+            out.extend(
+                without_template_code(&rest[..end])
+                    .split_whitespace()
+                    .filter(|t| !t.contains(['{', '}']))
+                    .map(str::to_owned),
+            );
+            rest = &rest[end..];
+        }
+        out
+    }
+
+    /// True when `css` has a rule for the class `token` (`:` `/` `[` `]` `.` `%` escaped).
+    fn css_has_class(css: &str, token: &str) -> bool {
+        let mut sel = String::from(".");
+        for c in token.chars() {
+            if matches!(c, ':' | '/' | '[' | ']' | '.' | '%') {
+                sel.push('\\');
+            }
+            sel.push(c);
+        }
+        css.match_indices(&sel).any(|(i, _)| {
+            css[i + sel.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '\\')))
+        })
+    }
+
+    /// FTR-019: `make css` was run after the templates changed: every class a template uses,
+    /// and every badge class the public pages set from code, has a rule in `assets/app.css`.
+    #[test]
+    fn every_template_class_is_in_app_css() {
+        let css = include_str!("../assets/app.css");
+        let mut missing = Vec::new();
+        let mut seen = 0;
+        for (path, html) in templates() {
+            for token in class_tokens(&html) {
+                seen += 1;
+                if !css_has_class(css, &token) {
+                    missing.push(format!("{}: {token}", path.display()));
+                }
+            }
+        }
+        for tone in [
+            crate::public::view::Tone::Plain,
+            crate::public::view::Tone::Warn,
+            crate::public::view::Tone::Danger,
+        ] {
+            for token in tone.badge().split_whitespace() {
+                if !css_has_class(css, token) {
+                    missing.push(format!("Tone::badge: {token}"));
+                }
+            }
+        }
+        assert!(seen > 100, "{seen}");
+        assert!(missing.is_empty(), "run `make css`; missing: {missing:#?}");
+        // the checker itself
+        assert!(css_has_class(".py-1\\.5{x}", "py-1.5"));
+        assert!(!css_has_class(".border-b{x}", "border"));
+        assert_eq!(
+            class_tokens(r#"<a class="a {{ x.badge }} b{% if y %}c{% else %}d{% endif %}">"#),
+            ["a", "b", "c", "d"]
         );
     }
 

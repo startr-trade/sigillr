@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block title %}Not found{% endblock %}
+{% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Not found</h1>
+<p class="mt-4">{% if for_key %}No key with this fingerprint is registered{% else %}No identity is registered as <code class="font-mono">{{ q }}</code>{% endif %}{% if let Some(c) = commit %}, as of registry commit <code class="font-mono">{{ c }}</code>{% endif %}.</p>
+{% include "partials/lookup_box.html" %}
+<p class="mt-6 text-sm">How to register a key: <a class="text-seal underline" href="{{ nav.guide }}">the guide</a>.</p>
+{% endblock %}
+{% block footer %}Sigillr holds no personal data. What is registered is public and permanent.{% endblock %}
