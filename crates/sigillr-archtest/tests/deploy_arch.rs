@@ -28,9 +28,62 @@ fn files(dir: &Path, exts: &[&str], out: &mut Vec<String>) {
     }
 }
 
+/// The two places R-8 lets a deploy file name an architecture: the OpenBao kms-oci plugin's
+/// per-platform SHA-256 pins (`kms_oci_plugin_sha256` in the module's openbao.tf) and the setting
+/// that picks one (`variable "openbao_platform"` in its variables.tf, with its default and
+/// validation). They pin a third-party binary per platform, chosen by a setting, which is what
+/// R-8 allows: where an architecture is needed, it is a setting. As byte ranges of `text`.
+fn architecture_allowed(path: &str, text: &str) -> Vec<(usize, usize)> {
+    let block = |open: &str, close: &str| {
+        text.find(open).map(|s| {
+            let e = text[s..]
+                .find(close)
+                .map_or(text.len(), |e| s + e + close.len());
+            (s, e)
+        })
+    };
+    let span = if path.ends_with("deploy/tofu/modules/sigillr/variables.tf") {
+        block("variable \"openbao_platform\" {", "\n}")
+    } else if path.ends_with("deploy/tofu/modules/sigillr/openbao.tf") {
+        block("kms_oci_plugin_sha256 = {", "\n  }")
+    } else {
+        None
+    };
+    span.into_iter().collect()
+}
+
+/// The lines of `text` (the file at `path`) that name a processor architecture or pin a compose
+/// `platform:`, outside comments, descriptions and the two allowed places.
+fn architecture_findings(path: &str, text: &str) -> Vec<String> {
+    let allowed = architecture_allowed(path, text);
+    let mut found = vec![];
+    let mut at = 0;
+    for (i, line) in text.lines().enumerate() {
+        let offset = at;
+        at += line.len() + 1;
+        let t = line.trim_start();
+        if t.starts_with('#') || line.contains("description") {
+            continue;
+        }
+        if allowed.iter().any(|&(s, e)| offset >= s && offset < e) {
+            continue;
+        }
+        for word in ["kubernetes.io/arch", "amd64", "arm64", "x86_64", "aarch64"] {
+            if line.contains(word) {
+                found.push(format!("{path}:{} names `{word}`: {line}", i + 1));
+            }
+        }
+        if t.starts_with("platform:") {
+            found.push(format!("{path}:{} pins a compose platform: {line}", i + 1));
+        }
+    }
+    found
+}
+
 /// R-8. No file under `deploy/k8s`, `deploy/kind`, `deploy/quickstart` or `deploy/tofu` names a
-/// processor architecture or a compose `platform:` key, outside descriptions and comments: the
-/// image runs on linux/amd64 and linux/arm64, and a node selector is the operator's setting.
+/// processor architecture or a compose `platform:` key, outside descriptions, comments and the
+/// OpenBao plugin's platform setting and pins (`architecture_allowed`): the image runs on
+/// linux/amd64 and linux/arm64, and a node selector is the operator's setting.
 #[test]
 fn deploy_files_carry_no_architecture() {
     let root = repo_root();
@@ -51,26 +104,38 @@ fn deploy_files_carry_no_architecture() {
         paths.iter().any(|p| p.ends_with(".tf")) && paths.iter().any(|p| p.ends_with(".yaml")),
         "the deploy files were found: {paths:?}"
     );
+    let mut found = vec![];
     for path in &paths {
-        for (i, line) in read(path).lines().enumerate() {
-            let t = line.trim_start();
-            if t.starts_with('#') || line.contains("description") {
-                continue;
-            }
-            for word in ["kubernetes.io/arch", "amd64", "arm64", "x86_64", "aarch64"] {
-                assert!(
-                    !line.contains(word),
-                    "{path}:{} names `{word}`: {line}",
-                    i + 1
-                );
-            }
-            assert!(
-                !t.starts_with("platform:"),
-                "{path}:{} pins a compose platform: {line}",
-                i + 1
-            );
-        }
+        found.extend(architecture_findings(path, &read(path)));
     }
+    assert!(found.is_empty(), "{found:#?}");
+
+    // the rule itself: the two allowed places pass, and only there
+    let vars = "variable \"openbao_platform\" {\n  default     = \"linux/arm64\"\n  validation {\n    condition     = contains([\"linux/arm64\", \"linux/amd64\"], var.openbao_platform)\n  }\n}\n";
+    let module_vars = "deploy/tofu/modules/sigillr/variables.tf";
+    assert!(architecture_findings(module_vars, vars).is_empty());
+    let pins = "locals {\n  kms_oci_plugin_sha256 = {\n    \"linux/amd64\" = \"e0\"\n    \"linux/arm64\" = \"bc\"\n  }\n}\n";
+    let openbao_tf = "deploy/tofu/modules/sigillr/openbao.tf";
+    assert!(architecture_findings(openbao_tf, pins).is_empty());
+    // an architecture anywhere else is caught: a manifest, another variable, the same file
+    // outside the pins, or the same text in another file
+    let manifest = "spec:\n  nodeSelector:\n    kubernetes.io/arch: arm64\n";
+    assert_eq!(
+        architecture_findings("deploy/k8s/deployment.yaml", manifest).len(),
+        2
+    );
+    let other = format!("{vars}variable \"other\" {{\n  default = \"linux/amd64\"\n}}\n");
+    assert_eq!(architecture_findings(module_vars, &other).len(), 1);
+    let outside = format!("{pins}locals {{\n  arch = \"arm64\"\n}}\n");
+    assert_eq!(architecture_findings(openbao_tf, &outside).len(), 1);
+    assert_eq!(
+        architecture_findings("deploy/tofu/modules/sigillr/main.tf", pins).len(),
+        2
+    );
+    assert_eq!(
+        architecture_findings("deploy/quickstart/compose.yaml", "    platform: linux/x\n").len(),
+        1
+    );
 }
 
 /// The body of `variable "<name>" { … }` in a `.tf` file (up to the closing `}` at column 0).

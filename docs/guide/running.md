@@ -283,9 +283,11 @@ environment to copy. It takes your public and login origins, the names of the Se
 instance or domain. Its README lists what you provide: DNS, certificates, PostgreSQL and the audit
 bucket. It does not create the registry: do that once by hand first (see above). To roll back, apply the previous release: `tofu apply -var image_tag=<previous>`.
 
-The image runs on any node, x86_64 or arm64. To keep Sigillr's pods on some nodes, set the
-module's `node_selector` (for example `{ "kubernetes.io/arch" = "arm64" }`), which places the
-server and its Jobs; with the plain manifests, add a `nodeSelector` to the Deployment and the Jobs.
+The image runs on any node, x86_64 or arm64. To keep Sigillr's pods on some nodes, set the module's
+`node_selector` (for example `{ "kubernetes.io/arch" = "arm64" }`), which places the server, its
+Jobs and, with `openbao`, OpenBao; with the plain manifests, add a `nodeSelector` to the Deployment
+and the Jobs. With `openbao`, set `openbao_platform` to the platform of the nodes `node_selector`
+picks: it chooses which build of OpenBao's key-service plugin is pinned.
 
 ### What the cluster must provide
 
