@@ -1,5 +1,8 @@
 name: release
 
+# A dry run is titled by its commit, so the run on the tag finds it (scripts/find-dry-run.sh).
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('release dry run {0}', github.sha) || format('release {0}', github.ref_name) }}
+
 # A tag vX.Y.Z publishes the crates and the binaries. A manual run (workflow_dispatch) does everything
 # up to publishing and, with dry_run (the default), publishes nothing: run it once before the cut.
 on:
@@ -72,8 +75,32 @@ jobs:
           echo "newest completed no-c run on main: ${conclusion:-none}"
           test "$conclusion" = "success" || { echo "::error::the newest no-c.yml run on main did not succeed"; exit 1; }
 
-  build:
+  # MNT-007: a tag run takes the archives of the successful dry run of the same commit on main instead
+  # of compiling them again. The run id is empty in a dry run, when no such run exists, and when the
+  # lookup fails: a reuse never fails a release.
+  reuse:
     needs: ci-green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: find the dry run of this commit
+        id: find
+        if: github.ref_type == 'tag'
+        run: |
+          run_id="$(scripts/find-dry-run.sh "$GITHUB_SHA")" || { echo "::warning::the dry run lookup failed; building as usual"; run_id=""; }
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+          echo "release dry run of ${GITHUB_SHA}: ${run_id:-none}"
+
+  build:
+    needs: [ci-green, reuse]
     strategy:
       fail-fast: true
       matrix:
@@ -93,18 +120,51 @@ jobs:
     timeout-minutes: 40
     env:
       TARGET: ${{ matrix.target }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show
         shell: bash
         run: rustup show
+      # The tag run takes the dry run's archive (and the Linux binary the image is built from), checks
+      # the checksum file before using it, and compiles nothing. A download that fails (the files
+      # expired) builds as usual; a checksum that does not match fails the job.
+      - name: reuse the files of the release dry run
+        id: reuse
+        shell: bash
+        env:
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
+          WITH_IMAGE_BINARY: ${{ matrix.container && 'yes' || '' }}
+        run: |
+          reused=false
+          if [ -n "$RUN_ID" ]; then
+            if gh run download "$RUN_ID" --name "sigillr-$TARGET" --dir dist \
+              && { [ -z "$WITH_IMAGE_BINARY" ] || gh run download "$RUN_ID" --name image-binary --dir target/image-bin; }; then
+              reused=true
+            else
+              echo "::notice::the files of release dry run $RUN_ID could not be downloaded; building as usual"
+              rm -rf dist target/image-bin
+            fi
+          fi
+          if [ "$reused" = true ]; then
+            (cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -- *.sha256; else shasum -a 256 -c -- *.sha256; fi)
+            if [ -n "$WITH_IMAGE_BINARY" ]; then
+              # The image is built from the same binary the archive holds.
+              archive="$(ls dist/*.tar.gz)"
+              tar -xzOf "$archive" --wildcards '*/sigillr' | cmp - target/image-bin/sigillr
+            fi
+            echo "reused from release dry run $RUN_ID"
+          fi
+          echo "reused=$reused" >> "$GITHUB_OUTPUT"
       # Reads main's cache only: a release run never writes one.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.reuse.outputs.reused != 'true'
         with:
           # The Linux binary is built on Debian, so its cache is never read by a build on another system.
           key: release-${{ matrix.target }}${{ matrix.container && '-debian12' || '' }}
           save-if: false
       - name: add target
+        if: steps.reuse.outputs.reused != 'true'
         shell: bash
         run: rustup target add "$TARGET"
       - name: version
@@ -118,14 +178,14 @@ jobs:
           fi
           echo "VERSION=${version}" >> "$GITHUB_ENV"
       - name: build
-        if: ${{ !matrix.container }}
+        if: ${{ !matrix.container && steps.reuse.outputs.reused != 'true' }}
         shell: bash
         run: cargo build --release --locked -p sigillr --target "$TARGET"
       # A bind-mounted run, not a `container:` job, so the job's actions (checkout, cache, upload) run
       # on the runner. It runs as the runner's user so the files it writes stay removable. The run
       # also copies libgcc_s.so.1 and its package record out of the builder, for the image.
       - name: build (Debian builder)
-        if: ${{ matrix.container }}
+        if: ${{ matrix.container && steps.reuse.outputs.reused != 'true' }}
         shell: bash
         env:
           BUILDER: ${{ matrix.container }}
@@ -139,13 +199,13 @@ jobs:
               && dpkg-query -s libgcc-s1 > target/image-bin/libgcc-s1.status'
       # The archive and the image hold the same stripped file.
       - name: strip
-        if: ${{ matrix.container }}
+        if: ${{ matrix.container && steps.reuse.outputs.reused != 'true' }}
         shell: bash
         run: |
           strip "target/${TARGET}/release/sigillr"
           cp "target/${TARGET}/release/sigillr" target/image-bin/sigillr
       - name: package (unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: bash
         run: |
           name="sigillr-${VERSION}-${TARGET}"
@@ -159,7 +219,7 @@ jobs:
           if command -v sha256sum >/dev/null 2>&1; then sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
           else shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256"; fi
       - name: package (windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.reuse.outputs.reused != 'true'
         shell: pwsh
         run: |
           $name = "sigillr-$env:VERSION-$env:TARGET"
@@ -253,7 +313,7 @@ jobs:
           exit-code: "1"
 
   publish:
-    needs: [build, sbom, artifact-scan]
+    needs: [build, sbom, artifact-scan, reuse]
     runs-on: ubuntu-24.04
     # MNT-003: the first release of a new crate name can wait about 80 minutes on crates.io's limit.
     timeout-minutes: 150
@@ -297,6 +357,16 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: scripts/publish-crates.sh publish
+      # MNT-007: the archives are attested below by this run whether it built or reused them; say which.
+      - name: provenance note
+        env:
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
+        run: |
+          if [ -n "$RUN_ID" ]; then
+            echo "The archives were reused from release dry run $RUN_ID of this commit ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID), their checksums checked, and are attested by this run." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The archives were built by this run and are attested by it." >> "$GITHUB_STEP_SUMMARY"
+          fi
       # R-6: build provenance for every archive.
       - name: attest
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
