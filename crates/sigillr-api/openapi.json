@@ -586,7 +586,7 @@
             }
           },
           "422": {
-            "description": "`not_appealable`: hidden characters or the user_id grammar, or a user_id that belongs to an identity (never reused)",
+            "description": "`not_appealable`, with `reason`: `rule_never_overridden` (hidden characters or the user_id grammar), `refused_by_several_rules` (an appeal allows one rule only) or `user_id_never_reused` (the user_id belongs to an identity)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2370,6 +2370,13 @@
           "detail": {
             "type": "string",
             "description": "What went wrong, for people."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, more precisely than `code`, where a code has several causes (FEAT-048:\n`not_appealable` with `rule_never_overridden`, `refused_by_several_rules` or\n`user_id_never_reused`)."
           },
           "registry_commit": {
             "type": [
