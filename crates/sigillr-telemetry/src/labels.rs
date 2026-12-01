@@ -32,6 +32,8 @@ pub const STATUS: &str = "status";
 pub const DATABASE: &str = "database";
 /// The attribute key of a pool connection's state: `"in_use"` or `"idle"` (MNT-008).
 pub const STATE: &str = "state";
+/// The attribute key of [`PackStored`] (FTR-025).
+pub const STORED: &str = "stored";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -600,6 +602,28 @@ impl RouteGroup {
             Self::Assets => "assets",
             Self::Pages => "pages",
             Self::Other => "other",
+        }
+    }
+}
+
+/// How a packing pass stored an object it wrote (FTR-025).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackStored {
+    /// As a git offset delta against an earlier object of the same pack.
+    Delta,
+    /// As a full object.
+    Full,
+}
+
+impl PackStored {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Delta, Self::Full];
+
+    /// The label value: `"delta"` or `"full"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delta => "delta",
+            Self::Full => "full",
         }
     }
 }

@@ -246,3 +246,185 @@ fn pack_count_stays_bounded_under_frequent_passes() {
     reg.register(register_request(41, NOW), NOW)
         .expect("writes go on");
 }
+
+/// How one object of a pack is stored: its resolved kind, its chain depth, and whether its own
+/// entry is an offset delta.
+struct Shape {
+    kind: &'static str,
+    depth: u32,
+    delta: bool,
+}
+
+/// The shape of every object of the pack whose index is `idx`, read from its entry headers.
+fn shapes(idx: &Path) -> std::collections::HashMap<ObjectId, Shape> {
+    use gix_pack::data::entry::Header;
+    let index = gix_pack::index::File::at(idx, gix::hash::Kind::Sha1).expect("index");
+    let data =
+        gix_pack::data::File::at(idx.with_extension("pack"), gix::hash::Kind::Sha1).expect("pack");
+    let mut by_offset = std::collections::HashMap::new();
+    let mut ids = Vec::new();
+    for e in index.iter() {
+        let h = data.entry(e.pack_offset).expect("entry").header;
+        by_offset.insert(e.pack_offset, h);
+        ids.push((e.oid, e.pack_offset));
+    }
+    ids.into_iter()
+        .map(|(id, off)| {
+            let delta = matches!(by_offset[&off], Header::OfsDelta { .. });
+            let (mut cur, mut depth) = (off, 0);
+            let kind = loop {
+                match &by_offset[&cur] {
+                    Header::OfsDelta { base_distance } => {
+                        cur -= base_distance;
+                        depth += 1;
+                    }
+                    Header::Tree => break "tree",
+                    Header::Blob => break "blob",
+                    Header::Commit => break "commit",
+                    Header::Tag => break "tag",
+                    Header::RefDelta { .. } => break "ref-delta",
+                }
+            };
+            (id, Shape { kind, depth, delta })
+        })
+        .collect()
+}
+
+/// Bytes of the files in `objects/pack`.
+fn pack_bytes(repo: &Path) -> u64 {
+    std::fs::read_dir(repo.join("objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().metadata().unwrap())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// FTR-025 R-1: 300 registrations packed in one pass: more than half the trees are offset
+/// deltas, the `identities` tree at the head is a full entry, and no chain is deeper than 50.
+#[test]
+fn pack_stores_path_deltas() {
+    let mut tr = TempRegistry::new();
+    let reg = open_with(
+        &mut tr,
+        PackPolicy {
+            merge_min_age: Duration::ZERO,
+            ..no_grace()
+        },
+    );
+    register_n(&reg, 300, NOW);
+    let r = reg.housekeep().expect("pass");
+    assert!(r.deltas > 0, "{r:?}");
+    let packs = packs(tr.path());
+    assert_eq!(packs.len(), 1, "{packs:?}");
+    let shapes = shapes(&packs[0].with_extension("idx"));
+    let deepest = shapes.values().map(|s| s.depth).max().unwrap_or(0);
+    assert!(deepest <= 50, "a chain {deepest} deep");
+    let repo = gix::open_opts(tr.path(), gix::open::Options::isolated()).unwrap();
+    let head = repo.find_reference(MAIN).unwrap().id().detach();
+    // Most new trees of a registration (its bucket, identity, keys and ops trees) have no
+    // earlier version at 300 identities, so they are counted by bytes: more than half the tree
+    // bytes are stored as deltas.
+    let (mut tree_bytes, mut delta_bytes, mut trees, mut deltas) = (0usize, 0usize, 0, 0);
+    for (id, s) in &shapes {
+        if s.kind == "tree" {
+            let n = repo.find_object(*id).unwrap().data.len();
+            tree_bytes += n;
+            trees += 1;
+            if s.delta {
+                delta_bytes += n;
+                deltas += 1;
+            }
+        }
+    }
+    println!("{deltas} of {trees} trees, {delta_bytes} of {tree_bytes} tree bytes, are deltas");
+    assert!(
+        delta_bytes * 2 > tree_bytes,
+        "{delta_bytes} of {tree_bytes} tree bytes are deltas"
+    );
+    // Every replaced version of the `identities` and `fingerprints` trees, once they hold ten
+    // entries, is a delta against the version that replaced it, unless that one ends a chain
+    // 50 deep.
+    let commits = chain(&repo, head);
+    let mut newer: std::collections::HashMap<String, ObjectId> = std::collections::HashMap::new();
+    for (i, (_, root)) in commits.iter().enumerate() {
+        if i + 12 > commits.len() {
+            break;
+        }
+        for e in repo.find_tree(*root).unwrap().iter() {
+            let e = e.unwrap();
+            let name = e.filename().to_string();
+            if name != "identities" && name != "fingerprints" {
+                continue;
+            }
+            let id = e.oid().to_owned();
+            let s = shapes.get(&id).expect("in the pack");
+            if let Some(n) = newer.get(&name).filter(|n| **n != id) {
+                let base_depth = shapes[n].depth;
+                assert!(
+                    s.delta || base_depth >= 50,
+                    "{name} of commit {i} from the head is full; the newer version is {base_depth} deep"
+                );
+            }
+            newer.insert(name, id);
+        }
+    }
+    let root = repo.find_commit(head).unwrap().tree_id().unwrap().detach();
+    let identities = repo
+        .find_tree(root)
+        .unwrap()
+        .iter()
+        .map(|e| e.unwrap())
+        .find(|e| e.filename() == "identities")
+        .expect("identities tree")
+        .oid()
+        .to_owned();
+    let s = shapes
+        .get(&identities)
+        .expect("the identities tree is in the pack");
+    assert!(!s.delta, "the identities tree at the head is a full entry");
+    reg.reader()
+        .rehash_all(reg.head())
+        .expect("every object reads");
+}
+
+/// Fills `n` identities, then packs and merges with `deltas` until a pass merges nothing;
+/// the bytes of `objects/pack`.
+fn filled_pack_bytes(n: usize, deltas: bool) -> u64 {
+    let mut tr = TempRegistry::new();
+    let reg = open_with(
+        &mut tr,
+        PackPolicy {
+            merge_min_age: Duration::ZERO,
+            deltas,
+            ..no_grace()
+        },
+    );
+    register_n(&reg, n, NOW);
+    for _ in 0..10 {
+        let r = reg.housekeep().expect("pass");
+        if r.merged == 0 && r.loose == 0 {
+            break;
+        }
+    }
+    reg.reader()
+        .rehash_all(reg.head())
+        .expect("every object reads");
+    pack_bytes(tr.path())
+}
+
+/// FTR-025 R-5: 2,000 identities packed with deltas take at most a quarter of the bytes they
+/// take without.
+#[test]
+fn delta_pack_is_a_fifth_of_plain() {
+    let with = filled_pack_bytes(2_000, true);
+    let without = filled_pack_bytes(2_000, false);
+    println!(
+        "objects/pack at 2,000 identities: {with} bytes with deltas, {without} without ({:.1} %)",
+        with as f64 * 100.0 / without as f64
+    );
+    assert!(
+        with * 4 <= without,
+        "{with} bytes with deltas against {without} without"
+    );
+}

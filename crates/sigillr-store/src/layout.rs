@@ -111,6 +111,34 @@ pub fn is_bucket_name(name: &str) -> bool {
     name.len() == 2 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The layout template of a registry path (FTR-025): the class the delta planner stores a file
+/// with no earlier version against. The bucket and user_id or fingerprint parts of
+/// `identities/<b0>/<b1>/<user_id>/<rest>` and `fingerprints/<b0>/<b1>/<name>` become `*`, as
+/// does the file name of a key under `keys/` (`*.yaml`); an op keeps its sequence number, so op 1
+/// of one identity is in the class of op 1 of every other. Any other path is itself.
+pub fn path_class(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        [top, rest @ ..] if *top == IDENTITIES && !rest.is_empty() => {
+            let mut out = vec![IDENTITIES.to_owned()];
+            for (i, part) in rest.iter().enumerate() {
+                out.push(match i {
+                    0..=2 => "*".to_owned(),
+                    4 if rest[3] == "keys" && part.ends_with(".yaml") => "*.yaml".to_owned(),
+                    _ => (*part).to_owned(),
+                });
+            }
+            out.join("/")
+        }
+        [top, rest @ ..] if *top == FINGERPRINTS && !rest.is_empty() && rest.len() <= 3 => {
+            let mut out = vec![FINGERPRINTS];
+            out.extend(std::iter::repeat_n("*", rest.len()));
+            out.join("/")
+        }
+        _ => path.to_owned(),
+    }
+}
+
 /// The contents of `.sigillr/format`, written once by `init`.
 pub fn format_file(origin: &str) -> String {
     format!("{FORMAT_VERSION}\nlayout: {LAYOUT_SCHEME}\norigin: {origin}\n")
@@ -196,5 +224,69 @@ mod tests {
         assert_eq!(f.layout, "C");
         assert_eq!(f.origin, "https://x.test");
         assert!(is_bucket_name("0f") && !is_bucket_name("0F") && !is_bucket_name("0"));
+    }
+
+    #[test]
+    fn path_class_templates_every_layout_path() {
+        let a = UserId::from_registry("alice").unwrap();
+        let b = UserId::from_registry("bob").unwrap();
+        let fa = Fingerprint::of_spki(b"k");
+        let fb = Fingerprint::of_spki(b"l");
+        let seq1 = OpSeq::new(1);
+        let cases = [
+            (identity_dir(&a), "identities/*/*/*"),
+            (identity_file(&a), "identities/*/*/*/identity.yaml"),
+            (keys_dir(&a), "identities/*/*/*/keys"),
+            (key_file(&a, &fa), "identities/*/*/*/keys/*.yaml"),
+            (ops_dir(&a), "identities/*/*/*/ops"),
+            (op_file(&a, seq1), "identities/*/*/*/ops/000001.yaml"),
+            (
+                op_sig_file(&a, seq1),
+                "identities/*/*/*/ops/000001.yaml.sig",
+            ),
+            (fingerprint_file(&fa), "fingerprints/*/*/*"),
+            (restore_file(1), ".sigillr/restores/000001.yaml"),
+            (restore_sig_file(1), ".sigillr/restores/000001.yaml.sig"),
+            (FORMAT.to_owned(), FORMAT),
+            (ALLOWED_SIGNERS.to_owned(), ALLOWED_SIGNERS),
+            (README.to_owned(), README),
+            (IDENTITIES.to_owned(), IDENTITIES),
+            (FINGERPRINTS.to_owned(), FINGERPRINTS),
+        ];
+        for (path, class) in &cases {
+            assert_eq!(path_class(path), *class, "{path}");
+        }
+        let (b0, b1) = identity_buckets(&a);
+        assert_eq!(path_class(&format!("{IDENTITIES}/{b0}")), "identities/*");
+        assert_eq!(
+            path_class(&format!("{IDENTITIES}/{b0}/{b1}")),
+            "identities/*/*"
+        );
+        let (f0, f1) = fingerprint_buckets(&fa);
+        assert_eq!(
+            path_class(&format!("{FINGERPRINTS}/{f0}/{f1}")),
+            "fingerprints/*/*"
+        );
+        // Two identities' op 1 files share a class; key files share `*.yaml`; ops differ by seq.
+        assert_eq!(
+            path_class(&op_file(&a, seq1)),
+            path_class(&op_file(&b, seq1))
+        );
+        assert_ne!(
+            path_class(&op_file(&a, seq1)),
+            path_class(&op_file(&a, OpSeq::new(2)))
+        );
+        assert_eq!(
+            path_class(&key_file(&a, &fa)),
+            path_class(&key_file(&b, &fb))
+        );
+        assert_eq!(
+            path_class(&fingerprint_file(&fa)),
+            path_class(&fingerprint_file(&fb))
+        );
+        assert_eq!(
+            path_class(&identity_file(&a)),
+            path_class(&identity_file(&b))
+        );
     }
 }
