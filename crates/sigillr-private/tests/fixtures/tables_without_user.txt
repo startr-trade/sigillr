@@ -11,3 +11,4 @@ oidc_pushed_requests	pushed authorisation requests before any login, expiring
 name_allowances	folded names granted by moderation, no person
 abuse_reports	moderation reports, kept for their own retention
 appeals	name-refusal appeals, kept for their own retention
+reserved_names	name hashes of used provisional registrations that expired, kept for ever (FTR-022)

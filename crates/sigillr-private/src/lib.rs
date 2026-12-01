@@ -13,7 +13,9 @@ use std::fmt;
 
 use secrecy::SecretString;
 use sigillr_model::UserId;
-use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, Row, SearchPath};
+use sigillr_pg::{
+    DbConfigError, DbError, DbTls, GenericClient, Pool, PoolOptions, Row, SearchPath,
+};
 use time::{Duration, OffsetDateTime};
 use tokio_postgres::row::RowIndex;
 use tokio_postgres::types::FromSql;
@@ -38,6 +40,7 @@ mod org_codes;
 mod org_invites;
 mod passkeys;
 mod pending_key_revocations;
+mod provisional;
 mod purge;
 mod pushed_requests;
 mod refresh;
@@ -75,6 +78,9 @@ pub use passkeys::{
     short_id as passkey_short_id,
 };
 pub use pending_key_revocations::PendingKeyRevocations;
+pub use provisional::{
+    NewProvisional, ProvisionalError, ProvisionalRow, ProvisionalStore, ProvisionalTake, reserve_in,
+};
 pub use pushed_requests::{PushedRequest, PushedRequests};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
@@ -324,6 +330,18 @@ impl PrivateStore {
     pub async fn delete_user(&self, user_id: &UserId) -> Result<u64, PrivateError> {
         let mut c = self.pool.get().await?;
         let tx = c.transaction().await?;
+        let deleted = Self::delete_user_in(&tx, user_id).await?;
+        tx.commit().await?;
+        tracing::info!(rows = deleted, "deleted a user's private data");
+        Ok(deleted)
+    }
+
+    /// The deletions of [`PrivateStore::delete_user`] inside the caller's transaction (FTR-022:
+    /// the provisional purge deletes a user's rows and reserves the name in one transaction).
+    pub async fn delete_user_in(
+        tx: &impl GenericClient,
+        user_id: &UserId,
+    ) -> Result<u64, PrivateError> {
         let st = tx
             .prepare_cached(
                 "SELECT c.table_name::text FROM information_schema.columns c \
@@ -363,9 +381,12 @@ impl PrivateStore {
             );
             deleted += tx.execute(sql.as_str(), &[&user_id.as_str()]).await?;
         }
-        tx.commit().await?;
-        tracing::info!(rows = deleted, "deleted a user's private data");
         Ok(deleted)
+    }
+
+    /// The provisional registrations and the reserved names (FTR-022).
+    pub fn provisional(&self) -> ProvisionalStore<'_> {
+        ProvisionalStore::new(&self.pool)
     }
 
     /// The interactive authorisations awaiting a decision (FEAT-019).

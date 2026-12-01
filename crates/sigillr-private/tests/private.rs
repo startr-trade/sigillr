@@ -712,9 +712,42 @@ async fn delete_user_leaves_nothing() {
         .await
         .expect("intent");
 
-    // The three grants, the logout queued when one was revoked (FEAT-028's outbox) and the
-    // intent row.
-    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 5);
+    // A provisional registration of the deleted user (FTR-022) and a reserved name, which is
+    // kept: it holds no person, only a name hash.
+    s.provisional()
+        .insert(
+            &sigillr_private::NewProvisional {
+                user_id: gone.clone(),
+                kind: sigillr_model::Kind::Person,
+                pseudonym: None,
+                tags: Vec::new(),
+                fingerprint: key(),
+                key: serde_json::json!({}),
+                notice_version: 1,
+                notice_sha256: "00".into(),
+                created_at: t,
+                confirmable_at: t,
+                expires_at: t + Duration::days(7),
+            },
+            10,
+        )
+        .await
+        .expect("provisional");
+    {
+        let conn = raw(&db).await;
+        conn.execute(
+            "INSERT INTO reserved_names (name_sha256, reserved_on) VALUES ($1, $2)",
+            &[&[7u8; 32].as_slice(), &t.date()],
+        )
+        .await
+        .expect("reserve");
+    }
+
+    // The three grants, the logout queued when one was revoked (FEAT-028's outbox), the
+    // intent row and the provisional registration.
+    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 6);
+    assert_eq!(s.provisional().held_count().await.expect("held"), 0);
+    assert_eq!(s.provisional().reserved_count().await.expect("reserved"), 1);
     assert!(
         s.disable_completion()
             .get(&gone)
