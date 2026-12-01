@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 pub const ICON_VERSION: &str = "v1";
 
 /// The domain-separation prefix hashed before the user_id.
-const DOMAIN: &[u8] = b"sigillr-identicon-v2\0";
+const DOMAIN: &[u8] = b"sigillr-identicon-v1\0";
 
 /// `SHA-256(b"sigillr-identicon-v1\0" || user_id)`.
 pub(crate) fn digest(user_id: &str) -> [u8; 32] {

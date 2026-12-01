@@ -51,11 +51,11 @@ pub fn public_page_routes(state: PublicState) -> Router {
     let directory_pages = Router::new()
         .route("/directory", get(directory::directory))
         .route("/tags/{tag}", get(directory::tag))
-        .route("/search", get(directory::search_page));
-    let fault_limit = sigillr_api::ratelimit::layer(
-        state.api.limiter.clone(),
-        sigillr_api::ratelimit::Class::Directory,
-    );
+        .route("/search", get(directory::search_page))
+        .layer(sigillr_api::ratelimit::layer(
+            state.api.limiter.clone(),
+            sigillr_api::ratelimit::Class::Directory,
+        ));
     Router::new()
         .route("/", get(home))
         .route("/lookup", get(lookup))
@@ -64,7 +64,6 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/o/{org}", get(orgs::org))
         .route("/assets/{name}", get(asset))
         .merge(directory_pages)
-        .layer(fault_limit)
         .layer(middleware::from_fn(public_headers))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {

@@ -202,7 +202,7 @@ pub fn after_of(after: Option<&str>) -> Result<Option<UserId>, Problem> {
         None => Ok(None),
         Some(a) => decode_cursor(a)
             .map(Some)
-            .or(Ok(None)),
+            .map_err(|_| Problem::bad_cursor()),
     }
 }
 

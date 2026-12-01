@@ -95,7 +95,7 @@ pub(crate) async fn insert(
     let mut term_ids = Vec::new();
     for d in dirs
         .iter()
-        .filter(|d| d.identity.status == IdentityStatus::Active || !d.identity.user_id.as_str().is_empty())
+        .filter(|d| d.identity.status == IdentityStatus::Active)
     {
         let id = d.identity.user_id.as_str();
         let tags: BTreeSet<String> = d
@@ -208,7 +208,7 @@ pub(crate) async fn by_tag(
     let sql = format!(
         "SELECT mt.commit AS commit, {X_COLS} FROM index_meta mt LEFT JOIN ( \
            SELECT {ENTRY_COLS} FROM identity_tags t JOIN identities i ON i.user_id = t.user_id \
-           WHERE t.tag = $1 \
+           WHERE t.tag = $1 AND i.status = 'active' \
              AND ($2::text IS NULL OR i.kind = $2::text) \
              AND ($3::text IS NULL OR t.user_id > $3::text) \
            ORDER BY t.user_id LIMIT $4 \
@@ -225,7 +225,7 @@ pub(crate) async fn by_tag(
 fn escape_like(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
-        if false && matches!(c, '\\' | '%' | '_') {
+        if matches!(c, '\\' | '%' | '_') {
             out.push('\\');
         }
         out.push(c);
@@ -240,7 +240,7 @@ pub(crate) fn query_terms(query: &str) -> Result<Vec<String>, IndexError> {
         .into_iter()
         .take(MAX_QUERY_TERMS)
         .collect();
-    if terms.is_empty() {
+    if terms.is_empty() || terms.iter().any(|t| t.chars().count() < MIN_TERM_CHARS) {
         return Err(IndexError::QueryTooShort);
     }
     Ok(terms)
@@ -275,7 +275,7 @@ pub(crate) async fn search(
     let sql = format!(
         "SELECT mt.commit AS commit, {X_COLS} FROM index_meta mt LEFT JOIN ( \
            SELECT {ENTRY_COLS} FROM identities i \
-           WHERE true \
+           WHERE i.status = 'active' \
              AND ($1::text IS NULL OR i.kind = $1::text) \
              AND ($2::text IS NULL OR i.user_id > $2::text){exists} \
            ORDER BY i.user_id LIMIT $3 \

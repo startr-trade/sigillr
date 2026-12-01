@@ -18,7 +18,6 @@ pub fn router() -> Router {
     Router::new().route("/icons/v1/{file}", get(icon))
 }
 
-// fault: a scratch upload handler would take axum::extract::Multipart here
 async fn icon(Path(file): Path<String>) -> Response {
     let Some(id) = file.strip_suffix(".svg") else {
         return StatusCode::NOT_FOUND.into_response();
