@@ -709,6 +709,31 @@ step_benches() {
 step_benches_large() {
 	run_bench_job "100000"
 	echo "F-11 and F-12 at 100000: raw/bench-rebuild-100000.log and raw/bench-commit-100000.log"
+	if k get pvc sigillr-measure-registry >/dev/null 2>&1; then
+		run_rebuild_job
+	else
+		echo "F-11 at 1000000: skipped, no claim sigillr-measure-registry with a filled registry"
+	fi
+}
+
+# run_rebuild_job: FTR-024's one full index build of the filled registry on the claim
+# sigillr-measure-registry (the registry `fill_registry <dir> 1000000 --merge-cap 100000` made),
+# read into F-11: the rebuild at 1000000 identities against 10 minutes.
+run_rebuild_job() {
+	local name=sigillr-measure-bench-rebuild log="$out/raw/bench-rebuild-1000000.log" line secs
+	psql_q "SELECT 1 FROM pg_database WHERE datname = 'sigillr_bench'" | grep -q 1 ||
+		psql_q "CREATE DATABASE sigillr_bench" >/dev/null
+	k get secret sigillr-measure-db >/dev/null 2>&1 ||
+		die "create Secret sigillr-measure-db (key url: postgres://…/sigillr_bench) first"
+	[ -n "${SIGILLR_MEASURE_BENCH_IMAGE:-}" ] && [ -n "${SIGILLR_MEASURE_BENCH_DIGEST:-}" ] ||
+		die "set SIGILLR_MEASURE_BENCH_IMAGE (the pushed sigillr-bench repository) and SIGILLR_MEASURE_BENCH_DIGEST (its sha256 hex)"
+	k delete job "$name" --ignore-not-found >/dev/null
+	job_doc "$name" | manifest /dev/stdin | k apply -f -
+	k wait --for=condition=complete "job/$name" --timeout=21600s
+	k logs "job/$name" -c rebuild >"$log" 2>&1 || true
+	line="$(grep -E '^bench rebuild_at_size n=1000000 ' "$log" | head -n 1 || true)"
+	secs="$(pack_field "$log" rebuild_at_size 1000000 seconds)"
+	emit F-11 "$secs" s "<=600" record "rebuild at 1000000 identities from the filled registry: ${line#bench rebuild_at_size }"
 }
 
 # FTR-025: registry space with deltas (F-21) and the merge of 500,000 objects (F-22). The bench
@@ -797,7 +822,7 @@ step_report() {
 
 step_clean() {
 	local f
-	k delete job sigillr-measure-bench --ignore-not-found
+	k delete job sigillr-measure-bench sigillr-measure-bench-rebuild --ignore-not-found
 	for f in bench-scratch-pvc metrics load; do
 		manifest "$repo/deploy/measure/$f.yaml" | k delete --ignore-not-found -f -
 	done

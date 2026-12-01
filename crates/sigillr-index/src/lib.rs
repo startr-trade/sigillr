@@ -25,6 +25,9 @@ mod query;
 pub mod recovery;
 mod schema;
 
+#[doc(hidden)]
+pub use schema::BuildOptions;
+
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
@@ -32,7 +35,7 @@ use secrecy::SecretString;
 use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, Kind, UserId};
 use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, SearchPath};
 use sigillr_store::{Reader, Registry, StoreError};
-use sigillr_telemetry::Metrics;
+use sigillr_telemetry::{Metrics, Progress, StartPhase};
 use time::OffsetDateTime;
 
 pub use directory::{Entry, Page};
@@ -106,6 +109,9 @@ pub struct RebuildReport {
     pub keys: u64,
     /// How long it took, in seconds.
     pub seconds: f64,
+    /// The seconds the database side spent waiting for the readers' batches (FTR-024): near the
+    /// build's length when reading bounds it, near zero when the database does.
+    pub waited_for_reads_seconds: f64,
 }
 
 /// An identity as the index answers it.
@@ -250,6 +256,7 @@ struct Inner {
     apply: tokio::sync::Mutex<()>,
     applied: tokio::sync::watch::Sender<Option<CommitId>>,
     metrics: Mutex<Metrics>,
+    progress: Mutex<Progress>,
 }
 
 impl std::fmt::Debug for Index {
@@ -280,6 +287,7 @@ impl Index {
                 apply: tokio::sync::Mutex::new(()),
                 applied: tokio::sync::watch::Sender::new(None),
                 metrics: Mutex::new(Metrics::noop()),
+                progress: Mutex::new(Progress::new()),
             }),
         })
     }
@@ -289,6 +297,42 @@ impl Index {
     pub fn with_metrics(self, metrics: Metrics) -> Index {
         *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
         self
+    }
+
+    /// Bumps `progress` while a full build runs and its silent steps beat (FTR-024); default: a
+    /// counter nobody reads.
+    #[must_use]
+    pub fn with_progress(self, progress: Progress) -> Index {
+        *self
+            .inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = progress;
+        self
+    }
+
+    fn hooks(&self) -> schema::BuildHooks {
+        let metrics = self
+            .inner
+            .metrics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let progress = self
+            .inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        schema::BuildHooks { metrics, progress }
+    }
+
+    fn progress(&self) -> Progress {
+        self.inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     fn built(&self, report: &RebuildReport) {
@@ -405,6 +449,9 @@ impl Index {
         let next = schema::schema_hash_of(&pool, schema::NEXT).await?;
         if next.as_deref() == Some(Self::SCHEMA_HASH) {
             let _guard = self.inner.apply.lock().await;
+            let progress = self.progress();
+            progress.enter(StartPhase::Index);
+            let _pulse = progress.pulse(BuildOptions::default().pulse_every);
             apply::apply_in(&pool, schema::NEXT, reader, head).await?;
             schema::swap(&pool).await?;
             self.reopen().await?;
@@ -425,7 +472,14 @@ impl Index {
     ) -> Result<RebuildReport, IndexError> {
         refuse_not_verified(reader)?;
         reader.verify_chain(None, at)?;
-        let report = schema::build(&self.pool(), reader, at).await?;
+        let report = schema::build(
+            &self.pool(),
+            reader,
+            at,
+            &self.hooks(),
+            &BuildOptions::default(),
+        )
+        .await?;
         self.built(&report);
         Ok(report)
     }
@@ -437,15 +491,27 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        self.rebuild_with(reader, at, BuildOptions::default()).await
+    }
+
+    /// [`Index::rebuild`] with build options (FTR-024). Hidden: for tests and benches.
+    #[doc(hidden)]
+    pub async fn rebuild_with(
+        &self,
+        reader: &Reader,
+        at: CommitId,
+        opts: BuildOptions,
+    ) -> Result<RebuildReport, IndexError> {
         refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
-        self.rebuild_locked(reader, at).await
+        self.rebuild_locked(reader, at, &opts).await
     }
 
     pub(crate) async fn rebuild_locked(
         &self,
         reader: &Reader,
         at: CommitId,
+        opts: &BuildOptions,
     ) -> Result<RebuildReport, IndexError> {
         // never back past the live commit, whatever its schema hash (DEF-008)
         if let Some(i) = self.floor().await?
@@ -460,8 +526,10 @@ impl Index {
             }
         }
         let pool = self.pool();
-        let report = schema::build(&pool, reader, at).await?;
+        let hooks = self.hooks();
+        let report = schema::build(&pool, reader, at, &hooks, opts).await?;
         self.built(&report);
+        let _pulse = hooks.progress.pulse(opts.pulse_every);
         schema::swap(&pool).await?;
         self.reopen().await?;
         self.set_applied(at);

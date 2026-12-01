@@ -279,8 +279,8 @@ resource "kubernetes_manifest" "migrate" {
   }
 
   timeouts {
-    create = "5m"
-    update = "5m"
+    create = var.migrate_timeout
+    update = var.migrate_timeout
   }
 
   depends_on = [

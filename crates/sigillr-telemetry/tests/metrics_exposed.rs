@@ -196,6 +196,16 @@ async fn metrics_exposed() {
             "s".to_owned(),
             "gauge",
         ),
+        (
+            sigillr_telemetry::INDEX_BUILD_DONE.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::INDEX_BUILD_TOTAL.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
         (LOOKUPS.to_owned(), "{lookup}".to_owned(), "sum"),
         (REGISTRATIONS.to_owned(), "{registration}".to_owned(), "sum"),
         (REVOCATIONS.to_owned(), "{revocation}".to_owned(), "sum"),

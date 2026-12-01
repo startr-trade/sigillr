@@ -211,7 +211,8 @@ docker run -d --name sigillr \
 
 The image has no shell and no `curl`, so the probe is the binary: `sigillr healthcheck` exits 0
 when the service answers ready on `/readyz`, and 1 otherwise. Use it as the health command
-(`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe.
+(`docker run --health-cmd "/sigillr healthcheck"`) or a Kubernetes `exec` probe. With `--live` it
+also exits 0 while a start is making progress; the section on the index build says how.
 
 Before it does anything else, every command checks that the processor has the CPU features its TLS
 library (graviola) needs: `aes`, `neon`, `pmull` and `sha2` on arm64, and `adx`, `aes`, `avx`,
@@ -488,16 +489,20 @@ Without the public origin the development registry-init Job starts and exits nam
 A start whose index database already holds this release's index applies only the commits since
 the index's commit, in milliseconds. A full build runs at start only with a new or emptied index
 database, or a release whose index migrations changed and whose migration Job could not
-pre-build. Measured at about 4 ms an identity (an ARM node, PostgreSQL limited to 500m), it takes
-about 400 seconds (7 minutes) at 100,000 identities and about 4,000 seconds (67 minutes) at
-1,000,000.
+pre-build. It reads the registry on up to four threads while it writes to the database; the
+[sizing page](sizing.md) gives the measured time.
 
-Two shipped limits stop such a build beyond about 75,000 identities: the Deployment's startup
-probe allows 300 seconds, and a pod it kills starts the build again from nothing; and the module
-waits 5 minutes for the migration Job, whose pre-build takes as long. Past that size, scale the
-Deployment to 0, run `sigillr index prepare` once as a pod on the registry volume (or let the
-migration Job pre-build from the public copy, with a longer wait), then start it: the server swaps
-the prepared index in.
+A build that makes progress is never killed, however long it takes. While it runs, `sigillr serve`
+writes its phase and count to a file in the temporary directory every 5 seconds, and
+`sigillr healthcheck --live` exits 0 while the service is ready or that count moved in the last 120
+seconds (`--stall-secs` changes the window). The Deployment's startup and liveness probes run the
+live check and its readiness probe the ready check, so the pod takes no traffic until the index is
+ready, and a build that stops moving is restarted within about 150 seconds. The OpenTofu module
+waits for the migration Job for `migrate_timeout`, 60 minutes by default.
+
+The migration Job reads its copy of the registry through a sync, which is refused above
+`SIGILLR_SYNC_MAX_BYTES` (512 MiB) and above 5,000,000 objects. A registry larger than that is
+built at start instead.
 
 ### The secrets to create
 
