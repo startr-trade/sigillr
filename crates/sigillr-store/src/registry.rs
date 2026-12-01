@@ -19,6 +19,7 @@ use sigillr_model::{
     Bound, By, CommitId, Fingerprint, IdentityRecord, Issuer, KeyRecord, KeyStatus, KeyType,
     KeyUsage, Kind, Mapping, OpKind, Pseudonym, RestoreNotice, Revocation, UserId, to_yaml,
 };
+use sigillr_telemetry::Progress;
 use time::OffsetDateTime;
 
 use crate::checked::{self, CheckingOdb, Integrity};
@@ -399,7 +400,7 @@ impl Registry {
     /// (R-3). It trusts the marker, which is on the volume: for tests, benches and tools. The
     /// service and the operator commands use [`Registry::open_at`]. It also sets the floor.
     pub fn open(cfg: &RegistryConfig) -> Result<Registry, StoreError> {
-        Registry::open_with(cfg, None)
+        Registry::open_with(cfg, None, None)
     }
 
     /// What the service and the operator commands open (DEF-008): as [`Registry::open`], but
@@ -407,12 +408,23 @@ impl Registry {
     /// ([`Reader::check_descends`]); the marker is not read. With no floors the whole chain is
     /// verified. The marker is still written, for the previous release.
     pub fn open_at(cfg: &RegistryConfig, floors: &[CommitId]) -> Result<Registry, StoreError> {
-        Registry::open_with(cfg, Some(floors))
+        Registry::open_with(cfg, Some(floors), None)
+    }
+
+    /// As [`Registry::open_at`], counting each commit the open verifies on `progress` (FTR-024);
+    /// the registry's reader and its clones keep counting on it.
+    pub fn open_at_with(
+        cfg: &RegistryConfig,
+        floors: &[CommitId],
+        progress: Progress,
+    ) -> Result<Registry, StoreError> {
+        Registry::open_with(cfg, Some(floors), Some(progress))
     }
 
     fn open_with(
         cfg: &RegistryConfig,
         floors: Option<&[CommitId]>,
+        progress: Option<Progress>,
     ) -> Result<Registry, StoreError> {
         if !cfg.path.join("HEAD").exists() {
             return Err(StoreError::NotInitialised);
@@ -431,7 +443,10 @@ impl Registry {
         let lock = WriterLock(lock);
         let signer = load_signer(&cfg.signing_key)?;
         let trusted = trusted_signers(cfg, &signer)?;
-        let reader = Reader::open(&cfg.path, &trusted)?;
+        let mut reader = Reader::open(&cfg.path, &trusted)?;
+        if let Some(p) = progress {
+            reader = reader.with_progress(p);
+        }
         let head = reader.head()?;
         let origin = reader.snapshot(head)?.origin()?;
         if origin != cfg.origin {

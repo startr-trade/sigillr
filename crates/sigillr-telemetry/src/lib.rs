@@ -16,8 +16,6 @@ pub use labels::{
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::REGISTRY_PACK_OBJECTS;
-pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
-pub use progress::{PULSE_MAX, Progress, ProgressSnapshot, Pulse, StartPhase};
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
@@ -31,12 +29,14 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
+pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
 pub use metrics::{
     MIRROR_SYNC_FAILURES, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION,
     REGISTRY_COMMIT_SYNC_BOUNDARIES, REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES,
     REGISTRY_LOOSE_OBJECTS, REGISTRY_PACK_DURATION, REGISTRY_PACK_FAILURES,
     REGISTRY_PACK_LAST_SUCCESS, REGISTRY_PACKS,
 };
+pub use progress::{PULSE_MAX, Progress, ProgressSnapshot, Pulse, StartPhase};
 
 use std::fmt::Display;
 use std::time::Duration;

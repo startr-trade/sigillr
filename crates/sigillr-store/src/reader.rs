@@ -18,6 +18,7 @@ use gix::ObjectId;
 use sigillr_model::{
     CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
 };
+use sigillr_telemetry::Progress;
 
 use crate::checked::{self, Fault, Integrity};
 use crate::error::{StoreError, git};
@@ -46,6 +47,8 @@ pub struct Reader {
     integrity: Integrity,
     /// The last head this process accepted (DEF-008); `None` on a bare reader.
     floor: Arc<Mutex<Option<CommitId>>>,
+    /// Counts each commit [`Reader::verify_chain`] verifies (FTR-024); `None`: nothing counted.
+    progress: Option<Progress>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -84,7 +87,16 @@ impl Reader {
             trusted: Arc::new(trusted.clone()),
             integrity: Integrity::default(),
             floor: Arc::new(Mutex::new(None)),
+            progress: None,
         })
+    }
+
+    /// Counts each commit [`Reader::verify_chain`] verifies on `progress` (FTR-024); clones of
+    /// the reader count on it too.
+    #[must_use]
+    pub fn with_progress(mut self, progress: Progress) -> Reader {
+        self.progress = Some(progress);
+        self
     }
 
     fn floor_lock(&self) -> std::sync::MutexGuard<'_, Option<CommitId>> {
@@ -275,6 +287,9 @@ impl Reader {
             }
             verify_commit_bytes(&self.trusted, cid, &data)?;
             count += 1;
+            if let Some(p) = &self.progress {
+                p.add(1);
+            }
             next = parents.first().copied();
         }
         match from {
@@ -800,6 +815,28 @@ mod tests {
         }
         // and the writer's own reader, separate, is still verified
         assert_eq!(reg.reader().integrity().not_verified(), None);
+    }
+
+    /// FTR-024 R-2. Each commit `verify_chain` verifies counts on the reader's progress, a clone
+    /// counts on the same one, and a reader without progress counts nothing.
+    #[test]
+    fn verify_chain_counts_commits() {
+        let (_dir, cfg, reg) = fresh();
+        add(&reg, "alice-1").expect("alice");
+        add(&reg, "bob-2").expect("bob");
+        let head = add(&reg, "carol-3").expect("carol").commit;
+        let progress = Progress::new();
+        let counted = Reader::open(&cfg.path, reg.reader().trusted())
+            .expect("reader")
+            .with_progress(progress.clone());
+        let n = counted.verify_chain(None, head).expect("chain");
+        assert!(n >= 3);
+        assert_eq!(progress.snapshot().done, n);
+        counted.clone().verify_chain(None, head).expect("chain");
+        assert_eq!(progress.snapshot().done, 2 * n);
+        let before = progress.snapshot().done;
+        reg.reader().verify_chain(None, head).expect("chain");
+        assert_eq!(progress.snapshot().done, before);
     }
 
     #[test]
