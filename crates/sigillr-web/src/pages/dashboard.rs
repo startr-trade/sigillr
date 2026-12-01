@@ -1,6 +1,6 @@
 //! The account page's "At a glance" tiles (FTR-027): a pure function from what `/me` already
 //! reads about the signed-in identity to the tiles, attention first. It reads no activity
-//! record: no login history, no use times, no audit event, no lookup count.
+//! record: no login history, no use times, no event log, no lookup count.
 
 use sigillr_model::{EffectiveKeyStatus, KeyRecord, KeyUsage};
 use sigillr_pki::fingerprint::short;
