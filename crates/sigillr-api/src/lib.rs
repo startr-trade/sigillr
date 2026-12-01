@@ -9,6 +9,7 @@
 pub mod answer;
 pub mod ca;
 pub mod cache;
+pub mod did;
 pub mod docs;
 mod fresh;
 pub mod grpc;
@@ -137,7 +138,8 @@ impl ApiState {
     ),
     tags(
         (name = "lookup", description = "Public, anonymous lookups"),
-        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys")
+        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
+        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document")
     )
 )]
 struct ApiDoc;
@@ -147,6 +149,7 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
+        .routes(routes!(did::get_did_document))
         .routes(routes!(orgs::list_members))
         .routes(routes!(orgs::get_memberships))
 }
@@ -199,6 +202,7 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
+        (Method::GET, did::DID_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),
     ]

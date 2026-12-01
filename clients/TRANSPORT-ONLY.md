@@ -3,9 +3,10 @@
 This client was generated from Sigillr's verifier contract (`openapi-verifier.json`) by
 OpenAPI Generator. It makes the two lookups, `GET /v1/keys/{fingerprint}` and
 `GET /v1/identities/{user_id}`, fetches the instance document,
-`GET /.well-known/sigillr-instance.json`, lists an organisation's members and an identity's
-memberships (`GET /v1/orgs/{org}/members`, `GET /v1/identities/{user_id}/memberships`), and
-decodes the answers. Nothing more.
+`GET /.well-known/sigillr-instance.json`, the interoperability routes (the did:web document,
+`GET /u/{user_id}/did.json`), lists an organisation's members and an identity's memberships
+(`GET /v1/orgs/{org}/members`, `GET /v1/identities/{user_id}/memberships`), and decodes the
+answers. Nothing more.
 
 It does **not** implement the rules a verifier needs:
 

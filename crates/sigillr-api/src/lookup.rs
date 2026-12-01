@@ -112,7 +112,7 @@ impl IntoResponse for Problem {
 }
 
 /// The instance origin recorded in the registry at `commit`.
-fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
+pub(crate) fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
     s.reader
         .snapshot(commit)
         .and_then(|snap| snap.origin())
@@ -124,7 +124,7 @@ fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
 
 /// The CA status of a CA-issued key (`None` for any other): from the configured source, else
 /// unknown.
-async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
+pub(crate) async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
     if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
         return None;
     }

@@ -7,14 +7,15 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
 use crate::labels::{
-    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, EVENT, HoldEvent, KEY, KIND,
-    KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME,
-    RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind,
-    TokenKind, active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome, EVENT,
+    HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult,
+    OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE,
+    SigningKeyKind, TokenKind, active_as_str,
 };
 use crate::labels::{
     DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
 };
+use crate::labels::{PackStored, STORED};
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
 pub const REGISTRATIONS: &str = "sigillr.registrations";
@@ -74,6 +75,9 @@ pub const REGISTRY_PACK_DURATION: &str = "sigillr.registry.pack.duration";
 pub const REGISTRY_PACK_LAST_SUCCESS: &str = "sigillr.registry.pack.last_success_timestamp";
 /// `sigillr.registry.pack.failures` (`sigillr_registry_pack_failures_total`), DEF-026.
 pub const REGISTRY_PACK_FAILURES: &str = "sigillr.registry.pack.failures";
+/// `sigillr.registry.pack.objects` (`sigillr_registry_pack_objects_total`, label `stored` =
+/// `delta` | `full`), FTR-025: the objects packing passes wrote, by how each was stored.
+pub const REGISTRY_PACK_OBJECTS: &str = "sigillr.registry.pack.objects";
 /// `sigillr.mirror.sync_failures` (`sigillr_mirror_sync_failures_total`), FTR-002: a mirror's
 /// in-process sync attempts that failed.
 pub const MIRROR_SYNC_FAILURES: &str = "sigillr.mirror.sync_failures";
@@ -91,6 +95,10 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.did.requests` (`sigillr_did_requests_total`), FEAT-042.
+pub const DID_REQUESTS: &str = "sigillr.did.requests";
+/// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
+pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
 /// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
 /// DEF-027: the time a registry commit holds the writer.
 pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
@@ -193,12 +201,15 @@ struct Instruments {
     pack_duration: Gauge<f64>,
     pack_last_success: Gauge<f64>,
     pack_failures: Counter<u64>,
+    pack_objects: Counter<u64>,
     mirror_sync_failures: Counter<u64>,
     commit_sync: opentelemetry::metrics::Histogram<f64>,
     ratelimit_refused: Counter<u64>,
     reports: Counter<u64>,
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
+    did_requests: Counter<u64>,
+    did_key_skipped: Counter<u64>,
     registry_commit: Histogram<f64>,
     http_duration: Histogram<f64>,
     meter: Meter,
@@ -220,6 +231,10 @@ impl std::fmt::Debug for Metrics {
 
 fn registration_attrs(outcome: RegistrationOutcome) -> [KeyValue; 1] {
     [KeyValue::new(OUTCOME, outcome.as_str())]
+}
+
+fn pack_stored_attr(stored: PackStored) -> KeyValue {
+    KeyValue::new(STORED, stored.as_str())
 }
 
 fn revocation_attrs(by: RevokedBy) -> [KeyValue; 1] {
@@ -277,6 +292,14 @@ fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
 
 fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
     [KeyValue::new(CLASS, class.as_str())]
+}
+
+fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
+}
+
+fn did_key_kind_attrs(kind: DidKeyKind) -> [KeyValue; 1] {
+    [KeyValue::new(KIND, kind.as_str())]
 }
 
 impl Metrics {
@@ -426,6 +449,11 @@ impl Metrics {
                 .with_unit("{pass}")
                 .with_description("Registry packing passes that failed")
                 .build(),
+            pack_objects: meter
+                .u64_counter(REGISTRY_PACK_OBJECTS)
+                .with_unit("{object}")
+                .with_description("Objects registry packing passes wrote, as deltas or in full")
+                .build(),
             mirror_sync_failures: meter
                 .u64_counter(MIRROR_SYNC_FAILURES)
                 .with_unit("{attempt}")
@@ -456,6 +484,18 @@ impl Metrics {
                 .u64_gauge(REPORTS_OPEN)
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
+                .build(),
+            did_requests: meter
+                .u64_counter(DID_REQUESTS)
+                .with_unit("{request}")
+                .with_description("did:web document requests, by outcome")
+                .build(),
+            did_key_skipped: meter
+                .u64_counter(DID_KEY_SKIPPED)
+                .with_unit("{key}")
+                .with_description(
+                    "Keys left out of a did:web document because they did not parse, by kind",
+                )
                 .build(),
             registry_commit: meter
                 .f64_histogram(REGISTRY_COMMIT_DURATION)
@@ -533,6 +573,12 @@ impl Metrics {
         i.reports.add(0, &[]);
         i.appeals.add(0, &[]);
         i.reports_open.record(0, &[]);
+        for o in DidOutcome::ALL {
+            i.did_requests.add(0, &did_outcome_attrs(o));
+        }
+        for k in DidKeyKind::ALL {
+            i.did_key_skipped.add(0, &did_key_kind_attrs(k));
+        }
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -614,6 +660,17 @@ impl Metrics {
             i.registry_loose.record(loose, &[]);
             i.registry_packs.record(packs, &[]);
             i.registry_disk_bytes.record(disk_bytes as f64, &[]);
+        }
+    }
+
+    /// A registry packing pass wrote `deltas` objects as offset deltas and `full` objects in full
+    /// (FTR-025; not primed: the series appear at the first pass that writes a pack).
+    pub fn registry_pack_objects(&self, deltas: u64, full: u64) {
+        if let Some(i) = &self.inner {
+            i.pack_objects
+                .add(deltas, &[pack_stored_attr(PackStored::Delta)]);
+            i.pack_objects
+                .add(full, &[pack_stored_attr(PackStored::Full)]);
         }
     }
 
@@ -772,6 +829,20 @@ impl Metrics {
     pub fn reports_open(&self, n: u64) {
         if let Some(i) = &self.inner {
             i.reports_open.record(n, &[]);
+        }
+    }
+
+    /// A did:web document request ended with `outcome` (FEAT-042).
+    pub fn did_request(&self, outcome: DidOutcome) {
+        if let Some(i) = &self.inner {
+            i.did_requests.add(1, &did_outcome_attrs(outcome));
+        }
+    }
+
+    /// A key of `kind` was left out of a did:web document because it did not parse (FEAT-042).
+    pub fn did_key_skipped(&self, kind: DidKeyKind) {
+        if let Some(i) = &self.inner {
+            i.did_key_skipped.add(1, &did_key_kind_attrs(kind));
         }
     }
 
@@ -969,6 +1040,12 @@ mod tests {
         m.report_filed();
         m.appeal_filed();
         m.reports_open(4);
+        for o in DidOutcome::ALL {
+            m.did_request(o);
+        }
+        for k in DidKeyKind::ALL {
+            m.did_key_skipped(k);
+        }
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -987,6 +1064,8 @@ mod tests {
             .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
+            .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -1277,6 +1356,25 @@ mod tests {
         }
     }
 
+    fn u64_sum_where(rm: &ResourceMetrics, name: &str, key: &str, value: &str) -> u64 {
+        let m = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == name)
+            .expect("counter exported");
+        match m.data() {
+            AggregatedMetrics::U64(MetricData::Sum(s)) => s
+                .data_points()
+                .filter(|p| {
+                    p.attributes()
+                        .any(|kv| kv.key.as_str() == key && kv.value.as_str() == value)
+                })
+                .map(|p| p.value())
+                .sum(),
+            _ => panic!("{name} is not a u64 counter"),
+        }
+    }
+
     /// DEF-026 (R-5): the packing gauges and counter exist from the first export at 0, and a
     /// pass that succeeded or failed replaces or counts them.
     #[test]
@@ -1301,6 +1399,29 @@ mod tests {
         assert_eq!(gauge(&rm, REGISTRY_PACK_DURATION), 1.5);
         assert_eq!(gauge(&rm, REGISTRY_PACK_LAST_SUCCESS), 1_800_000_000.0);
         assert_eq!(u64_sum(&rm, REGISTRY_PACK_FAILURES), 2);
+        // FTR-025 (R-6): the objects a pass wrote, by how each was stored.
+        m.registry_pack_objects(7, 5);
+        m.registry_pack_objects(3, 0);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_sum(&rm, REGISTRY_PACK_OBJECTS), 15);
+        assert_eq!(
+            u64_sum_where(
+                &rm,
+                REGISTRY_PACK_OBJECTS,
+                STORED,
+                PackStored::Delta.as_str()
+            ),
+            10
+        );
+        assert_eq!(
+            u64_sum_where(
+                &rm,
+                REGISTRY_PACK_OBJECTS,
+                STORED,
+                PackStored::Full.as_str()
+            ),
+            5
+        );
     }
 
     /// DEF-026 (R-5): the commit sync histogram is not primed, then has the boundaries above and
@@ -1362,5 +1483,7 @@ mod tests {
         m.registry_pack_finished(Duration::ZERO, UNIX_EPOCH, 0, 0, 0);
         m.registry_pack_failed();
         m.registry_commit_sync(Duration::ZERO);
+        m.did_request(DidOutcome::Ok);
+        m.did_key_skipped(DidKeyKind::Ssh);
     }
 }

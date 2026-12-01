@@ -664,7 +664,7 @@
         "tags": [
           "registration"
         ],
-        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …, \"notice_version\": …, \"notice_sha256\": …,\n\"kind\": …, \"org_code\": …}`); an organisation needs an invite code (FEAT-046).\nEither must carry the acknowledgement of the current permanence notice (FEAT-037), else\n`422`: the form re-rendered with the notice highlighted, or `{\"error\": \"notice_required\"}`.\nSuccess is `303` to `/me/2fa` for the form and `201 {\"user_id\", \"commit\"}` for JSON.",
+        "summary": "`POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a\nJSON body (`{\"user_id\": …, \"pseudonym\": …, \"notice_version\": …, \"notice_sha256\": …}`).\nEither must carry the acknowledgement of the current permanence notice (FEAT-037), else\n`422`: the form re-rendered with the notice highlighted, or `{\"error\": \"notice_required\"}`.\nSuccess is `303` to `/me/2fa` for the form and `201 {\"user_id\", \"commit\"}` for JSON.",
         "operationId": "sign_up",
         "requestBody": {
           "content": {
@@ -708,7 +708,7 @@
             }
           },
           "422": {
-            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or for an organisation `org_code_required` or `org_code_invalid`; nothing is published",
+            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`); nothing is published",
             "content": {
               "application/json": {
                 "schema": {
@@ -723,6 +723,166 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/u/{user_id}/did.json": {
+      "get": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "The did:web DID document of an identity.",
+        "description": "`did:web:<host>:u:<user_id>` resolves here. The document lists the identity's valid keys\n(active, and for a CA-issued key a good answer from its CA) as `JsonWebKey2020` methods:\nX.509 keys in `authentication` and `assertionMethod`, SSH keys in `assertionMethod`.",
+        "operationId": "get_did_document",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The user_id, exactly as the registry holds it (lower case)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The DID document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/did+ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidDocument"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The copy named by `If-None-Match` is current",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`identity_not_found`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`identity_disabled`: the identity is disabled for good",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -958,99 +1118,6 @@
                 "description": "The registry commit read at"
               }
             },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/identities/{user_id}/memberships": {
-      "get": {
-        "tags": [
-          "lookup"
-        ],
-        "summary": "List the organisations an identity is a member of.",
-        "description": "The active organisations whose member list names the identity, by organisation user_id.",
-        "operationId": "get_memberships",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "The user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The identity's memberships",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Memberships"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_user_id`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`not_served_by_a_mirror`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1406,739 +1473,6 @@
         }
       }
     },
-    "/v1/me/invites": {
-      "get": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`GET /v1/me/invites`: the invitations the logged-in person has received.",
-        "operationId": "list_received_invites",
-        "responses": {
-          "200": {
-            "description": "The pending invitations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReceivedInvites"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/invites/{invite_id}/accept": {
-      "post": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`POST /v1/me/invites/{invite_id}/accept`: join the organisation; the membership is published.",
-        "operationId": "accept_invite",
-        "parameters": [
-          {
-            "name": "invite_id",
-            "in": "path",
-            "description": "The invitation's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Accepted: the commit lists the member",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`identity_not_active`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`invite_not_found` (also another person's or an expired invitation) or `not_an_organisation`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`conflict`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`notice_required`: nothing was published",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/invites/{invite_id}/decline": {
-      "post": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`POST /v1/me/invites/{invite_id}/decline`: the invitation is deleted.",
-        "operationId": "decline_invite",
-        "parameters": [
-          {
-            "name": "invite_id",
-            "in": "path",
-            "description": "The invitation's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Declined; nothing was published"
-          },
-          "404": {
-            "description": "`invite_not_found`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/org-codes": {
-      "get": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`GET /v1/me/org-codes`: the codes issued in the last 30 days, never a code.",
-        "operationId": "list_org_codes",
-        "responses": {
-          "200": {
-            "description": "The codes of the last 30 days",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CodeRows"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`POST /v1/me/org-codes`: issue a code for registering an organisation, shown once.",
-        "operationId": "issue_org_code",
-        "responses": {
-          "201": {
-            "description": "The code, shown once; only its hash is kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CodeIssued"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`identity_not_active`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`too_many_codes`, with `Retry-After`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/orgs/{org}/admins/{member}": {
-      "put": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`PUT /v1/me/orgs/{org}/admins/{member}`: give or take a member's admin role.",
-        "operationId": "set_member_admin",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "member",
-            "in": "path",
-            "description": "The member's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RoleBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Changed, or `commit: null` when the role already was as asked",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Changed"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`not_admin`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_a_member` or `not_an_organisation`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`conflict`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`notice_required`: nothing was published",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/orgs/{org}/invites": {
-      "get": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`GET /v1/me/orgs/{org}/invites`: the organisation's pending invitations.",
-        "operationId": "list_sent_invites",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The pending invitations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SentInvites"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`not_admin`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_an_organisation`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`POST /v1/me/orgs/{org}/invites`: invite a person (kept private until they accept).",
-        "operationId": "invite_member",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InviteBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "The invitation (also when one was already pending: that one)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InviteCreated"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`not_admin`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_an_organisation`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`already_member` or `too_many_members`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`not_a_person`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`rate_limited`: the organisation's invitations for the day are spent",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/orgs/{org}/members/{member}": {
-      "delete": {
-        "tags": [
-          "organisations"
-        ],
-        "summary": "`DELETE /v1/me/orgs/{org}/members/{member}`: remove a member (and their admin role).",
-        "operationId": "remove_member",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "member",
-            "in": "path",
-            "description": "The member's user_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Removed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Changed"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`not_admin`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_a_member` or `not_an_organisation`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`conflict`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`notice_required`: nothing was published",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`unavailable`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/orgs/{org}/members": {
-      "get": {
-        "tags": [
-          "lookup"
-        ],
-        "summary": "List an organisation's members.",
-        "description": "The members of an active organisation, by user_id, a page at a time, each with when it was\nlisted and whether it holds the admin role.",
-        "operationId": "list_members",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The `next` of the previous page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "One page of members",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MembersPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_an_organisation`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`not_served_by_a_mirror`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/reports": {
       "post": {
         "tags": [
@@ -2252,29 +1586,6 @@
           }
         }
       },
-      "Accepted": {
-        "type": "object",
-        "description": "The `200` body of an accept.",
-        "required": [
-          "org",
-          "member",
-          "commit"
-        ],
-        "properties": {
-          "commit": {
-            "type": "string",
-            "description": "The registry commit that lists the member."
-          },
-          "member": {
-            "type": "string",
-            "description": "The new member."
-          },
-          "org": {
-            "type": "string",
-            "description": "The organisation."
-          }
-        }
-      },
       "AuthorisationJson": {
         "type": "object",
         "description": "One authorisation in the JSON answer.",
@@ -2351,22 +1662,6 @@
           "unknown",
           "held"
         ]
-      },
-      "Changed": {
-        "type": "object",
-        "description": "The `200` body of a removal or a role change.",
-        "required": [
-          "commit"
-        ],
-        "properties": {
-          "commit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The registry commit; null when nothing had to change."
-          }
-        }
       },
       "ClaimDone": {
         "type": "object",
@@ -2509,82 +1804,129 @@
           }
         }
       },
-      "CodeIssued": {
+      "DidDocument": {
         "type": "object",
-        "description": "The `201` body of `POST /v1/me/org-codes`: the code, shown once.",
+        "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
         "required": [
-          "code",
-          "expires_at"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "The code, grouped `XXXX-XXXX-XXXX-XXXX`; it is not shown again."
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it stops being valid."
-          }
-        }
-      },
-      "CodeRow": {
-        "type": "object",
-        "description": "A code issued, never the code itself.",
-        "required": [
+          "@context",
           "id",
-          "created_at",
-          "expires_at",
-          "used_at",
-          "used_by"
+          "verificationMethod",
+          "authentication",
+          "assertionMethod"
         ],
         "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it was issued."
+          "@context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The DID Core context, then the `JsonWebKey2020` context."
           },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it stops being valid."
+          "assertionMethod": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of every listed key."
+          },
+          "authentication": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the X.509 (login) keys."
           },
           "id": {
             "type": "string",
-            "description": "The row's id."
+            "description": "The DID."
           },
-          "used_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When an organisation registered with it; null while unused."
-          },
-          "used_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The organisation registered with it; null while unused."
+          "verificationMethod": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationMethod"
+            },
+            "description": "The listed keys, sorted by fragment."
           }
         }
       },
-      "CodeRows": {
-        "type": "object",
-        "description": "The `200` body of `GET /v1/me/org-codes`.",
-        "required": [
-          "codes"
-        ],
-        "properties": {
-          "codes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CodeRow"
-            },
-            "description": "The codes of the last 30 days, newest first."
+      "DidJwk": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.",
+            "required": [
+              "kty",
+              "crv",
+              "x"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "`Ed25519`"
+              },
+              "kty": {
+                "type": "string",
+                "description": "`OKP`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The public key."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An EC key (RFC 7518 section 6.2): `kty` `EC`, `crv` `P-256`, `P-384` or `P-521`.",
+            "required": [
+              "kty",
+              "crv",
+              "x",
+              "y"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`EC`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate, of the curve's size."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate, of the curve's size."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (RFC 7518 section 6.3): `kty` `RSA`.",
+            "required": [
+              "kty",
+              "n",
+              "e"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent, with no leading zero."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`RSA`"
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus, with no leading zero."
+              }
+            }
           }
-        }
+        ],
+        "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding.\n\nNamed `DidJwk` in the contract: the merged contract already has a `Jwk` (the OpenID\nprovider's signing keys), of another shape."
       },
       "Discovery": {
         "type": "object",
@@ -2925,13 +2267,6 @@
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
           },
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names this identity, by organisation user_id\n(FEAT-046); empty when there are none."
-          },
           "mirror": {
             "oneOf": [
               {
@@ -3053,38 +2388,6 @@
               "null"
             ],
             "description": "The user_id."
-          }
-        }
-      },
-      "InviteBody": {
-        "type": "object",
-        "description": "The body of `POST /v1/me/orgs/{org}/invites`.",
-        "required": [
-          "member"
-        ],
-        "properties": {
-          "member": {
-            "type": "string",
-            "description": "The user_id of the person invited."
-          }
-        }
-      },
-      "InviteCreated": {
-        "type": "object",
-        "description": "The `201` body of `POST /v1/me/orgs/{org}/invites`.",
-        "required": [
-          "invite_id",
-          "expires_at"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it can no longer be accepted."
-          },
-          "invite_id": {
-            "type": "string",
-            "description": "The invitation's id."
           }
         }
       },
@@ -3371,13 +2674,6 @@
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names the identity the key is bound to, by\norganisation user_id (FEAT-046); empty when there are none."
-          },
           "mirror": {
             "oneOf": [
               {
@@ -3491,109 +2787,6 @@
           "primary",
           "subkey"
         ]
-      },
-      "Member": {
-        "type": "object",
-        "description": "A member of an organisation (FEAT-046).",
-        "required": [
-          "user_id",
-          "since",
-          "admin"
-        ],
-        "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether they hold the admin role."
-          },
-          "since": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When they were listed."
-          },
-          "user_id": {
-            "type": "string",
-            "description": "The member's user_id."
-          }
-        }
-      },
-      "MembersPage": {
-        "type": "object",
-        "description": "The answer to `GET /v1/orgs/{org}/members` (FEAT-046).",
-        "required": [
-          "members",
-          "next",
-          "registry_commit"
-        ],
-        "properties": {
-          "members": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Member"
-            },
-            "description": "The members, by user_id."
-          },
-          "next": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The cursor of the next page (pass it as `after`); null on the last page."
-          },
-          "registry_commit": {
-            "type": "string",
-            "description": "The registry commit the answer was read at (40 hex)."
-          }
-        }
-      },
-      "Membership": {
-        "type": "object",
-        "description": "An organisation an identity is a member of (FEAT-046).",
-        "required": [
-          "org_user_id",
-          "org_pseudonym",
-          "since",
-          "admin"
-        ],
-        "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether the member holds the organisation's admin role."
-          },
-          "org_pseudonym": {
-            "type": "string",
-            "description": "The organisation's pseudonym, or its user_id when it has none."
-          },
-          "org_user_id": {
-            "type": "string",
-            "description": "The organisation's user_id."
-          },
-          "since": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the member was listed (their acceptance's commit time)."
-          }
-        }
-      },
-      "Memberships": {
-        "type": "object",
-        "description": "The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).",
-        "required": [
-          "memberships",
-          "registry_commit"
-        ],
-        "properties": {
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names the identity, by organisation user_id."
-          },
-          "registry_commit": {
-            "type": "string",
-            "description": "The registry commit the answer was read at (40 hex)."
-          }
-        }
       },
       "MirrorFreshness": {
         "type": "object",
@@ -3725,26 +2918,6 @@
           "status": {
             "type": "string",
             "description": "`open`, `upheld` or `rejected`."
-          }
-        }
-      },
-      "NoticeAckBody": {
-        "type": "object",
-        "description": "The acknowledgement of the permanence notice (`GET /notice/permanence`) a publishing change\ncarries.",
-        "required": [
-          "version",
-          "sha256"
-        ],
-        "properties": {
-          "sha256": {
-            "type": "string",
-            "description": "The `sha256` of the acknowledged notice's text."
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The version of the notice acknowledged.",
-            "minimum": 0
           }
         }
       },
@@ -4049,7 +3222,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`;\nfor the organisation routes (FEAT-046) also `not_an_organisation`, `bad_limit`,\n`bad_cursor` and `not_served_by_a_mirror`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`."
           },
           "detail": {
             "type": "string",
@@ -4092,68 +3265,6 @@
           "self-asserted",
           "verified"
         ]
-      },
-      "PublishBody": {
-        "type": "object",
-        "description": "The body of an accept or a removal: the notice acknowledgement.",
-        "properties": {
-          "notice": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NoticeAckBody",
-                "description": "The acknowledgement of the current permanence notice."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "ReceivedInvite": {
-        "type": "object",
-        "description": "An invitation the logged-in person has received.",
-        "required": [
-          "invite_id",
-          "org",
-          "org_pseudonym",
-          "expires_at"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it can no longer be accepted."
-          },
-          "invite_id": {
-            "type": "string",
-            "description": "The invitation's id."
-          },
-          "org": {
-            "type": "string",
-            "description": "The organisation that invites."
-          },
-          "org_pseudonym": {
-            "type": "string",
-            "description": "Its pseudonym, or its user_id when it has none."
-          }
-        }
-      },
-      "ReceivedInvites": {
-        "type": "object",
-        "description": "The `200` body of `GET /v1/me/invites`.",
-        "required": [
-          "invites"
-        ],
-        "properties": {
-          "invites": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReceivedInvite"
-            },
-            "description": "The pending invitations, soonest to expire first."
-          }
-        }
       },
       "RecoveryFactor": {
         "type": "string",
@@ -4296,76 +3407,12 @@
           "service"
         ]
       },
-      "RoleBody": {
-        "type": "object",
-        "description": "The body of `PUT /v1/me/orgs/{org}/admins/{member}`.",
-        "required": [
-          "admin"
-        ],
-        "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether the member holds the admin role after the change."
-          },
-          "notice": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NoticeAckBody",
-                "description": "The acknowledgement of the current permanence notice."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
       "SelfSigned": {
         "type": "string",
         "description": "The literal `\"self-signed\"`.",
         "enum": [
           "self-signed"
         ]
-      },
-      "SentInvite": {
-        "type": "object",
-        "description": "An invitation an organisation has sent.",
-        "required": [
-          "invite_id",
-          "member",
-          "expires_at"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it can no longer be accepted."
-          },
-          "invite_id": {
-            "type": "string",
-            "description": "The invitation's id."
-          },
-          "member": {
-            "type": "string",
-            "description": "The person invited."
-          }
-        }
-      },
-      "SentInvites": {
-        "type": "object",
-        "description": "The `200` body of `GET /v1/me/orgs/{org}/invites`.",
-        "required": [
-          "invites"
-        ],
-        "properties": {
-          "invites": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SentInvite"
-            },
-            "description": "The pending invitations, by user_id."
-          }
-        }
       },
       "SignerRole": {
         "type": "string",
@@ -4428,13 +3475,6 @@
           "user_id"
         ],
         "properties": {
-          "kind": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`person` (the default) or `organisation`; anything else is `422 invalid_kind`."
-          },
           "notice_sha256": {
             "type": [
               "string",
@@ -4450,13 +3490,6 @@
             "format": "int32",
             "description": "The version of the permanence notice the person acknowledged\n(`GET /notice/permanence`); required with `notice_sha256`.",
             "minimum": 0
-          },
-          "org_code": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The invite code an organisation registers with, issued by an active identity; required\nfor an organisation (`422 org_code_required`), ignored for a person. An unknown, used or\nexpired code is `422 org_code_invalid`. Never published."
           },
           "pseudonym": {
             "type": [
@@ -4632,6 +3665,34 @@
             "description": "The user_id."
           }
         }
+      },
+      "VerificationMethod": {
+        "type": "object",
+        "description": "One key of a DID document.",
+        "required": [
+          "id",
+          "type",
+          "controller",
+          "publicKeyJwk"
+        ],
+        "properties": {
+          "controller": {
+            "type": "string",
+            "description": "The DID."
+          },
+          "id": {
+            "type": "string",
+            "description": "`<DID>#<fingerprint file name>`."
+          },
+          "publicKeyJwk": {
+            "$ref": "#/components/schemas/DidJwk",
+            "description": "The public key."
+          },
+          "type": {
+            "type": "string",
+            "description": "`JsonWebKey2020`."
+          }
+        }
       }
     }
   },
@@ -4643,6 +3704,10 @@
     {
       "name": "instance",
       "description": "The instance's name, TLS key pins and registry signing keys"
+    },
+    {
+      "name": "interop",
+      "description": "Documents for other ecosystems' tools: the did:web DID document"
     }
   ]
 }

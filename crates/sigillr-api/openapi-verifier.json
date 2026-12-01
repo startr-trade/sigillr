@@ -66,6 +66,166 @@
         }
       }
     },
+    "/u/{user_id}/did.json": {
+      "get": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "The did:web DID document of an identity.",
+        "description": "`did:web:<host>:u:<user_id>` resolves here. The document lists the identity's valid keys\n(active, and for a CA-issued key a good answer from its CA) as `JsonWebKey2020` methods:\nX.509 keys in `authentication` and `assertionMethod`, SSH keys in `assertionMethod`.",
+        "operationId": "get_did_document",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The user_id, exactly as the registry holds it (lower case)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The DID document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/did+ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidDocument"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The copy named by `If-None-Match` is current",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`identity_not_found`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`identity_disabled`: the identity is disabled for good",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -142,99 +302,6 @@
                 "description": "The registry commit read at"
               }
             },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/identities/{user_id}/memberships": {
-      "get": {
-        "tags": [
-          "lookup"
-        ],
-        "summary": "List the organisations an identity is a member of.",
-        "description": "The active organisations whose member list names the identity, by organisation user_id.",
-        "operationId": "get_memberships",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "The user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The identity's memberships",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Memberships"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_user_id`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`not_served_by_a_mirror`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -384,127 +451,6 @@
           }
         }
       }
-    },
-    "/v1/orgs/{org}/members": {
-      "get": {
-        "tags": [
-          "lookup"
-        ],
-        "summary": "List an organisation's members.",
-        "description": "The members of an active organisation, by user_id, a page at a time, each with when it was\nlisted and whether it holds the admin role.",
-        "operationId": "list_members",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The `next` of the previous page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "One page of members",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MembersPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_an_organisation`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`not_served_by_a_mirror`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -531,6 +477,130 @@
           "unknown",
           "held"
         ]
+      },
+      "DidDocument": {
+        "type": "object",
+        "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
+        "required": [
+          "@context",
+          "id",
+          "verificationMethod",
+          "authentication",
+          "assertionMethod"
+        ],
+        "properties": {
+          "@context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The DID Core context, then the `JsonWebKey2020` context."
+          },
+          "assertionMethod": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of every listed key."
+          },
+          "authentication": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the X.509 (login) keys."
+          },
+          "id": {
+            "type": "string",
+            "description": "The DID."
+          },
+          "verificationMethod": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationMethod"
+            },
+            "description": "The listed keys, sorted by fragment."
+          }
+        }
+      },
+      "DidJwk": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.",
+            "required": [
+              "kty",
+              "crv",
+              "x"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "`Ed25519`"
+              },
+              "kty": {
+                "type": "string",
+                "description": "`OKP`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The public key."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An EC key (RFC 7518 section 6.2): `kty` `EC`, `crv` `P-256`, `P-384` or `P-521`.",
+            "required": [
+              "kty",
+              "crv",
+              "x",
+              "y"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`EC`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate, of the curve's size."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate, of the curve's size."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (RFC 7518 section 6.3): `kty` `RSA`.",
+            "required": [
+              "kty",
+              "n",
+              "e"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent, with no leading zero."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`RSA`"
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus, with no leading zero."
+              }
+            }
+          }
+        ],
+        "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding.\n\nNamed `DidJwk` in the contract: the merged contract already has a `Jwk` (the OpenID\nprovider's signing keys), of another shape."
       },
       "HostPins": {
         "type": "object",
@@ -649,13 +719,6 @@
               "$ref": "#/components/schemas/Key"
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
-          },
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names this identity, by organisation user_id\n(FEAT-046); empty when there are none."
           },
           "mirror": {
             "oneOf": [
@@ -911,13 +974,6 @@
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names the identity the key is bound to, by\norganisation user_id (FEAT-046); empty when there are none."
-          },
           "mirror": {
             "oneOf": [
               {
@@ -1007,109 +1063,6 @@
           "subkey"
         ]
       },
-      "Member": {
-        "type": "object",
-        "description": "A member of an organisation (FEAT-046).",
-        "required": [
-          "user_id",
-          "since",
-          "admin"
-        ],
-        "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether they hold the admin role."
-          },
-          "since": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When they were listed."
-          },
-          "user_id": {
-            "type": "string",
-            "description": "The member's user_id."
-          }
-        }
-      },
-      "MembersPage": {
-        "type": "object",
-        "description": "The answer to `GET /v1/orgs/{org}/members` (FEAT-046).",
-        "required": [
-          "members",
-          "next",
-          "registry_commit"
-        ],
-        "properties": {
-          "members": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Member"
-            },
-            "description": "The members, by user_id."
-          },
-          "next": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The cursor of the next page (pass it as `after`); null on the last page."
-          },
-          "registry_commit": {
-            "type": "string",
-            "description": "The registry commit the answer was read at (40 hex)."
-          }
-        }
-      },
-      "Membership": {
-        "type": "object",
-        "description": "An organisation an identity is a member of (FEAT-046).",
-        "required": [
-          "org_user_id",
-          "org_pseudonym",
-          "since",
-          "admin"
-        ],
-        "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether the member holds the organisation's admin role."
-          },
-          "org_pseudonym": {
-            "type": "string",
-            "description": "The organisation's pseudonym, or its user_id when it has none."
-          },
-          "org_user_id": {
-            "type": "string",
-            "description": "The organisation's user_id."
-          },
-          "since": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the member was listed (their acceptance's commit time)."
-          }
-        }
-      },
-      "Memberships": {
-        "type": "object",
-        "description": "The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).",
-        "required": [
-          "memberships",
-          "registry_commit"
-        ],
-        "properties": {
-          "memberships": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Membership"
-            },
-            "description": "The active organisations whose member list names the identity, by organisation user_id."
-          },
-          "registry_commit": {
-            "type": "string",
-            "description": "The registry commit the answer was read at (40 hex)."
-          }
-        }
-      },
       "MirrorFreshness": {
         "type": "object",
         "description": "How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a\nmirror. A stale answer is still served, with `Warning: 110` and a cache lifetime of at most\n60 s.",
@@ -1198,7 +1151,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`;\nfor the organisation routes (FEAT-046) also `not_an_organisation`, `bad_limit`,\n`bad_cursor` and `not_served_by_a_mirror`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`."
           },
           "detail": {
             "type": "string",
@@ -1350,6 +1303,34 @@
             "description": "The public host."
           }
         }
+      },
+      "VerificationMethod": {
+        "type": "object",
+        "description": "One key of a DID document.",
+        "required": [
+          "id",
+          "type",
+          "controller",
+          "publicKeyJwk"
+        ],
+        "properties": {
+          "controller": {
+            "type": "string",
+            "description": "The DID."
+          },
+          "id": {
+            "type": "string",
+            "description": "`<DID>#<fingerprint file name>`."
+          },
+          "publicKeyJwk": {
+            "$ref": "#/components/schemas/DidJwk",
+            "description": "The public key."
+          },
+          "type": {
+            "type": "string",
+            "description": "`JsonWebKey2020`."
+          }
+        }
       }
     }
   },
@@ -1361,6 +1342,10 @@
     {
       "name": "instance",
       "description": "The instance's name, TLS key pins and registry signing keys"
+    },
+    {
+      "name": "interop",
+      "description": "Documents for other ecosystems' tools: the did:web DID document"
     }
   ]
 }
