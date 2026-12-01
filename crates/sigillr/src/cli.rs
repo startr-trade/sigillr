@@ -240,11 +240,20 @@ fn serve() -> ExitCode {
                 return ExitCode::from(EXIT_CONFIG);
             }
         };
+        let progress = sigillr_telemetry::Progress::new();
+        let start_file = crate::start_progress::StartFile::spawn(
+            crate::start_progress::start_file_path(),
+            progress.clone(),
+            crate::start_progress::START_FILE_EVERY,
+        );
         let opts = crate::service::StartOptions {
             metrics: exporter.metrics.clone(),
+            progress: Some(progress),
             ..crate::service::StartOptions::default()
         };
-        let code = match crate::service::Service::start_with(config, opts).await {
+        let started = crate::service::Service::start_with(config, opts).await;
+        start_file.finish().await;
+        let code = match started {
             Ok(service) => {
                 // 4. The listener: both hosts on the one port, until SIGTERM.
                 let served = match crate::serve::bind(&service.config).await {

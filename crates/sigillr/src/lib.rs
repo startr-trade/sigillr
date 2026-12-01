@@ -15,4 +15,5 @@ pub mod oidc_cmd;
 mod readiness;
 pub mod serve;
 pub mod service;
+pub mod start_progress;
 pub mod sync;

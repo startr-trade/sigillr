@@ -124,6 +124,10 @@ pub struct StartOptions {
     pub rehash: Option<RehashSchedule>,
     /// The rate limiter's monotonic clock (FEAT-048); `None`: `Instant::now`.
     pub monotonic: Option<Arc<dyn sigillr_api::ratelimit::MonotonicClock>>,
+    /// The start's progress counter (FTR-024), which the registry's chain verification and the
+    /// index build bump; `None`: a counter nobody reads. `sigillr serve` reads it into the start
+    /// file.
+    pub progress: Option<sigillr_telemetry::Progress>,
 }
 
 /// Which audit sink the service writes to.
@@ -270,6 +274,8 @@ impl Service {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let fetch = opts.fetch;
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
+        let progress = opts.progress.unwrap_or_default();
+        progress.enter(sigillr_telemetry::StartPhase::Starting);
         let monotonic: Arc<dyn sigillr_api::ratelimit::MonotonicClock> = opts
             .monotonic
             .unwrap_or_else(|| Arc::new(sigillr_api::ratelimit::SystemMonotonic));
@@ -289,7 +295,8 @@ impl Service {
         let index = Index::connect(index_cfg)
             .await
             .map_err(StartError::Index)?
-            .with_metrics(metrics.clone());
+            .with_metrics(metrics.clone())
+            .with_progress(progress.clone());
         let index_floor = index.floor().await.map_err(StartError::Index)?;
 
         // 2. the private store is required: migrated, and its record read
@@ -318,21 +325,26 @@ impl Service {
         let mut floors = vec![recorded.head];
         floors.extend(index_floor);
         let reg_cfg = config.registry.clone();
-        let registry = tokio::task::spawn_blocking(move || Registry::open_at(&reg_cfg, &floors))
-            .await
-            .unwrap_or_else(|e| rethrow(e))
-            .map_err(|e| {
-                if is_integrity(&e) {
-                    metrics.registry_verified(false);
-                }
-                StartError::Registry(e)
-            })?;
+        progress.enter(sigillr_telemetry::StartPhase::Registry);
+        let open_progress = progress.clone();
+        let registry = tokio::task::spawn_blocking(move || {
+            Registry::open_at_with(&reg_cfg, &floors, open_progress)
+        })
+        .await
+        .unwrap_or_else(|e| rethrow(e))
+        .map_err(|e| {
+            if is_integrity(&e) {
+                metrics.registry_verified(false);
+            }
+            StartError::Registry(e)
+        })?;
         // the registry records its packing and commit metrics (DEF-026) through the service's
         let mut registry = registry;
         registry.set_metrics(metrics.clone());
         let registry = Arc::new(registry);
 
         // 5. the index at the head
+        progress.enter(sigillr_telemetry::StartPhase::Index);
         let state = index
             .ensure(registry.reader(), registry.head())
             .await
