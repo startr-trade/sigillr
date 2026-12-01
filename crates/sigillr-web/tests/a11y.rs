@@ -802,7 +802,9 @@ fn values_after<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
     let mut rest = text;
     while let Some(i) = rest.find(needle) {
         let v = rest[i + needle.len()..].trim_start_matches(['"', '\'', ' ']);
-        let end = v.find(['"', '\'', ')', ' ', ';', '>']).unwrap_or(v.len());
+        let end = v
+            .find(['"', '\'', ')', ' ', ';', '>', ','])
+            .unwrap_or(v.len());
         out.push(&v[..end]);
         rest = &rest[i + needle.len()..];
     }
@@ -1397,8 +1399,9 @@ fn label_problems(html: &str) -> Vec<String> {
     }
     if html.contains(r#"id="form-error""#) {
         let tied = els.iter().any(|e| {
-            e.attrs
-                .contains(r#"{% if error.is_some() %} aria-invalid="true"{% endif %}"#)
+            let cond = e.attrs.find("{% if error.is_some() %}");
+            let invalid = e.attrs.find(r#"aria-invalid="true""#);
+            matches!((cond, invalid), (Some(c), Some(i)) if c < i)
                 && e.attr("aria-describedby")
                     .is_some_and(|d| d.contains("form-error"))
         });
