@@ -3,7 +3,9 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sigillr_model::{Bound, Fingerprint, IdentityRecord, KeyRecord, OpSeq, Pseudonym, UserId};
+use sigillr_model::{
+    Bound, Fingerprint, IdentityRecord, KeyRecord, LifecyclePolicy, OpSeq, Pseudonym, UserId,
+};
 use sigillr_pg::{GenericClient, Row};
 use sigillr_store::IdentityDir;
 use time::OffsetDateTime;
@@ -23,7 +25,8 @@ pub(crate) const KEY_COLS: &str = "k.fingerprint AS k_fingerprint, k.user_id AS 
      k.key_type AS k_key_type, k.usage AS k_usage, k.algorithm AS k_algorithm, \
      k.public_key AS k_public_key, k.not_before AS k_not_before, k.not_after AS k_not_after, \
      k.subkeys AS k_subkeys, k.issuer AS k_issuer, k.status AS k_status, \
-     k.bound_at AS k_bound_at, k.bound_op AS k_bound_op, k.revoked AS k_revoked";
+     k.bound_at AS k_bound_at, k.bound_op AS k_bound_op, k.revoked AS k_revoked, \
+     k.binding_until AS k_binding_until";
 
 /// Deletes the identities `ids` (their keys cascade).
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
@@ -38,11 +41,27 @@ pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<()
     Ok(())
 }
 
+/// The latest `valid_until` of `keys` (FTR-022); `None` when there is no key or one has no end.
+pub(crate) fn identity_valid_until(
+    keys: &[KeyRecord],
+    policy: Option<&LifecyclePolicy>,
+) -> Option<OffsetDateTime> {
+    let mut latest: Option<OffsetDateTime> = None;
+    for k in keys {
+        let end = k.valid_until(policy)?;
+        latest = Some(latest.map_or(end, |l| l.max(end)));
+    }
+    latest
+}
+
 /// Inserts the identities and keys of `dirs`, one statement each, via UNNEST arrays. Array
-/// columns travel as JSON text, since PostgreSQL arrays cannot be ragged.
+/// columns travel as JSON text, since PostgreSQL arrays cannot be ragged. The keys' binding and
+/// validity ends are written with `policy` (FTR-022), so a key read back carries its effective
+/// binding end.
 pub(crate) async fn insert(
     tx: &impl GenericClient,
     dirs: &[IdentityDir],
+    policy: Option<&LifecyclePolicy>,
 ) -> Result<(), IndexError> {
     if dirs.is_empty() {
         return Ok(());
@@ -58,8 +77,10 @@ pub(crate) async fn insert(
     let mut members = Vec::new();
     let mut admins = Vec::new();
     let mut created = Vec::new();
+    let mut ivalid: Vec<Option<OffsetDateTime>> = Vec::new();
     for d in dirs {
         let r = &d.identity;
+        ivalid.push(identity_valid_until(&d.keys, policy));
         user_id.push(r.user_id.as_str().to_owned());
         kind.push(word_of(&r.kind)?);
         pseudonym.push(r.pseudonym.as_ref().map(|p| p.as_str().to_owned()));
@@ -77,13 +98,14 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
         "INSERT INTO identities (user_id, kind, pseudonym, nip05_pubkey, tags, proofing, status, \
-         nip05, members, created, pending_recovery, admins) \
+         nip05, members, created, pending_recovery, admins, valid_until) \
          SELECT u, k, p, n, ARRAY(SELECT jsonb_array_elements_text(t::jsonb)), pr, st, n5, \
          ARRAY(SELECT jsonb_array_elements_text(mb::jsonb)), c, NULL, \
-         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)) \
+         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)), vu \
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
-         $7::text[], $8::bool[], $9::text[], $10::timestamptz[], $11::text[]) \
-         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad)",
+         $7::text[], $8::bool[], $9::text[], $10::timestamptz[], $11::text[], \
+         $12::timestamptz[]) \
+         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad, vu)",
     )
     .await?;
     tx.execute(
@@ -100,6 +122,7 @@ pub(crate) async fn insert(
             &members,
             &created,
             &admins,
+            &ivalid,
         ],
     )
     .await?;
@@ -118,8 +141,12 @@ pub(crate) async fn insert(
     let mut bound_at = Vec::new();
     let mut bound_op = Vec::new();
     let mut revoked: Vec<Option<serde_json::Value>> = Vec::new();
+    let mut binding_until: Vec<Option<OffsetDateTime>> = Vec::new();
+    let mut valid_until: Vec<Option<OffsetDateTime>> = Vec::new();
     for d in dirs {
         for k in &d.keys {
+            binding_until.push(k.binding_end(policy));
+            valid_until.push(k.valid_until(policy));
             fingerprint.push(k.fingerprint.to_string());
             owner.push(d.identity.user_id.as_str().to_owned());
             key_type.push(word_of(&k.key_type)?);
@@ -143,13 +170,14 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
             "INSERT INTO keys (fingerprint, user_id, key_type, usage, algorithm, public_key, \
-         not_before, not_after, subkeys, issuer, status, bound_at, bound_op, revoked) \
+         not_before, not_after, subkeys, issuer, status, bound_at, bound_op, revoked, \
+         binding_until, valid_until) \
          SELECT f, u, kt, us, al, pk, nb, na, ARRAY(SELECT jsonb_array_elements_text(sk::jsonb)), \
-         iss, st, ba, bo, rv \
+         iss, st, ba, bo, rv, bu, vu \
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
          $7::timestamptz[], $8::timestamptz[], $9::text[], $10::jsonb[], $11::text[], \
-         $12::timestamptz[], $13::int4[], $14::jsonb[]) \
-         AS x(f, u, kt, us, al, pk, nb, na, sk, iss, st, ba, bo, rv)",
+         $12::timestamptz[], $13::int4[], $14::jsonb[], $15::timestamptz[], $16::timestamptz[]) \
+         AS x(f, u, kt, us, al, pk, nb, na, sk, iss, st, ba, bo, rv, bu, vu)",
         )
         .await?;
     tx.execute(
@@ -169,6 +197,8 @@ pub(crate) async fn insert(
             &bound_at,
             &bound_op,
             &revoked,
+            &binding_until,
+            &valid_until,
         ],
     )
     .await?;
@@ -222,7 +252,7 @@ pub(crate) fn key_from_row(row: &Row) -> Result<(UserId, KeyRecord), IndexError>
             at: row.try_get("k_bound_at")?,
             op: op_from_db(row.try_get("k_bound_op")?)?,
         },
-        binding_until: None,
+        binding_until: row.try_get("k_binding_until")?,
         revoked: revoked.map(from_json).transpose()?,
         subkeys: subkeys
             .into_iter()
@@ -249,7 +279,7 @@ pub(crate) fn op_to_db(op: OpSeq) -> Result<i32, IndexError> {
     i32::try_from(op.get()).map_err(corrupt)
 }
 
-fn op_from_db(n: i32) -> Result<OpSeq, IndexError> {
+pub(crate) fn op_from_db(n: i32) -> Result<OpSeq, IndexError> {
     u32::try_from(n).map(OpSeq::new).map_err(corrupt)
 }
 
@@ -266,11 +296,11 @@ pub(crate) fn word<T: DeserializeOwned>(s: String) -> Result<T, IndexError> {
     from_json(serde_json::Value::String(s))
 }
 
-fn to_json<T: Serialize>(v: &T) -> Result<serde_json::Value, IndexError> {
+pub(crate) fn to_json<T: Serialize>(v: &T) -> Result<serde_json::Value, IndexError> {
     serde_json::to_value(v).map_err(corrupt)
 }
 
-fn from_json<T: DeserializeOwned>(v: serde_json::Value) -> Result<T, IndexError> {
+pub(crate) fn from_json<T: DeserializeOwned>(v: serde_json::Value) -> Result<T, IndexError> {
     serde_json::from_value(v).map_err(corrupt)
 }
 

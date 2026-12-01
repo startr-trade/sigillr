@@ -2,7 +2,7 @@
 
 use sigillr_model::CommitId;
 use sigillr_pg::Pool;
-use sigillr_store::{Reader, StoreError};
+use sigillr_store::{Reader, StoreError, layout};
 
 use crate::schema::{commit_id, state_from_row};
 use crate::{IndexError, IndexState, projections};
@@ -42,18 +42,28 @@ pub(crate) async fn apply_in(
             Err(e) => return Err(e.into()),
         }
         let ids = reader.changed_identities(from, to)?;
-        let dirs = {
+        let (dirs, parked, policy) = {
             let snapshot = reader.snapshot(to)?;
+            // FTR-022: the stored binding ends were computed with the policy at `from`; a
+            // changed policy file would leave them stale, so the caller rebuilds instead.
+            let before = reader.snapshot(from)?.read(layout::LIFECYCLE)?;
+            if snapshot.read(layout::LIFECYCLE)? != before {
+                return Err(IndexError::PolicyChanged);
+            }
+            let policy = snapshot.lifecycle()?;
             let mut dirs = Vec::with_capacity(ids.len());
+            let mut parked = Vec::new();
             for id in &ids {
                 if let Some(d) = snapshot.identity(id)? {
                     dirs.push(d);
+                } else if let Some(p) = snapshot.parked(id)? {
+                    parked.push(p);
                 }
             }
-            dirs
+            (dirs, parked, policy)
         };
         projections::delete(&tx, &ids).await?;
-        projections::insert(&tx, &dirs).await?;
+        projections::insert(&tx, &dirs, &parked, policy.as_ref()).await?;
         let st = tx
             .prepare_cached("UPDATE index_meta SET commit = $1, applied_at = now()")
             .await?;

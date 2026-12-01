@@ -4,6 +4,8 @@
 //!
 //! - `rebuild_at_size`: a full build of N identities (budget: <= 10 min at 10^6);
 //! - `apply_one_commit`: applying one registration commit (budget: p95 <= 50 ms).
+//! - `park_candidates` (FTR-022): the park job's candidate query over `identities_park`
+//!   (target: p95 <= 50 ms at 10^7 identities).
 //!
 //! With `SIGILLR_BENCH_REGISTRY=<dir>` (a registry `fill_registry` made) it runs one build of that
 //! registry outside criterion and prints one `bench rebuild_at_size` line, which is how the
@@ -152,7 +154,43 @@ fn apply_one_commit(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, rebuild_at_size, apply_one_commit);
+fn park_candidates(c: &mut Criterion) {
+    let now = OffsetDateTime::now_utc();
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _in_rt = rt.enter();
+    let mut group = c.benchmark_group("park_candidates");
+    group.sample_size(10);
+    for n in sizes() {
+        let tr = TempRegistry::new();
+        let policy = sigillr_model::LifecyclePolicy {
+            legacy_binding_until: now + time::Duration::days(395),
+            binding_life_days: 395,
+            confirm_window_days: 60,
+            park_after_days: 365,
+            written: now,
+        };
+        tr.registry()
+            .write_lifecycle_policy(&policy, now)
+            .expect("policy");
+        register_n(tr.registry(), n, now);
+        let db = TestDb::new();
+        let ix = rt
+            .block_on(Index::connect(IndexConfig::new(
+                SecretString::from(db.url().to_owned()),
+                db.tls(),
+            )))
+            .expect("connect");
+        rt.block_on(ix.ensure(tr.registry().reader(), tr.registry().head()))
+            .expect("ensure");
+        let cutoff = now + time::Duration::days(400);
+        group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
+            b.iter(|| black_box(rt.block_on(ix.park_candidates(cutoff, 100)).expect("query")))
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, rebuild_at_size, apply_one_commit, park_candidates);
 
 fn main() {
     if let Some(dir) = std::env::var("SIGILLR_BENCH_REGISTRY")

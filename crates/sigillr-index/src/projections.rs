@@ -2,14 +2,17 @@
 //! same code writes every row. A new projection module adds its two lines: `delete` in reverse
 //! order, `insert` in forward order.
 
-use sigillr_model::UserId;
+use sigillr_model::{LifecyclePolicy, ParkedRecord, UserId};
 use sigillr_pg::GenericClient;
 use sigillr_store::IdentityDir;
 
-use crate::{IndexError, core, directory, disable, key_alias, memberships, profile, recovery};
+use crate::{
+    IndexError, core, directory, disable, key_alias, memberships, parked, profile, recovery,
+};
 
 /// Deletes every projection's rows for `ids`, last projection first.
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
+    parked::delete(tx, ids).await?;
     directory::delete(tx, ids).await?;
     memberships::delete(tx, ids).await?;
     disable::delete(tx, ids).await?;
@@ -20,17 +23,22 @@ pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<()
     Ok(())
 }
 
-/// Inserts every projection's rows for `dirs`, first projection first.
+/// Inserts every projection's rows for `dirs` and the parked tombstones `parked`, first
+/// projection first. `policy` is the registry's lifecycle policy at the projected commit
+/// (FTR-022).
 pub(crate) async fn insert(
     tx: &impl GenericClient,
     dirs: &[IdentityDir],
+    parked: &[ParkedRecord],
+    policy: Option<&LifecyclePolicy>,
 ) -> Result<(), IndexError> {
-    core::insert(tx, dirs).await?;
+    core::insert(tx, dirs, policy).await?;
     recovery::insert(tx, dirs).await?;
     profile::insert(tx, dirs).await?;
     key_alias::insert(tx, dirs).await?;
     disable::insert(tx, dirs).await?;
     memberships::insert(tx, dirs).await?;
     directory::insert(tx, dirs).await?;
+    parked::insert(tx, parked).await?;
     Ok(())
 }

@@ -709,3 +709,170 @@ async fn build_reports_progress_gauges() {
     assert_eq!(value("sigillr.index.build.identities_total"), 1200);
     assert_eq!(value("sigillr.index.build.identities_done"), 1200);
 }
+
+fn policy(at: OffsetDateTime) -> sigillr_model::LifecyclePolicy {
+    sigillr_model::LifecyclePolicy {
+        legacy_binding_until: at + time::Duration::days(395),
+        binding_life_days: 395,
+        confirm_window_days: 60,
+        park_after_days: 365,
+        written: at,
+    }
+}
+
+/// FTR-022: keys carry their effective binding end (the policy's legacy date for a key without
+/// its own), identities their latest validity end, and a parked identity leaves `identities`
+/// and `keys` for `parked` and `parked_keys`, where its key and user_id are found.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_projects_parked_and_binding_columns() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let p = policy(now());
+    reg.write_lifecycle_policy(&p, now())
+        .expect("policy")
+        .expect("written");
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let mut own = register_request(2, now());
+    let own_end = now() + time::Duration::days(30);
+    own.binding_until = Some(own_end);
+    reg.register(own, now()).expect("register");
+    let (alice, bob) = (user_id(1), user_id(2));
+    let (fa, fb) = (first_key(reg, &alice), first_key(reg, &bob));
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+
+    let (a, _) = ix.key(&fa).await.expect("key");
+    assert_eq!(
+        a.expect("alice").key.binding_until,
+        Some(p.legacy_binding_until)
+    );
+    let (b, _) = ix.key(&fb).await.expect("key");
+    assert_eq!(b.expect("bob").key.binding_until, Some(own_end));
+    // bob's validity ends first, so he is the first candidate
+    let far = now() + time::Duration::days(365 * 50);
+    assert_eq!(
+        ix.park_candidates(far, 10).await.expect("candidates"),
+        [bob.clone(), alice.clone()]
+    );
+    assert_eq!(
+        ix.park_candidates(far, 1).await.expect("candidates"),
+        [bob.clone()]
+    );
+    assert!(
+        ix.park_candidates(now(), 10)
+            .await
+            .expect("candidates")
+            .is_empty()
+    );
+
+    // park alice
+    let later = now() + time::Duration::days(800);
+    reg.commit(&alice, later, |e| {
+        let id = e.identity().expect("identity").clone();
+        let k = e.keys().next().expect("key").clone();
+        e.park(sigillr_model::ParkedRecord {
+            user_id: id.user_id,
+            kind: id.kind,
+            proofing: id.proofing,
+            parked_at: later,
+            no_valid_key_since: p.legacy_binding_until,
+            parked_from: e.snapshot().commit,
+            last_op: sigillr_model::OpSeq::FIRST,
+            keys: vec![sigillr_model::ParkedKey {
+                fingerprint: k.fingerprint,
+                key_type: k.key_type,
+                usage: k.usage,
+                algorithm: k.algorithm,
+                not_before: k.not_before,
+                not_after: k.not_after,
+                binding_until: Some(p.legacy_binding_until),
+                issuer: k.issuer,
+                status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                revoked: None,
+            }],
+        })
+        .map(|_| ())
+    })
+    .expect("park");
+    ix.apply(reader, reg.head()).await.expect("apply");
+    assert!(ix.key(&fa).await.expect("key").0.is_none());
+    assert!(ix.identity(&alice).await.expect("identity").0.is_none());
+    let (pk, commit) = ix.parked_key(&fa).await.expect("parked key");
+    let pk = pk.expect("found");
+    assert_eq!(pk.user_id, alice);
+    assert_eq!(pk.status, sigillr_model::EffectiveKeyStatus::Lapsed);
+    assert_eq!(pk.parked_at, later);
+    assert_eq!(pk.commit, commit);
+    assert_eq!(commit, reg.head());
+    let (pi, _) = ix.parked_identity(&alice).await.expect("parked identity");
+    let pi = pi.expect("found");
+    assert_eq!(pi.record.keys.len(), 1);
+    assert_eq!(pi.record.last_op, sigillr_model::OpSeq::new(2));
+    assert!(ix.parked_key(&fb).await.expect("parked key").0.is_none());
+    assert_eq!(
+        ix.park_candidates(far, 10).await.expect("candidates"),
+        [bob]
+    );
+
+    // a rebuild from empty answers the same
+    drop_live_schema(&db).await;
+    let ix2 = index_on(&db).await;
+    ix2.ensure(reader, reg.head()).await.expect("rebuild");
+    assert_eq!(
+        ix2.parked_identity(&alice)
+            .await
+            .expect("parked")
+            .0
+            .expect("found")
+            .record,
+        pi.record
+    );
+}
+
+/// FTR-022: a commit that changes `.sigillr/lifecycle.yaml` makes the incremental apply refuse
+/// with `PolicyChanged` (the stored binding ends would be stale), and `ensure` rebuilds.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn policy_change_forces_rebuild() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let fa = first_key(reg, &user_id(1));
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+    assert_eq!(
+        ix.key(&fa)
+            .await
+            .expect("key")
+            .0
+            .expect("key")
+            .key
+            .binding_until,
+        None
+    );
+
+    let p = policy(now());
+    reg.write_lifecycle_policy(&p, now())
+        .expect("policy")
+        .expect("written");
+    let err = ix.apply(reader, reg.head()).await.expect_err("refused");
+    assert!(matches!(err, IndexError::PolicyChanged), "{err:?}");
+    ix.ensure(reader, reg.head()).await.expect("rebuilt");
+    assert_eq!(
+        ix.key(&fa)
+            .await
+            .expect("key")
+            .0
+            .expect("key")
+            .key
+            .binding_until,
+        Some(p.legacy_binding_until)
+    );
+}

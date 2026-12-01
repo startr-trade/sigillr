@@ -19,6 +19,7 @@ pub mod disable;
 mod dump;
 mod key_alias;
 mod memberships;
+mod parked;
 pub mod profile;
 mod projections;
 mod query;
@@ -32,7 +33,10 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use secrecy::SecretString;
-use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, Kind, UserId};
+use sigillr_model::{
+    CommitId, EffectiveKeyStatus, Fingerprint, IdentityRecord, KeyRecord, Kind, ParkedKey,
+    ParkedRecord, Proofing, UserId,
+};
 use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, SearchPath};
 use sigillr_store::{Reader, Registry, StoreError};
 use sigillr_telemetry::{Metrics, Progress, StartPhase};
@@ -147,6 +151,34 @@ pub enum KeyMatch {
     Subkey,
 }
 
+/// A key of a parked identity, as its tombstone holds it (FTR-022).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedKeyAnswer {
+    /// The key as it was when parked.
+    pub key: ParkedKey,
+    /// The parked identity.
+    pub user_id: UserId,
+    /// Person or organisation.
+    pub kind: Kind,
+    /// Its proofing level when parked.
+    pub proofing: Proofing,
+    /// When it was parked.
+    pub parked_at: OffsetDateTime,
+    /// The key's last status: `lapsed`, `expired` or `revoked`.
+    pub status: EffectiveKeyStatus,
+    /// The commit the answer was read at.
+    pub commit: CommitId,
+}
+
+/// A parked identity's tombstone (FTR-022).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedIdentityAnswer {
+    /// The tombstone, its keys sorted by fingerprint.
+    pub record: ParkedRecord,
+    /// The commit the answer was read at.
+    pub commit: CommitId,
+}
+
 /// The answer to an identity lookup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IdentityAnswer {
@@ -203,6 +235,10 @@ pub enum IndexError {
     /// A directory search with no term, or a term under 2 characters (FEAT-047).
     #[error("the search query is too short")]
     QueryTooShort,
+    /// `.sigillr/lifecycle.yaml` differs between the applied commit and the new one (FTR-022):
+    /// the stored binding ends would be stale, so the index is rebuilt instead.
+    #[error("the registry's lifecycle policy changed; the index is rebuilt")]
+    PolicyChanged,
 }
 
 /// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
@@ -444,7 +480,14 @@ impl Index {
         let pool = self.pool();
         let live = schema::schema_hash_of(&pool, schema::LIVE).await?;
         if live.as_deref() == Some(Self::SCHEMA_HASH) {
-            return self.apply(reader, head).await;
+            match self.apply(reader, head).await {
+                Err(IndexError::PolicyChanged) => {
+                    tracing::info!("the lifecycle policy changed; rebuilding the index");
+                    self.rebuild(reader, head).await?;
+                    return self.state().await;
+                }
+                other => return other,
+            }
         }
         let next = schema::schema_hash_of(&pool, schema::NEXT).await?;
         if next.as_deref() == Some(Self::SCHEMA_HASH) {
@@ -452,11 +495,21 @@ impl Index {
             let progress = self.progress();
             progress.enter(StartPhase::Index);
             let _pulse = progress.pulse(BuildOptions::default().pulse_every);
-            apply::apply_in(&pool, schema::NEXT, reader, head).await?;
-            schema::swap(&pool).await?;
-            self.reopen().await?;
-            self.set_applied(head);
-            return self.state().await;
+            match apply::apply_in(&pool, schema::NEXT, reader, head).await {
+                Ok(_) => {
+                    schema::swap(&pool).await?;
+                    self.reopen().await?;
+                    self.set_applied(head);
+                    return self.state().await;
+                }
+                Err(IndexError::PolicyChanged) => {
+                    drop(_guard);
+                    tracing::info!("the lifecycle policy changed; rebuilding the index");
+                    self.rebuild(reader, head).await?;
+                    return self.state().await;
+                }
+                Err(e) => return Err(e),
+            }
         }
         tracing::info!(live = ?live, mine = Self::SCHEMA_HASH, "rebuilding the index");
         self.rebuild(reader, head).await?;
@@ -626,6 +679,12 @@ impl Index {
                             tracing::warn!(%head, "index follow: the registry is not verified; stopped");
                         }
                     }
+                    Err(IndexError::PolicyChanged) => {
+                        tracing::info!(%head, "index follow: the lifecycle policy changed; rebuilding");
+                        if let Err(e) = ix.rebuild(registry.reader(), head).await {
+                            tracing::warn!(error = %e, %head, "index follow: rebuild failed; retrying");
+                        }
+                    }
                     Err(e) => {
                         tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
                     }
@@ -688,6 +747,34 @@ impl Index {
         id: &UserId,
     ) -> Result<(Option<IdentityAnswer>, CommitId), IndexError> {
         query::identity(&self.pool(), id).await
+    }
+
+    /// The parked key `fp` with its tombstone's fields, and the commit read at (also when
+    /// absent) (FTR-022).
+    pub async fn parked_key(
+        &self,
+        fp: &Fingerprint,
+    ) -> Result<(Option<ParkedKeyAnswer>, CommitId), IndexError> {
+        parked::parked_key(&self.pool(), fp).await
+    }
+
+    /// The parked identity `id`'s tombstone, and the commit read at (also when absent)
+    /// (FTR-022).
+    pub async fn parked_identity(
+        &self,
+        id: &UserId,
+    ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), IndexError> {
+        parked::parked_identity(&self.pool(), id).await
+    }
+
+    /// The active identities whose keys all stopped being valid at or before `cutoff`, oldest
+    /// first, at most `limit` (FTR-022's park job).
+    pub async fn park_candidates(
+        &self,
+        cutoff: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<UserId>, IndexError> {
+        parked::park_candidates(&self.pool(), cutoff, limit).await
     }
 
     /// The active organisations `member` is listed by, ordered by the organisation's user_id,
