@@ -4011,6 +4011,8 @@ name = "sigillr-api"
 version = "0.2.1"
 dependencies = [
  "axum",
+ "base64 0.23.1",
+ "const-oid 0.9.6",
  "criterion",
  "http",
  "http-body-util",
@@ -4029,6 +4031,7 @@ dependencies = [
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
+ "ssh-key",
  "time",
  "tokio",
  "tokio-util",
@@ -4041,6 +4044,7 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "utoipa-axum",
+ "x509-cert",
 ]
 
 [[package]]

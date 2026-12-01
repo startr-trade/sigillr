@@ -9,6 +9,7 @@
 pub mod answer;
 pub mod ca;
 pub mod cache;
+pub mod did;
 pub mod docs;
 mod fresh;
 pub mod grpc;
