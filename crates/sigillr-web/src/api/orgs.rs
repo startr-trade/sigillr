@@ -252,9 +252,9 @@ pub fn org_error(e: &OrgError) -> Response {
     }
 }
 
-/// A user_id in a path, or the answer refusing it (no stored user_id breaks the grammar).
-fn path_user(s: &str, not_found: &OrgError) -> Result<UserId, Response> {
-    UserId::from_registry(&s.to_lowercase()).map_err(|_| org_error(not_found))
+/// A user_id in a path or body; `None` when it breaks the grammar no stored user_id breaks.
+fn path_user(s: &str) -> Option<UserId> {
+    UserId::from_registry(&s.to_lowercase()).ok()
 }
 
 fn ack_of(b: Option<NoticeAckBody>) -> NoticeAck {
@@ -305,13 +305,11 @@ pub async fn invite(
     Path(org): Path<String>,
     Json(b): Json<InviteBody>,
 ) -> Response {
-    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
-        Ok(o) => o,
-        Err(r) => return r,
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
     };
-    let member = match path_user(&b.member, &OrgError::NotAPerson) {
-        Ok(m) => m,
-        Err(r) => return r,
+    let Some(member) = path_user(&b.member) else {
+        return org_error(&OrgError::NotAPerson);
     };
     if let Some(r) = invite_limited(&st, &org) {
         return r;
@@ -344,9 +342,8 @@ pub async fn invite(
     )
 )]
 pub async fn sent(State(st): State<AppState>, who: LoggedIn, Path(org): Path<String>) -> Response {
-    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
-        Ok(o) => o,
-        Err(r) => return r,
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
     };
     match orgs::invites_sent(&st.account, &who, &org).await {
         Ok(list) => Json(SentInvites {
@@ -536,13 +533,11 @@ pub async fn remove(
     Path((org, member)): Path<(String, String)>,
     body: Option<Json<PublishBody>>,
 ) -> Response {
-    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
-        Ok(o) => o,
-        Err(r) => return r,
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
     };
-    let member = match path_user(&member, &OrgError::NotAMember) {
-        Ok(m) => m,
-        Err(r) => return r,
+    let Some(member) = path_user(&member) else {
+        return org_error(&OrgError::NotAMember);
     };
     let ack = ack_of(body.and_then(|Json(b)| b.notice));
     match orgs::remove_member(&st.account, &who, &org, &member, &ack).await {
@@ -580,13 +575,11 @@ pub async fn role(
     Path((org, member)): Path<(String, String)>,
     Json(b): Json<RoleBody>,
 ) -> Response {
-    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
-        Ok(o) => o,
-        Err(r) => return r,
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
     };
-    let member = match path_user(&member, &OrgError::NotAMember) {
-        Ok(m) => m,
-        Err(r) => return r,
+    let Some(member) = path_user(&member) else {
+        return org_error(&OrgError::NotAMember);
     };
     let ack = ack_of(b.notice);
     match orgs::set_admin(&st.account, &who, &org, &member, b.admin, &ack).await {
