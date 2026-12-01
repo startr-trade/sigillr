@@ -3,14 +3,15 @@
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
 {% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Add a key</h1>
-<p class="mt-4">Open this address in a browser profile or on a device that holds the new certificate, and enter the ticket and the code.</p>
-<dl class="mt-6 space-y-2">
-<div><dt class="text-sm font-semibold">Claim page</dt> <dd><a class="break-all font-mono text-seal underline" href="{{ claim_url }}">{{ claim_url }}</a> <button type="button" data-copy="{{ claim_url }}" class="hidden ml-2 rounded-md border border-field px-2 py-0.5 text-sm font-semibold">Copy</button></dd></div>
-<div><dt class="text-sm font-semibold">Ticket</dt> <dd><span class="font-mono">{{ ticket }}</span> <button type="button" data-copy="{{ ticket }}" class="hidden ml-2 rounded-md border border-field px-2 py-0.5 text-sm font-semibold">Copy</button></dd></div>
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Add a key</h1>
+<p class="ui-lede">Open this address in a browser profile or on a device that holds the new certificate, and enter the ticket and the code.</p>
+<dl class="ui-card mt-6 space-y-2">
+<div><dt class="text-sm font-semibold">Claim page</dt> <dd><a class="ui-link break-all font-mono" href="{{ claim_url }}">{{ claim_url }}</a> <button type="button" data-copy="{{ claim_url }}" hidden class="ui-btn-secondary ui-btn-sm ml-2">Copy</button></dd></div>
+<div><dt class="text-sm font-semibold">Ticket</dt> <dd><span class="font-mono">{{ ticket }}</span> <button type="button" data-copy="{{ ticket }}" hidden class="ui-btn-secondary ui-btn-sm ml-2">Copy</button></dd></div>
 <div><dt class="text-sm font-semibold">Code</dt> <dd class="font-mono text-2xl tracking-widest">{{ code }}</dd></div>
 </dl>
-<p class="mt-4 text-sm text-muted">Valid until {{ expires }}, once. After the claim, confirm the new key on your account page with this certificate.</p>
-<p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
+<p class="ui-hint mt-4">Valid until {{ expires }}, once. After the claim, confirm the new key on your account page with this certificate.</p>
+<p class="mt-6"><a class="ui-btn-secondary" href="/me">Back to your account</a></p>
 {% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

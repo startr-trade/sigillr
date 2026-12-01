@@ -3,25 +3,29 @@
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
 {% block nav %}{% let current = "consent" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Log in to {{ client_name }}</h1>
-<p class="mt-4"><strong>{{ client_name }}</strong> (<code class="font-mono">{{ redirect_host }}</code>) asks to:</p>
-<ul class="mt-2 space-y-4">
+<h1 class="ui-h1">Log in to {{ client_name }}</h1>
+<div class="ui-card mt-4">
+<p><strong>{{ client_name }}</strong> (<code class="font-mono">{{ redirect_host }}</code>) asks to:</p>
+<ul class="mt-2 list-disc space-y-2 pl-6">
 {% for s in scopes %}<li>{{ s }}</li>{% endfor %}
 </ul>
-<p class="mt-2 text-sm text-muted">Your User ID: <code class="font-mono">{{ user_id }}</code></p>
+<p class="ui-hint mt-4">Your User ID: <code class="font-mono">{{ user_id }}</code></p>
+</div>
 {% for n in notices %}
-<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ n }}</p>
+<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ n }}</span></p>
 {% endfor %}
 <form method="post" action="/oauth2/authorize/decision" class="mt-6 space-y-4">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="txn" value="{{ txn }}">
 {% if needs_otp %}
-<div>
-<label for="otp" class="block text-sm font-semibold">Code from your authenticator app</label>
-<input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-field px-3 py-1.5 font-mono">
+<div class="ui-field">
+<label for="otp" class="ui-label">Code from your authenticator app</label>
+<input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" class="ui-control font-mono">
 </div>
 {% endif %}
-<button type="submit" name="decision" value="approve" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Approve</button>
-<button type="submit" name="decision" value="deny" class="rounded-md border border-field px-4 py-1.5 font-semibold">Deny</button>
+<div class="flex flex-wrap gap-3">
+<button type="submit" name="decision" value="approve" class="ui-btn-primary">Approve</button>
+<button type="submit" name="decision" value="deny" class="ui-btn-secondary">Deny</button>
+</div>
 </form>
 {% endblock %}

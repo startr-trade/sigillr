@@ -3,23 +3,24 @@
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
 {% block nav %}{% let current = "signing-keys" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Sign the challenge</h1>
-<p class="mt-4">Save this message, exactly as shown, as <code class="font-mono">{{ file }}</code>. It is valid until {{ expires }}, for one attempt.</p>
-<pre class="mt-4 overflow-x-auto rounded-md border border-gray-200 bg-gray-50 p-3 font-mono text-sm">{{ message }}</pre>
-<p class="mt-2"><a class="text-seal underline" href="{{ download }}" download="{{ file }}">Download {{ file }}</a></p>
-<h2 class="mt-6 text-xl font-semibold">Sign it</h2>
-<pre class="mt-2 overflow-x-auto rounded-md border border-gray-200 bg-gray-50 p-3 font-mono text-sm">ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n sigillr {{ file }}</pre>
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Sign the challenge</h1>
+<p class="ui-lede">Save this message, exactly as shown, as <code class="font-mono">{{ file }}</code>. It is valid until {{ expires }}, for one attempt.</p>
+<pre class="mt-4 overflow-x-auto rounded-xl border border-line bg-sunken p-3 font-mono text-sm">{{ message }}</pre>
+<p class="mt-2"><a class="ui-link" href="{{ download }}" download="{{ file }}">Download {{ file }}</a></p>
+<h2 class="ui-h2 mt-6">Sign it</h2>
+<pre class="mt-2 overflow-x-auto rounded-xl border border-line bg-sunken p-3 font-mono text-sm">ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n sigillr {{ file }}</pre>
 <p class="mt-2">This writes <code class="font-mono">{{ file }}.sig</code>. Use the path of your own key in place of <code class="font-mono">~/.ssh/id_ed25519</code>. Your public key is the output of <code class="font-mono">cat ~/.ssh/id_ed25519.pub</code>. Its comment is not kept.</p>
 <form method="post" action="/me/signing-keys" class="mt-6 space-y-4" data-publishes>
 <input type="hidden" name="csrf" value="{{ bind_csrf }}">
 <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
-<label class="block"><span class="text-sm font-semibold">Public key</span>
-<textarea name="public_key" rows="3" required class="mt-1 block w-full rounded-md border border-field p-2 font-mono text-sm"></textarea></label>
-<label class="block"><span class="text-sm font-semibold">Signature (the content of {{ file }}.sig)</span>
-<textarea name="signature" rows="8" required class="mt-1 block w-full rounded-md border border-field p-2 font-mono text-sm"></textarea></label>
+<label class="ui-field block"><span class="ui-label">Public key</span>
+<textarea name="public_key" rows="3" required class="ui-control max-w-none py-2 font-mono text-sm"></textarea></label>
+<label class="ui-field block"><span class="ui-label">Signature (the content of {{ file }}.sig)</span>
+<textarea name="signature" rows="8" required class="ui-control max-w-none py-2 font-mono text-sm"></textarea></label>
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}
-<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Bind the key</button>
+<button type="submit" class="ui-btn-primary">Bind the key</button>
 </form>
-<p class="mt-6"><a class="text-seal underline" href="/me/signing-keys">Back to your signing keys</a></p>
+<p class="mt-6"><a class="ui-link" href="/me/signing-keys">Back to your signing keys</a></p>
 {% endblock %}

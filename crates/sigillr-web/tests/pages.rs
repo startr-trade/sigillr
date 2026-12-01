@@ -289,6 +289,40 @@ async fn signup_form_shows_name_refusal() {
     assert!(text(res).await.contains("at least 3 characters"));
 }
 
+/// FTR-027 R-4: a refused sign-up marks the User ID field invalid and ties the error to it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn signup_error_is_tied_to_the_field() {
+    let site = Site::new().await;
+    let token = csrf_of(&text(site.get(Some("s1"), "/signup").await).await);
+    let res = site
+        .post_form(
+            Some("s1"),
+            "/signup",
+            &format!("user_id=someone%40example.org&csrf={token}&{}", ack_form()),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let html = text(res).await;
+    let at = html
+        .find("<input id=\"user_id\"")
+        .expect("the User ID field");
+    let field = &html[at..at + html[at..].find('>').unwrap()];
+    assert!(field.contains("aria-invalid=\"true\""), "{field}");
+    let described = field
+        .split("aria-describedby=\"")
+        .nth(1)
+        .and_then(|d| d.split('"').next())
+        .expect("aria-describedby");
+    assert!(
+        described.split_whitespace().any(|d| d == "form-error"),
+        "{described}"
+    );
+    let error = html.find("id=\"form-error\"").expect("the error");
+    let tag = &html[html[..error].rfind('<').unwrap()..error + html[error..].find('>').unwrap()];
+    assert!(tag.contains("role=\"alert\""), "{tag}");
+}
+
 /// FTR-019 R-8: the account page links to the identity's own public page.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]

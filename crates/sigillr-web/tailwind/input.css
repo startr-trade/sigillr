@@ -11,6 +11,7 @@
 @source "../src/public/view.rs";
 
 @theme {
+  --color-*: initial;             /* only the tokens below exist: no default palette */
   --color-canvas: #F6F7FB;        /* page background */
   --color-surface: #FFFFFF;       /* header, cards, tiles, inputs */
   --color-sunken: #EEF0F7;        /* table heads, code wells */
@@ -147,6 +148,28 @@
 
 /* Components (the catalogue of the web component document). Each is one class in the markup. */
 
+/* What every button, badge and alert of a kind shares, written once; each `ui-btn-*`,
+   `ui-badge-*` and `ui-alert-*` utility below adds its colours. */
+@layer components {
+  [class*="ui-btn-"] {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
+    @apply motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  [class*="ui-badge-"] {
+    @apply inline-flex items-center gap-1 rounded-full px-2 text-sm font-semibold;
+    & svg {
+      width: 1rem;
+      height: 1rem;
+    }
+  }
+  [class*="ui-alert-"] {
+    @apply flex gap-3 rounded-xl border p-4;
+    & > svg {
+      flex-shrink: 0;
+    }
+  }
+}
+
 @utility ui-page {
   @apply mx-auto w-full max-w-3xl px-4 py-8;
 }
@@ -170,19 +193,13 @@
 }
 
 @utility ui-btn-primary {
-  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
-  @apply bg-primary text-on-primary hover:bg-primary-hover motion-safe:transition-colors;
-  @apply disabled:cursor-not-allowed disabled:opacity-60;
+  @apply bg-primary text-on-primary hover:bg-primary-hover;
 }
 @utility ui-btn-secondary {
-  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
-  @apply border border-field bg-surface text-seal hover:bg-seal-tint motion-safe:transition-colors;
-  @apply disabled:cursor-not-allowed disabled:opacity-60;
+  @apply border border-field bg-surface text-seal hover:bg-seal-tint;
 }
 @utility ui-btn-danger {
-  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
-  @apply border border-danger bg-surface text-danger hover:bg-danger-bg motion-safe:transition-colors;
-  @apply disabled:cursor-not-allowed disabled:opacity-60;
+  @apply border border-danger bg-surface text-danger hover:bg-danger-bg;
 }
 @utility ui-btn-sm {
   @apply min-h-8 px-3 text-sm;
@@ -199,7 +216,18 @@
   @apply aria-[current=page]:border-seal aria-[current=page]:font-bold;
 }
 @utility ui-skip {
-  @apply sr-only text-seal focus:not-sr-only focus:absolute focus:m-2 focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2;
+  @apply sr-only text-seal;
+  &:focus {
+    position: absolute;
+    width: auto;
+    height: auto;
+    margin: 0.5rem;
+    padding: 0.5rem 1rem;
+    clip-path: none;
+    white-space: normal;
+    border-radius: 0.5rem;
+    background-color: var(--color-surface);
+  }
 }
 
 @utility ui-card {
@@ -266,59 +294,39 @@
 }
 
 @utility ui-badge-ok {
-  @apply inline-flex items-center gap-1 rounded-full bg-ok-bg px-2 text-sm font-semibold text-ok;
-  & svg {
-    width: 1rem;
-    height: 1rem;
-  }
+  @apply bg-ok-bg text-ok;
 }
 @utility ui-badge-warn {
-  @apply inline-flex items-center gap-1 rounded-full bg-warn-bg px-2 text-sm font-semibold text-warn;
-  & svg {
-    width: 1rem;
-    height: 1rem;
-  }
+  @apply bg-warn-bg text-warn;
 }
 @utility ui-badge-danger {
-  @apply inline-flex items-center gap-1 rounded-full bg-danger-bg px-2 text-sm font-semibold text-danger;
-  & svg {
-    width: 1rem;
-    height: 1rem;
-  }
+  @apply bg-danger-bg text-danger;
 }
 @utility ui-badge-neutral {
-  @apply inline-flex items-center gap-1 rounded-full bg-seal-tint px-2 text-sm font-semibold text-seal;
-  & svg {
-    width: 1rem;
-    height: 1rem;
-  }
+  @apply bg-seal-tint text-seal;
 }
 
 @utility ui-alert-ok {
-  @apply flex gap-3 rounded-xl border border-ok-line bg-ok-bg p-4 text-ink;
+  @apply border-ok-line bg-ok-bg text-ink;
   & > svg {
-    flex-shrink: 0;
     color: var(--color-ok);
   }
 }
 @utility ui-alert-warn {
-  @apply flex gap-3 rounded-xl border border-warn-line bg-warn-bg p-4 text-ink;
+  @apply border-warn-line bg-warn-bg text-ink;
   & > svg {
-    flex-shrink: 0;
     color: var(--color-warn);
   }
 }
 @utility ui-alert-danger {
-  @apply flex gap-3 rounded-xl border border-danger-line bg-danger-bg p-4 text-ink;
+  @apply border-danger-line bg-danger-bg text-ink;
   & > svg {
-    flex-shrink: 0;
     color: var(--color-danger);
   }
 }
 @utility ui-alert-info {
-  @apply flex gap-3 rounded-xl border border-line bg-seal-tint p-4 text-ink;
+  @apply border-line bg-seal-tint text-ink;
   & > svg {
-    flex-shrink: 0;
     color: var(--color-seal);
   }
 }

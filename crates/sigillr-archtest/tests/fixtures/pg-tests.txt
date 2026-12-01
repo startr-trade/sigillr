@@ -193,3 +193,4 @@ tls_client_auth_ignores_public_roots
 totp_row_delete_refused_while_passkeys_exist
 totp_secret_encrypted_outside_git
 userinfo_returns_only_sub
+signup_error_is_tied_to_the_field

@@ -337,21 +337,173 @@ fn templates() -> Vec<(PathBuf, String)> {
     files(&crate_dir().join("templates"), "html")
 }
 
-/// The class tokens of every `class="…"` attribute in `html`; askama code is kept as text, so
-/// the classes inside `{% if %}` branches are seen too.
+/// `value` with each askama expression, tag or comment replaced by a space.
+fn without_template_code(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let close = match rest.as_bytes().get(i + 1) {
+            Some(b'{') => "}}",
+            Some(b'%') => "%}",
+            Some(b'#') => "#}",
+            _ => {
+                out.push('{');
+                rest = &rest[i + 1..];
+                continue;
+            }
+        };
+        out.push(' ');
+        match rest[i + 2..].find(close) {
+            Some(j) => rest = &rest[i + 2 + j + close.len()..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The class tokens of every `class="…"` attribute in `html`; the classes in each branch of
+/// an askama `{% if %}` are all kept, the askama code itself left out.
 fn class_tokens(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(i) = rest.find("class=\"") {
         rest = &rest[i + 7..];
-        let end = rest.find('"').unwrap_or(rest.len());
+        let end = value_end(rest);
         out.extend(
-            rest[..end]
+            without_template_code(&rest[..end])
                 .split_whitespace()
-                .filter(|t| !t.contains(['{', '}', '%']))
                 .map(str::to_owned),
         );
         rest = &rest[end..];
+    }
+    out
+}
+
+/// The end of an attribute value that starts at `rest`: the first `"` outside askama code.
+fn value_end(rest: &str) -> usize {
+    let mut k = 0;
+    while k < rest.len() {
+        let r = &rest[k..];
+        if r.starts_with("{%") || r.starts_with("{{") {
+            let close = if r.starts_with("{%") { "%}" } else { "}}" };
+            k += r.find(close).map_or(r.len(), |j| j + 2);
+        } else if r.starts_with('"') {
+            return k;
+        } else {
+            k += r.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    rest.len()
+}
+
+/// One element of a template: its tag, its raw attributes, its classes, its parent and the
+/// text directly after its start tag.
+#[derive(Debug)]
+struct El {
+    tag: String,
+    attrs: String,
+    classes: Vec<String>,
+    parent: Option<usize>,
+    text: String,
+}
+
+impl El {
+    /// The value of the attribute `name`, askama code kept.
+    fn attr(&self, name: &str) -> Option<&str> {
+        let needle = format!(" {name}=\"");
+        let i = self.attrs.find(&needle)? + needle.len();
+        let rest = &self.attrs[i..];
+        Some(&rest[..value_end(rest)])
+    }
+    fn has(&self, class: &str) -> bool {
+        self.classes.iter().any(|c| c == class)
+    }
+}
+
+const VOID: [&str; 9] = [
+    "input", "br", "img", "meta", "link", "hr", "source", "area", "wbr",
+];
+
+/// The elements of `html`, with their nesting; askama code is skipped, both branches of an
+/// `{% if %}` are read as written.
+fn elements(html: &str) -> Vec<El> {
+    let mut out: Vec<El> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while let Some(i) = html[k..].find('<').map(|i| k + i) {
+        let rest = &html[i + 1..];
+        if let Some(close) = rest.strip_prefix('/') {
+            let name: String = close
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            if let Some(pos) = stack.iter().rposition(|e| out[*e].tag == name) {
+                stack.truncate(pos);
+            }
+            k = i + 2;
+            continue;
+        }
+        if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            k = i + 1;
+            continue;
+        }
+        let end = i + 1 + value_end_tag(rest);
+        let inner = &html[i + 1..end];
+        let tag: String = inner
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        let attrs = inner[tag.len()..].to_owned();
+        let classes = class_tokens(&attrs);
+        let text_end = html[end..].find('<').map_or(html.len(), |j| end + j);
+        let text = html.get(end + 1..text_end).unwrap_or("").to_owned();
+        out.push(El {
+            tag: tag.clone(),
+            attrs,
+            classes,
+            parent: stack.last().copied(),
+            text,
+        });
+        if !VOID.contains(&tag.as_str()) && !inner.ends_with('/') {
+            stack.push(out.len() - 1);
+        }
+        k = end;
+    }
+    out
+}
+
+/// The offset of a start tag's closing `>` in `rest` (which starts after `<`), skipping
+/// askama code.
+fn value_end_tag(rest: &str) -> usize {
+    let mut k = 0;
+    let mut quoted = false;
+    while k < rest.len() {
+        let r = &rest[k..];
+        if r.starts_with("{%") || r.starts_with("{{") {
+            let close = if r.starts_with("{%") { "%}" } else { "}}" };
+            k += r.find(close).map_or(r.len(), |j| j + 2);
+            continue;
+        }
+        let c = r.chars().next().unwrap();
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == '>' && !quoted {
+            return k;
+        }
+        k += c.len_utf8();
+    }
+    rest.len()
+}
+
+/// The ancestors of element `i`, nearest first, itself included.
+fn lineage(els: &[El], i: usize) -> Vec<usize> {
+    let mut out = vec![i];
+    let mut at = els[i].parent;
+    while let Some(p) = at {
+        out.push(p);
+        at = els[p].parent;
     }
     out
 }
@@ -448,10 +600,8 @@ fn all_classes() -> Vec<(String, String)> {
             out.push((path.display().to_string(), t));
         }
     }
-    for (name, body) in utilities(&without_comments(INPUT)) {
-        for t in applied(&body) {
-            out.push((name.clone(), t));
-        }
+    for t in applied(&without_comments(INPUT)) {
+        out.push(("input.css".to_owned(), t));
     }
     out
 }
@@ -857,4 +1007,633 @@ fn logo_sits_on_a_plate_in_both_themes() {
     );
     assert_ne!(night, INPUT);
     assert!(!plate_problems(&night, LAYOUT).is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-1, R-2 (templates), R-4, R-6, R-12
+// ---------------------------------------------------------------------------------------------
+
+/// The colour tokens of the Design's palette: the only colours a template may name.
+const TOKENS: [&str; 27] = [
+    "canvas",
+    "surface",
+    "sunken",
+    "line",
+    "field",
+    "ink",
+    "heading",
+    "muted",
+    "seal",
+    "seal-hover",
+    "on-seal",
+    "seal-tint",
+    "primary",
+    "primary-hover",
+    "on-primary",
+    "saffron",
+    "focus",
+    "plate",
+    "ok",
+    "ok-bg",
+    "ok-line",
+    "warn",
+    "warn-bg",
+    "warn-line",
+    "danger",
+    "danger-bg",
+    "danger-line",
+];
+
+/// The prefixes of a utility that may name a colour, longest first.
+const COLOUR_PREFIXES: [&str; 19] = [
+    "border-t-",
+    "border-b-",
+    "border-l-",
+    "border-r-",
+    "border-x-",
+    "border-y-",
+    "divide-x-",
+    "divide-y-",
+    "decoration-",
+    "outline-",
+    "divide-",
+    "border-",
+    "accent-",
+    "stroke-",
+    "text-",
+    "ring-",
+    "fill-",
+    "bg-",
+    "from-",
+];
+
+/// The suffixes after a colour prefix that name no colour.
+const NON_COLOUR: [&str; 40] = [
+    "xs",
+    "sm",
+    "base",
+    "md",
+    "lg",
+    "xl",
+    "2xl",
+    "3xl",
+    "4xl",
+    "5xl",
+    "6xl",
+    "7xl",
+    "8xl",
+    "9xl",
+    "x",
+    "y",
+    "t",
+    "r",
+    "b",
+    "l",
+    "left",
+    "center",
+    "right",
+    "justify",
+    "start",
+    "end",
+    "wrap",
+    "nowrap",
+    "balance",
+    "pretty",
+    "clip",
+    "ellipsis",
+    "solid",
+    "dashed",
+    "dotted",
+    "none",
+    "transparent",
+    "current",
+    "inherit",
+    "collapse",
+];
+
+/// The colour a class names, if it names one (`hover:bg-seal` → `seal`; `text-sm` → none).
+fn colour_of(class: &str) -> Option<&str> {
+    let (_, u) = split_variant(class);
+    let u = u.trim_start_matches('!');
+    let prefix = COLOUR_PREFIXES.iter().find(|p| u.starts_with(**p))?;
+    let suffix = &u[prefix.len()..];
+    let suffix = suffix.split('/').next().unwrap_or(suffix);
+    let non_colour = NON_COLOUR.contains(&suffix)
+        || suffix == "separate"
+        || suffix.starts_with('[')
+        || suffix.starts_with("offset-")
+        || suffix.parse::<u32>().is_ok_and(|n| n <= 8);
+    (!non_colour).then_some(suffix)
+}
+
+/// The string literals of a Rust source (plain and raw), roughly: enough to find class strings.
+fn string_literals(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let b = src.as_bytes();
+    let mut k = 0;
+    while k < b.len() {
+        if src[k..].starts_with("r#\"") {
+            let end = src[k + 3..].find("\"#").map_or(src.len(), |j| k + 3 + j);
+            out.push(src[k + 3..end].to_owned());
+            k = end + 2;
+        } else if b[k] == b'"' && (k == 0 || b[k - 1] != b'\'') {
+            let mut j = k + 1;
+            while j < b.len() && b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            out.push(src[k + 1..j.min(b.len())].replace("\\\"", "\""));
+            k = j + 1;
+        } else if b[k] == b'/' && b.get(k + 1) == Some(&b'/') {
+            k = src[k..].find('\n').map_or(b.len(), |j| k + j);
+        } else {
+            k += 1;
+        }
+    }
+    out
+}
+
+/// The class strings a Rust source holds: the values of `class="…"` in its literals, and the
+/// literals made only of class-like words with a component or colour class among them.
+fn rs_classes(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for lit in string_literals(src) {
+        if lit.contains("class=\"") {
+            out.extend(class_tokens(&lit));
+            continue;
+        }
+        let words: Vec<&str> = lit.split_whitespace().collect();
+        let class_like = !words.is_empty()
+            && words.iter().all(|w| {
+                w.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || "-:[]&_=./!".contains(c)
+                })
+            });
+        if class_like
+            && words
+                .iter()
+                .any(|w| w.starts_with("ui-") || colour_of(w).is_some())
+        {
+            out.extend(words.iter().map(|w| (*w).to_owned()));
+        }
+    }
+    out
+}
+
+/// The colour classes of `classes` that name no token.
+fn foreign_colours<'a>(classes: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    classes
+        .into_iter()
+        .filter(|c| colour_of(c).is_some_and(|t| !TOKENS.contains(&t)))
+        .cloned()
+        .collect()
+}
+
+/// R-1: the theme declares only the palette's tokens and removes Tailwind's default colours;
+/// no template and no class string of the crate's code names another colour.
+#[test]
+fn theme_has_only_brand_tokens() {
+    let css = without_comments(INPUT);
+    let theme = block(&css, "@theme").unwrap();
+    assert!(
+        theme.contains("--color-*: initial;"),
+        "the default colours are removed"
+    );
+    let declared = light(&css);
+    let names: Vec<&String> = declared.keys().collect();
+    for n in &names {
+        assert!(
+            TOKENS.contains(&n.as_str()),
+            "--color-{n} is not a token of the palette"
+        );
+    }
+    assert_eq!(names.len(), TOKENS.len());
+    let mut found = Vec::new();
+    for (path, html) in templates() {
+        for c in foreign_colours(&class_tokens(&html)) {
+            found.push(format!("{}: {c}", path.display()));
+        }
+    }
+    let mut rs = 0;
+    for (path, src) in files(&crate_dir().join("src"), "rs") {
+        let classes = rs_classes(&src);
+        rs += usize::from(!classes.is_empty());
+        for c in foreign_colours(&classes) {
+            found.push(format!("{}: {c}", path.display()));
+        }
+    }
+    assert!(rs >= 2, "class strings found in {rs} source files");
+    assert!(found.is_empty(), "{found:#?}");
+    // the check itself
+    let probe = class_tokens(
+        r#"<p class="text-gray-500 text-foo text-sm text-seal border-t-4 hover:bg-primary-hover">"#,
+    );
+    assert_eq!(foreign_colours(&probe), ["text-gray-500", "text-foo"]);
+    assert_eq!(
+        foreign_colours(&rs_classes(
+            r#"const X: &str = "rounded-full border-2 border-amber-600";"#
+        )),
+        ["border-amber-600"]
+    );
+}
+
+/// The background tokens a component sets unconditionally, and the text tokens it sets.
+fn component_colours() -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+    let css = without_comments(INPUT);
+    let tokens = light(&css);
+    utilities(&css)
+        .into_iter()
+        .map(|(name, body)| {
+            let s = sets(&body, &tokens);
+            let bg = if s.base_bg { s.bg } else { Vec::new() };
+            (name, (bg, s.text))
+        })
+        .collect()
+}
+
+/// Every text and control-border pair of one template, resolved against the nearest own or
+/// ancestor background (a `bg-` class or a component's), else the page backgrounds.
+fn template_pairs(html: &str, comps: &BTreeMap<String, (Vec<String>, Vec<String>)>) -> Vec<Pair> {
+    let els = elements(html);
+    let bg_of = |e: &El| -> Vec<String> {
+        let mut out = Vec::new();
+        for c in &e.classes {
+            let (variant, u) = split_variant(c);
+            if !variant.is_empty() {
+                continue;
+            }
+            if let Some(t) = u.strip_prefix("bg-").filter(|t| TOKENS.contains(t)) {
+                out.push(t.to_owned());
+            }
+            if let Some((bg, _)) = comps.get(u) {
+                out.extend(bg.iter().cloned());
+            }
+        }
+        out
+    };
+    let mut pairs = Vec::new();
+    for i in 0..els.len() {
+        let e = &els[i];
+        let bgs = lineage(&els, i)
+            .into_iter()
+            .map(|a| bg_of(&els[a]))
+            .find(|b| !b.is_empty())
+            .unwrap_or_else(|| PAGE_BGS.iter().map(|b| (*b).to_owned()).collect());
+        let mut texts = Vec::new();
+        let mut borders = Vec::new();
+        for c in &e.classes {
+            let (variant, u) = split_variant(c);
+            if !variant.is_empty() {
+                continue;
+            }
+            if let Some(t) = u.strip_prefix("text-").filter(|t| TOKENS.contains(t)) {
+                texts.push(t.to_owned());
+            }
+            if let Some(t) = u.strip_prefix("border-").filter(|t| TOKENS.contains(t)) {
+                borders.push(t.to_owned());
+            }
+            if let Some((_, text)) = comps.get(u) {
+                texts.extend(text.iter().cloned());
+            }
+        }
+        let control = matches!(e.tag.as_str(), "input" | "select" | "textarea" | "button")
+            || e.classes
+                .iter()
+                .any(|c| c.starts_with("ui-btn-") || c == "ui-control");
+        for t in &texts {
+            for b in &bgs {
+                pairs.push((
+                    t.clone(),
+                    b.clone(),
+                    4.5,
+                    format!("<{} class=…{t}…> on {b}", e.tag),
+                ));
+            }
+        }
+        if control {
+            for t in &borders {
+                for b in &bgs {
+                    pairs.push((
+                        t.clone(),
+                        b.clone(),
+                        3.0,
+                        format!("<{}> border {t} on {b}", e.tag),
+                    ));
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// R-2: every text colour a template sets meets 4.5:1, and every control border it sets
+/// 3:1, against the background it actually sits on, in both themes.
+#[test]
+fn template_colour_pairs_meet_wcag_aa() {
+    let css = without_comments(INPUT);
+    let light = light(&css);
+    let (dark, _) = dark_blocks(&css);
+    let comps = component_colours();
+    let check = |html: &str| {
+        let pairs = template_pairs(html, &comps);
+        let mut f = failures(&pairs, "light", &light);
+        f.extend(failures(&pairs, "dark", &dark));
+        (pairs.len(), f)
+    };
+    let mut total = 0;
+    let mut found = Vec::new();
+    for (path, html) in templates() {
+        let (n, f) = check(&html);
+        total += n;
+        found.extend(f.into_iter().map(|f| format!("{}: {f}", path.display())));
+    }
+    assert!(total > 200, "{total}");
+    assert!(found.is_empty(), "{found:#?}");
+    // the check itself: a faint text inside a warning tile, a hint inside an alert
+    assert!(
+        !check(r#"<li class="ui-tile ui-tile-warn"><p class="text-line">x</p></li>"#)
+            .1
+            .is_empty()
+    );
+    let (n, f) = check(r#"<div class="ui-alert-warn"><p class="ui-hint">x</p></div>"#);
+    assert!(f.is_empty() && n > 0);
+}
+
+/// The labelling problems of one template.
+fn label_problems(html: &str) -> Vec<String> {
+    let els = elements(html);
+    let mut out = Vec::new();
+    let fors: Vec<&str> = els
+        .iter()
+        .filter(|e| e.tag == "label")
+        .filter_map(|e| e.attr("for"))
+        .collect();
+    let described: String = els
+        .iter()
+        .filter_map(|e| e.attr("aria-describedby"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (i, e) in els.iter().enumerate() {
+        let field = matches!(e.tag.as_str(), "select" | "textarea")
+            || (e.tag == "input" && e.attr("type") != Some("hidden"));
+        if field {
+            let by_for = e.attr("id").is_some_and(|id| fors.contains(&id));
+            let inside = lineage(&els, i).iter().any(|a| els[*a].tag == "label");
+            if !by_for && !inside {
+                out.push(format!(
+                    "<{} name={:?}> has no label",
+                    e.tag,
+                    e.attr("name")
+                ));
+            }
+        }
+        if e.has("ui-hint")
+            && let Some(id) = e.attr("id")
+            && !without_template_code(&described)
+                .split_whitespace()
+                .any(|d| d == id)
+        {
+            out.push(format!("the hint {id} is not tied to a field"));
+        }
+    }
+    if html.contains(r#"id="form-error""#) {
+        let tied = els.iter().any(|e| {
+            e.attrs
+                .contains(r#"{% if error.is_some() %} aria-invalid="true"{% endif %}"#)
+                && e.attr("aria-describedby")
+                    .is_some_and(|d| d.contains("form-error"))
+        });
+        if !tied {
+            out.push("the error is not tied to a field".into());
+        }
+    }
+    out
+}
+
+/// R-4: every control has a label, every hint with an id is tied to its field, and a form
+/// that shows an error marks its fields invalid and ties the error to them.
+#[test]
+fn form_fields_are_labelled_and_described() {
+    let mut found = Vec::new();
+    let mut fields = 0;
+    for (path, html) in templates() {
+        fields += html.matches("<input").count() + html.matches("<textarea").count();
+        for p in label_problems(&html) {
+            found.push(format!("{}: {p}", path.display()));
+        }
+    }
+    assert!(fields > 30, "{fields}");
+    assert!(found.is_empty(), "{found:#?}");
+    // the check itself: the User ID label loses its `for`
+    let signup = include_str!("../templates/signup.html");
+    let broken = signup.replacen(
+        r#"<label for="user_id" class="ui-label">"#,
+        r#"<label class="ui-label">"#,
+        1,
+    );
+    assert_ne!(broken, signup);
+    assert!(!label_problems(&broken).is_empty());
+}
+
+/// The reflow problems of one template or component.
+fn reflow_problems(html: &str) -> Vec<String> {
+    let els = elements(html);
+    let mut out = Vec::new();
+    for (i, e) in els.iter().enumerate() {
+        for c in &e.classes {
+            let (_, u) = split_variant(c);
+            let width = u.strip_prefix("w-").or_else(|| u.strip_prefix("min-w-"));
+            let px = width.and_then(|w| {
+                if let Some(arb) = w.strip_prefix('[').and_then(|w| w.strip_suffix(']')) {
+                    arb.strip_suffix("px")
+                        .and_then(|n| n.parse::<f64>().ok())
+                        .or_else(|| {
+                            arb.strip_suffix("rem")
+                                .and_then(|n| n.parse::<f64>().ok())
+                                .map(|r| r * 16.0)
+                        })
+                } else {
+                    w.parse::<f64>().ok().map(|n| n * 4.0)
+                }
+            });
+            if px.is_some_and(|px| px >= 288.0) && !e.has("max-w-full") {
+                out.push(format!(
+                    "<{} class=…{c}…> is wider than 320 px allows",
+                    e.tag
+                ));
+            }
+        }
+        if e.tag == "table" {
+            let wrap = e.parent.map(|p| &els[p]).filter(|p| {
+                p.has("ui-table-wrap")
+                    && p.attr("tabindex") == Some("0")
+                    && p.attr("role") == Some("region")
+                    && p.attr("aria-label").is_some()
+            });
+            if wrap.is_none() {
+                out.push("a table outside a labelled, focusable ui-table-wrap region".into());
+            }
+        }
+        let shows_full = ["fingerprint }}", "full }}", "fingerprint_full }}"]
+            .iter()
+            .any(|v| e.text.trim_end().ends_with(v) && e.text.trim_start().starts_with("{{"));
+        if shows_full && e.tag != "a" && !lineage(&els, i).iter().any(|a| els[*a].has("break-all"))
+        {
+            out.push(format!(
+                "<{}>{}: a fingerprint without break-all",
+                e.tag, e.text
+            ));
+        }
+    }
+    out
+}
+
+/// R-6: nothing is wider than a 320 px window allows; a table scrolls in its own labelled,
+/// focusable region; a full fingerprint breaks anywhere.
+#[test]
+fn pages_reflow_at_320() {
+    let mut found = Vec::new();
+    for (path, html) in templates() {
+        for p in reflow_problems(&html) {
+            found.push(format!("{}: {p}", path.display()));
+        }
+    }
+    let css = without_comments(INPUT);
+    let applied_html = format!("<div class=\"{}\"></div>", applied(&css).join(" "));
+    found.extend(reflow_problems(&applied_html));
+    assert!(found.is_empty(), "{found:#?}");
+    // the checks themselves
+    assert!(!reflow_problems("<div><table><tr><td>x</td></tr></table></div>").is_empty());
+    assert!(!reflow_problems(r#"<div class="w-96">x</div>"#).is_empty());
+    assert!(!reflow_problems(r#"<div class="min-w-[400px]">x</div>"#).is_empty());
+    assert!(!reflow_problems("<code class=\"font-mono\">{{ k.fingerprint }}</code>").is_empty());
+    assert!(reflow_problems(r#"<div class="ui-table-wrap" tabindex="0" role="region" aria-label="x"><table></table></div>"#).is_empty());
+}
+
+/// The `@apply` classes of the rule or utility whose header starts with `header`.
+fn rule_classes(css: &str, header: &str) -> Vec<String> {
+    block(css, header).map(applied).unwrap_or_default()
+}
+
+/// The target-size problems of a theme input and a set of templates.
+fn target_problems(input: &str, pages: &[(PathBuf, String)]) -> Vec<String> {
+    let css = without_comments(input);
+    let mut out = Vec::new();
+    for (header, want) in [
+        ("[class*=\"ui-btn-\"]", "min-h-10"),
+        ("@utility ui-btn-sm", "min-h-8"),
+        ("@utility ui-check", "min-h-11"),
+        ("@utility ui-theme-switch", "[&_button]:min-h-8"),
+    ] {
+        if !rule_classes(&css, header).iter().any(|c| c == want) {
+            out.push(format!("{header} lacks {want}"));
+        }
+    }
+    for (path, html) in pages {
+        let els = elements(html);
+        for (i, e) in els.iter().enumerate() {
+            let up = lineage(&els, i);
+            let button =
+                e.tag == "button" || (e.tag == "input" && e.attr("type") == Some("submit"));
+            if button
+                && !e.classes.iter().any(|c| c.starts_with("ui-btn-"))
+                && !up.iter().any(|a| els[*a].has("ui-theme-switch"))
+            {
+                out.push(format!("{}: a button without ui-btn-*", path.display()));
+            }
+            let choice = e.tag == "input" && matches!(e.attr("type"), Some("radio" | "checkbox"));
+            if choice
+                && !up
+                    .iter()
+                    .any(|a| els[*a].tag == "label" && els[*a].has("ui-check"))
+            {
+                out.push(format!(
+                    "{}: a radio or checkbox outside a ui-check label",
+                    path.display()
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// R-6: buttons are at least 40 px high (32 px small), option rows 44 px, the theme switch's
+/// buttons 32 px, and every button and option uses those components.
+#[test]
+fn controls_meet_target_size() {
+    let pages = templates();
+    let found = target_problems(INPUT, &pages);
+    assert!(found.is_empty(), "{found:#?}");
+    // the checks themselves
+    let bare = vec![(
+        PathBuf::from("probe.html"),
+        r#"<button class="rounded-md">x</button>"#.to_owned(),
+    )];
+    assert!(!target_problems(INPUT, &bare).is_empty());
+    let small = INPUT.replacen(
+        "@apply min-h-8 px-3 text-sm;",
+        "@apply min-h-6 px-3 text-sm;",
+        1,
+    );
+    assert_ne!(small, INPUT);
+    assert!(!target_problems(&small, &[]).is_empty());
+}
+
+/// The problems of one template against the shared components.
+fn component_problems(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for copy in [
+        "rounded-md bg-seal",
+        "border border-red-300 bg-red-50",
+        "rounded-md border border-field px-3",
+    ] {
+        if html.contains(copy) {
+            out.push(format!("a copy of {copy}"));
+        }
+    }
+    let els = elements(html);
+    for (i, e) in els.iter().enumerate() {
+        let ui = e.classes.iter().any(|c| c.starts_with("ui-"));
+        let up = lineage(&els, i);
+        let in_ui_label = up.iter().any(|a| {
+            els[*a].tag == "label" && els[*a].classes.iter().any(|c| c.starts_with("ui-"))
+        });
+        let in_switch = up.iter().any(|a| els[*a].has("ui-theme-switch"));
+        let control = matches!(e.tag.as_str(), "button" | "select" | "textarea")
+            || (e.tag == "input" && e.attr("type") != Some("hidden"));
+        if control && !ui && !in_ui_label && !in_switch {
+            out.push(format!(
+                "<{} name={:?}> without a ui-* class",
+                e.tag,
+                e.attr("name")
+            ));
+        }
+        if matches!(e.attr("role"), Some("alert" | "status"))
+            && !e.classes.iter().any(|c| c.starts_with("ui-alert-"))
+        {
+            out.push(format!(
+                "<{} role={:?}> is not a ui-alert-*",
+                e.tag,
+                e.attr("role")
+            ));
+        }
+    }
+    out
+}
+
+/// R-12: pages are built from the shared components, not from copies of their classes.
+#[test]
+fn pages_use_shared_components() {
+    let mut found = Vec::new();
+    for (path, html) in templates() {
+        for p in component_problems(&html) {
+            found.push(format!("{}: {p}", path.display()));
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+    // the checks themselves
+    assert!(
+        !component_problems(r#"<button class="rounded-md bg-seal px-4">x</button>"#).is_empty()
+    );
+    assert!(!component_problems(r#"<p class="mt-4" role="alert">x</p>"#).is_empty());
+    assert!(component_problems(r#"<p class="ui-alert-danger" role="alert">x</p>"#).is_empty());
 }
