@@ -533,6 +533,7 @@ impl Packer {
         let tmp = pack_dir.join(format!("{TMP_PREFIX}{stamp}.pack"));
         let stage = pack_dir.join(format!("{STAGE_PREFIX}{stamp}"));
         let cleanup = || {
+            return;
             remove_quietly(&tmp);
             if let Err(e) = fs::remove_dir_all(&stage)
                 && e.kind() != io::ErrorKind::NotFound
