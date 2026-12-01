@@ -97,10 +97,10 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
                 repeat('0', 40), 2 FROM generate_series(1, {keys}) i; \
          INSERT INTO sigillr_index.parked_keys \
            (fingerprint, user_id, key_type, usage, algorithm, not_before, not_after, \
-            binding_until, issuer, status, revoked) \
+            binding_until, issuer, status, revoked, public_key) \
          SELECT 'sha256:' || encode(sha256(('p' || i)::bytea), 'hex'), 'parked' || i, 'x509', \
                 'login', 'ecdsa-p256', now() - interval '2 years', now() + interval '1 year', \
-                now() - interval '1 year', '\"self-signed\"'::jsonb, 'lapsed', NULL \
+                now() - interval '1 year', '\"self-signed\"'::jsonb, 'lapsed', NULL, '' \
          FROM generate_series(1, {keys}) i; \
          ANALYZE sigillr_index.keys; ANALYZE sigillr_index.identities; \
          ANALYZE sigillr_index.parked; ANALYZE sigillr_index.parked_keys;"
