@@ -318,17 +318,49 @@ fn pack_stores_path_deltas() {
     let packs = packs(tr.path());
     assert_eq!(packs.len(), 1, "{packs:?}");
     let shapes = shapes(&packs[0].with_extension("idx"));
-    let trees: Vec<&Shape> = shapes.values().filter(|s| s.kind == "tree").collect();
-    let deltas = trees.iter().filter(|s| s.delta).count();
-    assert!(
-        deltas * 2 > trees.len(),
-        "{deltas} of {} trees are deltas",
-        trees.len()
-    );
     let deepest = shapes.values().map(|s| s.depth).max().unwrap_or(0);
     assert!(deepest <= 50, "a chain {deepest} deep");
     let repo = gix::open_opts(tr.path(), gix::open::Options::isolated()).unwrap();
     let head = repo.find_reference(MAIN).unwrap().id().detach();
+    // Most new trees of a registration (its bucket, identity, keys and ops trees) have no
+    // earlier version at 300 identities, so they are counted by bytes: more than half the tree
+    // bytes are stored as deltas.
+    let (mut tree_bytes, mut delta_bytes, mut trees, mut deltas) = (0usize, 0usize, 0, 0);
+    for (id, s) in &shapes {
+        if s.kind == "tree" {
+            let n = repo.find_object(*id).unwrap().data.len();
+            tree_bytes += n;
+            trees += 1;
+            if s.delta {
+                delta_bytes += n;
+                deltas += 1;
+            }
+        }
+    }
+    println!("{deltas} of {trees} trees, {delta_bytes} of {tree_bytes} tree bytes, are deltas");
+    assert!(
+        delta_bytes * 2 > tree_bytes,
+        "{delta_bytes} of {tree_bytes} tree bytes are deltas"
+    );
+    // Every replaced version of the `identities` and `fingerprints` trees, once they hold ten
+    // entries, is a delta against the version that replaced it.
+    let commits = chain(&repo, head);
+    for (i, (_, root)) in commits.iter().enumerate().skip(1) {
+        if i + 12 > commits.len() {
+            break;
+        }
+        for e in repo.find_tree(*root).unwrap().iter() {
+            let e = e.unwrap();
+            if e.filename() == "identities" || e.filename() == "fingerprints" {
+                let s = shapes.get(&e.oid().to_owned()).expect("in the pack");
+                assert!(
+                    s.delta,
+                    "{} of commit {i} from the head is full",
+                    e.filename()
+                );
+            }
+        }
+    }
     let root = repo.find_commit(head).unwrap().tree_id().unwrap().detach();
     let identities = repo
         .find_tree(root)
