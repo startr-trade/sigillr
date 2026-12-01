@@ -14,6 +14,7 @@ use sigillr_model::{
 };
 use sigillr_pki::PresentedChain;
 use sigillr_store::{Register, layout};
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use support::client::csrf_for;
 use support::{CertClient, TestCa, TestServer};
 
@@ -442,30 +443,34 @@ async fn retire_commits_tombstone_without_rewrite() {
         Some("Quiet Heron")
     );
     assert_eq!(old.tags, ["geo:IN", "rust"]);
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(server.repo())
-        .args([
-            "merge-base",
-            "--is-ancestor",
-            &before.to_string(),
-            &after.to_string(),
-        ])
-        .status()
-        .expect("git");
+    let out = run_tool(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(server.repo())
+            .args([
+                "merge-base",
+                "--is-ancestor",
+                &before.to_string(),
+                &after.to_string(),
+            ]),
+        TOOL_TIMEOUT,
+    )
+    .expect("git");
     assert!(
-        out.success(),
+        out.status.success(),
         "the previous head is an ancestor of the new head"
     );
-    let shown = std::process::Command::new("git")
-        .arg("-C")
-        .arg(server.repo())
-        .args([
-            "show",
-            &format!("{before}:{}", layout::identity_file(&alice)),
-        ])
-        .output()
-        .expect("git show");
+    let shown = run_tool(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(server.repo())
+            .args([
+                "show",
+                &format!("{before}:{}", layout::identity_file(&alice)),
+            ]),
+        TOOL_TIMEOUT,
+    )
+    .expect("git show");
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
         text.contains("Quiet Heron") && text.contains("rust"),
