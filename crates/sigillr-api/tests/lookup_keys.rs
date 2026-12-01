@@ -16,21 +16,11 @@ use sigillr_model::{
     Pseudonym, UserId,
 };
 use sigillr_store::Register;
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
 use time::OffsetDateTime;
 use tower::ServiceExt;
-
-struct Ready;
-
-#[sigillr_api::health::async_trait]
-impl sigillr_api::health::ReadinessSource for Ready {
-    async fn readiness(&self) -> sigillr_api::health::Readiness {
-        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
-    }
-}
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
@@ -90,17 +80,15 @@ async fn lookup_resolves_ssh_keys() {
         .expect("connect");
     let reg = tr.registry();
     ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
-    let app = router(ApiState {
-        index: ix.clone(),
-        reader: reg.reader().clone(),
-        cache_max_age: Duration::from_secs(60),
-        catchup_timeout: Duration::from_secs(2),
-        metrics: Metrics::noop(),
-        readiness: std::sync::Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
 
     let c = reg
         .register(
