@@ -22,6 +22,7 @@ pub mod key_ticket;
 pub mod login;
 pub mod moderation;
 pub mod notice;
+pub mod orgs;
 pub mod passkey;
 pub mod publish;
 pub mod recovery;
@@ -79,6 +80,8 @@ pub struct AccountConfig {
     pub signing_keys: signing_keys::SigningKeysConfig,
     /// How long reports, appeals and allowances are kept (FEAT-048).
     pub moderation: moderation::ModerationConfig,
+    /// Organisation invitations and invite codes (FEAT-046).
+    pub orgs: orgs::OrgConfig,
 }
 
 impl Default for AccountConfig {
@@ -91,6 +94,7 @@ impl Default for AccountConfig {
             passkey: PasskeyConfig::default(),
             signing_keys: signing_keys::SigningKeysConfig::default(),
             moderation: moderation::ModerationConfig::default(),
+            orgs: orgs::OrgConfig::default(),
         }
     }
 }

@@ -216,6 +216,11 @@ pub static SETTINGS: &[Setting] = &[
     s("decided reports kept (days)", "SIGILLR_REPORT_RETENTION_DAYS", Kind::Count, Value("90"), false, "FEAT-048"),
     s("decided appeals kept (days)", "SIGILLR_APPEAL_RETENTION_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
     s("unused name allowances kept (days)", "SIGILLR_ALLOWANCE_DAYS", Kind::Count, Value("30"), false, "FEAT-048"),
+    s("organisation invitation lifetime (days)", "SIGILLR_ORG_INVITE_TTL_DAYS", Kind::Count, Value("14"), false, "FEAT-046"),
+    s("members per organisation", "SIGILLR_ORG_MAX_MEMBERS", Kind::Count, Value("1000"), false, "FEAT-046"),
+    s("organisation invitations per organisation a day", "SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", Kind::Count, Value("50"), false, "FEAT-046"),
+    s("organisation code lifetime (days)", "SIGILLR_ORG_CODE_TTL_DAYS", Kind::Count, Value("14"), false, "FEAT-046"),
+    s("organisation codes per identity in 30 days", "SIGILLR_ORG_CODES_PER_IDENTITY", Kind::Count, Value("5"), false, "FEAT-046"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

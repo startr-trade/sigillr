@@ -287,6 +287,8 @@ pub struct Config {
     pub limits: sigillr_api::ratelimit::RateLimitConfig,
     /// How long reports, appeals and allowances are kept (FEAT-048).
     pub moderation: sigillr_account::moderation::ModerationConfig,
+    /// Organisation invitations and codes (FEAT-046).
+    pub orgs: sigillr_account::orgs::OrgConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -394,12 +396,6 @@ impl Raw {
     }
 }
 
-/// The organisation-invite limit until its own setting (FEAT-046) sets it: 50 a day.
-const INVITE_LIMIT: sigillr_api::ratelimit::Limit = sigillr_api::ratelimit::Limit {
-    max: 50,
-    window: Duration::from_secs(86_400),
-};
-
 fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     use sigillr_api::ratelimit::{Class, RateLimitConfig, parse_limit};
     let limit =
@@ -420,19 +416,42 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let v4 = prefix(raw, "SIGILLR_LIMIT_V4_PREFIX", 32);
     let v6 = prefix(raw, "SIGILLR_LIMIT_V6_PREFIX", 128);
     let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
+    // Organisation invitations, per organisation a day (FEAT-046); `count` refuses 0.
+    let invites = raw.parse("SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", parse::count);
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
-            (Class::Invite, INVITE_LIMIT),
+            (
+                Class::Invite,
+                sigillr_api::ratelimit::Limit {
+                    max: invites?,
+                    window: Duration::from_secs(86_400),
+                },
+            ),
         ]
         .into_iter()
         .collect(),
         v4_prefix: v4?,
         v6_prefix: v6?,
         max_entries: usize::try_from(max_entries?).unwrap_or(usize::MAX),
+    })
+}
+
+/// The organisation settings (FEAT-046); the invitations a day go to the limiter instead.
+fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
+    let days = |n: u32| time::Duration::days(i64::from(n));
+    let invite_ttl = raw.parse("SIGILLR_ORG_INVITE_TTL_DAYS", parse::count);
+    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", parse::count);
+    let code_ttl = raw.parse("SIGILLR_ORG_CODE_TTL_DAYS", parse::count);
+    let codes = raw.parse("SIGILLR_ORG_CODES_PER_IDENTITY", parse::count);
+    Some(sigillr_account::orgs::OrgConfig {
+        invite_ttl: days(invite_ttl?),
+        max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
+        code_ttl: days(code_ttl?),
+        codes_per_window: codes?,
     })
 }
 
@@ -1012,6 +1031,7 @@ impl Config {
         let logout_private = raw.parse("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", parse::boolean);
         let limits = limits(raw);
         let moderation = moderation(raw);
+        let orgs = orgs(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1146,6 +1166,7 @@ impl Config {
             },
             limits: limits?,
             moderation: moderation?,
+            orgs: orgs?,
             public_origin,
             unknown,
             sources,

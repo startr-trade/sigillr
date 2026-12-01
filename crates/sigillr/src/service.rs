@@ -512,6 +512,7 @@ impl Service {
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
                 signing_keys: signing_keys_config(&config.web, &config.public_origin),
                 moderation: config.moderation.clone(),
+                orgs: config.orgs.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
