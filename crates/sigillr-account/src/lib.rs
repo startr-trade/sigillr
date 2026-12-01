@@ -18,6 +18,7 @@ use time::Duration;
 pub mod ca_revocation;
 pub mod factor_policy;
 pub mod jobs;
+pub mod key_revocation;
 pub mod key_ticket;
 pub mod login;
 pub mod moderation;

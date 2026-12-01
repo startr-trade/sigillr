@@ -11,7 +11,7 @@ use sigillr_model::{
     By, CommitId, IdentityStatus, KeyStatus, OpKind, OpSeq, Proofing, UserId, from_yaml,
 };
 use sigillr_store::sign::{AllowedSigners, COMMIT_NAMESPACE, OP_NAMESPACE, Signer, split_commit};
-use sigillr_store::{MAIN, Reader, Registry, StoreError, layout};
+use sigillr_store::{MAIN, Reader, Registry, StoreError, layout, revoke_in};
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_n, register_request, user_id};
 use sigillr_testkit::keys::{Alg, new_key};
@@ -456,6 +456,67 @@ fn registry_open_refuses_second_writer() {
     let second = Registry::open(tr.config()).unwrap();
     drop(second);
     tr.reopen().unwrap();
+}
+
+/// FEAT-030: `revoke_in` is the body of `Registry::revoke_key`; a revoke through either gives
+/// byte-equal key records and op details.
+#[test]
+fn revoke_in_matches_registry_revoke_key() {
+    let req = register_request(1, NOW);
+    let (alice, fp) = (req.user_id.clone(), req.key.fingerprint);
+    let later = NOW + time::Duration::hours(1);
+    let (a, b) = (TempRegistry::new(), TempRegistry::new());
+    a.registry().register(req.clone(), NOW).unwrap();
+    b.registry().register(req, NOW).unwrap();
+    let ca = a
+        .registry()
+        .revoke_key(&alice, &fp, By::User, "user", Some(&fp), later)
+        .unwrap();
+    let cb = b
+        .registry()
+        .commit(&alice, later, |e| {
+            revoke_in(e, &fp, By::User, "user", Some(&fp)).map(|_| ())
+        })
+        .unwrap();
+    let dir_a = a
+        .registry()
+        .reader()
+        .snapshot(ca.commit)
+        .unwrap()
+        .identity(&alice)
+        .unwrap()
+        .unwrap();
+    let dir_b = b
+        .registry()
+        .reader()
+        .snapshot(cb.commit)
+        .unwrap()
+        .identity(&alice)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sigillr_model::to_yaml(&dir_a.keys[0]),
+        sigillr_model::to_yaml(&dir_b.keys[0])
+    );
+    let (op_a, op_b) = (dir_a.ops.last().unwrap(), dir_b.ops.last().unwrap());
+    assert_eq!(
+        (&op_a.op, op_a.seq, op_a.by, op_a.key),
+        (&op_b.op, op_b.seq, op_b.by, op_b.key)
+    );
+    assert_eq!(
+        sigillr_model::to_yaml(&op_a.detail),
+        sigillr_model::to_yaml(&op_b.detail)
+    );
+    // the same refusals
+    let again = b.registry().commit(&alice, later, |e| {
+        revoke_in(e, &fp, By::User, "user", None).map(|_| ())
+    });
+    assert!(matches!(again, Err(StoreError::KeyAlreadyRevoked)));
+    let other = new_key(Alg::Ed25519, NOW).fingerprint;
+    let unknown = b.registry().commit(&alice, later, |e| {
+        revoke_in(e, &other, By::User, "user", None).map(|_| ())
+    });
+    assert!(matches!(unknown, Err(StoreError::UnknownKey(f)) if f == other));
 }
 
 #[test]

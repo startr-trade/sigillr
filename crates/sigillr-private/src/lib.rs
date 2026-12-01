@@ -34,6 +34,7 @@ mod moderation;
 mod oidc_clients;
 mod op_outbox;
 mod passkeys;
+mod pending_key_revocations;
 mod purge;
 mod pushed_requests;
 mod refresh;
@@ -67,6 +68,7 @@ pub use passkeys::{
     ChallengePurpose, ChallengeRow, PasskeyRow, PasskeySummary, Passkeys,
     short_id as passkey_short_id,
 };
+pub use pending_key_revocations::PendingKeyRevocations;
 pub use pushed_requests::{PushedRequest, PushedRequests};
 pub use refresh::{
     NewTokenRow, RefreshPolicy, RefreshRefusal, RefreshToken, RefreshTokens, RotateOutcome,
@@ -448,6 +450,12 @@ impl PrivateStore {
     /// The passkey tables (FTR-010): credentials, user handles and ceremony challenges.
     pub fn passkeys(&self) -> Passkeys<'_> {
         Passkeys::new(&self.pool)
+    }
+
+    /// The intents of users' key revocations (FEAT-030); `delete_user` covers them by their
+    /// `user_id`.
+    pub fn pending_key_revocations(&self) -> PendingKeyRevocations<'_> {
+        PendingKeyRevocations::new(&self.pool)
     }
 
     /// What a CA revocation check needs when no certificate is presented (FEAT-017).

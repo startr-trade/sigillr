@@ -8,10 +8,15 @@
 //! Environment:
 //!   SELENIUM_URL  WebDriver endpoint of the grid   (default http://localhost:4444)
 //!   SHOTS_BASE    base URL of the login host       (default https://login.sigillr.localhost:18444)
+//!   SHOTS_PUBLIC  base URL of the public host      (default https://sigillr.localhost:18444)
 //!   SHOTS_USER_ID the quickstart's user id          (default shots-demo)
 //!   SHOTS_GRID    the grid's container name         (default sigillr-screenshots-grid)
 //!   SHOTS_FORMS   on or off: also the form screens  (default on)
 //!   OUT_DIR       output folder                     (default <repo>/docs/guide/images/screens)
+//!
+//! Every screen is captured in the light and the dark theme (`<name>-dark.png`), set through the
+//! site's own theme switch storage. Then a reflow pass loads every screen, in both themes, at a
+//! 320 pixel window and fails the run when a page scrolls sideways.
 //!
 //! `--check` runs no browser: it reports screenshots older than the page templates and exits 1.
 
@@ -28,7 +33,7 @@ use thirtyfour::prelude::*;
 use tokio::process::Command;
 
 use manifest::{Entry, Manifest};
-use screens::{Action, Persona, Screen};
+use screens::{Action, Host, Persona, Screen, Step, Theme};
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
@@ -57,7 +62,12 @@ async fn main() -> Result<()> {
     }
 
     let grid_url = env("SELENIUM_URL", "http://localhost:4444");
-    let base = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let login = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let public = env("SHOTS_PUBLIC", "https://sigillr.localhost:18444");
+    let base_of = |s: &Screen| match s.host {
+        Host::Login => login.clone(),
+        Host::Public => public.clone(),
+    };
     let user_id = env("SHOTS_USER_ID", "shots-demo");
     let container = env("SHOTS_GRID", "sigillr-screenshots-grid");
     let forms = env("SHOTS_FORMS", "on") == "on";
@@ -79,17 +89,33 @@ async fn main() -> Result<()> {
         }
         // 1280 first: the phone frame is a device override that is cleared again before a wide shot.
         mine.sort_by_key(|s| std::cmp::Reverse(s.width));
+        // The two-factor flow changes the identity's state, so it runs after every other screen.
+        let (flows, mine): (Vec<Screen>, Vec<Screen>) =
+            mine.into_iter().partition(|s| s.action.step().is_some());
         swap_persona(&container, persona).await?;
         let driver = new_session(&grid_url).await?;
         let result = async {
             let mut phone = false;
             for s in &mine {
-                let entry = capture(&driver, &base, &user_id, s, &tmp, &mut phone).await?;
-                println!(
-                    "{}  {}x{}  {} bytes",
-                    entry.file, entry.width, entry.height, entry.bytes
-                );
-                entries.push(entry);
+                for theme in Theme::ALL {
+                    let entry =
+                        capture(&driver, &base_of(s), &user_id, s, theme, &tmp, &mut phone).await?;
+                    println!(
+                        "{}  {}x{}  {} bytes",
+                        entry.file, entry.width, entry.height, entry.bytes
+                    );
+                    entries.push(entry);
+                }
+            }
+            reflow(&driver, &mine, &base_of).await?;
+            for s in &flows {
+                for entry in capture_flow(&driver, &base_of(s), &user_id, s, &tmp).await? {
+                    println!(
+                        "{}  {}x{}  {} bytes",
+                        entry.file, entry.width, entry.height, entry.bytes
+                    );
+                    entries.push(entry);
+                }
             }
             Ok::<(), anyhow::Error>(())
         }
@@ -188,14 +214,225 @@ document.documentElement.appendChild(band);"#,
     Ok(png)
 }
 
-async fn capture(
+/// Sets the site's theme for this host through its own switch storage, and reloads the page.
+async fn set_theme(driver: &WebDriver, theme: Theme) -> Result<()> {
+    driver
+        .execute(
+            "window.localStorage.setItem(arguments[0], arguments[1])",
+            vec![json!(screens::THEME_KEY), json!(theme.name())],
+        )
+        .await?;
+    driver.refresh().await?;
+    wait_ready(driver).await
+}
+
+/// The reflow pass: every screen, in both themes, at a 320 pixel window; fails when a page is
+/// wider than the window. The device override is cleared again afterwards.
+async fn reflow(
+    driver: &WebDriver,
+    mine: &[Screen],
+    base_of: &impl Fn(&Screen) -> String,
+) -> Result<()> {
+    let dev = ChromeDevTools::new(driver.handle.clone());
+    dev.execute_cdp_with_params(
+        "Emulation.setDeviceMetricsOverride",
+        json!({"width": screens::REFLOW_WIDTH, "height": 800, "deviceScaleFactor": 1, "mobile": true}),
+    )
+    .await?;
+    let result = async {
+        for s in mine {
+            driver
+                .goto(format!("{}{}", base_of(s), s.route))
+                .await
+                .with_context(|| s.file.to_string())?;
+            wait_ready(driver).await?;
+            for theme in Theme::ALL {
+                set_theme(driver, theme).await?;
+                let w = driver
+                    .execute("return document.documentElement.scrollWidth", vec![])
+                    .await?;
+                let w = w.json().as_i64().unwrap_or(i64::MAX);
+                screens::guard_reflow(s.file, theme, w)?;
+                println!(
+                    "{}  {}  fits {} px ({w})",
+                    s.file,
+                    theme.name(),
+                    screens::REFLOW_WIDTH
+                );
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    dev.execute_cdp_with_params("Emulation.clearDeviceMetricsOverride", json!({}))
+        .await?;
+    result
+}
+
+/// A window whose viewport is 1280 by 800.
+async fn wide_window(driver: &WebDriver) -> Result<()> {
+    driver.set_window_rect(0, 0, 1280, 800).await?;
+    // The window has borders: grow it by what the viewport lacks, so the image is 1280 by 800.
+    let inner = driver
+        .execute("return [window.innerWidth, window.innerHeight]", vec![])
+        .await?;
+    let (iw, ih) = (
+        inner.json()[0].as_i64().unwrap_or(1280),
+        inner.json()[1].as_i64().unwrap_or(800),
+    );
+    if iw != 1280 || ih != 800 {
+        driver
+            .set_window_rect(0, 0, (1280 + (1280 - iw)) as u32, (800 + (800 - ih)) as u32)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Presses a button and waits until the page's title is `title`.
+async fn press_for(driver: &WebDriver, selector: &str, title: &str) -> Result<()> {
+    driver.find(By::Css(selector)).await?.click().await?;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if driver.title().await.is_ok_and(|t| t.starts_with(title)) {
+            return wait_ready(driver).await;
+        }
+    }
+    bail!("no page titled {title:?} after pressing {selector}");
+}
+
+/// The first code of the secret on the set-up page, made in the page (HMAC-SHA-1, 30 seconds, six
+/// digits: RFC 6238) so the tool needs no extra crate. The secret is the run's own and is never
+/// written anywhere.
+const TOTP_JS: &str = r#"
+const done = arguments[arguments.length - 1];
+(async () => {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const c of arguments[0].replace(/=+$/, "").toUpperCase()) bits += abc.indexOf(c).toString(2).padStart(5, "0");
+  const key = new Uint8Array(Math.floor(bits.length / 8)).map((_, i) => parseInt(bits.slice(i * 8, i * 8 + 8), 2));
+  const counter = new DataView(new ArrayBuffer(8));
+  counter.setBigUint64(0, BigInt(Math.floor(Date.now() / 30000)));
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, counter));
+  const o = h[19] & 15;
+  const n = ((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  done(String(n % 1000000).padStart(6, "0"));
+})();
+"#;
+
+/// A screen shown once: the two-factor flow, taken once; the page is shot in both themes by
+/// pressing the theme switch (a reload would lose it), then checked at the reflow width.
+async fn capture_flow(
     driver: &WebDriver,
     base: &str,
     user_id: &str,
     s: &Screen,
     out: &Path,
+) -> Result<Vec<Entry>> {
+    let step = s.action.step().context("not a flow screen")?;
+    wide_window(driver).await?;
+    driver.goto(format!("{base}{}", s.route)).await?;
+    wait_ready(driver).await?;
+    let enrol = r#"form[action="/me/2fa/enrol"] button"#;
+    match step {
+        Step::Setup => press_for(driver, enrol, s.title).await?,
+        Step::Codes => {
+            press_for(driver, enrol, "Set up two-factor").await?;
+            let secret = driver
+                .find(By::Css("p.font-mono"))
+                .await?
+                .text()
+                .await?
+                .trim()
+                .to_string();
+            let code = driver
+                .execute_async(TOTP_JS, vec![json!(secret)])
+                .await?
+                .json()
+                .as_str()
+                .context("no code")?
+                .to_string();
+            driver.find(By::Id("code")).await?.send_keys(code).await?;
+            press_for(driver, r#"form[action="/me/2fa/confirm"] button"#, s.title).await?;
+        }
+        Step::Renew => {
+            press_for(driver, r#"form[action="/me/2fa/renew"] button"#, s.title).await?
+        }
+    }
+    let title = driver.title().await?;
+    let text = driver.find(By::Css("body")).await?.text().await?;
+    screens::guard_page_text(s, user_id, &title, &text)?;
+    let mut entries = Vec::new();
+    for theme in Theme::ALL {
+        let file = theme.file(s.file);
+        choose_theme(driver, theme).await?;
+        let png = driver.screenshot_as_png().await?;
+        let height = screens::guard_size(&file, &png, s.width)?;
+        std::fs::write(out.join(&file), &png)?;
+        entries.push(Entry {
+            file,
+            page: s.page.into(),
+            route: s.route.into(),
+            persona: s.persona.name().into(),
+            theme: theme.name().into(),
+            width: s.width,
+            height,
+            bytes: png.len() as u64,
+            sha256: manifest::sha256_hex(&png),
+        });
+    }
+    // The reflow pass on the same page, without leaving it.
+    let dev = ChromeDevTools::new(driver.handle.clone());
+    dev.execute_cdp_with_params(
+        "Emulation.setDeviceMetricsOverride",
+        json!({"width": screens::REFLOW_WIDTH, "height": 800, "deviceScaleFactor": 1, "mobile": true}),
+    )
+    .await?;
+    let result = async {
+        for theme in Theme::ALL {
+            choose_theme(driver, theme).await?;
+            let w = driver
+                .execute("return document.documentElement.scrollWidth", vec![])
+                .await?;
+            let w = w.json().as_i64().unwrap_or(i64::MAX);
+            screens::guard_reflow(s.file, theme, w)?;
+            println!(
+                "{}  {}  fits {} px ({w})",
+                s.file,
+                theme.name(),
+                screens::REFLOW_WIDTH
+            );
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    dev.execute_cdp_with_params("Emulation.clearDeviceMetricsOverride", json!({}))
+        .await?;
+    result?;
+    Ok(entries)
+}
+
+/// Presses the page's own theme switch, which applies and remembers the theme without a reload.
+async fn choose_theme(driver: &WebDriver, theme: Theme) -> Result<()> {
+    driver
+        .find(By::Css(format!("button[data-theme-choice={}]", theme.name())))
+        .await?
+        .click()
+        .await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    Ok(())
+}
+
+async fn capture(
+    driver: &WebDriver,
+    base: &str,
+    user_id: &str,
+    s: &Screen,
+    theme: Theme,
+    out: &Path,
     phone: &mut bool,
 ) -> Result<Entry> {
+    let file = theme.file(s.file);
     let dev = ChromeDevTools::new(driver.handle.clone());
     if s.width == 390 {
         if !*phone {
@@ -212,20 +449,7 @@ async fn capture(
                 .await?;
             *phone = false;
         }
-        driver.set_window_rect(0, 0, 1280, 800).await?;
-        // The window has borders: grow it by what the viewport lacks, so the image is 1280 by 800.
-        let inner = driver
-            .execute("return [window.innerWidth, window.innerHeight]", vec![])
-            .await?;
-        let (iw, ih) = (
-            inner.json()[0].as_i64().unwrap_or(1280),
-            inner.json()[1].as_i64().unwrap_or(800),
-        );
-        if iw != 1280 || ih != 800 {
-            driver
-                .set_window_rect(0, 0, (1280 + (1280 - iw)) as u32, (800 + (800 - ih)) as u32)
-                .await?;
-        }
+        wide_window(driver).await?;
     }
     driver
         .goto(format!("{base}{}", s.route))
@@ -234,9 +458,13 @@ async fn capture(
     wait_ready(driver)
         .await
         .with_context(|| s.file.to_string())?;
+    set_theme(driver, theme)
+        .await
+        .with_context(|| file.clone())?;
 
     match s.action {
         Action::Load => {}
+        Action::Flow(_) => bail!("{}: a flow screen is captured by capture_flow", s.file),
         Action::Submit { field, value } => {
             driver.find(By::Id(field)).await?.send_keys(value).await?;
             driver
@@ -303,13 +531,14 @@ async fn capture(
             .await
             .with_context(|| format!("{}: cropping to {sel}", s.file))?,
     };
-    let height = screens::guard_size(s.file, &png, s.width)?;
-    std::fs::write(out.join(s.file), &png)?;
+    let height = screens::guard_size(&file, &png, s.width)?;
+    std::fs::write(out.join(&file), &png)?;
     Ok(Entry {
-        file: s.file.into(),
+        file,
         page: s.page.into(),
         route: s.route.into(),
         persona: s.persona.name().into(),
+        theme: theme.name().into(),
         width: s.width,
         height,
         bytes: png.len() as u64,

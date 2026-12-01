@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A logged-in person can revoke one of their keys as no longer used or as compromised, on the account page or with `POST /v1/me/keys/{fingerprint}/revoke`, and later mark a key revoked as no longer used as compromised; lookups report the revocation and its reason at once, and every authorisation made with the key ends. `GET /v1/me/keys` lists the person's keys with their status (FEAT-030).
+- Sigstore signatures made with a sigillr login resolve to the identity that made them: `POST /v1/sigstore/resolve` (and gRPC `ResolveSigstore`) takes a Fulcio signing certificate, checks its chain to the roots in `SIGILLR_SIGSTORE_ROOTS` at its issue time, its issuer and its `username` name, and answers the identity and its status; a guide page shows a Fulcio operator how to add sigillr as an issuer (FEAT-043).
 - Registry packs carry git offset deltas, planned in the process and installed through a staging folder, so the registry takes a fraction of the space (22.5 % of the bytes without deltas at 2,000 identities on a development machine); a counter `sigillr_registry_pack_objects_total` counts objects stored as deltas or in full (FTR-025).
 - A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
 - Lookup answers from a mirror carry a `mirror` block (upstream, sync time, staleness) over REST and gRPC; a stale one carries `Warning: 110` and is cached at most 60 seconds (FTR-002).
@@ -18,11 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A full index build reads the registry on up to four threads while it writes, reports its progress as gauges and a log line, and is no longer killed while it makes progress: `sigillr serve` writes a start file and the startup and liveness probes run `sigillr healthcheck --live`; the OpenTofu module waits for the migration Job for `migrate_timeout` (60 minutes by default) (FTR-024).
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
+- The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
 
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
 - The architecture and audit tests no longer fail when two runs share the OpenTofu plugin cache or run in parallel threads, and every outside program they start has a timeout (DEF-029).
+### Changed
+
+- The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
 
 ## [0.2.1] - 2026-12-01
 
