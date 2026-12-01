@@ -994,7 +994,11 @@ fn tofu_lock_gaps(text: &str) -> Vec<String> {
     let inner = text
         .find("pub fn run_tofu(")
         .map(|s| s..text[s..].find("\n    }\n").map_or(text.len(), |e| s + e));
-    for pat in ["Command::new(&tofu)", "Command::new(\"tofu\")"] {
+    // Split so that this scan does not match its own patterns.
+    for pat in [
+        concat!("Command::new(&", "tofu)"),
+        concat!("Command::new(\"", "tofu\")"),
+    ] {
         for (at, _) in text.match_indices(pat) {
             if inner.as_ref().is_some_and(|r| r.contains(&at)) {
                 continue;
