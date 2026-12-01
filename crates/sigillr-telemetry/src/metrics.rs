@@ -15,6 +15,7 @@ use crate::labels::{
 use crate::labels::{
     DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
 };
+use crate::labels::{PackStored, STORED};
 
 /// `sigillr.registrations` (`sigillr_registrations_total`).
 pub const REGISTRATIONS: &str = "sigillr.registrations";
@@ -74,6 +75,9 @@ pub const REGISTRY_PACK_DURATION: &str = "sigillr.registry.pack.duration";
 pub const REGISTRY_PACK_LAST_SUCCESS: &str = "sigillr.registry.pack.last_success_timestamp";
 /// `sigillr.registry.pack.failures` (`sigillr_registry_pack_failures_total`), DEF-026.
 pub const REGISTRY_PACK_FAILURES: &str = "sigillr.registry.pack.failures";
+/// `sigillr.registry.pack.objects` (`sigillr_registry_pack_objects_total`, label `stored` =
+/// `delta` | `full`), FTR-025: the objects packing passes wrote, by how each was stored.
+pub const REGISTRY_PACK_OBJECTS: &str = "sigillr.registry.pack.objects";
 /// `sigillr.mirror.sync_failures` (`sigillr_mirror_sync_failures_total`), FTR-002: a mirror's
 /// in-process sync attempts that failed.
 pub const MIRROR_SYNC_FAILURES: &str = "sigillr.mirror.sync_failures";
@@ -199,6 +203,7 @@ struct Instruments {
     pack_duration: Gauge<f64>,
     pack_last_success: Gauge<f64>,
     pack_failures: Counter<u64>,
+    pack_objects: Counter<u64>,
     mirror_sync_failures: Counter<u64>,
     commit_sync: opentelemetry::metrics::Histogram<f64>,
     ratelimit_refused: Counter<u64>,
@@ -229,6 +234,10 @@ impl std::fmt::Debug for Metrics {
 
 fn registration_attrs(outcome: RegistrationOutcome) -> [KeyValue; 1] {
     [KeyValue::new(OUTCOME, outcome.as_str())]
+}
+
+fn pack_stored_attr(stored: PackStored) -> KeyValue {
+    KeyValue::new(STORED, stored.as_str())
 }
 
 fn revocation_attrs(by: RevokedBy) -> [KeyValue; 1] {
@@ -447,6 +456,11 @@ impl Metrics {
                 .with_unit("{pass}")
                 .with_description("Registry packing passes that failed")
                 .build(),
+            pack_objects: meter
+                .u64_counter(REGISTRY_PACK_OBJECTS)
+                .with_unit("{object}")
+                .with_description("Objects registry packing passes wrote, as deltas or in full")
+                .build(),
             mirror_sync_failures: meter
                 .u64_counter(MIRROR_SYNC_FAILURES)
                 .with_unit("{attempt}")
@@ -661,6 +675,17 @@ impl Metrics {
             i.registry_loose.record(loose, &[]);
             i.registry_packs.record(packs, &[]);
             i.registry_disk_bytes.record(disk_bytes as f64, &[]);
+        }
+    }
+
+    /// A registry packing pass wrote `deltas` objects as offset deltas and `full` objects in full
+    /// (FTR-025; not primed: the series appear at the first pass that writes a pack).
+    pub fn registry_pack_objects(&self, deltas: u64, full: u64) {
+        if let Some(i) = &self.inner {
+            i.pack_objects
+                .add(deltas, &[pack_stored_attr(PackStored::Delta)]);
+            i.pack_objects
+                .add(full, &[pack_stored_attr(PackStored::Full)]);
         }
     }
 
@@ -1357,6 +1382,25 @@ mod tests {
         }
     }
 
+    fn u64_sum_where(rm: &ResourceMetrics, name: &str, key: &str, value: &str) -> u64 {
+        let m = rm
+            .scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == name)
+            .expect("counter exported");
+        match m.data() {
+            AggregatedMetrics::U64(MetricData::Sum(s)) => s
+                .data_points()
+                .filter(|p| {
+                    p.attributes()
+                        .any(|kv| kv.key.as_str() == key && kv.value.as_str() == value)
+                })
+                .map(|p| p.value())
+                .sum(),
+            _ => panic!("{name} is not a u64 counter"),
+        }
+    }
+
     /// DEF-026 (R-5): the packing gauges and counter exist from the first export at 0, and a
     /// pass that succeeded or failed replaces or counts them.
     #[test]
@@ -1381,6 +1425,29 @@ mod tests {
         assert_eq!(gauge(&rm, REGISTRY_PACK_DURATION), 1.5);
         assert_eq!(gauge(&rm, REGISTRY_PACK_LAST_SUCCESS), 1_800_000_000.0);
         assert_eq!(u64_sum(&rm, REGISTRY_PACK_FAILURES), 2);
+        // FTR-025 (R-6): the objects a pass wrote, by how each was stored.
+        m.registry_pack_objects(7, 5);
+        m.registry_pack_objects(3, 0);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_sum(&rm, REGISTRY_PACK_OBJECTS), 15);
+        assert_eq!(
+            u64_sum_where(
+                &rm,
+                REGISTRY_PACK_OBJECTS,
+                STORED,
+                PackStored::Delta.as_str()
+            ),
+            10
+        );
+        assert_eq!(
+            u64_sum_where(
+                &rm,
+                REGISTRY_PACK_OBJECTS,
+                STORED,
+                PackStored::Full.as_str()
+            ),
+            5
+        );
     }
 
     /// DEF-026 (R-5): the commit sync histogram is not primed, then has the boundaries above and

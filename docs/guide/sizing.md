@@ -44,6 +44,8 @@ Until the measurement run on the public instance's cluster, a row says "not yet 
 | F-18 | Start: restart with the volume attached; scale from zero | not yet measured | restart ≤ 10 s (gate); scale from zero (record) | - | - | - |
 | F-19 | Volume use: bytes and inodes per identity | not yet measured | inode headroom ≥ 10 × the identities held (record) | - | - | - |
 | F-20 | Pool and slow-hash waits during F-04, F-07 and F-13 | not yet measured | index pool waiting = 0 at F-01's load (gate) | - | - | - |
+| F-21 | Registry objects at 10^6 identities, packed with deltas (`pack_space_at_size`) | not yet measured | ≤ 4 GiB (record) | - | - | - |
+| F-22 | Merge of 500,000 objects: time; memory above the process (`pack_merge_at_size`) | not yet measured | ≤ 5 min and ≤ 256 MiB (record) | - | - | - |
 
 Container CPU throttling and working set are the kubelet's figures, not the service's: read them
 from the node (`kubectl get --raw /api/v1/nodes/<node>/proxy/stats/summary`). The alerts below
@@ -158,6 +160,7 @@ Then run the steps one at a time, with no other heavy job on the node:
 | `benches-large` | the bench Job at 100000 for F-11 and F-12 only (about 1.5 h; run it alone) |
 | `storage` | F-19 |
 | `waits` | F-20 from the metrics stack |
+| `ftr-025` | the pack bench Job at 10000 and 100000, then at 1000000 from the claim `sigillr-measure-registry` when it holds a filled registry: F-21, F-22 |
 | `report` | renders `results.tsv` into `report.md` |
 | `clean` | removes what `deploy` applied; the service, PostgreSQL and their volumes stay |
 
