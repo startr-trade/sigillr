@@ -34,6 +34,10 @@ pub fn served(method: &Method, path: &str) -> bool {
     if !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return false;
     }
+    // the memberships read is the online service's (FEAT-046), though it sits under a served prefix
+    if path.starts_with("/v1/identities/") && path.ends_with("/memberships") {
+        return false;
+    }
     READ_EXACT.contains(&path)
         || READ_PREFIXES
             .iter()
