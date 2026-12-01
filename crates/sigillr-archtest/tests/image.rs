@@ -2116,3 +2116,29 @@ fn tofu_module_wires_transit() {
         "Secret sigillr-transit must show key token with no value"
     );
 }
+
+/// DEF-033 R-1. The artifact download that brings the release binary to the image build does not
+/// keep its execute bit, so the runtime stage sets the mode itself on the line that copies
+/// `/sigillr`; the library copies do not count.
+#[test]
+fn runtime_copies_the_binary_executable() {
+    let ins = instructions(&read("Dockerfile"));
+    let last_from = ins
+        .iter()
+        .rposition(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    let binary: Vec<&String> = ins[last_from..]
+        .iter()
+        .filter(|l| l.starts_with("COPY ") && l.split_whitespace().last() == Some("/sigillr"))
+        .collect();
+    assert_eq!(
+        binary.len(),
+        1,
+        "one runtime COPY puts the binary at /sigillr: {binary:?}"
+    );
+    assert!(
+        binary[0].split_whitespace().any(|w| w == "--chmod=0755"),
+        "the runtime COPY of /sigillr does not set --chmod=0755: `{}`",
+        binary[0]
+    );
+}
