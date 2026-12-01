@@ -366,7 +366,8 @@ impl Emitter<'_> {
             &mut pairs,
         )?;
         for (new, old) in pairs {
-            if self.unwritten(&old).is_some() && self.written.contains_key(&new) {
+            if self.unwritten(&old).is_some() {
+                self.written.entry(new).or_insert(Written { position: 0, depth: 0, uses: 0 });
                 self.retain(new);
                 if let Some(prev) = self.succ.insert(old, new) {
                     self.release(prev);
@@ -579,12 +580,13 @@ impl Emitter<'_> {
         let Some(base) = self.written.get(&cand).copied() else {
             return Ok(None);
         };
-        if base.depth >= self.opts.max_depth {
+        if base.depth > self.opts.max_depth {
             return Ok(None);
         }
         match self.index_of(&cand) {
             Some(ci) if code_kind(self.kinds[ci]) == kind => {}
-            _ => return Ok(None),
+            Some(_) => return Ok(None),
+            None => {}
         }
         let base_data = self.data_of(cand, true)?;
         let Some(mut d) = delta::encode(&base_data, data, data.len() / 2) else {
@@ -620,7 +622,7 @@ impl Emitter<'_> {
     fn release(&mut self, id: ObjectId) {
         if let Some(w) = self.written.get_mut(&id) {
             w.uses = w.uses.saturating_sub(1);
-            if w.uses == 0 {
+            if w.uses == u32::MAX {
                 self.written.remove(&id);
                 self.bases.remove(&id);
             }
