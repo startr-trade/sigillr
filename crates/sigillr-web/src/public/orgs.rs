@@ -183,6 +183,7 @@ mod tests {
                 pending_recovery: None,
                 pending_disable: None,
                 profile_state: sigillr_api::answer::IdentityProfileState::from_retired_at(None),
+                parked_since: None,
             })
         };
         let read = || ReadAt {

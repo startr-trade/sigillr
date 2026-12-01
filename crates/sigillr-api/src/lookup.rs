@@ -192,6 +192,12 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
+            // FTR-022: a parked identity's key, then a provisional registration's.
+            if let Some(found) = parked_or_provisional_key(s, &candidates, commit, now).await? {
+                s.metrics
+                    .lookup(LookupKey::Fingerprint, LookupResult::Found);
+                return Ok(found);
+            }
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::NotFound);
             Err(Problem::key_not_found(
@@ -238,6 +244,11 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
+            // FTR-022: a parked identity, then a provisional registration.
+            if let Some(found) = parked_or_provisional_identity(s, &id, commit, now).await? {
+                s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
+                return Ok(found);
+            }
             s.metrics.lookup(LookupKey::UserId, LookupResult::NotFound);
             Err(Problem::identity_not_found(
                 commit.to_string(),
@@ -261,6 +272,77 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
             Ok((answer, n))
         }
     }
+}
+
+/// The cache lifetime of a provisional answer: as for its key, and never past `expires_at`.
+fn provisional_max_age(s: &ApiState, now: OffsetDateTime, hit: &crate::ProvisionalHit) -> u32 {
+    let n = max_age(s.cache_max_age, now, &[&hit.key]);
+    let left = u32::try_from((hit.expires_at - now).whole_seconds().max(0)).unwrap_or(u32::MAX);
+    n.min(left)
+}
+
+/// A key the index does not bind (FTR-022): a parked identity's key answers with its last
+/// status; a provisional registration's key answers `provisional`. `None` when neither.
+async fn parked_or_provisional_key(
+    s: &ApiState,
+    candidates: &[Fingerprint],
+    commit: CommitId,
+    now: OffsetDateTime,
+) -> Result<Option<(KeyLookup, u32)>, Problem> {
+    for fp in candidates {
+        let (found, at) = s.source.parked_key(fp).await?;
+        if let Some(p) = found {
+            let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &[]));
+            let inst = instance(s, at)?;
+            let mut answer = KeyLookup::from_parked(&p, now, n, &inst);
+            answer.mirror = mirror;
+            return Ok(Some((answer, n)));
+        }
+    }
+    let Some(source) = &s.provisional else {
+        return Ok(None);
+    };
+    for fp in candidates {
+        if let Ok(Some(hit)) = source.by_fingerprint(fp).await {
+            let n = provisional_max_age(s, now, &hit);
+            let inst = instance(s, commit)?;
+            return Ok(Some((
+                KeyLookup::from_provisional(&hit, commit.to_string(), now, n, &inst),
+                n,
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// An identity the index does not hold (FTR-022): a parked identity with its keys from the
+/// tombstone, or a provisional registration. `None` when neither.
+async fn parked_or_provisional_identity(
+    s: &ApiState,
+    id: &UserId,
+    commit: CommitId,
+    now: OffsetDateTime,
+) -> Result<Option<(IdentityLookup, u32)>, Problem> {
+    let (found, at) = s.source.parked_identity(id).await?;
+    if let Some(p) = found {
+        let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &[]));
+        let inst = instance(s, at)?;
+        let mut answer = IdentityLookup::from_parked(&p, now, n, &inst);
+        answer.mirror = mirror;
+        return Ok(Some((answer, n)));
+    }
+    let Some(source) = &s.provisional else {
+        return Ok(None);
+    };
+    if let Ok(Some(hit)) = source.by_user_id(id).await {
+        let n = provisional_max_age(s, now, &hit);
+        let inst = instance(s, commit)?;
+        return Ok(Some((
+            IdentityLookup::from_provisional(&hit, commit.to_string(), now, n, &inst),
+            n,
+        )));
+    }
+    Ok(None)
 }
 
 /// Look up a key by fingerprint.

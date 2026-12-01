@@ -236,6 +236,7 @@ fn identity(i: Identity) -> pb::Identity {
             state: word(&i.profile_state.state),
             retired_at: i.profile_state.retired_at.map(ts),
         }),
+        parked_since: i.parked_since.map(ts),
     }
 }
 
@@ -268,6 +269,7 @@ fn key(k: Key) -> pb::Key {
         issuer: Some(issuer(k.issuer)),
         ca_status: k.ca_status.map(|c| word(&c)),
         ca_checked_at: k.ca_checked_at.map(ts),
+        binding_until: k.binding_until.map(ts),
     }
 }
 
@@ -293,6 +295,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         instance: k.instance,
         mirror: k.mirror.map(mirror),
         memberships: k.memberships.into_iter().map(membership).collect(),
+        binding_until: k.binding_until.map(ts),
     }
 }
 

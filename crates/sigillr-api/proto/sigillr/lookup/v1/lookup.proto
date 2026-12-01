@@ -87,10 +87,12 @@ message Identity {
   // The recovery waiting for its deadline; absent when none is pending.
   PendingRecovery pending_recovery = 6;
   // The disable waiting for its deadline; absent when none is pending. Field 7 is this one's
-  // for good; 8 and 9 are reserved for later identity fields.
+  // for good.
   PendingDisable pending_disable = 7;
   // Whether the public profile is active or retired; retiring leaves `status` alone.
   ProfileState profile_state = 8;
+  // When a parked identity was parked; absent otherwise (FTR-022).
+  google.protobuf.Timestamp parked_since = 9;
 }
 
 // The public profile's state.
@@ -147,6 +149,10 @@ message Key {
   optional string ca_status = 9;
   // When the CA's `good` answer was checked; absent otherwise.
   google.protobuf.Timestamp ca_checked_at = 10;
+  // Field 11 is reserved for the key's public key (FTR-005).
+  // The binding's end: `lapsed` from then until its owner confirms it; absent when the key has
+  // none (FTR-022).
+  google.protobuf.Timestamp binding_until = 12;
 }
 
 // The answer to GetKey.
@@ -177,7 +183,10 @@ message KeyLookup {
   string algorithm = 17;
   // `primary` (the key's own fingerprint) or `subkey` (one of its subkeys).
   string matched_via = 18;
-  // Fields 19 and 20 are reserved for the key's public key (FTR-005) and its binding lifetime (FTR-022).
+  // Field 19 is reserved for the key's public key (FTR-005).
+  // The binding's end: `lapsed` from then until its owner confirms it; absent when the key has
+  // none (FTR-022).
+  google.protobuf.Timestamp binding_until = 20;
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 21;
   // The active organisations whose member list names the key's identity (FEAT-046).

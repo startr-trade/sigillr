@@ -468,6 +468,7 @@ mod tests {
             not_before: time::macros::datetime!(2026-01-01 00:00 UTC),
             not_after: Some(time::macros::datetime!(2027-01-01 00:00 UTC)),
             revoked: None,
+            binding_until: None,
             issuer: Issuer::SelfSigned(SelfSigned::SelfSigned),
             ca_status: None,
             ca_checked_at: None,
@@ -485,6 +486,7 @@ mod tests {
             pending_recovery: None,
             pending_disable: None,
             profile_state: sigillr_api::answer::IdentityProfileState::from_retired_at(None),
+            parked_since: None,
         })
     }
 

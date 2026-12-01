@@ -42,6 +42,7 @@ pub(crate) fn key_status(status: KeyStatus, ca: Option<CaStatus>) -> (&'static s
         (KeyStatus::Revoked, _) => ("Revoked", Tone::Danger),
         (KeyStatus::Expired, _) => ("Expired", Tone::Warn),
         (KeyStatus::Lapsed, _) => ("Lapsed", Tone::Warn),
+        (KeyStatus::Provisional, _) => ("Not published yet", Tone::Warn),
         (KeyStatus::Suspended, _)
         | (KeyStatus::Active | KeyStatus::NotYetValid, Some(CaStatus::Held)) => {
             ("On hold", Tone::Warn)
@@ -161,6 +162,7 @@ impl KeyCard {
             not_before: k.not_before,
             not_after: k.not_after,
             revoked: k.revoked.clone(),
+            binding_until: k.binding_until,
             issuer: k.issuer.clone(),
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
@@ -182,7 +184,7 @@ pub(crate) struct IdentityFacts {
     pub(crate) pseudonym: String,
     /// `Self-asserted` or `Verified`.
     pub(crate) proofing: &'static str,
-    /// `Active`, `Being disabled`, `Disabled` or `Retired`.
+    /// `Active`, `Being disabled`, `Disabled`, `Retired`, `Parked` or `Not published yet`.
     pub(crate) status: &'static str,
     /// When a pending key recovery takes effect.
     pub(crate) recovery_after: Option<String>,
@@ -210,6 +212,8 @@ impl IdentityFacts {
                 IdentityStatus::Disabling => "Being disabled",
                 IdentityStatus::Disabled => "Disabled",
                 IdentityStatus::Retired => "Retired",
+                IdentityStatus::Parked => "Parked",
+                IdentityStatus::Provisional => "Not published yet",
             },
             recovery_after: i
                 .pending_recovery
@@ -280,6 +284,28 @@ impl ReadAt {
 mod tests {
     use super::*;
 
+    /// FTR-022: a parked identity reads "Parked", a provisional one "Not published yet".
+    #[test]
+    fn identity_states_are_shown_in_words() {
+        let facts = |status| {
+            IdentityFacts::from_identity(&Identity {
+                user_id: "alice".to_owned(),
+                kind: IdentityKind::Person,
+                pseudonym: None,
+                proofing: Proofing::SelfAsserted,
+                status,
+                pending_recovery: None,
+                pending_disable: None,
+                profile_state: sigillr_api::answer::IdentityProfileState::from_retired_at(None),
+                parked_since: None,
+            })
+            .status
+        };
+        assert_eq!(facts(IdentityStatus::Parked), "Parked");
+        assert_eq!(facts(IdentityStatus::Provisional), "Not published yet");
+        assert_eq!(facts(IdentityStatus::Active), "Active");
+    }
+
     #[test]
     fn key_states_are_shown_in_words() {
         let cases = [
@@ -288,6 +314,19 @@ mod tests {
             (KeyStatus::Expired, None, "Expired", Tone::Warn),
             (KeyStatus::Revoked, None, "Revoked", Tone::Danger),
             (KeyStatus::Suspended, None, "On hold", Tone::Warn),
+            (KeyStatus::Lapsed, None, "Lapsed", Tone::Warn),
+            (
+                KeyStatus::Provisional,
+                None,
+                "Not published yet",
+                Tone::Warn,
+            ),
+            (
+                KeyStatus::Lapsed,
+                Some(CaStatus::Held),
+                "Lapsed",
+                Tone::Warn,
+            ),
             (
                 KeyStatus::Active,
                 Some(CaStatus::Held),
@@ -334,6 +373,7 @@ mod tests {
                 by: RevokedBy::Ca,
                 reason: "ca:key_compromise".to_owned(),
             }),
+            binding_until: None,
             issuer: Issuer::Ca(sigillr_api::answer::CaIssuer {
                 dn: "CN=Example CA".to_owned(),
             }),

@@ -13,7 +13,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use sigillr_index::recovery::pending_of;
-use sigillr_index::{IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch, MemberRef};
+use sigillr_index::{
+    IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch, MemberRef, ParkedIdentityAnswer,
+    ParkedKeyAnswer,
+};
 use sigillr_model::{Clock, CommitId, Fingerprint, IdentityStatus, Kind, UserId};
 use sigillr_store::{IdentityDir, Reader, Snapshot, StoreError};
 use time::OffsetDateTime;
@@ -43,6 +46,17 @@ pub trait LookupSource: Send + Sync {
     fn index(&self) -> Option<&Index> {
         None
     }
+    /// The parked key `fp` with its tombstone's fields; the commit read at (FTR-022).
+    async fn parked_key(
+        &self,
+        fp: &Fingerprint,
+    ) -> Result<(Option<ParkedKeyAnswer>, CommitId), Problem>;
+    /// The parked identity `id`'s tombstone, keys sorted by fingerprint; the commit read at
+    /// (FTR-022).
+    async fn parked_identity(
+        &self,
+        id: &UserId,
+    ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), Problem>;
 }
 
 /// The online source: the relational index, caught up to the registry head before each answer.
@@ -112,6 +126,26 @@ impl LookupSource for IndexSource {
 
     fn index(&self) -> Option<&Index> {
         Some(&self.index)
+    }
+
+    async fn parked_key(
+        &self,
+        fp: &Fingerprint,
+    ) -> Result<(Option<ParkedKeyAnswer>, CommitId), Problem> {
+        self.index
+            .parked_key(fp)
+            .await
+            .map_err(|e| index_problem(&e))
+    }
+
+    async fn parked_identity(
+        &self,
+        id: &UserId,
+    ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), Problem> {
+        self.index
+            .parked_identity(id)
+            .await
+            .map_err(|e| index_problem(&e))
     }
 }
 
@@ -244,6 +278,16 @@ fn store_problem(e: &StoreError) -> Problem {
     }
 }
 
+/// `k` with its effective binding end, as the index stores it (FTR-022): its own, else the
+/// lifecycle policy's legacy date.
+fn effective(
+    mut k: sigillr_model::KeyRecord,
+    policy: Option<&sigillr_model::LifecyclePolicy>,
+) -> sigillr_model::KeyRecord {
+    k.binding_until = k.binding_end(policy);
+    k
+}
+
 /// The identity as the index projects it: the record, its pending recovery, its pending
 /// disable and when its profile was retired.
 fn view(dir: &IdentityDir) -> IdentityView {
@@ -277,8 +321,9 @@ impl LookupSource for SnapshotSource {
                     continue;
                 };
                 if let Some(key) = dir.keys.iter().find(|k| &k.fingerprint == fp) {
+                    let policy = snap.lifecycle()?;
                     let answer = KeyAnswer {
-                        key: key.clone(),
+                        key: effective(key.clone(), policy.as_ref()),
                         identity: view(&dir),
                         commit: head,
                     };
@@ -293,8 +338,13 @@ impl LookupSource for SnapshotSource {
     async fn identity(&self, id: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem> {
         let id = id.clone();
         self.at_head(move |snap, head| {
+            let policy = snap.lifecycle()?;
             Ok(snap.identity(&id)?.map(|dir| {
-                let mut keys = dir.keys.clone();
+                let mut keys: Vec<_> = dir
+                    .keys
+                    .iter()
+                    .map(|k| effective(k.clone(), policy.as_ref()))
+                    .collect();
                 keys.sort_by_key(|k| k.fingerprint.to_string());
                 IdentityAnswer {
                     identity: view(&dir),
@@ -328,6 +378,52 @@ impl LookupSource for SnapshotSource {
             }
         };
         Ok((map.get(member).cloned().unwrap_or_default(), at))
+    }
+
+    /// By path: the fingerprint file names the owner, whose tombstone lists the key.
+    async fn parked_key(
+        &self,
+        fp: &Fingerprint,
+    ) -> Result<(Option<ParkedKeyAnswer>, CommitId), Problem> {
+        let fp = *fp;
+        self.at_head(move |snap, head| {
+            let Some(owner) = snap.owner_of(&fp)? else {
+                return Ok(None);
+            };
+            let Some(p) = snap.parked(&owner)? else {
+                return Ok(None);
+            };
+            Ok(p.keys
+                .iter()
+                .find(|k| k.fingerprint == fp)
+                .map(|k| ParkedKeyAnswer {
+                    key: k.clone(),
+                    user_id: p.user_id.clone(),
+                    kind: p.kind,
+                    proofing: p.proofing,
+                    parked_at: p.parked_at,
+                    status: k.status,
+                    commit: head,
+                }))
+        })
+        .await
+    }
+
+    async fn parked_identity(
+        &self,
+        id: &UserId,
+    ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), Problem> {
+        let id = id.clone();
+        self.at_head(move |snap, head| {
+            Ok(snap.parked(&id)?.map(|mut record| {
+                record.keys.sort_by_key(|k| k.fingerprint.to_string());
+                ParkedIdentityAnswer {
+                    record,
+                    commit: head,
+                }
+            }))
+        })
+        .await
     }
 
     fn mirror(&self) -> Option<MirrorFreshness> {

@@ -36,6 +36,10 @@ pub struct KeyLookup {
     /// The revocation, if any.
     #[serde(default)]
     pub revoked: Option<Revoked>,
+    /// The binding's end: `Lapsed` from then until the owner confirms it; `None` when the key
+    /// has none or the server does not report it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// Whether the query matched the primary key or a subkey (OpenPGP).
@@ -98,6 +102,10 @@ pub struct KeyEntry {
     /// The revocation, if any.
     #[serde(default)]
     pub revoked: Option<Revoked>,
+    /// The binding's end: `Lapsed` from then until the owner confirms it; `None` when the key
+    /// has none or the server does not report it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// Whether the key is a primary key or a subkey (OpenPGP).
@@ -167,6 +175,9 @@ pub struct Identity {
     /// from a server that does not report it. Retiring a profile leaves keys valid.
     #[serde(default)]
     pub profile_state: Option<serde_json::Value>,
+    /// When a parked identity was parked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub parked_since: Option<OffsetDateTime>,
 }
 
 /// Whether an identity is a person or an organisation.
@@ -365,6 +376,10 @@ pub enum KeyStatus {
     Unknown,
     /// The issuing CA has put the certificate on hold (FTR-013): not valid while it lasts.
     Suspended,
+    /// The binding's end has passed: not valid until the owner confirms it by logging in.
+    Lapsed,
+    /// The key belongs to a registration that is not published yet: not valid.
+    Provisional,
     /// A status this client does not know: not valid.
     #[serde(other)]
     Other,
@@ -402,6 +417,10 @@ pub enum IdentityStatus {
     Disabled,
     /// Retired.
     Retired,
+    /// Parked: no valid key for the park period; its keys answer with their last status.
+    Parked,
+    /// A registration that is not published yet.
+    Provisional,
     /// A status this client does not know.
     #[serde(other)]
     Other,

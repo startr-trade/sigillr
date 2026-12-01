@@ -4,16 +4,20 @@
 //! removing or renaming one needs `/v2`.
 
 use serde::{Deserialize, Serialize};
-use sigillr_index::{IdentityAnswer, IdentityView, KeyAnswer, MemberRef, MemberRow};
+use sigillr_index::{
+    IdentityAnswer, IdentityView, KeyAnswer, MemberRef, MemberRow, ParkedIdentityAnswer,
+    ParkedKeyAnswer,
+};
 use sigillr_model::{
     By, EffectiveKeyStatus, IdentityRecord, IdentityStatus as ModelIdentityStatus,
     Issuer as ModelIssuer, KeyRecord, KeyType as ModelKeyType, KeyUsage as ModelKeyUsage,
-    Kind as ModelKind, Proofing as ModelProofing,
+    Kind as ModelKind, ParkedKey, Proofing as ModelProofing, UserId,
 };
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::ca::{CaState, CaVerdict};
+use crate::provisional::ProvisionalHit;
 
 /// The kind of public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -68,6 +72,8 @@ pub enum KeyStatus {
     /// The binding's end has passed while the certificate is still valid: not valid until its
     /// owner confirms it by logging in (FTR-022).
     Lapsed,
+    /// The key belongs to a registration that is not published yet: not valid (FTR-022).
+    Provisional,
 }
 
 impl KeyStatus {
@@ -203,6 +209,11 @@ pub enum IdentityStatus {
     Disabled,
     /// Retired.
     Retired,
+    /// Parked: it had no valid key for a year and left the current registry; its keys answer
+    /// with their last status (FTR-022).
+    Parked,
+    /// A registration not published yet: not valid (FTR-022).
+    Provisional,
 }
 
 /// An identity.
@@ -229,6 +240,13 @@ pub struct Identity {
     /// Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves
     /// `status` alone.
     pub profile_state: IdentityProfileState,
+    /// When a parked identity was parked; absent otherwise (FTR-022).
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parked_since: Option<OffsetDateTime>,
 }
 
 /// The public profile's state: `active`, or `retired` (blanked and frozen for good) since
@@ -355,6 +373,14 @@ pub struct Key {
     /// The revocation, or null.
     #[schema(required = true)]
     pub revoked: Option<Revocation>,
+    /// The binding's end: the key is `lapsed` from then until its owner confirms it by logging
+    /// in (FTR-022); absent when the key has no binding end.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
@@ -394,6 +420,14 @@ pub struct KeyLookup {
     /// The revocation, or null.
     #[schema(required = true)]
     pub revoked: Option<Revocation>,
+    /// The binding's end: the key is `lapsed` from then until its owner confirms it by logging
+    /// in (FTR-022); absent when the key has no binding end.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
@@ -854,6 +888,7 @@ fn identity_record(
         pending_recovery,
         pending_disable,
         profile_state: IdentityProfileState::from_retired_at(profile_retired_at),
+        parked_since: None,
     }
 }
 
@@ -891,11 +926,92 @@ impl Key {
                 },
                 reason: r.reason.clone(),
             }),
+            binding_until: k.binding_until,
             issuer: issuer(&k.issuer),
             ca_status: None,
             ca_checked_at: None,
         }
     }
+
+    /// A parked identity's key (FTR-022): its last status and dates, from the tombstone.
+    pub fn from_parked(k: &ParkedKey) -> Key {
+        Key {
+            fingerprint: k.fingerprint.to_string(),
+            key_type: key_type(k.key_type),
+            usage: usage(k.usage),
+            status: status(k.status),
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked.as_ref().map(|r| Revocation {
+                at: r.at,
+                by: match r.by {
+                    By::User => RevokedBy::User,
+                    By::Ca => RevokedBy::Ca,
+                    By::Service => RevokedBy::Service,
+                },
+                reason: r.reason.clone(),
+            }),
+            binding_until: k.binding_until,
+            issuer: issuer(&k.issuer),
+            ca_status: None,
+            ca_checked_at: None,
+        }
+    }
+}
+
+/// The identity of a parked tombstone (FTR-022): pseudonym null, no pending recovery or
+/// disable, `parked` since `parked_at`.
+fn parked_identity(
+    user_id: &UserId,
+    kind: ModelKind,
+    proofing: ModelProofing,
+    parked_at: OffsetDateTime,
+) -> Identity {
+    Identity {
+        user_id: user_id.as_str().to_owned(),
+        kind: identity_kind(kind),
+        pseudonym: None,
+        proofing: match proofing {
+            ModelProofing::SelfAsserted => Proofing::SelfAsserted,
+            ModelProofing::Verified => Proofing::Verified,
+        },
+        status: IdentityStatus::Parked,
+        pending_recovery: None,
+        pending_disable: None,
+        profile_state: IdentityProfileState::from_retired_at(None),
+        parked_since: Some(parked_at),
+    }
+}
+
+/// The identity of a provisional registration (FTR-022): pseudonym null (nothing typed is
+/// shown before publication), self-asserted, `provisional`.
+fn provisional_identity(hit: &ProvisionalHit) -> Identity {
+    Identity {
+        user_id: hit.user_id.as_str().to_owned(),
+        kind: identity_kind(hit.kind),
+        pseudonym: None,
+        proofing: Proofing::SelfAsserted,
+        status: IdentityStatus::Provisional,
+        pending_recovery: None,
+        pending_disable: None,
+        profile_state: IdentityProfileState::from_retired_at(None),
+        parked_since: None,
+    }
+}
+
+fn identity_kind(k: ModelKind) -> IdentityKind {
+    match k {
+        ModelKind::Person => IdentityKind::Person,
+        ModelKind::Organisation => IdentityKind::Organisation,
+    }
+}
+
+/// The key of a provisional registration: status `provisional`, no binding end.
+fn provisional_key(hit: &ProvisionalHit) -> Key {
+    let mut k = Key::from_record(&hit.key, hit.key.not_before);
+    k.status = KeyStatus::Provisional;
+    k.binding_until = None;
+    k
 }
 
 impl KeyLookup {
@@ -919,6 +1035,7 @@ impl KeyLookup {
             not_before: k.not_before,
             not_after: k.not_after,
             revoked: k.revoked,
+            binding_until: k.binding_until,
             issuer: k.issuer,
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
@@ -1038,5 +1155,124 @@ mod tests {
         }))
         .expect("reads");
         assert_eq!(p.authorised_by, RecoveryFactor::Passkey);
+    }
+}
+
+impl KeyLookup {
+    /// The answer for a key `k` with `identity`, built the way [`KeyLookup::from_answer`] builds
+    /// one.
+    fn of(
+        k: Key,
+        algorithm: String,
+        identity: Identity,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup {
+            fingerprint: k.fingerprint,
+            key_type: k.key_type,
+            algorithm,
+            matched_via: MatchedVia::Primary,
+            usage: k.usage,
+            status: k.status,
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked,
+            binding_until: k.binding_until,
+            issuer: k.issuer,
+            ca_status: k.ca_status,
+            ca_checked_at: k.ca_checked_at,
+            user_id: identity.user_id.clone(),
+            identity,
+            registry_commit: commit,
+            checked_at: now,
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
+        }
+    }
+
+    /// The answer for a parked identity's key (FTR-022): its last status, its dates, the
+    /// identity `parked` since `parked_at`.
+    pub fn from_parked(
+        p: &ParkedKeyAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup::of(
+            Key::from_parked(&p.key),
+            p.key.algorithm.clone(),
+            parked_identity(&p.user_id, p.kind, p.proofing, p.parked_at),
+            p.commit.to_string(),
+            checked_at(now),
+            cache_max_age,
+            instance,
+        )
+    }
+
+    /// The answer for a provisional registration's key (FTR-022), at the registry commit
+    /// `commit`.
+    pub fn from_provisional(
+        hit: &ProvisionalHit,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup::of(
+            provisional_key(hit),
+            hit.key.algorithm.clone(),
+            provisional_identity(hit),
+            commit,
+            checked_at(now),
+            cache_max_age,
+            instance,
+        )
+    }
+}
+
+impl IdentityLookup {
+    /// The answer for a parked identity (FTR-022): its keys from the tombstone.
+    pub fn from_parked(
+        p: &ParkedIdentityAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> IdentityLookup {
+        let r = &p.record;
+        IdentityLookup {
+            identity: parked_identity(&r.user_id, r.kind, r.proofing, r.parked_at),
+            keys: r.keys.iter().map(Key::from_parked).collect(),
+            registry_commit: p.commit.to_string(),
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
+        }
+    }
+
+    /// The answer for a provisional registration (FTR-022), at the registry commit `commit`.
+    pub fn from_provisional(
+        hit: &ProvisionalHit,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> IdentityLookup {
+        IdentityLookup {
+            identity: provisional_identity(hit),
+            keys: vec![provisional_key(hit)],
+            registry_commit: commit,
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
+        }
     }
 }

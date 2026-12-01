@@ -17,12 +17,18 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   retired profile has no pseudonym or tags; its keys are judged as before.
 - `Identity` reads the server's `pending_disable` (when a disabling identity's disable takes
   effect); an answer without it reads as `None`.
+- `KeyStatus` has `Lapsed` (a key whose binding was not confirmed in time) and `Provisional` (a
+  key of a registration not published yet); `IdentityStatus` has `Parked` and `Provisional`.
+  None of them is valid. `KeyLookup` and `KeyEntry` read `binding_until`, and `Identity` reads
+  `parked_since`; an answer without them still parses.
 
 ### Changed
 
 - `is_valid` is false when the lookup reports the key's CA status as `held`, `unknown`,
   `revoked` or a value the client does not know. An answer without `ca_status` is judged as
   before. `status_at` returns `Suspended` unchanged.
+- `status_at` reports `Lapsed` from `binding_until` on (after revoked and expired), and returns
+  `Provisional` unchanged.
 
 ## [0.1.0] - 2026-11-28
 
