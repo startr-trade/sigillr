@@ -39,7 +39,8 @@ make image
 SIGILLR_QUICKSTART_IMAGE=sigillr:dev scripts/quickstart.sh
 ```
 
-The script prints the permanence notice and asks before it registers anything. Pass `--yes` to acknowledge it without a prompt; without a terminal, `--yes` is required.
+The script signs up, then logs in once more, which publishes the provisional sign-up: the
+quickstart sets `SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s`. The script prints the permanence notice and asks before it registers anything. Pass `--yes` to acknowledge it without a prompt; without a terminal, `--yes` is required.
 
 The first run pulls the PostgreSQL, OpenBao and Sigillr images through your container runtime. After that the quickstart works offline. Running it again reuses everything it made, and only starts, checks and looks up.
 

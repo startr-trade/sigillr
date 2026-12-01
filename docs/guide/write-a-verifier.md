@@ -24,7 +24,8 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `key_type` | string | `x509`, `ssh` or `openpgp`. |
 | `algorithm` | string | The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256`. |
 | `usage` | string | `login` or `signing`. |
-| `status` | string | The status at `checked_at`: `active`, `not_yet_valid`, `expired`, `revoked` or `suspended`. Recompute it for the time you use it (R5). Any value you do not know is not valid. |
+| `status` | string | The status at `checked_at`: `active`, `not_yet_valid`, `expired`, `revoked`, `suspended`, `lapsed` or `provisional`. Recompute it for the time you use it (R5). Any value you do not know is not valid. |
+| `binding_until` | RFC 3339 time, absent | The binding's end; the key is `lapsed` from then on. |
 | `not_before` | RFC 3339 time | Start of validity. |
 | `not_after` | RFC 3339 time or null | End of validity; null when the key does not expire. |
 | `revoked` | object or null | The revocation: `at` (when), `by` (`user`, `ca` or `service`) and `reason`. |
@@ -41,7 +42,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
 | `memberships` | array | The active organisations whose member list names the identity: `org_user_id`, `org_pseudonym`, `since` (RFC 3339) and `admin`. Empty when there are none. |
 
-The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`), `pending_recovery` (null, or the recovery waiting for its deadline), `pending_disable` (null, or the disable waiting for its deadline) and `profile_state` (`active` or `retired`, with `retired_at`).
+The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`), `parked_since` (absent unless parked), `pending_recovery` (null, or the recovery waiting for its deadline), `pending_disable` (null, or the disable waiting for its deadline) and `profile_state` (`active` or `retired`, with `retired_at`).
 
 ### The identity answer
 
@@ -104,15 +105,15 @@ Why: an attacker who can block the registry must not be able to keep a revoked k
 
 ### R5 status recompute
 
-Recompute a key's status for the time you use it, from `not_before`, `not_after` and `revoked`: revoked from `revoked.at` on, then expired from `not_after` on, then not yet valid before `not_before`, else active. `suspended`, `unknown` and values you do not know are kept as they are.
+Recompute a key's status for the time you use it, from `not_before`, `not_after`, `binding_until` and `revoked`: revoked from `revoked.at` on, then expired from `not_after` on, then lapsed from `binding_until` on, then not yet valid before `not_before`, else active. `suspended`, `unknown`, `provisional` and values you do not know are kept as they are.
 
-Why: an answer served from the cache was computed at `checked_at`; a key can expire, or reach its revocation time, while the answer is cached. Vectors: `R5-expired-while-cached`, `R5-revoked`, `R5-not-yet-valid`, `R5-suspended-unchanged`, `R5-unknown-status`.
+Why: an answer served from the cache was computed at `checked_at`; a key can expire, or reach its revocation time, while the answer is cached. Vectors: `R5-expired-while-cached`, `R5-lapsed-while-cached`, `R5-revoked`, `R5-not-yet-valid`, `R5-suspended-unchanged`, `R5-unknown-status`.
 
 ### R6 validity
 
 A key is valid only when its `key_type` is one you know (`x509`, `ssh` or `openpgp`), its recomputed status is `active`, its identity's status is `active` or `disabling`, and its `ca_status` is absent or `good`. `held`, `unknown`, `revoked` and any CA status you do not know are not valid; so is any key status you do not know, and so is a key of a type you do not know, whatever its status: decode it, and fail closed.
 
-Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status or a key type it cannot judge. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`.
+Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status or a key type it cannot judge. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`, `R6-key-lapsed`, `R6-identity-parked`, `R6-identity-provisional`.
 
 ### R7 errors
 

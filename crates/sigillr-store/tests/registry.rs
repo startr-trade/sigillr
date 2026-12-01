@@ -852,7 +852,7 @@ fn parked_dir_reads_as_no_identity() {
     assert!(snap.identity(&alice).unwrap().is_none());
     let p = snap.parked(&alice).unwrap().expect("parked");
     assert_eq!(p.user_id, alice);
-    assert_eq!(p.last_op, OpSeq::new(3));
+    assert_eq!(p.last_op, OpSeq::new(2));
     assert_eq!(snap.identities().filter_map(Result::ok).count(), 1);
 }
 

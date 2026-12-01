@@ -62,13 +62,14 @@ The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds 
 
 | Field | Meaning |
 |---|---|
-| `status` (key) | `active`, `not_yet_valid`, `expired` or `revoked`, computed at `checked_at`. Revoked wins over expired, which wins over not yet valid. Treat any value you do not know as not valid. |
+| `status` (key) | `active`, `not_yet_valid`, `expired`, `revoked`, `lapsed` or `provisional`, computed at `checked_at`. Revoked wins over expired, which wins over lapsed, then not yet valid. Treat any value you do not know as not valid. |
+| `binding_until` | The binding's end: the key is `lapsed` from then until its owner confirms it by logging in. Absent when the key has none. |
 | `revoked` | Null, or `{at, by, reason}`; `by` is `user`, `ca` or `service`. |
 | `issuer` | `"self-signed"`, or `{"dn": "<issuer distinguished name>"}` for a key a CA issued. |
 | `ca_status`, `ca_checked_at` | Only for CA-issued keys: `good`, `revoked` or `unknown`, as the issuing CA last answered (CRL or OCSP), and when a `good` answer was checked. `good` holds only while that answer is at most one hour old. Treat anything but `good` as not valid. Absent for self-signed keys. |
 | `identity.kind` | `person` or `organisation`. |
 | `identity.proofing` | `self-asserted` or `verified`. |
-| `identity.status` | `active`, `disabling`, `disabled` or `retired`. A disabled identity has no valid keys. |
+| `identity.status` | `active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`. A disabled, parked or provisional identity has no valid keys. A parked identity's keys answer with their last status, and `identity.parked_since` says when it was parked. |
 | `identity.pending_recovery` | Null, or the recovery waiting for its deadline: `recovery_id`, `new_key`, `authorised_by` (`totp` or `recovery_code`), `requested_at` and `effective_after`. |
 | `identity.pending_disable` | Null, or the disable waiting for its deadline: `requested_at` and `effective_at`. Until `effective_at` the identity stays `disabling` and its keys stay valid. |
 | `identity.profile_state` | `state` (`active` or `retired`) and `retired_at` (null unless retired). A retired profile has no pseudonym or tags, and stays retired. The identity's `status` is not changed by it. |

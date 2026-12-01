@@ -67,6 +67,8 @@ services:
       SIGILLR_CSRF_KEY_FILE: /run/secrets/sigillr/csrf-key
       SIGILLR_SEAL_KEY_FILE: /run/secrets/sigillr/seal-key
       SIGILLR_LOG: info
+      # FTR-022: the script's second request publishes the sign-up at once.
+      SIGILLR_PROVISIONAL_CONFIRM_AFTER: 0s
       # DEF-026: how long loose copies stay after packing; the quickstart test sets 0s.
       SIGILLR_REGISTRY_PACK_GRACE: ${QS_PACK_GRACE:-24h}
       # DEF-027: the development OpenBao above seals TOTP secrets and passkeys.

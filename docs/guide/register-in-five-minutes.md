@@ -76,6 +76,9 @@ header override it; the choice stays in your browser and is never sent.
 
 **Takes:** under 1 minute.
 
+Your registration is held unpublished until you log in again a day later, or add a second key; the
+page says from when.
+
 **If it goes wrong:** a key already registered sends you here: it is bound already.
 
 ## 5. Look yourself up
