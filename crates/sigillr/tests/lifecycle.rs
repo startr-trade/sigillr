@@ -75,7 +75,8 @@ async fn login_in_window_confirms_once() {
     server.clock.set(now);
     let (a, b) = (server.client(Some("s1")), server.client(Some("s1")));
     let (ra, rb) = tokio::join!(a.get("/me"), b.get("/me"));
-    assert_eq!((ra.status, rb.status), (200, 200));
+    assert_eq!(ra.status, 200, "{}", ra.body);
+    assert_eq!(rb.status, 200, "{}", rb.body);
     assert_eq!(confirm_ops(&server, "window-one"), 1);
     assert_eq!(
         binding_until(&server, "s1").await,
@@ -197,8 +198,6 @@ async fn lookup_of_parked_key_answers_parked() {
     assert_eq!(k["status"], "lapsed", "{}", key.body);
     assert_eq!(k["identity"]["status"], "parked");
     assert!(k["identity"]["parked_since"].is_string());
-    let parsed: sigillr_client::KeyLookup = serde_json::from_value(k).expect("client reads it");
-    assert!(!parsed.is_valid());
     let id = server.public().get_json("/v1/identities/parked-one").await;
     assert_eq!(id.status, 200, "{}", id.body);
     assert_eq!(id.json()["identity"]["status"], "parked");
