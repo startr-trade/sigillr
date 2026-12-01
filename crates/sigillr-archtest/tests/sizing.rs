@@ -231,12 +231,13 @@ fn measure_manifests_are_namespaced_and_pinned() {
 #[cfg(unix)]
 #[test]
 fn measure_script_selftest_passes() {
-    let out = match std::process::Command::new("bash")
-        .arg("scripts/measure-cluster.sh")
-        .arg("selftest")
-        .current_dir(repo_root())
-        .output()
-    {
+    let out = match sigillr_testkit::tool::run_tool(
+        std::process::Command::new("bash")
+            .arg("scripts/measure-cluster.sh")
+            .arg("selftest")
+            .current_dir(repo_root()),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
         Ok(out) => out,
         Err(e) => {
             println!("measure_script_selftest_passes: skipped, no bash: {e}");

@@ -4,9 +4,9 @@
 //! default), so a hung `ssh-keygen` fails the run instead of stopping it.
 //!
 //! Scope: the test code of every crate that has `sigillr-testkit` as a dependency (its `tests/`
-//! and the `#[cfg(test)]` part of its `src/`), and the testkit's own sources. The architecture
-//! tests and sigillr-audit have no testkit; their tools are the repository's own scripts and
-//! docker, out of this rule.
+//! and the `#[cfg(test)]` part of its `src/`), and the testkit's own sources. That includes the
+//! architecture tests and sigillr-audit. A file whose `Command::new(` is only text inside a
+//! string is exempt by name in `FIXTURE_TEXT`, with its reason.
 
 use sigillr_archtest::repo_root;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,18 @@ const BUILDERS: &[(&str, &str, &str)] = &[(
     "&stack.cosign)",
     "cosign() builds the pinned cosign command; sigstore_local.rs runs every one through run_tool",
 )];
+
+/// Files where `Command::new(` is text, not a program start: (repository path, reason).
+const FIXTURE_TEXT: &[(&str, &str)] = &[
+    (
+        "crates/sigillr-archtest/tests/outside_tools.rs",
+        "the rule's own examples are text",
+    ),
+    (
+        "crates/sigillr-archtest/tests/no_external_git.rs",
+        "looks for the text Command::new(\"git\") in product code",
+    ),
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -86,7 +98,7 @@ fn test_code() -> Vec<(String, String)> {
 /// The `Command::new` sites of `text` (the file at `path`) that do not run through `run_tool`,
 /// as `path:line`.
 fn untimed(path: &str, text: &str) -> Vec<String> {
-    if path == HELPER {
+    if path == HELPER || FIXTURE_TEXT.iter().any(|(p, _)| *p == path) {
         return vec![];
     }
     let mut found = vec![];
@@ -155,6 +167,14 @@ fn outside_tools_in_tests_have_a_timeout() {
         "outside tools run without sigillr_testkit::tool::run_tool (a hang would stop the run):\n{}",
         found.join("\n")
     );
+    for (path, reason) in FIXTURE_TEXT {
+        assert!(!reason.is_empty());
+        let text = std::fs::read_to_string(repo_root().join(path)).expect(path);
+        assert!(
+            text.contains("Command::new("),
+            "{path} no longer needs its exemption"
+        );
+    }
     for (path, arg, reason) in BUILDERS {
         assert!(!reason.is_empty());
         let text = &code.iter().find(|(p, _)| p == path).expect(path).1;
@@ -228,4 +248,26 @@ fn own_binary_found_at_run_time() {
         "tests start an own binary by its compile-time path; use sigillr_testkit::bin_exe:\n{}",
         found.join("\n")
     );
+}
+
+/// DEF-029 R-3. The architecture tests and the audit tests are under the rule: both crates have
+/// `sigillr-testkit` as a dependency, and the files that start `tofu` and `versitygw` are checked.
+#[test]
+fn outside_tools_rule_covers_archtest_and_audit() {
+    for krate in ["sigillr-archtest", "sigillr-audit"] {
+        let manifest =
+            std::fs::read_to_string(repo_root().join(format!("crates/{krate}/Cargo.toml")))
+                .expect("manifest");
+        assert!(
+            manifest.contains("sigillr-testkit"),
+            "{krate} has no sigillr-testkit dependency, so the rule skips it"
+        );
+    }
+    let code = test_code();
+    for path in [
+        "crates/sigillr-archtest/tests/image.rs",
+        "crates/sigillr-audit/tests/support/versitygw.rs",
+    ] {
+        assert!(code.iter().any(|(p, _)| p == path), "{path} is not checked");
+    }
 }

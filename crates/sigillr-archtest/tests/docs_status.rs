@@ -236,11 +236,13 @@ fn live_milestones() -> Option<Vec<Milestone>> {
     if !board_present {
         return None;
     }
-    let out = Command::new("kanbanr")
-        .args(["milestone", "list", "--json"])
-        .current_dir(&root)
-        .output()
-        .ok()?;
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new("kanbanr")
+            .args(["milestone", "list", "--json"])
+            .current_dir(&root),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -828,11 +830,13 @@ fn board_milestone_releases()
     if !board_present {
         return None;
     }
-    let out = Command::new("kanbanr")
-        .args(["feature", "list", "--json"])
-        .current_dir(&root)
-        .output()
-        .ok()?;
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new("kanbanr")
+            .args(["feature", "list", "--json"])
+            .current_dir(&root),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }

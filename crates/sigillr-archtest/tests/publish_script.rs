@@ -23,6 +23,7 @@ mod script {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const ORDER: &str = "sigillr-model sigillr-telemetry sigillr-client";
 
@@ -93,6 +94,13 @@ fi
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
     }
 
+    /// A scratch folder named by the test, the process and a counter of the process.
+    fn scratch_dir(name: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("sigillr-publish-{name}-{}-{n}", std::process::id()))
+    }
+
     /// `indexed`: crates the stand-in index holds at 0.2.0. `scenarios`: (file name, exit code, text).
     fn run(
         name: &str,
@@ -102,8 +110,7 @@ fi
         extra: &[(&str, &str)],
         files: &[(&str, &str)],
     ) -> Run {
-        let dir =
-            std::env::temp_dir().join(format!("sigillr-publish-{name}-{}", std::process::id()));
+        let dir = scratch_dir(name);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("scn")).expect("scratch dir");
         write_exec(&dir.join("cargo"), CARGO);
@@ -142,7 +149,8 @@ fi
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let out = cmd.output().expect("run the script");
+        let out = sigillr_testkit::tool::run_tool(&mut cmd, sigillr_testkit::tool::TOOL_TIMEOUT)
+            .expect("run the script");
         Run { dir, out }
     }
 
@@ -269,9 +277,24 @@ fi
     }
 
     #[test]
+    fn publish_script_scratch_folders_are_unique_for_equal_names() {
+        let mut seen = vec![scratch_dir("x"), scratch_dir("x")];
+        let threads: Vec<_> = (0..2)
+            .map(|_| std::thread::spawn(|| scratch_dir("x")))
+            .collect();
+        for t in threads {
+            seen.push(t.join().expect("thread"));
+        }
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 4, "scratch folders repeat: {seen:?}");
+    }
+
+    #[test]
     fn publish_script_skips_crates_already_in_the_index() {
         let r = run(
-            "skip",
+            "skip-index",
             "publish",
             &["sigillr-model", "sigillr-telemetry"],
             &[],
@@ -335,7 +358,14 @@ fi
     /// call does not; without it, no call does.
     #[test]
     fn publish_script_skips_verification_when_asked() {
-        let r = run("skip", "publish", &[], &[], &[("SKIP_VERIFY", "1")], &[]);
+        let r = run(
+            "skip-verify",
+            "publish",
+            &[],
+            &[],
+            &[("SKIP_VERIFY", "1")],
+            &[],
+        );
         assert!(r.out.status.success(), "{}", r.stdout());
         let calls = r.calls();
         assert_eq!(calls.len(), 3, "{calls:?}");
