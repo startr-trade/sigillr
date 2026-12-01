@@ -220,6 +220,110 @@
         }
       }
     },
+    "/me/provisional/cancel": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "Cancel a provisional registration.",
+        "description": "Deletes the logged-in provisional registration and its private data now; its name is freed\nunless it was used.",
+        "operationId": "cancel_my_registration",
+        "responses": {
+          "200": {
+            "description": "Cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelAnswer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_provisional`: the identity is published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The private store is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/unpark": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Restore a parked identity.",
+        "description": "Restores the parked identity of the presented certificate's key: its records as they were,\nand the key confirmed. Form or JSON.",
+        "operationId": "unpark_my_identity",
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnparkAnswer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`key_revoked`, `not_registered` or the certificate's refusal (`certificate_expired`, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_parked`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`registry_unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/notice/permanence": {
       "get": {
         "tags": [
@@ -1959,6 +2063,47 @@
         }
       }
     },
+    "/v1/me/confirm": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "`POST /v1/me/confirm`: confirms the binding of the key this request logs in with, when it\nis due. The login confirms first; the route then answers from it, and tries once itself if\nthe login's attempt failed while the key is still due.",
+        "operationId": "confirm_my_key",
+        "responses": {
+          "200": {
+            "description": "The key's binding end, and whether this request confirmed it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmAnswer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate (`key_revoked`, `certificate_expired`, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`registry_unavailable`: a due key could not be confirmed; `service_unavailable`: a lapsed one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/invites": {
       "get": {
         "tags": [
@@ -3246,6 +3391,24 @@
           "held"
         ]
       },
+      "CancelAnswer": {
+        "type": "object",
+        "description": "The `200` body of `POST /me/provisional/cancel` with JSON.",
+        "required": [
+          "user_id",
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "type": "boolean",
+            "description": "Always true."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The cancelled registration's user_id."
+          }
+        }
+      },
       "Changed": {
         "type": "object",
         "description": "The `200` body of a removal or a role change.",
@@ -3477,6 +3640,31 @@
               "$ref": "#/components/schemas/CodeRow"
             },
             "description": "The codes of the last 30 days, newest first."
+          }
+        }
+      },
+      "ConfirmAnswer": {
+        "type": "object",
+        "description": "The `200` body of `POST /v1/me/confirm`.",
+        "required": [
+          "fingerprint",
+          "confirmed"
+        ],
+        "properties": {
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its binding's end now (RFC 3339); null for a provisional identity."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Whether this request confirmed it (false: not due, or a parallel request did)."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The key this request logged in with."
           }
         }
       },
@@ -3939,6 +4127,14 @@
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
           },
+          "parked_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a parked identity was parked; absent otherwise (FTR-022)."
+          },
           "pending_disable": {
             "oneOf": [
               {
@@ -4085,7 +4281,9 @@
           "active",
           "disabling",
           "disabled",
-          "retired"
+          "retired",
+          "parked",
+          "provisional"
         ]
       },
       "InstanceDocument": {
@@ -4355,6 +4553,14 @@
           "issuer"
         ],
         "properties": {
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -4445,6 +4651,14 @@
           "algorithm": {
             "type": "string",
             "description": "The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041)."
+          },
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
           },
           "ca_checked_at": {
             "type": [
@@ -4593,7 +4807,9 @@
           "not_yet_valid",
           "expired",
           "revoked",
-          "suspended"
+          "suspended",
+          "lapsed",
+          "provisional"
         ]
       },
       "KeyType": {
@@ -4655,6 +4871,17 @@
           "this_one"
         ],
         "properties": {
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The binding's end (RFC 3339): the key lapses then unless a login with it confirms it\n(FTR-022); absent when the key has no binding end."
+          },
+          "due": {
+            "type": "boolean",
+            "description": "The binding ends within the confirmation window or has lapsed: a login with this key\n(or `POST /v1/me/confirm`) confirms it (FTR-022)."
+          },
           "fingerprint": {
             "type": "string",
             "description": "The key's fingerprint (`sha256:<hex>` or `ssh:<hex>`)."
@@ -4668,7 +4895,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`active`, `revoked`, `expired` or `not yet valid`, as `/me` shows it."
+            "description": "`active`, `revoked`, `expired`, `not yet valid`, `lapsed` or `provisional`, as `/me` shows\nit."
           },
           "this_one": {
             "type": "boolean",
@@ -6069,6 +6296,29 @@
           "token_type": {
             "type": "string",
             "description": "`DPoP` for a DPoP binding, `Bearer` for a certificate binding."
+          }
+        }
+      },
+      "UnparkAnswer": {
+        "type": "object",
+        "description": "The `200` body of `POST /me/unpark` with JSON.",
+        "required": [
+          "user_id",
+          "commit",
+          "binding_until"
+        ],
+        "properties": {
+          "binding_until": {
+            "type": "string",
+            "description": "The presented key's new binding end (RFC 3339)."
+          },
+          "commit": {
+            "type": "string",
+            "description": "The unpark commit."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The restored identity."
           }
         }
       },

@@ -1439,6 +1439,14 @@
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
           },
+          "parked_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a parked identity was parked; absent otherwise (FTR-022)."
+          },
           "pending_disable": {
             "oneOf": [
               {
@@ -1585,7 +1593,9 @@
           "active",
           "disabling",
           "disabled",
-          "retired"
+          "retired",
+          "parked",
+          "provisional"
         ]
       },
       "InstanceDocument": {
@@ -1670,6 +1680,14 @@
           "issuer"
         ],
         "properties": {
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -1760,6 +1778,14 @@
           "algorithm": {
             "type": "string",
             "description": "The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041)."
+          },
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
           },
           "ca_checked_at": {
             "type": [
@@ -1883,7 +1909,9 @@
           "not_yet_valid",
           "expired",
           "revoked",
-          "suspended"
+          "suspended",
+          "lapsed",
+          "provisional"
         ]
       },
       "KeyType": {
