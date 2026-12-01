@@ -218,7 +218,8 @@ fn edit(server: &TestServer, id: &str, tags: Option<&[&str]>, status: Option<Ide
                 By::User,
                 None,
                 Mapping::new(),
-            )
+            )?;
+            Ok(())
         })
         .expect("fixture commit");
 }
