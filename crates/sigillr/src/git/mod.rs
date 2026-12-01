@@ -3,3 +3,4 @@
 pub mod commit;
 pub mod signature;
 pub mod signers;
+pub mod write;

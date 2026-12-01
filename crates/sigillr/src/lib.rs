@@ -14,6 +14,7 @@ pub mod instance;
 pub mod mirror;
 pub mod oidc_cmd;
 mod readiness;
+pub mod registry_client;
 pub mod serve;
 pub mod service;
 pub mod sync;
