@@ -15,7 +15,6 @@
 //! estimates it prints the p95 over `SIGILLR_BENCH_SECONDS` (default 10) of paced requests at
 //! `SIGILLR_BENCH_RATE` per second (default 500), each route in turn.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -24,26 +23,15 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use http::{Request, StatusCode};
 use secrecy::SecretString;
 use sha2::{Digest, Sha256};
-use sigillr_api::health::{Readiness, ReadinessSource, async_trait};
 use sigillr_api::{ApiState, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{Kind, Pseudonym, UserId};
 use sigillr_store::Register;
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
 use time::OffsetDateTime;
 use tower::ServiceExt;
-
-struct Ready;
-
-#[async_trait]
-impl ReadinessSource for Ready {
-    async fn readiness(&self) -> Readiness {
-        Readiness::new(true, true, true, Vec::new())
-    }
-}
 
 fn env_num(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -102,17 +90,15 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
          FROM generate_series(1, {keys}) i; \
          ANALYZE sigillr_index.keys; ANALYZE sigillr_index.identities;"
     ));
-    let app = router(ApiState {
-        index: ix,
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix,
+            reader.clone(),
+            Duration::from_secs(2),
+        )),
         reader,
-        cache_max_age: Duration::from_secs(60),
-        catchup_timeout: Duration::from_secs(2),
-        metrics: Metrics::noop(),
-        readiness: Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
     let samples = keys.min(1000);
     let step = (keys / samples).max(1);
     let picks = (0..samples).map(|n| 1 + n * step);
