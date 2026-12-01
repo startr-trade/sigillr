@@ -331,7 +331,10 @@ impl GitFixture {
 
     /// The built binary, isolated, run in `cwd`.
     pub fn sigillr(&self, cwd: &Path) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+        let mut c = Command::new(sigillr_testkit::bin_exe(
+            "sigillr",
+            env!("CARGO_BIN_EXE_sigillr"),
+        ));
         isolate(&mut c, self.home()).current_dir(cwd);
         c
     }
