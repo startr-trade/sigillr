@@ -13,6 +13,10 @@ pub struct Entry {
     pub page: String,
     pub route: String,
     pub persona: String,
+    /// `light` or `dark`: the colour theme the image was captured in (`light` in a manifest
+    /// written before themes).
+    #[serde(default = "light")]
+    pub theme: String,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
@@ -29,6 +33,10 @@ pub struct Manifest {
 }
 
 pub const FILE: &str = "manifest.json";
+
+fn light() -> String {
+    "light".into()
+}
 
 impl Manifest {
     pub fn new(pages_sha256: String, images: Vec<Entry>) -> Self {
@@ -146,6 +154,7 @@ mod tests {
             page: "the account page".into(),
             route: "/me".into(),
             persona: "registered".into(),
+            theme: "light".into(),
             width: 1280,
             height: 800,
             bytes: 10,
@@ -171,7 +180,7 @@ mod tests {
         assert_eq!(images[0]["file"], "a-1280.png", "sorted by file");
         for i in images {
             for key in [
-                "file", "page", "route", "persona", "width", "height", "bytes",
+                "file", "page", "route", "persona", "theme", "width", "height", "bytes",
             ] {
                 assert!(!i[key].is_null(), "{key}");
             }

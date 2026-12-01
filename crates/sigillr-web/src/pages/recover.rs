@@ -495,6 +495,8 @@ mod tests {
         // No options (the challenge could not be made): no passkey option and no script.
         let none = render(None);
         assert!(!none.contains("value=\"passkey\""));
-        assert!(!none.contains("<script"));
+        // the theme script of the layout is the one script left (FTR-027)
+        assert!(!none.contains("<script src=\"/assets/passkey.js\""));
+        assert_eq!(none.matches("<script").count(), 1);
     }
 }

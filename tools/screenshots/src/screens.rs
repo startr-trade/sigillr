@@ -24,6 +24,64 @@ impl Persona {
     }
 }
 
+/// Which host a screen is on: the certificate (login) host or the public host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// `SHOTS_BASE`: the login host, which asks for the client certificate.
+    Login,
+    /// `SHOTS_PUBLIC`: the public host (the home page and the lookup pages).
+    Public,
+}
+
+/// The colour theme a screen is captured in. Each screen is captured in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    /// Both themes, light first.
+    pub const ALL: [Theme; 2] = [Theme::Light, Theme::Dark];
+
+    /// The value the site's theme script keeps under `THEME_KEY`, and the manifest's `theme`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+
+    /// The image's file name: the screen's own for light, with `-dark` before `.png` for dark.
+    pub fn file(self, file: &str) -> String {
+        match self {
+            Theme::Light => file.to_owned(),
+            Theme::Dark => match file.strip_suffix(".png") {
+                Some(stem) => format!("{stem}-dark.png"),
+                None => format!("{file}-dark"),
+            },
+        }
+    }
+}
+
+/// The browser storage key of the site's theme switch (`crates/sigillr-web/assets/theme.js`).
+pub const THEME_KEY: &str = "sigillr-theme";
+
+/// The width of the reflow pass: every screen, in both themes, must fit it without scrolling
+/// sideways (WCAG 1.4.10).
+pub const REFLOW_WIDTH: i64 = 320;
+
+/// The page's `document.documentElement.scrollWidth` at `REFLOW_WIDTH` must not exceed it.
+pub fn guard_reflow(file: &str, theme: Theme, scroll_width: i64) -> Result<()> {
+    if scroll_width > REFLOW_WIDTH {
+        bail!(
+            "{file} ({}): the page is {scroll_width} pixels wide at a {REFLOW_WIDTH} pixel window: it scrolls sideways",
+            theme.name()
+        );
+    }
+    Ok(())
+}
+
 /// What the tool does on the page after loading it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -40,6 +98,8 @@ pub enum Action {
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
     pub file: &'static str,
+    /// The host the route is on.
+    pub host: Host,
     pub page: &'static str,
     pub route: &'static str,
     pub persona: Persona,
@@ -61,7 +121,7 @@ pub struct Screen {
 
 /// The permanence notice's wrapper inside the sign-up form
 /// (`crates/sigillr-web/templates/partials/permanence_notice.html`).
-pub const NOTICE_BLOCK: &str = "form[data-publishes] div.rounded-md";
+pub const NOTICE_BLOCK: &str = "form[data-publishes] [data-notice]";
 
 /// The one address-looking string allowed on screen: the refusal screen's input.
 pub const REFUSED_USER_ID: &str = "someone@example.org";
@@ -76,6 +136,7 @@ const fn load(
 ) -> Screen {
     Screen {
         file,
+        host: Host::Login,
         page,
         route,
         persona,
@@ -92,6 +153,28 @@ const fn load(
 pub fn screens(forms: bool) -> Vec<Screen> {
     use Persona::{Newcomer, None, Registered};
     let mut v = vec![
+        Screen {
+            host: Host::Public,
+            ..load(
+                "home-1280.png",
+                "the home page",
+                "/",
+                None,
+                1280,
+                "Look up a key or an identity",
+            )
+        },
+        Screen {
+            host: Host::Public,
+            ..load(
+                "home-390.png",
+                "the home page",
+                "/",
+                None,
+                390,
+                "Look up a key or an identity",
+            )
+        },
         load(
             "account-1280.png",
             "the account page",
@@ -305,13 +388,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 13);
-        assert_eq!(screens(true).len(), 15);
+        assert_eq!(screens(false).len(), 15);
+        assert_eq!(screens(true).len(), 17);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 15, "file names are unique");
+        assert_eq!(files.len(), 17, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
@@ -353,7 +436,7 @@ mod tests {
             assert!(s.width == 1280 || s.width == 390, "{}", s.file);
             if s.width == 390 {
                 assert!(
-                    ["sign-up", "account", "not-registered"]
+                    ["sign-up", "account", "not-registered", "home"]
                         .iter()
                         .any(|p| s.file.starts_with(p)),
                     "{} is a phone-width screen",
@@ -361,6 +444,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn home_screens_are_on_the_public_host() {
+        let all = screens(true);
+        let public: Vec<&str> = all
+            .iter()
+            .filter(|s| s.host == Host::Public)
+            .map(|s| s.file)
+            .collect();
+        assert_eq!(public, ["home-1280.png", "home-390.png"]);
+        for s in all.iter().filter(|s| s.host == Host::Public) {
+            assert_eq!(s.route, "/");
+            assert_eq!(s.persona, Persona::None);
+            assert_eq!(s.title, "Look up a key or an identity");
+        }
+        // every other screen is on the login host
+        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 15);
+    }
+
+    #[test]
+    fn dark_images_have_their_own_file_names() {
+        assert_eq!(Theme::Light.file("account-1280.png"), "account-1280.png");
+        assert_eq!(
+            Theme::Dark.file("account-1280.png"),
+            "account-1280-dark.png"
+        );
+        assert_eq!(Theme::ALL.map(Theme::name), ["light", "dark"]);
+        let mut files: Vec<String> = screens(true)
+            .iter()
+            .flat_map(|s| Theme::ALL.map(|t| t.file(s.file)))
+            .collect();
+        let n = files.len();
+        files.sort();
+        files.dedup();
+        assert_eq!(files.len(), n, "every file name once");
+        assert_eq!(n, 34);
+        assert_eq!(THEME_KEY, "sigillr-theme");
+    }
+
+    #[test]
+    fn a_page_wider_than_320_pixels_fails_the_reflow_pass() {
+        assert!(guard_reflow("a-1280.png", Theme::Light, 320).is_ok());
+        assert!(guard_reflow("a-1280.png", Theme::Dark, 300).is_ok());
+        assert!(guard_reflow("a-1280.png", Theme::Dark, 321).is_err());
     }
 
     #[test]

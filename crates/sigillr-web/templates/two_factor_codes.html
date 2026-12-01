@@ -1,15 +1,16 @@
 {% extends "layout.html" %}
 {% block title %}Recovery codes{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "two-factor" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Recovery codes</h1>
-<p class="mt-4">Two-factor is set up. These are your recovery codes. They are shown only now.</p>
-<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Recovery codes</h1>
+<p class="ui-lede">Two-factor is set up. These are your recovery codes. They are shown only now.</p>
+<ul class="ui-list mt-4">
 {% for c in codes %}
-<li class="px-4 py-3"><code class="font-mono">{{ c }}</code></li>
+<li class="ui-list-item"><code class="font-mono">{{ c }}</code></li>
 {% endfor %}
 </ul>
-<p class="mt-4 text-sm text-muted">Keep them somewhere safe, apart from your authenticator app. Each code works once.</p>
-<p class="mt-6"><a class="text-seal underline" href="/me/2fa">Done</a></p>
+<p class="ui-hint mt-4">Keep them somewhere safe, apart from your authenticator app. Each code works once.</p>
+<p class="mt-6"><a class="ui-btn-primary" href="/me/2fa">Done</a></p>
 {% endblock %}

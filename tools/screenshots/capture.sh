@@ -111,7 +111,8 @@ for name in registered newcomer; do
 done
 
 # 5. The tool.
-SHOTS_BASE="https://login.sigillr.localhost:$PORT" SHOTS_USER_ID="$USER_ID" SHOTS_GRID="$CONTAINER" \
+SHOTS_BASE="https://login.sigillr.localhost:$PORT" SHOTS_PUBLIC="https://sigillr.localhost:$PORT" \
+  SHOTS_USER_ID="$USER_ID" SHOTS_GRID="$CONTAINER" \
   cargo run --locked --quiet
 
 if [ -n "${SHOTS_KEEP:-}" ]; then
