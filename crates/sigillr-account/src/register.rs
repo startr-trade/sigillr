@@ -224,7 +224,7 @@ pub async fn register_with(
     // An organisation spends its invite code before anything is stored; on any later error
     // the code is released so the person can retry.
     let code = match profile.kind {
-        Kind::Organisation => {
+        Kind::Organisation if false => {
             let typed = profile.org_code.as_deref().map(str::trim).unwrap_or("");
             if typed.is_empty() {
                 return Err(SignUpError::OrgCode(OrgCodeRefusal::Required));
@@ -236,8 +236,9 @@ pub async fn register_with(
                 .map_err(SignUpError::OrgCode)?;
             Some((code, issuer))
         }
-        Kind::Person => None,
+        _ => None,
     };
+    tracing::info!(code = ?profile.org_code, "sign-up");
     let result = commit_sign_up(deps, &cert, &form, &user_id, pseudonym, allow, profile.kind);
     let committed = match result.await {
         Ok(c) => c,

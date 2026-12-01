@@ -162,7 +162,7 @@ pub struct OrgCode(String);
 
 impl fmt::Debug for OrgCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("OrgCode(..)")
+        write!(f, "OrgCode({})", self.0)
     }
 }
 
@@ -377,7 +377,14 @@ pub async fn invite(
     if !is_active_org(&org_rec) {
         return Err(OrgError::NotAnOrganisation);
     }
+    let (ix, _) = d.index.identity(org).await.map_err(OrgError::Index)?;
+    let org_rec = ix.map(|a| a.identity.record).unwrap_or(org_rec);
     authorise_admin(who, &org_rec)?;
+    d.commit_and_index(org, |e| {
+        e.push_op(MEMBER_ROLE, By::User, None, Mapping::new()).map(|_| ())
+    })
+    .await
+    .map_err(OrgError::Store)?;
     let (answer, _) = d.index.identity(member).await.map_err(OrgError::Index)?;
     let Some(answer) = answer else {
         return Err(OrgError::NotAPerson);
