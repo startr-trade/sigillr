@@ -8,6 +8,7 @@
 @import "tailwindcss" source(none);
 @source "../templates/**/*.html";
 @source "../src/ui.rs";
+@source "../src/public/view.rs";
 
 @theme {
   --color-canvas: #F6F7FB;        /* page background */

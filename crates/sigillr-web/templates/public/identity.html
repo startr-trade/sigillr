@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}{{ identity.user_id }}{% endblock %}
-{% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold font-mono">{{ identity.user_id }}</h1>
 <dl class="mt-4 space-y-1">

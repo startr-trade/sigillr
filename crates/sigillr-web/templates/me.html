@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}{{ user_id }}{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">{{ user_id }}</h1>
 <p class="mt-4" data-purpose>This is your identity. Others use it to check that a key is yours. It holds no name or email address.</p>

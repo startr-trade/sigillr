@@ -523,3 +523,338 @@ fn app_css_stays_small() {
     assert!(APP_CSS.contains("prefers-reduced-motion"), "run `make css`");
     assert!(APP_CSS.contains(":focus-visible"), "run `make css`");
 }
+
+// ---------------------------------------------------------------------------------------------
+// R-5, R-11, R-13
+// ---------------------------------------------------------------------------------------------
+
+const LAYOUT: &str = include_str!("../templates/layout.html");
+const THEME_JS: &str = include_str!("../assets/theme.js");
+const SWITCH: &str = include_str!("../templates/partials/theme_switch.html");
+
+/// The heading levels of `html`, in order.
+fn heading_levels(html: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<h") {
+        let after = &rest[i + 2..];
+        if let Some(d) = after.chars().next().and_then(|c| c.to_digit(10))
+            && after[1..].starts_with([' ', '>'])
+        {
+            out.push(u8::try_from(d).unwrap());
+        }
+        rest = after;
+    }
+    out
+}
+
+/// The problems of one page template: not extending the layout, not exactly one `h1`, a
+/// skipped heading level.
+fn heading_problems(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if !html.contains(r#"{% extends "layout.html" %}"#) {
+        out.push("does not extend layout.html".into());
+    }
+    let levels = heading_levels(html);
+    if levels.iter().filter(|l| **l == 1).count() != 1 {
+        out.push(format!("h1 count, levels {levels:?}"));
+    }
+    let mut deepest = 0u8;
+    for l in levels {
+        if l > deepest + 1 {
+            out.push(format!("h{l} after h{deepest}"));
+        }
+        deepest = deepest.max(l);
+    }
+    out
+}
+
+/// The problems of the layout: the skip link first in `body`, one `header`, `main id="main"`,
+/// a `footer`.
+fn layout_problems(layout: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let body = layout.find("<body").map(|i| {
+        let open = i + layout[i..].find('>').unwrap() + 1;
+        layout[open..].trim_start()
+    });
+    if !body.is_some_and(|b| b.starts_with(r##"<a class="ui-skip" href="#main">"##)) {
+        out.push("the skip link is not body's first element".into());
+    }
+    if layout.matches("<header").count() != 1 {
+        out.push("one header".into());
+    }
+    if !layout.contains(r#"<main id="main""#) {
+        out.push("main id".into());
+    }
+    if layout.matches("<footer").count() != 1 {
+        out.push("one footer".into());
+    }
+    out
+}
+
+/// R-5: one `h1` per page and no skipped level; the layout's skip link, header, main and
+/// footer; every `nav` labelled; both navigations mark the current page.
+#[test]
+fn pages_have_one_h1_skip_link_and_landmarks() {
+    let mut problems = Vec::new();
+    let mut pages = 0;
+    for (path, html) in templates() {
+        let partial = path.components().any(|c| c.as_os_str() == "partials");
+        if !partial && !path.ends_with("layout.html") {
+            pages += 1;
+            for p in heading_problems(&html) {
+                problems.push(format!("{}: {p}", path.display()));
+            }
+        }
+        let mut rest = html.as_str();
+        while let Some(i) = rest.find("<nav") {
+            let end = rest[i..].find('>').unwrap();
+            if !rest[i..i + end].contains("aria-label=") {
+                problems.push(format!("{}: nav without aria-label", path.display()));
+            }
+            rest = &rest[i + end..];
+        }
+    }
+    problems.extend(layout_problems(LAYOUT));
+    for nav in [
+        include_str!("../templates/partials/account_nav.html"),
+        include_str!("../templates/partials/public_nav.html"),
+    ] {
+        if !nav.contains(r#" aria-current="page""#) || !nav.contains("{% if current ==") {
+            problems.push("a navigation does not mark the current page".into());
+        }
+    }
+    assert!(pages > 30, "{pages}");
+    assert!(problems.is_empty(), "{problems:#?}");
+    // the checks themselves
+    let moved = LAYOUT.replacen(
+        r##"<a class="ui-skip" href="#main">Skip to content</a>"##,
+        "",
+        1,
+    );
+    let moved = moved.replacen(
+        "</header>",
+        r##"</header><a class="ui-skip" href="#main">Skip to content</a>"##,
+        1,
+    );
+    assert!(!layout_problems(&moved).is_empty());
+    assert!(!heading_problems(r#"{% extends "layout.html" %}<h1>a</h1><h3>b</h3>"#).is_empty());
+    assert!(!heading_problems(r#"{% extends "layout.html" %}<h1>a</h1><h1>b</h1>"#).is_empty());
+    assert!(
+        heading_problems(r#"{% extends "layout.html" %}<h1>a</h1><h2>b</h2><h3>c</h3><h2>d</h2>"#)
+            .is_empty()
+    );
+}
+
+/// The values after each `needle` in `text`, up to the next quote, parenthesis or space.
+fn values_after<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(needle) {
+        let v = rest[i + needle.len()..].trim_start_matches(['"', '\'', ' ']);
+        let end = v.find(['"', '\'', ')', ' ', ';', '>']).unwrap_or(v.len());
+        out.push(&v[..end]);
+        rest = &rest[i + needle.len()..];
+    }
+    out
+}
+
+/// What in `text` loads something from another host.
+fn remote_loads(text: &str) -> Vec<String> {
+    let remote = |v: &str| {
+        let v = v.to_ascii_lowercase();
+        v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//")
+    };
+    let mut out = Vec::new();
+    for needle in ["src=", "url(", "@import "] {
+        for v in values_after(text, needle) {
+            if remote(v) {
+                out.push(format!("{needle}{v}"));
+            }
+        }
+    }
+    let mut rest = text;
+    while let Some(i) = rest.find("<link") {
+        let end = rest[i..].find('>').unwrap_or(rest.len() - i);
+        for v in values_after(&rest[i..i + end], "href=") {
+            if remote(v) {
+                out.push(format!("<link href={v}"));
+            }
+        }
+        rest = &rest[i + 5..];
+    }
+    out
+}
+
+/// R-11: no page loads an asset, a font or a script from another host; a link (`<a href>`)
+/// loads nothing and is allowed.
+#[test]
+fn pages_load_nothing_from_other_hosts() {
+    let mut sources: Vec<(String, String)> = templates()
+        .into_iter()
+        .map(|(p, t)| (p.display().to_string(), t))
+        .collect();
+    sources.push(("input.css".into(), INPUT.into()));
+    sources.push(("app.css".into(), APP_CSS.into()));
+    for (p, t) in files(&crate_dir().join("assets"), "js") {
+        sources.push((p.display().to_string(), t));
+    }
+    let mut found = Vec::new();
+    for (name, text) in &sources {
+        for r in remote_loads(text) {
+            found.push(format!("{name}: {r}"));
+        }
+    }
+    assert!(sources.len() > 40, "{}", sources.len());
+    assert!(found.is_empty(), "{found:#?}");
+    // the check itself
+    assert!(!remote_loads(r#"@import url("https://fonts.example/css");"#).is_empty());
+    assert!(!remote_loads(r#"<script src="//cdn.example/x.js">"#).is_empty());
+    assert!(
+        !remote_loads(r#"<link rel="stylesheet" href="https://cdn.example/x.css">"#).is_empty()
+    );
+    assert!(
+        remote_loads(r#"<a class="ui-link" href="https://github.com/startr-trade/sigillr">"#)
+            .is_empty()
+    );
+}
+
+/// The problems of the theme's wiring in a layout, a switch partial and a script.
+fn wiring_problems(layout: &str, switch: &str, js: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let head = &layout[..layout.find("</head>").unwrap_or(0)];
+    let script = head.find(r#"<script src="/assets/theme.js"></script>"#);
+    let sheet = head.find(r#"<link rel="stylesheet" href="/assets/app.css">"#);
+    match (script, sheet) {
+        (Some(a), Some(b)) if a < b => {}
+        _ => out.push("theme.js is not in head before the stylesheet".into()),
+    }
+    if !head.contains(r#"<meta name="color-scheme" content="light dark">"#) {
+        out.push("no color-scheme meta".into());
+    }
+    if !layout.contains(r#"{% include "partials/theme_switch.html" %}"#) {
+        out.push("the switch is not in the layout".into());
+    }
+    let open = &switch[switch.find("<div").unwrap_or(0)..];
+    let open = &open[..open.find('>').unwrap_or(0)];
+    for want in [
+        r#"role="group""#,
+        r#"aria-label="Colour theme""#,
+        "data-theme-switch",
+        " hidden",
+    ] {
+        if !open.contains(want) {
+            out.push(format!("the switch lacks {want}"));
+        }
+    }
+    for choice in ["system", "light", "dark"] {
+        let b = format!(r#"<button type="button" data-theme-choice="{choice}" aria-pressed="#);
+        if !switch.contains(&b) {
+            out.push(format!("the switch lacks {choice}"));
+        }
+    }
+    if !js.contains(r#"var KEY = "sigillr-theme";"#) {
+        out.push("the storage key".into());
+    }
+    for call in ["getItem(", "setItem(", "removeItem("] {
+        for v in values_after(js, call) {
+            if v != "KEY" {
+                out.push(format!("{call}{v}"));
+            }
+        }
+    }
+    if !js.contains(r#""data-theme""#) {
+        out.push("the attribute".into());
+    }
+    for banned in [
+        "fetch",
+        "XMLHttpRequest",
+        "sendBeacon",
+        "document.cookie",
+        "eval(",
+        "innerHTML",
+        "new Function",
+        "document.write",
+    ] {
+        if js.contains(banned) {
+            out.push(format!("theme.js names {banned}"));
+        }
+    }
+    out
+}
+
+/// R-13: the theme script runs in `head` before the stylesheet; the switch is a labelled group
+/// of three pressed-state buttons, hidden until the script runs; both dark blocks exist; the
+/// script keeps one word under one key in local storage and sends nothing.
+#[test]
+fn theme_switch_is_wired() {
+    let problems = wiring_problems(LAYOUT, SWITCH, THEME_JS);
+    assert!(problems.is_empty(), "{problems:#?}");
+    let css = without_comments(INPUT);
+    assert!(block(&css, "@media (prefers-color-scheme: dark)").is_some());
+    let _ = dark_blocks(&css);
+    // the checks themselves: the script moved to the end of body, a cookie written
+    let moved = LAYOUT
+        .replacen(r#"<script src="/assets/theme.js"></script>"#, "", 1)
+        .replacen(
+            "</body>",
+            r#"<script src="/assets/theme.js"></script></body>"#,
+            1,
+        );
+    assert!(!wiring_problems(&moved, SWITCH, THEME_JS).is_empty());
+    let cookie = THEME_JS.replacen(
+        "apply(stored());",
+        "apply(stored()); document.cookie = 't=1';",
+        1,
+    );
+    assert!(!wiring_problems(LAYOUT, SWITCH, &cookie).is_empty());
+}
+
+/// The sha256 of the header's logo, `sigillr-lockup-compact.svg`, as released: the logo is
+/// placed on a plate, never recoloured.
+const LOGO_SHA256: &str = "46c2a53a07d933936bf6495cbcab886ec0ad7fea90139ce296c1bbf58e5459a3";
+
+/// R-13: the logo link has the plate background; the plate is white in both themes; the logo
+/// file is unchanged and its indigo is the one the contrast check uses.
+#[test]
+fn logo_sits_on_a_plate_in_both_themes() {
+    use sha2::Digest as _;
+    fn plate_problems(input: &str, layout: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let link = layout
+            .find(r#"<img src="/assets/sigillr-lockup-compact.svg""#)
+            .and_then(|i| layout[..i].rfind("<a "))
+            .map(|i| &layout[i..layout[i..].find('>').map_or(i, |e| i + e)]);
+        if !link.is_some_and(|l| l.contains("bg-plate")) {
+            out.push("the logo link has no bg-plate".into());
+        }
+        let css = without_comments(input);
+        let (media, switch) = dark_blocks(&css);
+        for (theme, values) in [
+            ("light", light(&css)),
+            ("system dark", media),
+            ("dark", switch),
+        ] {
+            if values.get("plate").map(String::as_str) != Some("#FFFFFF") {
+                out.push(format!("{theme}: plate is not #FFFFFF"));
+            }
+        }
+        out
+    }
+    let problems = plate_problems(INPUT, LAYOUT);
+    assert!(problems.is_empty(), "{problems:#?}");
+    let logo = include_bytes!("../assets/brand/sigillr-lockup-compact.svg");
+    let sha = sha2::Sha256::digest(logo);
+    let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, LOGO_SHA256, "the logo file changed");
+    assert!(std::str::from_utf8(logo).unwrap().contains(LOGO_INDIGO));
+    // the check itself: a dark plate set to the night colour
+    let at = INPUT.find(":root[data-theme=dark]").unwrap();
+    let night = format!(
+        "{}{}",
+        &INPUT[..at],
+        INPUT[at..].replacen("--color-plate: #FFFFFF;", "--color-plate: #0F1117;", 1)
+    );
+    assert_ne!(night, INPUT);
+    assert!(!plate_problems(&night, LAYOUT).is_empty());
+}

@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Unavailable{% endblock %}
-{% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Unavailable</h1>
 <p class="mt-4">The registry cannot answer right now. Try again in a minute.</p>

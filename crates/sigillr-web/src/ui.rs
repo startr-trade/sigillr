@@ -101,6 +101,26 @@ mod tests {
         }
     }
 
+    #[derive(Template)]
+    #[template(
+        source = r#"{% extends "layout.html" %}{% block title %}Probe{% endblock %}{% block nav %}{% let current = "passkeys" %}{% include "partials/account_nav.html" %}{% endblock %}{% block content %}<h1>Probe</h1>{% endblock %}"#,
+        ext = "html"
+    )]
+    struct NavProbe;
+
+    /// A `current` set in a template's nav block reaches the navigation it includes: the
+    /// current page, and only it, is marked.
+    #[test]
+    fn nav_marks_current_page() {
+        let html = NavProbe.render().unwrap();
+        assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"<a class="ui-nav-link" aria-current="page" href="/me/passkeys">"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a class="ui-nav-link" href="/me">Account</a>"#));
+    }
+
     #[test]
     fn states_are_distinct() {
         for (i, a) in State::ALL.iter().enumerate() {

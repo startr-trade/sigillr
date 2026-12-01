@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Log in to {{ client_name }}{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "consent" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Log in to {{ client_name }}</h1>
 <p class="mt-4"><strong>{{ client_name }}</strong> (<code class="font-mono">{{ redirect_host }}</code>) asks to:</p>

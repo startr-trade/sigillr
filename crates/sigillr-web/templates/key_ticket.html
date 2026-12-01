@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Add a key{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Add a key</h1>
 <p class="mt-4">Open this address in a browser profile or on a device that holds the new certificate, and enter the ticket and the code.</p>

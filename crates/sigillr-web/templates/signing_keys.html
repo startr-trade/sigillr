@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Signing keys{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "signing-keys" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Signing keys</h1>
 <p class="mt-4">Signing keys sign your commits and files. Verifiers such as koshr look them up here to find your identity. You add one by signing a challenge with it: sigillr never sees a private key.</p>

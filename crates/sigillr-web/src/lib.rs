@@ -579,14 +579,19 @@ pub(crate) mod tests {
     /// navigation between a person's pages.
     #[test]
     fn header_is_readable_and_logged_in_pages_navigate() {
-        let nav = r#"{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}"#;
+        // FTR-027: the nav block sets the current page before it includes the navigation
+        let nav = r#"" %}{% include "partials/account_nav.html" %}{% endblock %}"#;
         let mut logged_in = 0;
         for (path, html) in templates() {
             if html.contains(r#"{% include "partials/notices.html" %}"#)
                 || path.ends_with("key_renew.html")
             {
                 logged_in += 1;
-                assert!(html.contains(nav), "{}", path.display());
+                assert!(
+                    html.contains(r#"{% block nav %}{% let current = ""#) && html.contains(nav),
+                    "{}",
+                    path.display()
+                );
             }
         }
         assert!(logged_in >= 10, "{logged_in}");
@@ -605,7 +610,13 @@ pub(crate) mod tests {
         assert!(compact.contains(r#"viewBox="0 0 720 172""#));
         assert!(light.contains("#8A8FA8") && !compact.contains("#8A8FA8"));
         let partial = include_str!("../templates/partials/account_nav.html");
-        for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
+        for href in [
+            "/me",
+            "/me/2fa",
+            "/me/passkeys",
+            "/me/signing-keys",
+            "/me/authorisations",
+        ] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
         }
     }

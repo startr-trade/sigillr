@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Set up two-factor{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "two-factor" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Set up two-factor</h1>
 <p class="mt-4">Scan this code with your authenticator app. This secret is shown only on this page.</p>
