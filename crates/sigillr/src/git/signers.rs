@@ -274,6 +274,8 @@ fn status_word(s: IdentityStatus) -> &'static str {
         IdentityStatus::Disabling => "disabling",
         IdentityStatus::Disabled => "disabled",
         IdentityStatus::Retired => "retired",
+        IdentityStatus::Parked => "parked",
+        IdentityStatus::Provisional => "provisional",
         _ => "unknown",
     }
 }
