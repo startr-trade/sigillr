@@ -205,6 +205,7 @@ pub(crate) async fn build(
         }
         identities += n;
         keys += dirs.iter().map(|d| d.keys.len() as u64).sum::<u64>();
+        progress.add(n);
         hooks.metrics.index_build_progress(identities, total);
         if identities / PROGRESS_EVERY > before {
             let elapsed = started.elapsed().as_secs_f64().max(f64::EPSILON);
@@ -228,6 +229,7 @@ pub(crate) async fn build(
         return Err(e);
     }
 
+    let _pulse = progress.pulse(opts.pulse_every);
     if !opts.final_step_delay.is_zero() {
         tokio::time::sleep(opts.final_step_delay).await;
     }

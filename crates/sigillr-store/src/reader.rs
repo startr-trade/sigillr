@@ -287,6 +287,9 @@ impl Reader {
             }
             verify_commit_bytes(&self.trusted, cid, &data)?;
             count += 1;
+            if let Some(p) = &self.progress {
+                p.add(1);
+            }
             next = parents.first().copied();
         }
         match from {
