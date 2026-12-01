@@ -3,6 +3,9 @@
 {% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
 <section class="ui-card sm:p-8">
+<p class="mb-6">{#- The header shows the logo too: here it is the page's opening, so it is decoration (FTR-027). -#}
+<img src="/assets/sigillr-lockup-light.svg" alt="" aria-hidden="true" width="720" height="200" class="logo-on-light h-auto w-full max-w-lg">
+<img src="/assets/sigillr-lockup-dark.svg" alt="" aria-hidden="true" width="720" height="200" class="logo-on-dark h-auto w-full max-w-lg"></p>
 <h1 class="ui-h1">Check who a key belongs to</h1>
 <p class="ui-lede">Sigillr is a public registry that says which identity a key or certificate belongs to. It holds no names or email addresses: an identity is a pseudonymous User ID.</p>
 {% include "partials/lookup_box.html" %}
