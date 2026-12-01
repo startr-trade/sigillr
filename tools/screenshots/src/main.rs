@@ -375,7 +375,12 @@ async fn capture_flow(
                 .await?
                 .send_keys(screens::LEAVER_ID)
                 .await?;
-            submit_publishing(driver, r#"form[action="/me/disable"] button[type=submit]"#).await?;
+            submit_publishing(
+                driver,
+                r#"form[action="/me/disable"] button[type=submit]"#,
+                "",
+            )
+            .await?;
             driver.goto(format!("{base}/me")).await?;
             wait_ready(driver).await?;
         }
@@ -385,7 +390,12 @@ async fn capture_flow(
                 .await?
                 .send_keys(screens::NOSTR_KEY)
                 .await?;
-            submit_publishing(driver, r#"button[name=action][value=enable]"#).await?;
+            submit_publishing(
+                driver,
+                r#"button[name=action][value=enable]"#,
+                "points at the key",
+            )
+            .await?;
         }
     }
     let title = driver.title().await?;
@@ -442,8 +452,8 @@ async fn capture_flow(
 }
 
 /// Ticks the permanence acknowledgement of a publishing form when it asks for one, presses `button` and waits until the
-/// page answers: its title changes, or a status line appears. A refusal (an alert) fails the run.
-async fn submit_publishing(driver: &WebDriver, button: &str) -> Result<()> {
+/// page answers: its title changes, a status line appears, or the page shows `done_text`. A refusal (an alert) fails the run.
+async fn submit_publishing(driver: &WebDriver, button: &str, done_text: &str) -> Result<()> {
     let before = driver.title().await?;
     // The full notice (and its box) shows only while the current version is not acknowledged.
     if let Ok(ack) = driver.find(By::Css("input[name=notice_ack]")).await {
@@ -459,7 +469,14 @@ async fn submit_publishing(driver: &WebDriver, button: &str) -> Result<()> {
             let text = alert.text().await.unwrap_or_default();
             bail!("the form was refused: {text}");
         }
-        if title != before || driver.find(By::Css("[role=status]")).await.is_ok() {
+        let body = match driver.find(By::Css("body")).await {
+            Ok(b) => b.text().await.unwrap_or_default(),
+            Err(_) => continue,
+        };
+        if title != before
+            || driver.find(By::Css("[role=status]")).await.is_ok()
+            || (!done_text.is_empty() && body.contains(done_text))
+        {
             return wait_ready(driver).await;
         }
     }
