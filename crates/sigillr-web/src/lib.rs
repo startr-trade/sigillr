@@ -170,6 +170,28 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/appeals/{appeal_id}",
             get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
         )
+        .route(
+            "/v1/me/orgs/{org}/invites",
+            get(api::orgs::sent).post(api::orgs::invite),
+        )
+        .route("/v1/me/invites", get(api::orgs::mine))
+        .route("/v1/me/invites/{invite_id}/accept", post(api::orgs::accept))
+        .route(
+            "/v1/me/invites/{invite_id}/decline",
+            post(api::orgs::decline),
+        )
+        .route(
+            "/v1/me/orgs/{org}/members/{member}",
+            axum::routing::delete(api::orgs::remove),
+        )
+        .route(
+            "/v1/me/orgs/{org}/admins/{member}",
+            axum::routing::put(api::orgs::role),
+        )
+        .route(
+            "/v1/me/org-codes",
+            get(api::orgs::codes).post(api::orgs::issue_code),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

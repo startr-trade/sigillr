@@ -17,7 +17,7 @@ use sigillr_model::{
 use sigillr_private::{Invite, IssueError, OrgCodeRow, PrivateError, TakeError};
 use sigillr_store::{Committed, Precondition, StoreError};
 use time::OffsetDateTime;
-use uuid::Uuid;
+pub use uuid::Uuid;
 
 use crate::login::LoggedIn;
 use crate::notice::NoticeAck;
@@ -397,6 +397,43 @@ pub async fn invite(
         vec![Subject::User(org.clone()), Subject::User(member.clone())],
     );
     Ok(inv)
+}
+
+/// The invitations `org` has pending, for an admin of it (read at the registry head).
+pub async fn invites_sent(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+) -> Result<Vec<Invite>, OrgError> {
+    let (mut recs, _) = read_at_head(d, vec![org.clone()])
+        .await
+        .map_err(OrgError::Store)?;
+    let Some((org_rec, _)) = recs.pop().flatten().filter(|(o, _)| is_active_org(o)) else {
+        return Err(OrgError::NotAnOrganisation);
+    };
+    authorise_admin(who, &org_rec)?;
+    d.private
+        .org_invites()
+        .sent_by(org, d.clock.now())
+        .await
+        .map_err(OrgError::Private)
+}
+
+/// The organisation `org` as an admin sees it, read at the registry head (never the index):
+/// its record and how `who` acts on it.
+pub async fn administered(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+) -> Result<(IdentityRecord, Acting), OrgError> {
+    let (mut recs, _) = read_at_head(d, vec![org.clone()])
+        .await
+        .map_err(OrgError::Store)?;
+    let Some((org_rec, _)) = recs.pop().flatten().filter(|(o, _)| is_active_org(o)) else {
+        return Err(OrgError::NotAnOrganisation);
+    };
+    let acting = authorise_admin(who, &org_rec)?;
+    Ok((org_rec, acting))
 }
 
 async fn restore(d: &AccountDeps, inv: &Invite) {

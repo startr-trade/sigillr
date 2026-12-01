@@ -340,6 +340,11 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         Arc::clone(&service.account),
         std::time::Duration::from_secs(60),
     ));
+    // Expired organisation invitations and old invite codes (FEAT-046), hourly.
+    jobs.add(sigillr_account::orgs::purge_job(
+        Arc::clone(&service.account),
+        std::time::Duration::from_secs(3600),
+    ));
     jobs
 }
 

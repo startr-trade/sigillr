@@ -182,6 +182,20 @@ impl CertClient {
         self.send(req).await
     }
 
+    /// `method path` with a JSON body, asking for JSON (FEAT-046: `PUT` and `DELETE` with a
+    /// body).
+    pub async fn send_json(&self, method: &str, path: &str, body: serde_json::Value) -> Answer {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).expect("a method");
+        self.send(
+            self.http
+                .request(method, self.url(path))
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json")
+                .body(body.to_string()),
+        )
+        .await
+    }
+
     /// This client's origin, `https://<certificate host>:<port>`, as a browser names it.
     pub fn origin(&self) -> &str {
         &self.base

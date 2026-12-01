@@ -1,0 +1,656 @@
+//! Organisations over JSON on the certificate host (FEAT-046): invitations, acceptance, removal,
+//! the admin role and the invite codes an organisation registers with. Every route needs a login
+//! with a bound key; admin rights are read from the organisation's record at the registry head.
+//! A code is in a response body only, once, and never in a URL or a log.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use http::{HeaderValue, StatusCode, header};
+use serde::{Deserialize, Serialize};
+use sigillr_account::orgs::{self, OrgError, Uuid};
+use sigillr_account::{LoggedIn, NoticeAck, PublishError};
+use sigillr_api::ratelimit::{self, Class, Key, Verdict};
+use sigillr_model::UserId;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+use crate::AppState;
+use crate::pages::notice;
+use crate::pages::signup::ErrorBody;
+
+/// The acknowledgement of the permanence notice (`GET /notice/permanence`) a publishing change
+/// carries.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NoticeAckBody {
+    /// The version of the notice acknowledged.
+    version: u32,
+    /// The `sha256` of the acknowledged notice's text.
+    sha256: String,
+}
+
+impl From<NoticeAckBody> for NoticeAck {
+    fn from(b: NoticeAckBody) -> NoticeAck {
+        NoticeAck {
+            version: b.version,
+            sha256: b.sha256,
+        }
+    }
+}
+
+/// The body of `POST /v1/me/orgs/{org}/invites`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct InviteBody {
+    /// The user_id of the person invited.
+    member: String,
+}
+
+/// The `201` body of `POST /v1/me/orgs/{org}/invites`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InviteCreated {
+    /// The invitation's id.
+    invite_id: String,
+    /// When it can no longer be accepted.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// An invitation an organisation has sent.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SentInvite {
+    /// The invitation's id.
+    invite_id: String,
+    /// The person invited.
+    member: String,
+    /// When it can no longer be accepted.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// The `200` body of `GET /v1/me/orgs/{org}/invites`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SentInvites {
+    /// The pending invitations, by user_id.
+    invites: Vec<SentInvite>,
+}
+
+/// An invitation the logged-in person has received.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceivedInvite {
+    /// The invitation's id.
+    invite_id: String,
+    /// The organisation that invites.
+    org: String,
+    /// Its pseudonym, or its user_id when it has none.
+    org_pseudonym: String,
+    /// When it can no longer be accepted.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// The `200` body of `GET /v1/me/invites`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceivedInvites {
+    /// The pending invitations, soonest to expire first.
+    invites: Vec<ReceivedInvite>,
+}
+
+/// The body of an accept or a removal: the notice acknowledgement.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct PublishBody {
+    /// The acknowledgement of the current permanence notice.
+    #[serde(default)]
+    notice: Option<NoticeAckBody>,
+}
+
+/// The `200` body of an accept.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Accepted {
+    /// The organisation.
+    org: String,
+    /// The new member.
+    member: String,
+    /// The registry commit that lists the member.
+    commit: String,
+}
+
+/// The `200` body of a removal or a role change.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Changed {
+    /// The registry commit; null when nothing had to change.
+    #[schema(required = true)]
+    commit: Option<String>,
+}
+
+/// The body of `PUT /v1/me/orgs/{org}/admins/{member}`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RoleBody {
+    /// Whether the member holds the admin role after the change.
+    admin: bool,
+    /// The acknowledgement of the current permanence notice.
+    #[serde(default)]
+    notice: Option<NoticeAckBody>,
+}
+
+/// The `201` body of `POST /v1/me/org-codes`: the code, shown once.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CodeIssued {
+    /// The code, grouped `XXXX-XXXX-XXXX-XXXX`; it is not shown again.
+    code: String,
+    /// When it stops being valid.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// A code issued, never the code itself.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CodeRow {
+    /// The row's id.
+    id: String,
+    /// When it was issued.
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+    /// When it stops being valid.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+    /// When an organisation registered with it; null while unused.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    used_at: Option<OffsetDateTime>,
+    /// The organisation registered with it; null while unused.
+    #[schema(required = true)]
+    used_by: Option<String>,
+}
+
+/// The `200` body of `GET /v1/me/org-codes`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CodeRows {
+    /// The codes of the last 30 days, newest first.
+    codes: Vec<CodeRow>,
+}
+
+fn error(status: StatusCode, code: &str, message: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({ "error": code, "message": message })),
+    )
+        .into_response()
+}
+
+/// The JSON answer to a refused or failed organisation action.
+pub fn org_error(e: &OrgError) -> Response {
+    match e {
+        OrgError::NotAnOrganisation => error(
+            StatusCode::NOT_FOUND,
+            "not_an_organisation",
+            "no active organisation with this user_id",
+        ),
+        OrgError::NotAPerson => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_a_person",
+            "only an active person can be a member",
+        ),
+        OrgError::NotAdmin => error(
+            StatusCode::FORBIDDEN,
+            "not_admin",
+            "this login does not administer the organisation",
+        ),
+        OrgError::AlreadyMember => error(
+            StatusCode::CONFLICT,
+            "already_member",
+            "the person is already a member",
+        ),
+        OrgError::NotAMember => error(
+            StatusCode::NOT_FOUND,
+            "not_a_member",
+            "the person is not a member",
+        ),
+        OrgError::TooManyMembers => error(
+            StatusCode::CONFLICT,
+            "too_many_members",
+            "the organisation lists the most members it may",
+        ),
+        OrgError::InviteNotFound | OrgError::InviteExpired | OrgError::WrongMember => error(
+            StatusCode::NOT_FOUND,
+            "invite_not_found",
+            "no such invitation is open for you",
+        ),
+        OrgError::NotActive => error(
+            StatusCode::FORBIDDEN,
+            "identity_not_active",
+            "this identity is not active",
+        ),
+        OrgError::Conflict => error(
+            StatusCode::CONFLICT,
+            "conflict",
+            "the organisation changed at the same time; try again",
+        ),
+        OrgError::TooManyCodes { retry_after } => {
+            let mut r = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_codes",
+                "this identity issued the most codes it may in 30 days",
+            );
+            let secs = retry_after.whole_seconds().max(1);
+            if let Ok(v) = HeaderValue::from_str(&secs.to_string()) {
+                r.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            r
+        }
+        OrgError::Notice(PublishError::NoticeRequired(_)) => notice::required_json(),
+        OrgError::Notice(_) | OrgError::Store(_) | OrgError::Private(_) | OrgError::Index(_) => {
+            tracing::warn!(error = %e, "organisation action failed");
+            let mut r = error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "try again later; nothing was changed",
+            );
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            r
+        }
+    }
+}
+
+/// A user_id in a path, or the answer refusing it (no stored user_id breaks the grammar).
+fn path_user(s: &str, not_found: &OrgError) -> Result<UserId, Response> {
+    UserId::from_registry(&s.to_lowercase()).map_err(|_| org_error(not_found))
+}
+
+fn ack_of(b: Option<NoticeAckBody>) -> NoticeAck {
+    // No acknowledgement sent: an empty one, which `publish` refuses as not the current notice
+    // unless the identity acknowledged it already.
+    b.map_or_else(
+        || NoticeAck {
+            version: 0,
+            sha256: String::new(),
+        },
+        NoticeAck::from,
+    )
+}
+
+/// Checks the per-organisation invitation limit (FEAT-048's `Invite` class): `Some` refusal
+/// when it is spent.
+pub(crate) fn invite_limited(st: &AppState, org: &UserId) -> Option<Response> {
+    match st
+        .limiter
+        .check(Class::Invite, &Key::Name(org.as_str().to_owned()))
+    {
+        Verdict::Allow => None,
+        Verdict::Refuse { retry_after } => Some(ratelimit::refusal(retry_after)),
+    }
+}
+
+/// `POST /v1/me/orgs/{org}/invites`: invite a person (kept private until they accept).
+#[utoipa::path(
+    post,
+    path = "/v1/me/orgs/{org}/invites",
+    tag = "organisations",
+    operation_id = "invite_member",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    request_body(content = InviteBody, content_type = "application/json"),
+    responses(
+        (status = 201, description = "The invitation (also when one was already pending: that one)", body = InviteCreated),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`already_member` or `too_many_members`", body = ErrorBody),
+        (status = 422, description = "`not_a_person`", body = ErrorBody),
+        (status = 429, description = "`rate_limited`: the organisation's invitations for the day are spent", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn invite(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Json(b): Json<InviteBody>,
+) -> Response {
+    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    let member = match path_user(&b.member, &OrgError::NotAPerson) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    if let Some(r) = invite_limited(&st, &org) {
+        return r;
+    }
+    match orgs::invite(&st.account, &who, &org, &member).await {
+        Ok(inv) => (
+            StatusCode::CREATED,
+            Json(InviteCreated {
+                invite_id: inv.id.to_string(),
+                expires_at: inv.expires_at,
+            }),
+        )
+            .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `GET /v1/me/orgs/{org}/invites`: the organisation's pending invitations.
+#[utoipa::path(
+    get,
+    path = "/v1/me/orgs/{org}/invites",
+    tag = "organisations",
+    operation_id = "list_sent_invites",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    responses(
+        (status = 200, description = "The pending invitations", body = SentInvites),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation`", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn sent(State(st): State<AppState>, who: LoggedIn, Path(org): Path<String>) -> Response {
+    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match orgs::invites_sent(&st.account, &who, &org).await {
+        Ok(list) => Json(SentInvites {
+            invites: list
+                .into_iter()
+                .map(|i| SentInvite {
+                    invite_id: i.id.to_string(),
+                    member: i.user_id.as_str().to_owned(),
+                    expires_at: i.expires_at,
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// The pending invitations of `who`, with each organisation's display name from the index.
+pub(crate) async fn received(
+    st: &AppState,
+    who: &LoggedIn,
+) -> Result<Vec<ReceivedInvite>, OrgError> {
+    let list = st
+        .account
+        .private
+        .org_invites()
+        .pending_for(&who.user_id, st.clock.now())
+        .await
+        .map_err(OrgError::Private)?;
+    let mut out = Vec::with_capacity(list.len());
+    for i in list {
+        let (found, _) = st
+            .account
+            .index
+            .identity(&i.org)
+            .await
+            .map_err(OrgError::Index)?;
+        let name = found
+            .and_then(|a| a.identity.record.pseudonym)
+            .map_or_else(|| i.org.as_str().to_owned(), |p| p.as_str().to_owned());
+        out.push(ReceivedInvite {
+            invite_id: i.id.to_string(),
+            org: i.org.as_str().to_owned(),
+            org_pseudonym: name,
+            expires_at: i.expires_at,
+        });
+    }
+    Ok(out)
+}
+
+impl ReceivedInvite {
+    /// The invitation's id.
+    pub(crate) fn id(&self) -> &str {
+        &self.invite_id
+    }
+    /// The organisation's user_id.
+    pub(crate) fn org(&self) -> &str {
+        &self.org
+    }
+    /// The organisation's display name.
+    pub(crate) fn org_name(&self) -> &str {
+        &self.org_pseudonym
+    }
+    /// When it expires.
+    pub(crate) fn expires_at(&self) -> OffsetDateTime {
+        self.expires_at
+    }
+}
+
+/// `GET /v1/me/invites`: the invitations the logged-in person has received.
+#[utoipa::path(
+    get,
+    path = "/v1/me/invites",
+    tag = "organisations",
+    operation_id = "list_received_invites",
+    responses(
+        (status = 200, description = "The pending invitations", body = ReceivedInvites),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn mine(State(st): State<AppState>, who: LoggedIn) -> Response {
+    match received(&st, &who).await {
+        Ok(invites) => Json(ReceivedInvites { invites }).into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `POST /v1/me/invites/{invite_id}/accept`: join the organisation; the membership is published.
+#[utoipa::path(
+    post,
+    path = "/v1/me/invites/{invite_id}/accept",
+    tag = "organisations",
+    operation_id = "accept_invite",
+    params(("invite_id" = String, Path, description = "The invitation's id")),
+    request_body(content = PublishBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Accepted: the commit lists the member", body = Accepted),
+        (status = 403, description = "`identity_not_active`", body = ErrorBody),
+        (status = 404, description = "`invite_not_found` (also another person's or an expired invitation) or `not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn accept(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(invite_id): Path<String>,
+    body: Option<Json<PublishBody>>,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(invite_id.trim()) else {
+        return org_error(&OrgError::InviteNotFound);
+    };
+    let ack = ack_of(body.and_then(|Json(b)| b.notice));
+    // The organisation, for the answer: the invitation names it (read before it is taken).
+    let org = st
+        .account
+        .private
+        .org_invites()
+        .pending_for(&who.user_id, st.clock.now())
+        .await
+        .ok()
+        .and_then(|l| l.into_iter().find(|i| i.id == id))
+        .map(|i| i.org.as_str().to_owned())
+        .unwrap_or_default();
+    match orgs::accept(&st.account, &who, id, &ack).await {
+        Ok(c) => Json(Accepted {
+            org,
+            member: who.user_id.as_str().to_owned(),
+            commit: c.commit.to_string(),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `POST /v1/me/invites/{invite_id}/decline`: the invitation is deleted.
+#[utoipa::path(
+    post,
+    path = "/v1/me/invites/{invite_id}/decline",
+    tag = "organisations",
+    operation_id = "decline_invite",
+    params(("invite_id" = String, Path, description = "The invitation's id")),
+    responses(
+        (status = 204, description = "Declined; nothing was published"),
+        (status = 404, description = "`invite_not_found`", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn decline(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(invite_id): Path<String>,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(invite_id.trim()) else {
+        return org_error(&OrgError::InviteNotFound);
+    };
+    match orgs::decline(&st.account, &who, id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `DELETE /v1/me/orgs/{org}/members/{member}`: remove a member (and their admin role).
+#[utoipa::path(
+    delete,
+    path = "/v1/me/orgs/{org}/members/{member}",
+    tag = "organisations",
+    operation_id = "remove_member",
+    params(
+        ("org" = String, Path, description = "The organisation's user_id"),
+        ("member" = String, Path, description = "The member's user_id")
+    ),
+    request_body(content = PublishBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Removed", body = Changed),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn remove(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path((org, member)): Path<(String, String)>,
+    body: Option<Json<PublishBody>>,
+) -> Response {
+    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    let member = match path_user(&member, &OrgError::NotAMember) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let ack = ack_of(body.and_then(|Json(b)| b.notice));
+    match orgs::remove_member(&st.account, &who, &org, &member, &ack).await {
+        Ok(c) => Json(Changed {
+            commit: Some(c.commit.to_string()),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `PUT /v1/me/orgs/{org}/admins/{member}`: give or take a member's admin role.
+#[utoipa::path(
+    put,
+    path = "/v1/me/orgs/{org}/admins/{member}",
+    tag = "organisations",
+    operation_id = "set_member_admin",
+    params(
+        ("org" = String, Path, description = "The organisation's user_id"),
+        ("member" = String, Path, description = "The member's user_id")
+    ),
+    request_body(content = RoleBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Changed, or `commit: null` when the role already was as asked", body = Changed),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn role(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path((org, member)): Path<(String, String)>,
+    Json(b): Json<RoleBody>,
+) -> Response {
+    let org = match path_user(&org, &OrgError::NotAnOrganisation) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    let member = match path_user(&member, &OrgError::NotAMember) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let ack = ack_of(b.notice);
+    match orgs::set_admin(&st.account, &who, &org, &member, b.admin, &ack).await {
+        Ok(c) => Json(Changed {
+            commit: c.map(|c| c.commit.to_string()),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `POST /v1/me/org-codes`: issue a code for registering an organisation, shown once.
+#[utoipa::path(
+    post,
+    path = "/v1/me/org-codes",
+    tag = "organisations",
+    operation_id = "issue_org_code",
+    responses(
+        (status = 201, description = "The code, shown once; only its hash is kept", body = CodeIssued),
+        (status = 403, description = "`identity_not_active`", body = ErrorBody),
+        (status = 429, description = "`too_many_codes`, with `Retry-After`", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn issue_code(State(st): State<AppState>, who: LoggedIn) -> Response {
+    match orgs::issue_code(&st.account, &who).await {
+        Ok(issued) => (
+            StatusCode::CREATED,
+            Json(CodeIssued {
+                code: issued.code.display(),
+                expires_at: issued.expires_at,
+            }),
+        )
+            .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `GET /v1/me/org-codes`: the codes issued in the last 30 days, never a code.
+#[utoipa::path(
+    get,
+    path = "/v1/me/org-codes",
+    tag = "organisations",
+    operation_id = "list_org_codes",
+    responses(
+        (status = 200, description = "The codes of the last 30 days", body = CodeRows),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn codes(State(st): State<AppState>, who: LoggedIn) -> Response {
+    match orgs::codes_of(&st.account, &who).await {
+        Ok(rows) => Json(CodeRows {
+            codes: rows
+                .into_iter()
+                .map(|r| CodeRow {
+                    id: r.id.to_string(),
+                    created_at: r.created_at,
+                    expires_at: r.expires_at,
+                    used_at: r.used_at,
+                    used_by: r.used_by.map(|u| u.as_str().to_owned()),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
