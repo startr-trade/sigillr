@@ -249,7 +249,7 @@ fn op_from_db(n: i32) -> Result<OpSeq, IndexError> {
 }
 
 /// The record word a unit enum serialises to (`person`, `self-asserted`, …).
-fn word_of<T: Serialize>(v: &T) -> Result<String, IndexError> {
+pub(crate) fn word_of<T: Serialize>(v: &T) -> Result<String, IndexError> {
     match to_json(v)? {
         serde_json::Value::String(s) => Ok(s),
         other => Err(IndexError::Corrupt(format!("expected a word, got {other}"))),
@@ -257,7 +257,7 @@ fn word_of<T: Serialize>(v: &T) -> Result<String, IndexError> {
 }
 
 /// The unit enum a stored word names.
-fn word<T: DeserializeOwned>(s: String) -> Result<T, IndexError> {
+pub(crate) fn word<T: DeserializeOwned>(s: String) -> Result<T, IndexError> {
     from_json(serde_json::Value::String(s))
 }
 

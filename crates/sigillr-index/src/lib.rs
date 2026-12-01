@@ -14,6 +14,7 @@
 
 mod apply;
 mod core;
+pub mod directory;
 mod dump;
 mod key_alias;
 mod memberships;
@@ -26,12 +27,13 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use secrecy::SecretString;
-use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
+use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, Kind, UserId};
 use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, SearchPath};
 use sigillr_store::{Reader, Registry, StoreError};
 use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
+pub use directory::{Entry, Page};
 pub use dump::IndexDump;
 pub use memberships::{MemberRef, MemberRow, MembersPage, member_since};
 pub use recovery::RecoveryId;
@@ -186,6 +188,9 @@ pub enum IndexError {
     /// A row did not parse back into a record.
     #[error("corrupt index row: {0}")]
     Corrupt(String),
+    /// A directory search with no term, or a term under 2 characters (FEAT-047).
+    #[error("the search query is too short")]
+    QueryTooShort,
 }
 
 /// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
@@ -629,6 +634,40 @@ impl Index {
         limit: u32,
     ) -> Result<MembersPage, IndexError> {
         memberships::members_of(&self.pool(), org, after, limit).await
+    }
+
+    /// One page of the active identities carrying `tag` (folded), of `kind` if given, ordered by
+    /// user_id after `after`, at most `limit` (clamped to 1..=100), and the commit (FEAT-047).
+    pub async fn directory_by_tag(
+        &self,
+        tag: &str,
+        kind: Option<Kind>,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<Page<Entry>, IndexError> {
+        directory::by_tag(&self.pool(), tag, kind, after, limit).await
+    }
+
+    /// One page of the active identities whose pseudonym has, for each of the first 4 terms of
+    /// `query`, a word starting with it; `QueryTooShort` for no term or a term under 2
+    /// characters (FEAT-047).
+    pub async fn directory_search(
+        &self,
+        query: &str,
+        kind: Option<Kind>,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<Page<Entry>, IndexError> {
+        directory::search(&self.pool(), query, kind, after, limit).await
+    }
+
+    /// The tags with the most active identities and their counts, at most `limit` (clamped to
+    /// 1..=200), and the commit (FEAT-047).
+    pub async fn directory_top_tags(
+        &self,
+        limit: u32,
+    ) -> Result<(Vec<(String, i64)>, CommitId), IndexError> {
+        directory::top_tags(&self.pool(), limit).await
     }
 }
 
