@@ -255,3 +255,28 @@ fn guide_audit_store_says_what_it_protects() {
         "The bucket no longer says the platform provisions it alone"
     );
 }
+
+/// FEAT-046 R-1: the guide's "Use" part links the page on organisations, which says how one
+/// registers (with an invite code), who administers it, and what accepting publishes.
+#[test]
+fn guide_lists_organisations_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    assert!(
+        link_targets(use_part)
+            .iter()
+            .any(|t| t == "organisations.md"),
+        "the \"Use\" part of SUMMARY.md does not link organisations.md"
+    );
+    let page = read("docs/guide/organisations.md");
+    assert!(page.starts_with("# Organisations"));
+    for must in ["invite code", "admin", "Accepting publishes", "/o/"] {
+        assert!(
+            page.contains(must),
+            "organisations.md does not mention {must}"
+        );
+    }
+}

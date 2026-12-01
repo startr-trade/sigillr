@@ -1129,7 +1129,10 @@ fn release_dry_run_does_not_build_the_packages() {
         .lines()
         .filter(|l| !l.trim_start().starts_with('#') && l.contains("publish --dry-run"))
         .collect();
-    assert!(!calls.is_empty(), "the dry-run branch makes no dry publish call");
+    assert!(
+        !calls.is_empty(),
+        "the dry-run branch makes no dry publish call"
+    );
     for call in calls {
         assert!(
             call.contains("--no-verify"),
@@ -1143,7 +1146,8 @@ fn release_dry_run_does_not_build_the_packages() {
     let steps = steps(body);
     let step = steps[find_step(&steps, DRY_RUN)];
     assert!(
-        step.trim_start().starts_with("name: cargo publish --dry-run"),
+        step.trim_start()
+            .starts_with("name: cargo publish --dry-run"),
         "the dry-run step keeps its name:\n{step}"
     );
     assert!(

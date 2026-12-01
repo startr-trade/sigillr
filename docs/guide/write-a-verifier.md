@@ -39,6 +39,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `cache_max_age` | integer | How many seconds the answer may be cached (R2). |
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
 | `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
+| `memberships` | array | The active organisations whose member list names the identity: `org_user_id`, `org_pseudonym`, `since` (RFC 3339) and `admin`. Empty when there are none. |
 
 The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`) and `pending_recovery` (null, or the recovery waiting for its deadline).
 
@@ -55,8 +56,13 @@ A 200 to `GET /v1/identities/{user_id}` is an `IdentityLookup`:
 | `cache_max_age` | integer | How many seconds the answer may be cached. |
 | `instance` | string | The origin of the instance that answered. |
 | `mirror` | object, absent | As in the key answer. |
+| `memberships` | array | As in the key answer. |
 
 Apply the rules R5 and R6 to each key of an identity answer, with the identity's `status`.
+
+### Members and memberships
+
+`GET /v1/orgs/{org}/members?after=&limit=` lists an organisation's `members` (`user_id`, `since`, `admin`) by user_id, with `next` (pass it as `after`) and `registry_commit`. `limit` defaults to 50 and is read as 100 above that; 0 or a value that is not a number is `400 bad_limit`. A user_id that is not an active organisation is `404 not_an_organisation`. `GET /v1/identities/{user_id}/memberships` answers the `memberships` alone. A mirror answers `409 not_served_by_a_mirror` to both.
 
 ### Problems and headers
 
