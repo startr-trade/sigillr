@@ -178,3 +178,65 @@ fn registry_commits_verify_with_git_cli() {
         );
     }
 }
+
+/// FTR-025 R-2: 300 registrations packed with deltas in two passes, the second merging both
+/// packs: `git fsck --full --strict` and `git verify-pack` accept the result. Skipped, with a
+/// message, when no git CLI is installed.
+#[test]
+fn delta_pack_passes_git_fsck() {
+    use sigillr_store::{PackPolicy, Registry};
+    use sigillr_testkit::TempRegistry;
+    use sigillr_testkit::fixtures::register_request;
+    use std::time::Duration;
+
+    let have_git = run_tool(Command::new("git").arg("--version"), TOOL_TIMEOUT)
+        .is_ok_and(|o| o.status.success());
+    if !have_git {
+        println!("skipped delta_pack_passes_git_fsck: the git CLI is not installed");
+        return;
+    }
+    let now = time::OffsetDateTime::from_unix_timestamp(1_795_000_000).unwrap();
+    let mut tr = TempRegistry::new();
+    tr.close();
+    let mut cfg = tr.config().clone();
+    cfg.pack = PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..PackPolicy::default()
+    };
+    let reg = Registry::open(&cfg).unwrap();
+    for i in 1..=150 {
+        reg.register(register_request(i, now), now).unwrap();
+    }
+    let first = reg.housekeep().unwrap();
+    assert!(first.deltas > 0, "{first:?}");
+    for i in 151..=300 {
+        reg.register(register_request(i, now), now).unwrap();
+    }
+    let second = reg.housekeep().unwrap();
+    assert!(second.merged >= 2, "the second pass merges: {second:?}");
+    assert!(second.deltas > 0, "{second:?}");
+    let git = |args: &[&str]| {
+        let out = run_tool(
+            Command::new("git").arg("-C").arg(tr.path()).args(args),
+            TOOL_TIMEOUT,
+        )
+        .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["fsck", "--full", "--strict", "--no-dangling"]);
+    let mut idx: Vec<_> = std::fs::read_dir(tr.path().join("objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "idx"))
+        .collect();
+    idx.sort();
+    assert!(!idx.is_empty());
+    for i in idx {
+        git(&["verify-pack", i.to_str().unwrap()]);
+    }
+}
