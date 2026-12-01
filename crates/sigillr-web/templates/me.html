@@ -7,6 +7,7 @@
 <p class="ui-eyebrow">Your identity</p>
 <h1 class="ui-h1 font-mono break-all">{{ user_id }}</h1>
 <p class="ui-lede" data-purpose>This is your identity. Others use it to check that a key is yours. It holds no name or email address.</p>
+{% include "partials/disable_banner.html" %}
 <p class="mt-2"><a class="ui-link" href="{{ public_page }}">How others see you</a></p>
 {% if let Some(p) = pseudonym %}<dl class="mt-2"><div><dt class="inline font-semibold text-heading">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div></dl>{% endif %}
 {% if let Some(r) = renewal %}
@@ -60,6 +61,7 @@
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/passkeys">Passkeys</a></h3><p class="mt-1 text-sm">A passkey can recover your identity instead of a code. It stays in this instance's private store, not in the public registry.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/signing-keys">Signing keys</a></h3><p class="mt-1 text-sm">SSH keys that sign your commits and files, so that verifiers can find your identity from a signature.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/authorisations">Authorised services</a></h3><p class="mt-1 text-sm">The services you let log you in with your identity. You can see and revoke them here; they stay in this instance's private store, not in the public registry.</p></li>
+{% include "partials/disable_entry.html" %}
 </ul>
 {% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

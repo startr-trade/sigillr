@@ -13,11 +13,12 @@
 //! succeeds, so the planners below only re-check the status and the ops head they were planned
 //! against.
 
+use sigillr_model::UserId;
 use sigillr_model::{
     By, Fingerprint, IdentityRecord, IdentityStatus, KeyStatus, OpRecord, OpSeq, Revocation,
 };
 use sigillr_private::PrivateError;
-use sigillr_store::{Edit, Precondition, StoreError};
+use sigillr_store::{Edit, IdentityDir, Precondition, StoreError};
 use time::{Duration, OffsetDateTime};
 
 pub use sigillr_index::disable::{
@@ -25,11 +26,49 @@ pub use sigillr_index::disable::{
     DisableRequested,
 };
 
-use crate::notice::{self, NoticeRequired};
-use crate::second_factor::FactorError;
+use crate::factor_policy::{FactorInput, FactorMethod, prove_second_factor};
+use crate::login::LoggedIn;
+use crate::notice::{self, NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
+use crate::second_factor::{self, AttemptScope, FactorError};
+use crate::{AccountDeps, Job, JobError, blocking};
 
 /// The scheduler job that completes disables past their deadline.
 pub const DISABLE_JOB: &str = "disable-finaliser";
+
+/// The default of `SIGILLR_DISABLE_FINALISER_INTERVAL`.
+pub const DEFAULT_FINALISER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+/// The default of `SIGILLR_DISABLE_LOGOUT_WAIT`.
+pub const DEFAULT_LOGOUT_WAIT: Duration = Duration::seconds(60);
+/// The default of `SIGILLR_DISABLE_COOLDOWN`.
+pub const DEFAULT_COOLDOWN: Duration = Duration::hours(24);
+
+/// How many times a request, a cancel or a completion reads again after its commit found the
+/// identity changed since its read.
+const ATTEMPTS: usize = 3;
+
+/// The disable settings. The waiting window is the recovery's (`SIGILLR_WAITING_WINDOW`,
+/// [`crate::RecoveryConfig::waiting_window`]), read when the request is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisableConfig {
+    /// How often the completion job runs (`SIGILLR_DISABLE_FINALISER_INTERVAL`, 60 s).
+    pub finaliser_interval: std::time::Duration,
+    /// How long a completion waits for the logout notices before the purge
+    /// (`SIGILLR_DISABLE_LOGOUT_WAIT`, 60 s).
+    pub logout_wait: Duration,
+    /// How long after a cancelled disable another may start (`SIGILLR_DISABLE_COOLDOWN`, 24 h).
+    pub cooldown: Duration,
+}
+
+impl Default for DisableConfig {
+    fn default() -> Self {
+        DisableConfig {
+            finaliser_interval: DEFAULT_FINALISER_INTERVAL,
+            logout_wait: DEFAULT_LOGOUT_WAIT,
+            cooldown: DEFAULT_COOLDOWN,
+        }
+    }
+}
 
 /// The reason written into each key revoked by a completed disable.
 pub const REVOKED_REASON: &str = "identity_disabled";
@@ -278,6 +317,435 @@ pub fn plan_complete(
     Ok(revoked_keys)
 }
 
+/// The identity's directory at the registry's head (`None`: no such identity).
+async fn head_dir(d: &AccountDeps, user: &UserId) -> Result<Option<IdentityDir>, StoreError> {
+    let reader = d.reader.clone();
+    let user = user.clone();
+    blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        snap.identity(&user)
+    })
+    .await
+}
+
+/// The state at the registry's head.
+async fn state_at_head(d: &AccountDeps, user: &UserId) -> Result<DisableState, DisableError> {
+    match head_dir(d, user).await.map_err(DisableError::Store)? {
+        Some(dir) => Ok(disable_state(&dir.identity, &dir.ops)),
+        None => Err(DisableError::NotUsable),
+    }
+}
+
+/// Asks to disable `who`'s identity (R-1). `typed_user_id` must be the identity's user_id (in
+/// its stored form: NFKC, lower case, trimmed), checked before anything is read. Then, at most
+/// [`ATTEMPTS`] times: reads the identity and its ops at the registry's head; a disabled one is
+/// `AlreadyDisabled`, a pending disable is returned as it is (no commit), a status other than
+/// `active` is `NotUsable`, a cancel less than the cooldown ago is `CoolingDown`; otherwise it
+/// publishes the request (the notice check and the commit are one step). A commit that finds the
+/// identity changed since the read reads again; after the last attempt, `Conflict`.
+pub async fn request(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    typed_user_id: &str,
+    ack: Option<&NoticeAck>,
+) -> Result<DisableState, DisableError> {
+    if sigillr_model::names::fold(typed_user_id) != who.user_id.as_str() {
+        return Err(DisableError::TypedUserIdMismatch);
+    }
+    let user = &who.user_id;
+    let by_key = who.key_fingerprint;
+    let committed = retry(|| async move {
+        let dir = match head_dir(d, user).await {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return Attempt::Done(Err(DisableError::NotUsable)),
+            Err(e) => return Attempt::Done(Err(DisableError::Store(e))),
+        };
+        let now = d.clock.now();
+        match disable_state(&dir.identity, &dir.ops) {
+            DisableState::Disabled { .. } => {
+                return Attempt::Done(Err(DisableError::AlreadyDisabled));
+            }
+            p @ DisableState::Pending { .. } => return Attempt::Done(Ok(Some(p))),
+            DisableState::None => {}
+        }
+        if dir.identity.status != IdentityStatus::Active {
+            return Attempt::Done(Err(DisableError::NotUsable));
+        }
+        if let Some(until) = cooling_until(&dir.ops, now, d.cfg.disable.cooldown) {
+            return Attempt::Done(Err(DisableError::CoolingDown { until }));
+        }
+        let seen = dir.ops.last().map(|o| o.seq);
+        let window = d.cfg.recovery.waiting_window;
+        let published = publish(d, PublishTarget::Existing(user.clone()), ack, move |e| {
+            plan_request(e, seen, now, window, &by_key)
+        })
+        .await;
+        match published {
+            Ok(_) => Attempt::Done(Ok(None)),
+            Err(PublishError::NoticeRequired(n)) => Attempt::Done(Err(DisableError::Notice(n))),
+            Err(PublishError::Store(e)) => store_attempt(e, "disable request"),
+        }
+    })
+    .await?;
+    match committed {
+        // Already pending: nothing was committed.
+        Some(p) => Ok(p),
+        None => {
+            let state = state_at_head(d, user).await?;
+            if let DisableState::Pending { effective_at, .. } = &state {
+                tracing::info!(effective_at = %effective_at, "disable requested");
+            }
+            Ok(state)
+        }
+    }
+}
+
+/// What one attempt of a read-then-commit gave.
+pub(crate) enum Attempt<T> {
+    /// Finished, either way.
+    Done(Result<T, DisableError>),
+    /// The commit found the identity changed since the read: read again.
+    Again,
+}
+
+/// A store error of an attempt: a failed precondition (the identity changed between the read and
+/// the commit) reads again; anything else ends.
+fn store_attempt<T>(e: StoreError, what: &str) -> Attempt<T> {
+    if matches!(e, StoreError::PreconditionFailed(_)) {
+        tracing::info!(error = %e, "{what}: the identity changed; reading again");
+        Attempt::Again
+    } else {
+        Attempt::Done(Err(DisableError::Store(e)))
+    }
+}
+
+/// Runs `attempt` until it is done, at most [`ATTEMPTS`] times; then `Conflict`.
+pub(crate) async fn retry<T, F, Fut>(mut attempt: F) -> Result<T, DisableError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Attempt<T>>,
+{
+    for _ in 0..ATTEMPTS {
+        if let Attempt::Done(r) = attempt().await {
+            return r;
+        }
+    }
+    Err(DisableError::Conflict)
+}
+
+/// Cancels `user`'s pending disable (R-2). With a code, the second factor is proved first, once,
+/// on the counter `disable-cancel:<user_id>`; a bound key (already checked by the login) needs no
+/// proof. Then, at most [`ATTEMPTS`] times: reads at head; a disabled identity is
+/// `AlreadyDisabled`, one with no pending disable `NotPending`; else one commit with
+/// `status: active` and a `disable_cancelled` op. A cancel publishes nothing the person typed,
+/// so it does not need the permanence notice. A recovery code spent by the proof is given back
+/// when no cancel was committed.
+pub async fn cancel(d: &AccountDeps, user: &UserId, by: CancelBy<'_>) -> Result<(), DisableError> {
+    let (key, via, spent) = match by {
+        CancelBy::BoundKey(fp) => (Some(fp), "bound_key", None),
+        CancelBy::Code(code) => {
+            let proof = prove_second_factor(
+                d,
+                user,
+                AttemptScope::DisableCancel,
+                FactorInput::Code(code),
+            )
+            .await
+            .map_err(DisableError::Factor)?;
+            let via = match proof.method() {
+                FactorMethod::Totp => "totp",
+                FactorMethod::RecoveryCode => "recovery_code",
+                FactorMethod::Passkey => "passkey",
+            };
+            (None, via, proof.spent().cloned())
+        }
+    };
+    let result = cancel_committed(d, user, key, via).await;
+    if result.is_err()
+        && let Some(used) = spent
+        && let Err(e) = second_factor::release_recovery_code(d, used).await
+    {
+        tracing::error!(error = %e, "a spent recovery code could not be released");
+    }
+    if result.is_ok() {
+        tracing::info!(via, "disable cancelled");
+    }
+    result
+}
+
+async fn cancel_committed(
+    d: &AccountDeps,
+    user: &UserId,
+    key: Option<Fingerprint>,
+    via: &'static str,
+) -> Result<(), DisableError> {
+    retry(|| async move {
+        let dir = match head_dir(d, user).await {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return Attempt::Done(Err(DisableError::NotPending)),
+            Err(e) => return Attempt::Done(Err(DisableError::Store(e))),
+        };
+        match disable_state(&dir.identity, &dir.ops) {
+            DisableState::Disabled { .. } => {
+                return Attempt::Done(Err(DisableError::AlreadyDisabled));
+            }
+            DisableState::None => return Attempt::Done(Err(DisableError::NotPending)),
+            DisableState::Pending { .. } => {}
+        }
+        let seen = dir.ops.last().map(|o| o.seq);
+        match d
+            .commit_and_index(user, move |e| plan_cancel(e, seen, key.as_ref(), via))
+            .await
+        {
+            Ok(_) => Attempt::Done(Ok(())),
+            Err(e) => store_attempt(e, "disable cancel"),
+        }
+    })
+    .await
+}
+
+/// A test seam: a one-shot action run between the completion's read and its commit, for one
+/// identity, so a test can land another op there. Nothing is registered outside tests.
+#[doc(hidden)]
+pub mod seam {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    use sigillr_model::UserId;
+
+    type Action = Box<dyn FnOnce() + Send>;
+
+    fn actions() -> &'static Mutex<HashMap<UserId, Action>> {
+        static ACTIONS: OnceLock<Mutex<HashMap<UserId, Action>>> = OnceLock::new();
+        ACTIONS.get_or_init(Mutex::default)
+    }
+
+    /// Runs `f` once, the next time a completion of `user` is between its read and its commit.
+    pub fn before_complete_commit(user: &UserId, f: impl FnOnce() + Send + 'static) {
+        actions()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(user.clone(), Box::new(f));
+    }
+
+    pub(super) fn between_read_and_commit(user: &UserId) {
+        let f = actions()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(user);
+        if let Some(f) = f {
+            f();
+        }
+    }
+}
+
+fn lock_name(user: &UserId) -> String {
+    format!("disable:{}", user.as_str())
+}
+
+/// Step 3 of the completion: the public commit. Reads at the registry's head; a disabled
+/// identity is already done (a crash after the commit); one no longer disabling had its disable
+/// cancelled first (the intent row is deleted); one whose deadline is after `now` is not due.
+/// Otherwise records the intent row and commits [`plan_complete`]. A commit that finds the
+/// identity changed reads again and decides again, so an unrelated op is never taken for a
+/// cancel; after the last attempt, `Conflict` (the next run tries again). Idempotent.
+pub async fn complete_public(
+    d: &AccountDeps,
+    user: &UserId,
+    now: OffsetDateTime,
+) -> Result<CompletionStep, DisableError> {
+    let intents = d.private.disable_completion();
+    let step = retry(|| async move {
+        let dir = match head_dir(d, user).await {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return Attempt::Done(Err(DisableError::NotPending)),
+            Err(e) => return Attempt::Done(Err(DisableError::Store(e))),
+        };
+        match disable_state(&dir.identity, &dir.ops) {
+            DisableState::Disabled { .. } => return Attempt::Done(Ok(CompletionStep::Done)),
+            DisableState::None => return Attempt::Done(Ok(CompletionStep::CancelledFirst)),
+            DisableState::Pending { effective_at, .. } if now < effective_at => {
+                return Attempt::Done(Ok(CompletionStep::NotDue));
+            }
+            DisableState::Pending { .. } => {}
+        }
+        if let Err(e) = intents.start(user, now).await {
+            return Attempt::Done(Err(DisableError::Private(e)));
+        }
+        seam::between_read_and_commit(user);
+        let seen = dir.ops.last().map(|o| o.seq);
+        match d
+            .commit_and_index(user, move |e| plan_complete(e, seen, now).map(|_| ()))
+            .await
+        {
+            Ok(_) => {
+                let revoked = dir
+                    .keys
+                    .iter()
+                    .filter(|k| k.status != KeyStatus::Revoked)
+                    .count();
+                tracing::info!(
+                    keys = revoked,
+                    "disable effective: keys revoked, identity disabled"
+                );
+                Attempt::Done(Ok(CompletionStep::Done))
+            }
+            Err(e) => store_attempt(e, "disable completion"),
+        }
+    })
+    .await?;
+    match step {
+        CompletionStep::Done => intents
+            .mark_public_done(user)
+            .await
+            .map_err(DisableError::Private)?,
+        CompletionStep::CancelledFirst => {
+            intents.delete(user).await.map_err(DisableError::Private)?
+        }
+        CompletionStep::NotDue | CompletionStep::Waiting => {}
+    }
+    Ok(step)
+}
+
+/// Step 4: once the public commit is made, ends every grant of the person and queues one
+/// back-channel logout per client in the same private transaction, and records when. Does
+/// nothing when no completion is in progress, the public commit is not made, or the logout is
+/// already queued. Idempotent.
+pub async fn complete_logout(
+    d: &AccountDeps,
+    user: &UserId,
+    now: OffsetDateTime,
+) -> Result<(), DisableError> {
+    let intents = d.private.disable_completion();
+    let Some(row) = intents.get(user).await.map_err(DisableError::Private)? else {
+        return Ok(());
+    };
+    if !row.public_done || row.logout_enqueued_at.is_some() {
+        return Ok(());
+    }
+    let ended = d
+        .private
+        .grants()
+        .revoke_for_user(user, sigillr_private::RevokeReason::IdentityDisabled, now)
+        .await
+        .map_err(DisableError::Private)?;
+    intents
+        .mark_logout_enqueued(user, now)
+        .await
+        .map_err(DisableError::Private)?;
+    tracing::info!(grants = ended.len(), "disable: grants ended, logout queued");
+    Ok(())
+}
+
+/// Step 5: once the logout is queued, deletes every private row of the person (the intent row
+/// with them) when no logout is left undelivered or `SIGILLR_DISABLE_LOGOUT_WAIT` has passed
+/// since it was queued: `Done`. Otherwise `Waiting`; before the public commit, `NotDue`. With no
+/// completion in progress there is nothing left to delete: `Done`.
+pub async fn complete_purge(
+    d: &AccountDeps,
+    user: &UserId,
+    now: OffsetDateTime,
+) -> Result<CompletionStep, DisableError> {
+    let Some(row) = d
+        .private
+        .disable_completion()
+        .get(user)
+        .await
+        .map_err(DisableError::Private)?
+    else {
+        return Ok(CompletionStep::Done);
+    };
+    if !row.public_done {
+        return Ok(CompletionStep::NotDue);
+    }
+    let Some(enqueued) = row.logout_enqueued_at else {
+        return Ok(CompletionStep::Waiting);
+    };
+    let undelivered = d
+        .private
+        .logout_outbox()
+        .pending_for_user(user)
+        .await
+        .map_err(DisableError::Private)?;
+    if undelivered > 0 && now < enqueued + d.cfg.disable.logout_wait {
+        return Ok(CompletionStep::Waiting);
+    }
+    let rows = d
+        .private
+        .delete_user(user)
+        .await
+        .map_err(DisableError::Private)?;
+    tracing::info!(rows, undelivered, "disable complete: private data deleted");
+    Ok(CompletionStep::Done)
+}
+
+/// Steps 3 to 5 for `user`, under the advisory lock `disable:<user_id>`.
+pub async fn complete_if_due(
+    d: &AccountDeps,
+    user: &UserId,
+) -> Result<CompletionStep, DisableError> {
+    let lock = lock_name(user);
+    d.private
+        .with_advisory_lock(&lock, || async {
+            let now = d.clock.now();
+            match complete_public(d, user, now).await? {
+                CompletionStep::Done => {}
+                other => return Ok(other),
+            }
+            complete_logout(d, user, now).await?;
+            complete_purge(d, user, now).await
+        })
+        .await
+        .map_err(DisableError::Private)?
+}
+
+/// The job body: completes every identity the index reports past its deadline, then every
+/// completion left in progress (a crash earlier). One identity's failure is logged and the rest
+/// go on. Returns how many were completed.
+pub async fn complete_due(d: &AccountDeps) -> Result<usize, DisableError> {
+    let now = d.clock.now();
+    let mut users = d.index.disable_due(now).await.map_err(|e| {
+        DisableError::Store(StoreError::Io(std::io::Error::other(format!("index: {e}"))))
+    })?;
+    for row in d
+        .private
+        .disable_completion()
+        .list()
+        .await
+        .map_err(DisableError::Private)?
+    {
+        if !users.contains(&row.user_id) {
+            users.push(row.user_id);
+        }
+    }
+    let mut done = 0;
+    for user in users {
+        match complete_if_due(d, &user).await {
+            Ok(CompletionStep::Done) => done += 1,
+            Ok(step) => tracing::debug!(?step, "disable not completed in this run"),
+            Err(e) => tracing::warn!(error = %e, "disable not completed; retried next run"),
+        }
+    }
+    Ok(done)
+}
+
+/// The scheduler job `disable-finaliser`, every `every`.
+pub fn completion_job(d: std::sync::Arc<AccountDeps>, every: std::time::Duration) -> Job {
+    Job {
+        name: DISABLE_JOB,
+        every,
+        run: std::sync::Arc::new(move || {
+            let d = std::sync::Arc::clone(&d);
+            Box::pin(async move {
+                complete_due(&d)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| JobError::Failed(e.to_string()))
+            })
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sigillr_model::{
@@ -480,6 +948,69 @@ mod tests {
             None
         );
         assert_eq!(cooling_until(&[req], NOW, cooldown), None);
+    }
+
+    /// R-1: an op of another kind committed between the read and the commit fails the first
+    /// attempt's precondition; the second attempt reads again and commits the request. A head
+    /// move is never reported as a conflict at once.
+    #[tokio::test]
+    async fn request_survives_unrelated_op_between_read_and_commit() {
+        let reg = TempRegistry::new();
+        let req = register_request(1, NOW);
+        let user = req.user_id.clone();
+        let login = req.key.fingerprint;
+        reg.registry().register(req, NOW).expect("register");
+        let head = |reg: &TempRegistry| {
+            let r = reg.registry().reader();
+            r.snapshot(r.head().unwrap())
+                .unwrap()
+                .identity(&user)
+                .unwrap()
+                .unwrap()
+        };
+        let window = Duration::hours(48);
+        let mut tries = 0;
+        let reg = &reg;
+        let user = &user;
+        let out = retry(|| {
+            tries += 1;
+            let first = tries == 1;
+            async move {
+                let dir = head(reg);
+                let seen = dir.ops.last().map(|o| o.seq);
+                if first {
+                    // Another op lands after the read: a profile edit, say.
+                    reg.registry()
+                        .commit(user, NOW, |e| {
+                            e.push_op(
+                                OpKind::new_static("profile_edit"),
+                                By::User,
+                                None,
+                                Mapping::new(),
+                            )
+                            .map(|_| ())
+                        })
+                        .expect("unrelated op");
+                }
+                match reg
+                    .registry()
+                    .commit(user, NOW, |e| plan_request(e, seen, NOW, window, &login))
+                {
+                    Ok(_) => Attempt::Done(Ok(())),
+                    Err(e) => store_attempt(e, "test"),
+                }
+            }
+        })
+        .await;
+        assert!(out.is_ok(), "{out:?}");
+        assert_eq!(tries, 2);
+        let dir = head(reg);
+        let kinds: Vec<&str> = dir.ops.iter().map(|o| o.op.as_str()).collect();
+        assert_eq!(
+            kinds[kinds.len() - 2..],
+            ["profile_edit", "disable_requested"]
+        );
+        assert_eq!(dir.identity.status, IdentityStatus::Disabling);
     }
 
     fn signing_key(n: u8, at: OffsetDateTime) -> KeyRecord {

@@ -81,6 +81,8 @@ pub struct AccountConfig {
     pub signing_keys: signing_keys::SigningKeysConfig,
     /// How long reports, appeals and allowances are kept (FEAT-048).
     pub moderation: moderation::ModerationConfig,
+    /// The disable settings (FEAT-036).
+    pub disable: disable::DisableConfig,
 }
 
 impl Default for AccountConfig {
@@ -93,6 +95,7 @@ impl Default for AccountConfig {
             passkey: PasskeyConfig::default(),
             signing_keys: signing_keys::SigningKeysConfig::default(),
             moderation: moderation::ModerationConfig::default(),
+            disable: disable::DisableConfig::default(),
         }
     }
 }

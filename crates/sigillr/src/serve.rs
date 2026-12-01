@@ -318,6 +318,11 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         Arc::clone(&service.account),
         service.config.recovery.finaliser_interval,
     ));
+    // Completes disables past their deadline (FEAT-036), under `job:disable-finaliser`.
+    jobs.add(sigillr_account::disable::completion_job(
+        Arc::clone(&service.account),
+        service.config.disable.finaliser_interval,
+    ));
     jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
         service, provider,
     )));

@@ -119,6 +119,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| disable finaliser interval | `SIGILLR_DISABLE_FINALISER_INTERVAL` | `60s` | read |
+| wait for logout notices before a disable's purge | `SIGILLR_DISABLE_LOGOUT_WAIT` | `60s` | read |
+| wait after a cancelled disable before another | `SIGILLR_DISABLE_COOLDOWN` | `24h` | read |
 | audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
 | audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
 | audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |

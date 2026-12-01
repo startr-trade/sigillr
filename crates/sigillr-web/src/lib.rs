@@ -138,6 +138,15 @@ pub fn cert_host_routes(state: AppState) -> Router {
         )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route(
+            "/me/disable",
+            get(pages::disable::show).post(pages::disable::submit),
+        )
+        .route("/me/disable/cancel", post(pages::disable::cancel))
+        .route(
+            "/disable/cancel",
+            get(pages::disable::code_form).post(pages::disable::code_submit),
+        )
+        .route(
             "/report",
             get(pages::moderation::report_form).post(
                 pages::moderation::report_submit

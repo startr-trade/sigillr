@@ -1,0 +1,7 @@
+{#- FEAT-036: the pending-disable banner of the account page, with its Cancel button. -#}
+{% if let Some(n) = disable %}
+<div class="ui-alert-danger mt-4" role="region" aria-label="Pending disable">{{ crate::ui::ICON_DANGER|safe }}<div class="flex flex-wrap items-center gap-3">
+<p>This identity will be disabled for good on {{ n.deadline }} (in {{ n.remaining }}).</p>
+<form method="post" action="/me/disable/cancel"><input type="hidden" name="csrf" value="{{ n.csrf }}"><button type="submit" class="ui-btn-primary ui-btn-sm">Cancel</button></form>
+</div></div>
+{% endif %}
