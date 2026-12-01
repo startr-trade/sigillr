@@ -23,6 +23,11 @@
 <label for="pseudonym" class="ui-label">Pseudonym <span class="font-normal text-muted">(optional)</span></label>
 <input id="pseudonym" name="pseudonym" value="{{ pseudonym }}" autocomplete="off" class="ui-control">
 </div>
+<div class="ui-field">
+<label for="tags" class="ui-label">Tags <span class="font-normal text-muted">(optional)</span></label>
+<input id="tags" name="tags" value="{{ tags }}" autocomplete="off" aria-describedby="tags-hint" class="ui-control">
+<p id="tags-hint" class="ui-hint">Optional. Interests, <code class="font-mono">lang:</code> and a language code, <code class="font-mono">geo:</code> and a country code; public and permanent. You can change them on your profile page.</p>
+</div>
 <fieldset class="ui-field" data-kind>
 <legend class="ui-label">Kind of identity</legend>
 <label class="ui-check"><input type="radio" name="kind" value="person"{% if !organisation %} checked{% endif %}> A person</label>

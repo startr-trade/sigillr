@@ -248,7 +248,7 @@ pub struct IdentityRecord {
     /// `None`: blanked by a retire or disable tombstone (FEAT-039, FEAT-036); absent in YAML.
     #[serde(default)]
     pub pseudonym: Option<Pseudonym>,
-    /// Tags; their rules are FEAT-047's.
+    /// Tags; their rules are FEAT-039's (`sigillr_account::profile::check_tags`).
     #[serde(default)]
     pub tags: Vec<String>,
     /// The proofing level (G-6).

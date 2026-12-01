@@ -17,6 +17,7 @@ use crate::login::{CheckedCert, Refusal};
 use crate::moderation::{self, ModerationDeps};
 use crate::notice::{self, NoticeAck, NoticeRequired};
 use crate::orgs::{self, OrgCode, OrgCodeRefusal};
+use crate::profile::{ProfileError, check_tags};
 use crate::publish::{PublishError, publish_new_with};
 
 /// The sign-up form: what the person types.
@@ -31,13 +32,17 @@ pub struct SignUp {
 }
 
 /// What else a sign-up says: the kind of identity and, for an organisation, the invite code it
-/// registers with (FEAT-046). The default registers a person.
+/// registers with (FEAT-046), and the tags (FEAT-047). The default registers a person with no
+/// tag.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignUpProfile {
     /// Person (the default) or organisation.
     pub kind: Kind,
     /// The invite code typed, for an organisation; a person's sign-up ignores it.
     pub org_code: Option<String>,
+    /// The tags as typed, one per entry (FEAT-047); checked with
+    /// [`check_tags`](crate::profile::check_tags) and published in its stored encoding.
+    pub tags: Vec<String>,
 }
 
 /// A registered identity.
@@ -77,6 +82,10 @@ pub enum SignUpError {
     /// nothing was stored or committed.
     #[error("the organisation's invite code was refused")]
     OrgCode(OrgCodeRefusal),
+    /// A tag breaks the tag rules (FEAT-047); every error found. Nothing was stored or
+    /// committed, and no appeal overrides a tag rule.
+    #[error("the tags were refused")]
+    Tags(Vec<ProfileError>),
 }
 
 /// The registry's `NewKey` for a presented certificate: an X.509 login key with the
@@ -205,6 +214,8 @@ pub async fn register_with(
         }),
         _ => None,
     };
+    // FEAT-047: the tags follow the profile page's rules, every error at once.
+    let tags = check_tags(&profile.tags).map_err(SignUpError::Tags)?;
     let fingerprint = new_key(&cert.cert).fingerprint;
     match deps.index.key(&fingerprint).await {
         Ok((Some(answer), _)) => {
@@ -238,7 +249,15 @@ pub async fn register_with(
         }
         Kind::Person => None,
     };
-    let result = commit_sign_up(deps, &cert, &form, &user_id, pseudonym, allow, profile.kind);
+    let result = commit_sign_up(
+        deps,
+        &cert,
+        &form,
+        &user_id,
+        (pseudonym, tags),
+        allow,
+        profile.kind,
+    );
     let committed = match result.await {
         Ok(c) => c,
         Err(e) => {
@@ -270,7 +289,7 @@ async fn commit_sign_up(
     cert: &CheckedCert,
     form: &SignUp,
     user_id: &UserId,
-    pseudonym: Option<sigillr_model::Pseudonym>,
+    (pseudonym, tags): (Option<sigillr_model::Pseudonym>, Vec<String>),
     allow: Allow,
     kind: Kind,
 ) -> Result<RegisteredIdentity, SignUpError> {
@@ -294,7 +313,7 @@ async fn commit_sign_up(
         user_id: user_id.clone(),
         kind,
         pseudonym,
-        tags: Vec::new(),
+        tags,
         key,
         notice_version: None,
     };

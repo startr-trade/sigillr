@@ -451,3 +451,81 @@ async fn search_escapes_like_metacharacters() {
         assert_eq!(ids(&res), want, "{q}");
     }
 }
+
+// ---- T9 ----
+
+/// The tags of `user_id`'s `identity.yaml` at the registry head, if it is registered.
+fn stored_tags(server: &TestServer, user_id: &str) -> Option<Vec<String>> {
+    let reg = &server.service.account.registry;
+    reg.reader()
+        .snapshot(reg.head())
+        .expect("snapshot")
+        .identity(&user(user_id))
+        .expect("read")
+        .map(|d| d.identity.tags)
+}
+
+/// R-1: tags given at sign-up follow the profile page's rules (FEAT-039's `check_tags`): they
+/// are stored in its encoding, and a refused tag refuses the sign-up with every error and
+/// commits nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn register_tags_follow_the_rules() {
+    let server = TestServer::start().await;
+    let typed = ["rust", "LANG:en", "geo:IN"];
+    let res = server
+        .client(Some("s1"))
+        .post_json(
+            "/signup",
+            support::with_ack(serde_json::json!({ "user_id": "tagged-one", "tags": typed })),
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.body);
+    let want = sigillr_account::profile::check_tags(
+        &typed.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>(),
+    )
+    .expect("accepted");
+    let stored = stored_tags(&server, "tagged-one").expect("registered");
+    assert_eq!(stored, want);
+    assert!(stored.contains(&"rust".to_owned()), "{stored:?}");
+    assert!(stored.contains(&"lang:en".to_owned()), "{stored:?}");
+    assert!(stored.iter().any(|t| t.starts_with("geo:")), "{stored:?}");
+    // The directory lists it under each tag.
+    assert_eq!(
+        ids(&get(&server, "/v1/directory/tags/lang:en").await),
+        vec!["tagged-one"]
+    );
+
+    // Refused: an email-like and a phone-like interest, a place finer than a country, and one
+    // interest over the count limit; every error is named and nothing is committed.
+    let head = server.service.account.registry.head();
+    let mut bad: Vec<String> = vec![
+        "me@example.com".into(),
+        "+1 555 123 4567".into(),
+        "geo:IN-KA".into(),
+    ];
+    bad.extend((0..=sigillr_account::profile::INTERESTS_MAX).map(|i| format!("topic{i}")));
+    let res = server
+        .client(Some("s2"))
+        .post_json(
+            "/signup",
+            support::with_ack(serde_json::json!({ "user_id": "tagged-two", "tags": bad })),
+        )
+        .await;
+    assert_eq!(res.status, 422, "{}", res.body);
+    assert_eq!(res.error(), "invalid_tags");
+    let errors = res.json()["errors"].as_array().expect("errors").clone();
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    let text = res.json()["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(text.contains("me@example.com"), "{text}");
+    assert!(text.contains("too many interests"), "{text}");
+    assert_eq!(
+        server.service.account.registry.head(),
+        head,
+        "nothing committed"
+    );
+    assert_eq!(stored_tags(&server, "tagged-two"), None);
+}

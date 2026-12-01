@@ -41,6 +41,8 @@ struct SignupPage {
     organisation: bool,
     /// The invite code typed, shown again after a refusal (FEAT-046).
     org_code: String,
+    /// The tags typed, comma-separated, shown again after a refusal (FEAT-047).
+    tags: String,
 }
 
 /// Whether `checked` chains to a public root (FTR-012 R-4).
@@ -72,6 +74,9 @@ struct SignupForm {
     /// The invite code an organisation registers with (FEAT-046).
     #[serde(default)]
     org_code: Option<String>,
+    /// The tags, comma-separated (FEAT-047).
+    #[serde(default)]
+    tags: Option<String>,
 }
 
 /// The JSON body a command-line client sends.
@@ -97,6 +102,32 @@ pub struct SignupJson {
     /// expired code is `422 org_code_invalid`. Never published.
     #[serde(default)]
     org_code: Option<String>,
+    /// Optional tags, one per entry: interests, `lang:` and a language code, `geo:` and a
+    /// country code. Public and permanent; a refused tag is `422 invalid_tags` with every
+    /// error in `errors`, and nothing is published.
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// The `422` body of a sign-up whose tags are refused (FEAT-047).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TagsRefusedBody {
+    /// `invalid_tags`.
+    error: String,
+    /// Every error, in one sentence each, joined.
+    message: String,
+    /// Every error, one per entry.
+    errors: Vec<String>,
+}
+
+/// The tags of the form's comma-separated field: split on commas, blank entries dropped.
+fn form_tags(text: Option<&str>) -> Vec<String> {
+    text.unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The kind a form or body names: `None` for a word other than the two.
@@ -151,6 +182,8 @@ pub enum SignupRefused {
     Name(ErrorBody),
     /// The current permanence notice was not acknowledged.
     Notice(NoticeRequiredBody),
+    /// A tag is refused (FEAT-047).
+    Tags(TagsRefusedBody),
 }
 
 /// What GET and POST share: the presented certificate, checked, and not bound yet.
@@ -271,6 +304,7 @@ fn form_page_with(
         pseudonym: typed.pseudonym,
         organisation: typed.profile.kind == Kind::Organisation,
         org_code: typed.profile.org_code.unwrap_or_default(),
+        tags: typed.profile.tags.join(", "),
         error,
         notice: NoticeView::current(shown.highlight),
         public_ca: shown.public_ca,
@@ -314,7 +348,7 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
         (status = 201, description = "Registered: the key of the presented certificate is bound to the user_id", body = SignupDone),
         (status = 403, description = "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)", body = ErrorBody),
         (status = 409, description = "`already_registered` or `user_id_taken`", body = ErrorBody),
-        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or for an organisation `org_code_required` or `org_code_invalid`; nothing is published", body = SignupRefused),
+        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or `invalid_tags` (every error in `errors`), or for an organisation `org_code_required` or `org_code_invalid`; nothing is published", body = SignupRefused),
         (status = 503, description = "The registry or index is unavailable", body = ErrorBody)
     )
 )]
@@ -347,6 +381,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                     SignUpProfile {
                         kind,
                         org_code: b.org_code,
+                        tags: b.tags,
                     },
                 )
             }
@@ -386,6 +421,7 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
             SignUpProfile {
                 kind,
                 org_code: f.org_code,
+                tags: form_tags(f.tags.as_deref()),
             },
         )
     };
@@ -417,6 +453,14 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
         Ok(_) => see_other("/me/2fa"),
         Err(e) => refused(&st, &session, e, typed, json, from_public_ca),
     }
+}
+
+/// One message naming every refused tag; nothing was published.
+fn tags_message(errors: &[String]) -> String {
+    format!(
+        "Nothing was published. These tags are refused: {}.",
+        errors.join("; ")
+    )
 }
 
 fn refused(
@@ -464,6 +508,26 @@ fn refused(
             "org_code_invalid",
             "This invite code cannot be used. Ask for a new one.".to_owned(),
         ),
+        SignUpError::Tags(errors) if json => {
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "error": "invalid_tags",
+                    "message": tags_message(&errors),
+                    "errors": errors,
+                })),
+            )
+                .into_response();
+        }
+        SignUpError::Tags(errors) => {
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_tags",
+                tags_message(&errors),
+            )
+        }
         SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
         SignUpError::AlreadyBound { .. } => return already_registered(),
         SignUpError::UserIdTaken => (
@@ -519,6 +583,7 @@ pub(crate) mod tests {
             appeal: None,
             organisation: false,
             org_code: String::new(),
+            tags: String::new(),
         }
         .render()
         .unwrap()
