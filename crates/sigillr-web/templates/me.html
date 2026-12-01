@@ -62,6 +62,7 @@
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/signing-keys">Signing keys</a></h3><p class="mt-1 text-sm">SSH keys that sign your commits and files, so that verifiers can find your identity from a signature.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/authorisations">Authorised services</a></h3><p class="mt-1 text-sm">The services you let log you in with your identity. You can see and revoke them here; they stay in this instance's private store, not in the public registry.</p></li>
 {% include "partials/disable_entry.html" %}
+{% include "partials/profile_entry.html" %}
 </ul>
 {% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

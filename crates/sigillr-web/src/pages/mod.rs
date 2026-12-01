@@ -24,6 +24,7 @@ pub mod me;
 pub mod moderation;
 pub mod notice;
 pub mod passkeys;
+pub mod profile;
 pub mod recover;
 pub mod signing_keys;
 pub mod signup;

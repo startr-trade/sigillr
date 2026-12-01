@@ -136,6 +136,14 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/me/signing-keys/challenge",
             post(pages::signing_keys::issue),
         )
+        .route(
+            "/me/profile",
+            get(pages::profile::show).post(pages::profile::submit),
+        )
+        .route(
+            "/me/profile/retire",
+            get(pages::profile::retire_form).post(pages::profile::retire_submit),
+        )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
         .route(
             "/me/disable",

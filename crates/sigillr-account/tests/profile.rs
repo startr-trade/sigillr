@@ -179,3 +179,101 @@ fn parse_profile_collects_every_error() {
     let p = parse_profile("  ", &[], &[], &[]).unwrap();
     assert_eq!(p.pseudonym, None);
 }
+
+fn registered() -> (
+    sigillr_testkit::TempRegistry,
+    sigillr_model::UserId,
+    sigillr_model::Fingerprint,
+) {
+    use sigillr_model::{Kind, Pseudonym, UserId};
+    use sigillr_store::Register;
+    use sigillr_testkit::keys::{Alg, new_key};
+    let tr = sigillr_testkit::TempRegistry::new();
+    let now = time::OffsetDateTime::now_utc();
+    let key = new_key(Alg::P256, now);
+    let fp = key.fingerprint;
+    let user = UserId::from_registry("alice").expect("user id");
+    tr.registry()
+        .register(
+            Register {
+                user_id: user.clone(),
+                kind: Kind::Person,
+                pseudonym: Some(Pseudonym::from_registry("Quiet Heron").expect("pseudonym")),
+                tags: s(&["geo:IN", "lang:en", "rust"]),
+                key,
+                notice_version: None,
+            },
+            now,
+        )
+        .expect("register");
+    (tr, user, fp)
+}
+
+fn head_dir(
+    tr: &sigillr_testkit::TempRegistry,
+    user: &sigillr_model::UserId,
+) -> sigillr_store::IdentityDir {
+    let r = tr.registry().reader();
+    r.snapshot(r.head().expect("head"))
+        .expect("snapshot")
+        .identity(user)
+        .expect("read")
+        .expect("identity")
+}
+
+/// R-3 supporting: retiring blanks the pseudonym and tags and touches nothing else.
+#[test]
+fn plan_retire_blanks_profile_only() {
+    let (tr, user, fp) = registered();
+    let before = head_dir(&tr, &user);
+    let seen = before.ops.last().map(|o| o.seq);
+    tr.registry()
+        .commit(&user, time::OffsetDateTime::now_utc(), |e| {
+            sigillr_account::profile::plan_retire(e, seen, &fp)
+        })
+        .expect("retire");
+    let after = head_dir(&tr, &user);
+    assert_eq!(after.identity.pseudonym, None);
+    assert!(after.identity.tags.is_empty());
+    assert_eq!(after.identity.status, before.identity.status);
+    assert_eq!(after.keys, before.keys);
+    assert_eq!(after.ops.len(), before.ops.len() + 1);
+    assert_eq!(
+        after.ops.last().map(|o| &o.op),
+        Some(&sigillr_account::profile::RETIRE)
+    );
+    assert!(matches!(
+        sigillr_account::profile::profile_state(&after.ops),
+        sigillr_account::profile::ProfileState::Retired { .. }
+    ));
+    // A stale read is refused.
+    let err = tr
+        .registry()
+        .commit(&user, time::OffsetDateTime::now_utc(), |e| {
+            sigillr_account::profile::plan_retire(e, seen, &fp)
+        })
+        .expect_err("stale");
+    assert!(matches!(
+        err,
+        sigillr_store::StoreError::PreconditionFailed(_)
+    ));
+}
+
+/// R-3 supporting: retire and the disable completion blank the profile the same way.
+#[test]
+fn blank_matches_in_retire_and_disable() {
+    let (tr, user, fp) = registered();
+    let mut blanked = head_dir(&tr, &user).identity;
+    sigillr_account::disable::blank_profile(&mut blanked);
+    let seen = head_dir(&tr, &user).ops.last().map(|o| o.seq);
+    tr.registry()
+        .commit(&user, time::OffsetDateTime::now_utc(), |e| {
+            sigillr_account::profile::plan_retire(e, seen, &fp)
+        })
+        .expect("retire");
+    let retired = head_dir(&tr, &user).identity;
+    assert_eq!(
+        (retired.pseudonym, retired.tags),
+        (blanked.pseudonym, blanked.tags)
+    );
+}

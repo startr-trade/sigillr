@@ -12,11 +12,20 @@ use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
 use sigillr_model::names::{self, Reason, Refusal};
-use sigillr_model::{By, Fingerprint, OpRecord, OpSeq, Pseudonym};
+use sigillr_model::{
+    Actor, AuditEvent, By, CommitId, Fingerprint, OpRecord, OpSeq, Pseudonym, Subject, UserId,
+};
 use sigillr_store::{Edit, Precondition, StoreError};
 use time::OffsetDateTime;
 
-use crate::notice::NoticeRequired;
+use crate::login::LoggedIn;
+use crate::notice::{NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
+use crate::{AccountDeps, blocking};
+
+/// How many times `edit` and `retire` read and commit again when an op that changed nothing in
+/// the profile moved the identity's head in between.
+const ATTEMPTS: usize = 3;
 
 pub use sigillr_index::profile::{PROFILE_EDIT, RETIRE};
 
@@ -469,6 +478,194 @@ pub fn plan_edit(
         sigillr_index::profile::edit_detail(&fields),
     )?;
     Ok(())
+}
+
+/// Edit closure: requires `OpsHeadIs(seen)`; blanks the pseudonym and tags
+/// (`disable::blank_profile`) and pushes one `retire` op. Keys, status and the user_id are left
+/// alone.
+///
+/// # Errors
+/// As [`plan_edit`].
+pub fn plan_retire(
+    edit: &mut Edit<'_>,
+    seen: Option<OpSeq>,
+    by_key: &Fingerprint,
+) -> Result<(), StoreError> {
+    edit.require(&Precondition::OpsHeadIs(seen))?;
+    let mut record = edit
+        .identity()
+        .cloned()
+        .ok_or_else(|| StoreError::UnknownIdentity(edit.user_id().clone()))?;
+    crate::disable::blank_profile(&mut record);
+    edit.put_identity(record)?;
+    edit.push_op(
+        RETIRE,
+        By::User,
+        Some(*by_key),
+        sigillr_model::Mapping::new(),
+    )?;
+    Ok(())
+}
+
+/// Reads `identity.yaml` and the ops at the registry's head (as `publish::ack_state` does).
+///
+/// # Errors
+/// `NotUsable` for an identity without `identity.yaml` or whose status is not usable; `Store`
+/// when the registry cannot be read.
+pub async fn current(d: &AccountDeps, user: &UserId) -> Result<CurrentProfile, ProfileError> {
+    let reader = d.reader.clone();
+    let user = user.clone();
+    let dir = blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        snap.identity(&user)
+    })
+    .await
+    .map_err(ProfileError::Store)?;
+    let Some(dir) = dir else {
+        return Err(ProfileError::NotUsable);
+    };
+    if !crate::guard::identity_usable(dir.identity.status) {
+        return Err(ProfileError::NotUsable);
+    }
+    Ok(CurrentProfile {
+        pseudonym: dir.identity.pseudonym.clone(),
+        tags: dir.identity.tags.clone(),
+        seen: dir.ops.last().map(|o| o.seq),
+        state: profile_state(&dir.ops),
+    })
+}
+
+fn publish_error(e: PublishError) -> Result<(), ProfileError> {
+    match e {
+        PublishError::NoticeRequired(n) => Err(ProfileError::Notice(n)),
+        PublishError::Store(StoreError::PreconditionFailed(_)) => Ok(()),
+        PublishError::Store(StoreError::UnknownIdentity(_)) => Err(ProfileError::NotUsable),
+        PublishError::Store(other) => Err(ProfileError::Store(other)),
+    }
+}
+
+/// Saves `new` as the profile of the logged-in identity: the profile must be active and still
+/// the one the form was read at (`form_basis`, compared by content at the registry's head); an
+/// unchanged profile writes nothing (`Ok(None)`); interests the edit adds that are place names
+/// need `places_confirmed`. Then one commit through `publish` (the permanence notice). An op that
+/// changed nothing in the profile moving the head in between is retried, at most
+/// [`ATTEMPTS`] times in all.
+///
+/// # Errors
+/// [`ProfileError`]; nothing is committed.
+pub async fn edit(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    form_basis: &str,
+    new: &Profile,
+    places_confirmed: bool,
+    ack: Option<&NoticeAck>,
+) -> Result<Option<CommitId>, ProfileError> {
+    let new_tags = tags_of(new);
+    for _ in 0..ATTEMPTS {
+        let cur = current(d, &who.user_id).await?;
+        if matches!(cur.state, ProfileState::Retired { .. }) {
+            return Err(ProfileError::Retired);
+        }
+        if basis(cur.pseudonym.as_ref(), &cur.tags) != form_basis {
+            return Err(ProfileError::Conflict);
+        }
+        if cur.pseudonym == new.pseudonym && cur.tags == new_tags {
+            return Ok(None);
+        }
+        if !places_confirmed {
+            let added: Vec<String> = new
+                .interests
+                .iter()
+                .filter(|i| !cur.tags.contains(i))
+                .cloned()
+                .collect();
+            let places = place_name_tags(&added);
+            if !places.is_empty() {
+                return Err(ProfileError::PlaceNames(places));
+            }
+        }
+        let mut fields = Vec::new();
+        if cur.pseudonym != new.pseudonym {
+            fields.push("pseudonym");
+        }
+        if cur.tags != new_tags {
+            fields.push("tags");
+        }
+        let seen = cur.seen;
+        let by_key = who.key_fingerprint;
+        let profile = new.clone();
+        match publish(
+            d,
+            PublishTarget::Existing(who.user_id.clone()),
+            ack,
+            move |e| plan_edit(e, seen, &profile, &by_key),
+        )
+        .await
+        {
+            Ok(c) => {
+                audit(d, who, "profile.edited", c.commit, &fields);
+                return Ok(Some(c.commit));
+            }
+            Err(e) => publish_error(e)?,
+        }
+    }
+    Err(ProfileError::Conflict)
+}
+
+/// Retires the logged-in identity's profile: blanks its pseudonym and tags at the head and
+/// freezes it for good, in one commit through `publish`; earlier values stay in history.
+///
+/// # Errors
+/// [`ProfileError`]; `Retired` when it already is; nothing is committed.
+pub async fn retire(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    form_basis: &str,
+    ack: Option<&NoticeAck>,
+) -> Result<CommitId, ProfileError> {
+    for _ in 0..ATTEMPTS {
+        let cur = current(d, &who.user_id).await?;
+        if matches!(cur.state, ProfileState::Retired { .. }) {
+            return Err(ProfileError::Retired);
+        }
+        if basis(cur.pseudonym.as_ref(), &cur.tags) != form_basis {
+            return Err(ProfileError::Conflict);
+        }
+        let seen = cur.seen;
+        let by_key = who.key_fingerprint;
+        match publish(
+            d,
+            PublishTarget::Existing(who.user_id.clone()),
+            ack,
+            move |e| plan_retire(e, seen, &by_key),
+        )
+        .await
+        {
+            Ok(c) => {
+                audit(d, who, "profile.retired", c.commit, &[]);
+                return Ok(c.commit);
+            }
+            Err(e) => publish_error(e)?,
+        }
+    }
+    Err(ProfileError::Conflict)
+}
+
+/// The audit event of a saved edit or a retire: the identity, the commit and the names of the
+/// changed parts, never their values.
+fn audit(d: &AccountDeps, who: &LoggedIn, kind: &'static str, commit: CommitId, fields: &[&str]) {
+    let mut subjects = vec![Subject::User(who.user_id.clone()), Subject::Commit(commit)];
+    if !fields.is_empty() {
+        subjects.push(Subject::Other("fields", fields.join(",")));
+    }
+    d.audit.emit(AuditEvent {
+        kind,
+        at: d.clock.now(),
+        actor: Actor::User(who.user_id.clone()),
+        subjects,
+        correlation_id: None,
+    });
 }
 
 #[cfg(test)]
