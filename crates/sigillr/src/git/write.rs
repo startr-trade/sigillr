@@ -123,18 +123,19 @@ fn write_pair_inner(
             return Err(e);
         }
     };
-    if let Err(e) = std::fs::rename(&rev_tmp, revocations_path) {
-        let _ = std::fs::remove_file(&rev_tmp);
-        let _ = std::fs::remove_file(&sig_tmp);
-        return Err(io(revocations_path)(e));
-    }
-    if let Err(e) = between() {
-        let _ = std::fs::remove_file(&sig_tmp);
-        return Err(io(signers_path)(e));
-    }
+    // FAULT (red-first): the allowed-signers file renamed first.
     if let Err(e) = std::fs::rename(&sig_tmp, signers_path) {
         let _ = std::fs::remove_file(&sig_tmp);
+        let _ = std::fs::remove_file(&rev_tmp);
         return Err(io(signers_path)(e));
+    }
+    if let Err(e) = between() {
+        let _ = std::fs::remove_file(&rev_tmp);
+        return Err(io(revocations_path)(e));
+    }
+    if let Err(e) = std::fs::rename(&rev_tmp, revocations_path) {
+        let _ = std::fs::remove_file(&rev_tmp);
+        return Err(io(revocations_path)(e));
     }
     sync_parent(revocations_path)?;
     sync_parent(signers_path)
