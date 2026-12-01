@@ -42,6 +42,7 @@ fn client_lookup_returns_identity_and_commit() {
                 tags: Vec::new(),
                 key,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )

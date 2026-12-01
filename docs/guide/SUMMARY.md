@@ -15,10 +15,14 @@
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
+- [Disabling your identity](disable.md)
+- [Your profile](profile.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
 - [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
+- [Organisations](organisations.md)
+- [Directory](directory.md)
 - [OpenID Connect](oidc.md)
 
 # Check
@@ -27,6 +31,7 @@
 - [Write a verifier in any language](write-a-verifier.md)
 - [The instance document](instance-document.md)
 - [Verifying the registry](verifying-the-registry.md)
+- [Verifying git commits](verifying-git-commits.md)
 - [Threat model](threat-model.md)
 - [How Sigillr compares](comparison.md)
 
@@ -35,6 +40,7 @@
 - [Running an instance](running.md)
 - [Sizing and capacity](sizing.md)
 - [Configuration](configuration.md)
+- [Sigstore](sigstore.md)
 - [Running a mirror](running-a-mirror.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)

@@ -16,6 +16,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use sigillr_account::key_revocation::{
+    HolderReason, KeyRevokeError, mark_compromised, plan_mark, plan_user_revoke, revoke_key,
+};
 use sigillr_account::{
     CheckedCert, LoggedIn, Refusal, RenewError, RenewRequest, RenewalCandidate, TicketError,
     TicketId, claim, confirm, open_ticket, reject, renew,
@@ -26,9 +29,10 @@ use time::macros::format_description;
 use utoipa::ToSchema;
 
 use crate::AppState;
+use crate::api::key_revocation::path_fingerprint;
 use crate::auth::{CertSession, RefusalPage, ocsp_staple, refusal_response};
 use crate::csrf;
-use crate::pages::notice;
+use crate::pages::notice::{self, NoticeView};
 use crate::pages::signup::ErrorBody;
 use crate::pages::{page, presented, see_other, sends_json};
 
@@ -416,6 +420,9 @@ fn accepts_json(headers: &HeaderMap) -> bool {
 fn ticket_error(e: TicketError, json: bool) -> Response {
     let (status, code, title, reason, next) = match e {
         TicketError::Refused(r) => return refusal_response(&r, json),
+        TicketError::NotPublished => {
+            return crate::pages::lifecycle::identity_provisional(json);
+        }
         TicketError::NoticeRequired(_) if json => return notice::required_json(),
         TicketError::NoticeRequired(_) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -688,6 +695,7 @@ pub async fn renew_submit(State(st): State<AppState>, req: Request) -> Response 
 fn renew_error(e: RenewError, json: bool) -> Response {
     match e {
         RenewError::Refused(r) => refusal_response(&r, json),
+        RenewError::NotPublished => crate::pages::lifecycle::identity_provisional(json),
         RenewError::NoticeRequired(_) => notice::required_json(),
         RenewError::Store(err) => {
             tracing::warn!(error = %err, "registry write failed: key not renewed");
@@ -704,6 +712,364 @@ fn renew_error(e: RenewError, json: bool) -> Response {
             "The form names another key than the certificate your browser presented. Nothing was changed.",
             "Reload the renewal page with the certificate you want to renew.",
         ),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// FEAT-030: revoking a key, and marking a revoked key as compromised
+// ---------------------------------------------------------------------------------------------
+
+/// The revoke form (on its confirmation page).
+pub(crate) const FORM_REVOKE: &str = "key_revoke";
+/// The mark-as-compromised form (on its confirmation page).
+pub(crate) const FORM_MARK: &str = "key_compromised";
+
+/// The revoke form: its token, the reason chosen, the last-key confirmation and the notice
+/// fields of [`ConfirmForm`].
+#[derive(Debug, Deserialize)]
+pub struct RevokeForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    confirm_last_key: Option<String>,
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
+}
+
+/// The confirmation page of both actions (`key_revoke.html`).
+#[derive(Template)]
+#[template(path = "key_revoke.html")]
+struct KeyRevokePage {
+    /// `true`: the mark as compromised; `false`: the revoke.
+    mark: bool,
+    action: String,
+    fingerprint: String,
+    full: String,
+    this_one: bool,
+    csrf: String,
+    /// The reason chosen, kept when the page is shown again.
+    chosen: &'static str,
+    /// No reason was chosen.
+    reason_missing: bool,
+    /// The key is the identity's last active login key.
+    last_key: bool,
+    /// The last-key box is shown again because it was needed and not ticked.
+    last_key_refused: bool,
+    notice: Option<NoticeView>,
+    permanence_line: &'static str,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// The answer after revoking the key the request logged in with (`key_revoked.html`).
+#[derive(Template)]
+#[template(path = "key_revoked.html")]
+struct KeyRevokedPage {
+    fingerprint: String,
+    /// The pending-recovery banner (FEAT-033).
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// How the confirmation page is shown.
+#[derive(Default)]
+struct Shown {
+    chosen: &'static str,
+    reason_missing: bool,
+    last_key: bool,
+    last_key_refused: bool,
+    highlight: bool,
+}
+
+async fn confirm_page(
+    st: &AppState,
+    who: &LoggedIn,
+    fp: &Fingerprint,
+    mark: bool,
+    status: StatusCode,
+    shown: Shown,
+) -> Response {
+    let (action, form) = if mark {
+        (format!("/me/keys/{fp}/compromised"), FORM_MARK)
+    } else {
+        (format!("/me/keys/{fp}/revoke"), FORM_REVOKE)
+    };
+    let notice = if shown.highlight || notice::needed(st, &who.user_id).await {
+        Some(NoticeView::current(shown.highlight))
+    } else {
+        None
+    };
+    page(
+        status,
+        &KeyRevokePage {
+            mark,
+            action,
+            fingerprint: short(fp),
+            full: fp.to_string(),
+            this_one: *fp == who.key_fingerprint,
+            csrf: csrf::issue(&st.csrf, &session_of(who), form, st.clock.now()),
+            chosen: shown.chosen,
+            reason_missing: shown.reason_missing,
+            last_key: shown.last_key || shown.last_key_refused,
+            last_key_refused: shown.last_key_refused,
+            notice,
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(st, who),
+        },
+    )
+}
+
+/// The page answering a refused revoke or mark (other than those the form shows again).
+fn revoke_refusal(e: &KeyRevokeError) -> Response {
+    let (status, title, reason) = match e {
+        KeyRevokeError::NotYours => (
+            StatusCode::NOT_FOUND,
+            "No such key",
+            "This key is not one of your identity's keys.",
+        ),
+        KeyRevokeError::AlreadyRevoked => (
+            StatusCode::CONFLICT,
+            "Already revoked",
+            "This key is already revoked.",
+        ),
+        KeyRevokeError::NotRevoked => (
+            StatusCode::CONFLICT,
+            "Not revoked",
+            "This key is not revoked. To revoke it as compromised, revoke it and choose that it may be compromised.",
+        ),
+        KeyRevokeError::AlreadyCompromised => (
+            StatusCode::CONFLICT,
+            "Already marked compromised",
+            "This key is already revoked as compromised.",
+        ),
+        KeyRevokeError::NotMarkable => (
+            StatusCode::CONFLICT,
+            "Cannot be marked",
+            "Only a key you revoked as no longer used can be marked as compromised.",
+        ),
+        KeyRevokeError::Conflict => (
+            StatusCode::CONFLICT,
+            "Changed meanwhile",
+            "Your identity changed while this was saved; nothing was published.",
+        ),
+        KeyRevokeError::LastKeyNeedsConfirmation | KeyRevokeError::NoticeRequired(_) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Not confirmed",
+            "Nothing was published.",
+        ),
+        KeyRevokeError::RegistryUnavailable | KeyRevokeError::StoreUnavailable => {
+            return refusal_response(&Refusal::Unavailable, false);
+        }
+    };
+    let next = if matches!(e, KeyRevokeError::Conflict) {
+        "Try again."
+    } else {
+        "Your keys are listed on your account page."
+    };
+    message(status, title, reason, next)
+}
+
+/// The identity's keys as the index has them; `None` when the index cannot be read.
+async fn own_keys(st: &AppState, who: &LoggedIn) -> Option<Vec<sigillr_model::KeyRecord>> {
+    match st.account.index.identity(&who.user_id).await {
+        Ok((a, _)) => Some(a.map(|a| a.keys).unwrap_or_default()),
+        Err(e) => {
+            tracing::warn!(error = %e, "index unavailable: key page refused");
+            None
+        }
+    }
+}
+
+/// `GET /me/keys/{fingerprint}/revoke`: the revoke confirmation.
+pub async fn revoke_confirm(
+    State(st): State<AppState>,
+    Path(fingerprint): Path<String>,
+    who: LoggedIn,
+) -> Response {
+    let Ok(fp) = path_fingerprint(&fingerprint) else {
+        return revoke_refusal(&KeyRevokeError::NotYours);
+    };
+    let Some(keys) = own_keys(&st, &who).await else {
+        return refusal_response(&Refusal::Unavailable, false);
+    };
+    let last_key = match plan_user_revoke(&keys, &fp, false, st.clock.now()) {
+        Ok(()) => false,
+        Err(KeyRevokeError::LastKeyNeedsConfirmation) => true,
+        Err(e) => return revoke_refusal(&e),
+    };
+    let shown = Shown {
+        last_key,
+        ..Shown::default()
+    };
+    confirm_page(&st, &who, &fp, false, StatusCode::OK, shown).await
+}
+
+/// `POST /me/keys/{fingerprint}/revoke`: revokes the key with the reason chosen; `/me` after,
+/// or the signed-out page when the key revoked is the one this request logged in with.
+pub async fn revoke_submit(
+    State(st): State<AppState>,
+    Path(fingerprint): Path<String>,
+    who: LoggedIn,
+    Form(f): Form<RevokeForm>,
+) -> Response {
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_REVOKE,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired();
+    }
+    let Ok(fp) = path_fingerprint(&fingerprint) else {
+        return revoke_refusal(&KeyRevokeError::NotYours);
+    };
+    let confirm_last_key = f.confirm_last_key.is_some();
+    let Some(reason) = f.reason.as_deref().and_then(HolderReason::parse) else {
+        let shown = Shown {
+            reason_missing: true,
+            last_key: confirm_last_key,
+            ..Shown::default()
+        };
+        return confirm_page(
+            &st,
+            &who,
+            &fp,
+            false,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shown,
+        )
+        .await;
+    };
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    match revoke_key(
+        &st.account,
+        &who,
+        &fp,
+        reason,
+        confirm_last_key,
+        ack.as_ref(),
+    )
+    .await
+    {
+        Ok(o) if o.was_login_key => page(
+            StatusCode::OK,
+            &KeyRevokedPage {
+                fingerprint: short(&fp),
+                recovery: crate::pages::recover::notice(&st, &who),
+            },
+        ),
+        Ok(_) => see_other("/me"),
+        Err(KeyRevokeError::LastKeyNeedsConfirmation) => {
+            let shown = Shown {
+                chosen: reason.as_str(),
+                last_key_refused: true,
+                ..Shown::default()
+            };
+            confirm_page(
+                &st,
+                &who,
+                &fp,
+                false,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                shown,
+            )
+            .await
+        }
+        Err(KeyRevokeError::NoticeRequired(_)) => {
+            let shown = Shown {
+                chosen: reason.as_str(),
+                last_key: confirm_last_key,
+                highlight: true,
+                ..Shown::default()
+            };
+            confirm_page(
+                &st,
+                &who,
+                &fp,
+                false,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                shown,
+            )
+            .await
+        }
+        Err(e) => revoke_refusal(&e),
+    }
+}
+
+/// `GET /me/keys/{fingerprint}/compromised`: the mark confirmation.
+pub async fn mark_confirm(
+    State(st): State<AppState>,
+    Path(fingerprint): Path<String>,
+    who: LoggedIn,
+) -> Response {
+    let Ok(fp) = path_fingerprint(&fingerprint) else {
+        return revoke_refusal(&KeyRevokeError::NotYours);
+    };
+    let Some(keys) = own_keys(&st, &who).await else {
+        return refusal_response(&Refusal::Unavailable, false);
+    };
+    if let Err(e) = plan_mark(&keys, &fp) {
+        return revoke_refusal(&e);
+    }
+    confirm_page(&st, &who, &fp, true, StatusCode::OK, Shown::default()).await
+}
+
+/// `POST /me/keys/{fingerprint}/compromised`: marks the key as compromised; `/me` after.
+pub async fn mark_submit(
+    State(st): State<AppState>,
+    Path(fingerprint): Path<String>,
+    who: LoggedIn,
+    Form(f): Form<ConfirmForm>,
+) -> Response {
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_MARK,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired();
+    }
+    let Ok(fp) = path_fingerprint(&fingerprint) else {
+        return revoke_refusal(&KeyRevokeError::NotYours);
+    };
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    match mark_compromised(&st.account, &who, &fp, ack.as_ref()).await {
+        Ok(_) => see_other("/me"),
+        Err(KeyRevokeError::NoticeRequired(_)) => {
+            let shown = Shown {
+                highlight: true,
+                ..Shown::default()
+            };
+            confirm_page(
+                &st,
+                &who,
+                &fp,
+                true,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                shown,
+            )
+            .await
+        }
+        Err(e) => revoke_refusal(&e),
     }
 }
 

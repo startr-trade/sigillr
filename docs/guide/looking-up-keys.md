@@ -37,7 +37,9 @@ The fingerprint is `sha256:<64 hex>` for an X.509 certificate's key, `ssh:<hex>`
     "pseudonym": "Alice",
     "proofing": "self-asserted",
     "status": "active",
-    "pending_recovery": null
+    "pending_recovery": null,
+    "pending_disable": null,
+    "profile_state": {"state": "active", "retired_at": null}
   },
   "registry_commit": "3f786850e387550fdab836ed7e6dc881de23001b",
   "checked_at": "2026-11-28T10:15:00Z",
@@ -54,20 +56,24 @@ The answer carries no public key.
 curl -s https://sigillr.example/v1/identities/alice
 ```
 
-The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds the identity (as above), `keys` sorted by fingerprint with each key's `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked` and `issuer`, and the same `registry_commit`, `checked_at`, `cache_max_age` and `instance` as a key answer. Revoked and expired keys are listed, with their status, so you can tell a key that was never bound from one that no longer counts.
+The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds the identity (as above), `keys` sorted by fingerprint with each key's `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer` and `public_key`, and the same `registry_commit`, `checked_at`, `cache_max_age` and `instance` as a key answer. Revoked and expired keys are listed, with their status, so you can tell a key that was never bound from one that no longer counts.
 
 ## What the fields mean
 
 | Field | Meaning |
 |---|---|
-| `status` (key) | `active`, `not_yet_valid`, `expired` or `revoked`, computed at `checked_at`. Revoked wins over expired, which wins over not yet valid. Treat any value you do not know as not valid. |
+| `status` (key) | `active`, `not_yet_valid`, `expired`, `revoked`, `lapsed` or `provisional`, computed at `checked_at`. Revoked wins over expired, which wins over lapsed, then not yet valid. Treat any value you do not know as not valid. |
+| `binding_until` | The binding's end: the key is `lapsed` from then until its owner confirms it by logging in. Absent when the key has none. |
 | `revoked` | Null, or `{at, by, reason}`; `by` is `user`, `ca` or `service`. |
 | `issuer` | `"self-signed"`, or `{"dn": "<issuer distinguished name>"}` for a key a CA issued. |
 | `ca_status`, `ca_checked_at` | Only for CA-issued keys: `good`, `revoked` or `unknown`, as the issuing CA last answered (CRL or OCSP), and when a `good` answer was checked. `good` holds only while that answer is at most one hour old. Treat anything but `good` as not valid. Absent for self-signed keys. |
+| `public_key` | The key itself: for SSH `<algorithm> <base64>` with no comment, for X.509 the PEM `SubjectPublicKeyInfo`. |
 | `identity.kind` | `person` or `organisation`. |
 | `identity.proofing` | `self-asserted` or `verified`. |
-| `identity.status` | `active`, `disabling`, `disabled` or `retired`. A disabled identity has no valid keys. |
+| `identity.status` | `active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`. A disabled, parked or provisional identity has no valid keys. A parked identity's keys answer with their last status, and `identity.parked_since` says when it was parked. |
 | `identity.pending_recovery` | Null, or the recovery waiting for its deadline: `recovery_id`, `new_key`, `authorised_by` (`totp` or `recovery_code`), `requested_at` and `effective_after`. |
+| `identity.pending_disable` | Null, or the disable waiting for its deadline: `requested_at` and `effective_at`. Until `effective_at` the identity stays `disabling` and its keys stay valid. |
+| `identity.profile_state` | `state` (`active` or `retired`) and `retired_at` (null unless retired). A retired profile has no pseudonym or tags, and stays retired. The identity's `status` is not changed by it. |
 | `registry_commit` | The commit of the registry the answer was read at (40 hex), also in the `Sigillr-Registry-Commit` header. You can check it against the git history, as in [Verifying the registry](verifying-the-registry.md). |
 | `checked_at` | When the statuses were computed. |
 | `cache_max_age` | How many seconds the answer may be cached. |

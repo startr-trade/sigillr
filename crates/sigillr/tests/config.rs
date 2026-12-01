@@ -181,6 +181,18 @@ fn defaults_match_configuration_doc() {
         l.revocation_cache_max,
         dur(default_text("SIGILLR_REVOCATION_CACHE_MAX"))
     );
+    assert_eq!(
+        c.disable.finaliser_interval,
+        dur(default_text("SIGILLR_DISABLE_FINALISER_INTERVAL"))
+    );
+    assert_eq!(
+        c.disable.logout_wait,
+        dur(default_text("SIGILLR_DISABLE_LOGOUT_WAIT"))
+    );
+    assert_eq!(
+        c.disable.cooldown,
+        dur(default_text("SIGILLR_DISABLE_COOLDOWN"))
+    );
     assert!(c.unknown.is_empty());
     for (s, source) in c.sources() {
         let given = required().contains_key(s.env);
@@ -1021,4 +1033,81 @@ fn mode_setting_refuses_unknown_value() {
         dur(default_text("SIGILLR_MIRROR_SYNC_INTERVAL")),
         dur("15m")
     );
+}
+
+/// FEAT-046 R-1: the five organisation settings, their defaults and the refusal of 0.
+#[test]
+fn config_reads_org_settings() {
+    use sigillr_api::ratelimit::Class;
+
+    let c = Config::from_map(&required()).expect("defaults");
+    let o = &c.orgs;
+    assert_eq!(o.invite_ttl, time::Duration::days(14));
+    assert_eq!(o.max_members, 1000);
+    assert_eq!(o.code_ttl, time::Duration::days(14));
+    assert_eq!(o.codes_per_window, 5);
+    assert_eq!(o, &sigillr_account::orgs::OrgConfig::default());
+    let invite = c.limits.limits.get(&Class::Invite).expect("invite class");
+    assert_eq!((invite.max, invite.window.as_secs()), (50, 86_400));
+
+    let mut vars = required();
+    vars.insert("SIGILLR_ORG_INVITE_TTL_DAYS".into(), "7".into());
+    vars.insert("SIGILLR_ORG_MAX_MEMBERS".into(), "20".into());
+    vars.insert("SIGILLR_ORG_INVITES_PER_ORG_PER_DAY".into(), "3".into());
+    vars.insert("SIGILLR_ORG_CODE_TTL_DAYS".into(), "2".into());
+    vars.insert("SIGILLR_ORG_CODES_PER_IDENTITY".into(), "9".into());
+    let c = Config::from_map(&vars).expect("valid org settings");
+    assert_eq!(c.orgs.invite_ttl, time::Duration::days(7));
+    assert_eq!(c.orgs.max_members, 20);
+    assert_eq!(c.orgs.code_ttl, time::Duration::days(2));
+    assert_eq!(c.orgs.codes_per_window, 9);
+    let invite = c.limits.limits.get(&Class::Invite).expect("invite class");
+    assert_eq!((invite.max, invite.window.as_secs()), (3, 86_400));
+
+    for env in [
+        "SIGILLR_ORG_INVITE_TTL_DAYS",
+        "SIGILLR_ORG_MAX_MEMBERS",
+        "SIGILLR_ORG_INVITES_PER_ORG_PER_DAY",
+        "SIGILLR_ORG_CODE_TTL_DAYS",
+        "SIGILLR_ORG_CODES_PER_IDENTITY",
+    ] {
+        let mut vars = required();
+        vars.insert(env.into(), "0".into());
+        let err = Config::from_map(&vars).expect_err("0 refused");
+        assert!(
+            err.invalid.iter().any(|(s, _)| s.env == env),
+            "{env}: {err}"
+        );
+    }
+}
+
+/// FEAT-047 R-1: the directory's page sizes default to 50 and 100, are read, and refuse 0.
+#[test]
+fn directory_settings_defaults() {
+    let c = Config::from_map(&required()).expect("defaults");
+    assert_eq!(c.directory.page_size, 50);
+    assert_eq!(c.directory.max_page_size, 100);
+    assert_eq!(
+        c.directory,
+        sigillr_api::directory::DirectoryConfig::default()
+    );
+
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PAGE_SIZE".into(), "20".into());
+    vars.insert("SIGILLR_DIRECTORY_MAX_PAGE_SIZE".into(), "40".into());
+    let c = Config::from_map(&vars).expect("valid directory settings");
+    assert_eq!((c.directory.page_size, c.directory.max_page_size), (20, 40));
+
+    for env in [
+        "SIGILLR_DIRECTORY_PAGE_SIZE",
+        "SIGILLR_DIRECTORY_MAX_PAGE_SIZE",
+    ] {
+        let mut vars = required();
+        vars.insert(env.into(), "0".into());
+        let err = Config::from_map(&vars).expect_err("0 refused");
+        assert!(
+            err.invalid.iter().any(|(s, _)| s.env == env),
+            "{env}: {err}"
+        );
+    }
 }

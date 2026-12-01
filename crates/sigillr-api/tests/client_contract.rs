@@ -106,6 +106,7 @@ async fn client_wire_round_trips_api_answers() {
                 tags: Vec::new(),
                 key: login,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )
@@ -146,6 +147,7 @@ async fn client_wire_round_trips_api_answers() {
                 issuer: gpg.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: gpg.subkeys,
             })
@@ -165,6 +167,7 @@ async fn client_wire_round_trips_api_answers() {
                 tags: Vec::new(),
                 key: bob_key,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )

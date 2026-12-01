@@ -1,7 +1,9 @@
 //! FEAT-021's lookup budgets (B-064, placeholders until measured on the production node class):
 //!
 //! - `GET /v1/keys/{fingerprint}`: server-side p95 <= 25 ms at 500 requests/s with 10^6 keys;
-//! - `GET /v1/identities/{user_id}`: p95 <= 30 ms.
+//! - `GET /v1/identities/{user_id}`: p95 <= 30 ms;
+//! - `lookup_parked_key` (FTR-022): a parked identity's key, one more indexed query than a found
+//!   key; target p95 <= 25 ms with as many parked keys as keys.
 //!
 //! Drives `router` in-process against PostgreSQL 17 (a `SIGILLR_TEST_DATABASE_URL` server or the
 //! container of `sigillr-testkit::pg::TestDb`), so it needs `heavy excl` for its first run only
@@ -62,6 +64,7 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
                 tags: Vec::new(),
                 key: new_key(Alg::P256, now),
                 notice_version: None,
+                binding_until: None,
             },
             now,
         )
@@ -88,7 +91,19 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
                 'ecdsa-p256', 'AA', now() - interval '1 day', now() + interval '1 year', '{{}}', \
                 '\"self-signed\"'::jsonb, 'active', now(), 1 \
          FROM generate_series(1, {keys}) i; \
-         ANALYZE sigillr_index.keys; ANALYZE sigillr_index.identities;"
+         INSERT INTO sigillr_index.parked \
+           (user_id, kind, proofing, parked_at, no_valid_key_since, parked_from, last_op) \
+         SELECT 'parked' || i, 'person', 'self-asserted', now(), now() - interval '1 year', \
+                repeat('0', 40), 2 FROM generate_series(1, {keys}) i; \
+         INSERT INTO sigillr_index.parked_keys \
+           (fingerprint, user_id, key_type, usage, algorithm, not_before, not_after, \
+            binding_until, issuer, status, revoked, public_key) \
+         SELECT 'sha256:' || encode(sha256(('p' || i)::bytea), 'hex'), 'parked' || i, 'x509', \
+                'login', 'ecdsa-p256', now() - interval '2 years', now() + interval '1 year', \
+                now() - interval '1 year', '\"self-signed\"'::jsonb, 'lapsed', NULL, '' \
+         FROM generate_series(1, {keys}) i; \
+         ANALYZE sigillr_index.keys; ANALYZE sigillr_index.identities; \
+         ANALYZE sigillr_index.parked; ANALYZE sigillr_index.parked_keys;"
     ));
     let app = router(ApiState::new(
         std::sync::Arc::new(sigillr_api::IndexSource::new(
@@ -185,6 +200,19 @@ fn lookup_p95(c: &mut Criterion) {
     let missing: Vec<String> = (0..1000u32)
         .map(|n| format!("/v1/keys/{}", hex(&Sha256::digest(format!("missing{n}")))))
         .collect();
+    // FTR-022: a parked identity's key: not found among the keys, then found among the parked.
+    let parked: Vec<String> = (0..1000u64)
+        .map(|n| {
+            let i = 1 + n * (keys / 1000).max(1);
+            format!("/v1/keys/sha256:{}", hex(&Sha256::digest(format!("p{i}"))))
+        })
+        .collect();
+    c.bench_function("lookup_parked_key", |b| {
+        b.iter(|| {
+            i += 1;
+            rt.block_on(get(&f.app, &parked[i % parked.len()]))
+        })
+    });
     c.bench_function("lookup_not_found_bare_digest", |b| {
         b.iter(|| {
             i += 1;

@@ -1,0 +1,14 @@
+# Private tables with no row of a person: delete_user has nothing to remove from them.
+# One line each: <table><TAB><reason>. every_private_table_has_a_purger fails for a table that
+# has no user_id column, no foreign key to a table that has one, and no line here.
+_sqlx_migrations	the migration bookkeeping
+oidc_signing_keys	the provider's own signing keys
+oidc_clients	registered clients
+oauth_replay	single-use proof ids, no person
+registry_head	the registry's head records
+registry_restores	the registry's head records
+oidc_pushed_requests	pushed authorisation requests before any login, expiring
+name_allowances	folded names granted by moderation, no person
+abuse_reports	moderation reports, kept for their own retention
+appeals	name-refusal appeals, kept for their own retention
+reserved_names	name hashes of used provisional registrations that expired, kept for ever (FTR-022)

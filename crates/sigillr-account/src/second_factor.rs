@@ -192,6 +192,10 @@ pub enum AttemptScope {
     Signed,
     /// FEAT-033's recovery form, open to anyone who types a user_id: `recovery:<user_id>`.
     Recovery,
+    /// FEAT-036's cancel-by-code form, open to anyone who types a user_id:
+    /// `disable-cancel:<user_id>`. A counter of its own, so burning the recovery form's counter
+    /// does not lock the owner out of cancelling a disable, nor the other way round.
+    DisableCancel,
 }
 
 impl AttemptScope {
@@ -200,6 +204,7 @@ impl AttemptScope {
         match self {
             Self::Signed => format!("user:{}", user.as_str()),
             Self::Recovery => format!("recovery:{}", user.as_str()),
+            Self::DisableCancel => format!("disable-cancel:{}", user.as_str()),
         }
     }
 }

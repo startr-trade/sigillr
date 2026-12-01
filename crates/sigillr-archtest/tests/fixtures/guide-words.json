@@ -2,16 +2,16 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "1ce7e8b",
   "guide_total": 31661,
-  "guide_growth_max": 2154,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-044 adds 181 for NIP-05 name: the section and the metric line (configuration.md 13, interoperability.md 161, write-a-verifier.md 7)",
+  "guide_growth_max": 5832,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-036 adds 32 (pending_disable in the lookup pages), 27 (its settings rows) and 79 (its metrics bullets and not-driven row), and 208 (the Disabling your identity page); FEAT-039 adds 35 (profile_state in the lookup pages) and 195 (the Your profile page); the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-046 adds 39 to configuration.md, 45 to registering.md, 99 to write-a-verifier.md and the new page organisations.md 300; FEAT-047 adds 12 to configuration.md and 54 to write-a-verifier.md for the directory, and 56 to choosing-a-user-id.md for tags at sign-up and the new page directory.md 231; FEAT-030 adds none; FEAT-043 adds 668 (Sigstore resolver: operator guide, settings, contract text); FTR-024 adds 65 words to running.md (the live check and the build's limits) and 22 to sizing.md (F-11 from the bench registry); FTR-022 adds 586 (binding life, parking and provisional registration: 515 in the guide pages, 71 in configuration.md); FTR-005 adds 683 for verifying git commits (the new page verifying-git-commits.md 628, the public_key rows of write-a-verifier.md 18 and looking-up-keys.md 17, the released commit check of use-sigillr-in-your-project.md 20); the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme) and 54 (the key confirmation and parking tiles); FEAT-036 adds 32 (pending_disable in the lookup pages), 27 (its settings rows) and 79 (its metrics bullets and not-driven row), and 208 (the Disabling your identity page); FEAT-039 adds 35 (profile_state in the lookup pages) and 195 (the Your profile page); the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-046 adds 39 to configuration.md, 45 to registering.md, 99 to write-a-verifier.md and the new page organisations.md 300; FEAT-047 adds 12 to configuration.md and 54 to write-a-verifier.md for the directory, and 56 to choosing-a-user-id.md for tags at sign-up and the new page directory.md 231; FEAT-030 adds none; FEAT-043 adds 668 (Sigstore resolver: operator guide, settings, contract text); FTR-024 adds 65 words to running.md (the live check and the build's limits) and 22 to sizing.md (F-11 from the bench registry); FTR-022 adds 586 (binding life, parking and provisional registration: 515 in the guide pages, 71 in configuration.md); FEAT-044 adds 181 (NIP-05 name: the section and the metric line, in configuration.md, interoperability.md and write-a-verifier.md)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
   "pages": {
     "README.md": {
       "words": 479,
-      "allowance": 150,
-      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3)"
+      "allowance": 168,
+      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3); FEAT-039: the place-name list's licence line (18)"
     },
     "auditing.md": {
       "words": 901,
@@ -25,13 +25,28 @@
     },
     "client-library.md": {
       "words": 876,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 29,
+      "reason": "stale notes corrected or removed only; no new section; FTR-022: status_at with binding_until and the new statuses (29 words)"
     },
     "comparison.md": {
       "words": 1108,
       "allowance": 0,
       "reason": "stale notes corrected or removed only; no new section"
+    },
+    "organisations.md": {
+      "words": 0,
+      "allowance": 300,
+      "reason": "new page: organisations, their admins, invitations and invite codes (FEAT-046)"
+    },
+    "directory.md": {
+      "words": 0,
+      "allowance": 231,
+      "reason": "new page: browsing and searching the directory, icons, who is listed (FEAT-047)"
+    },
+    "disable.md": {
+      "words": 0,
+      "allowance": 208,
+      "reason": "FEAT-036: the Disabling your identity page"
     },
     "running-a-mirror.md": {
       "words": 0,
@@ -40,8 +55,8 @@
     },
     "configuration.md": {
       "words": 3315,
-      "allowance": 121,
-      "reason": "stale notes corrected or removed only; the mirror's three settings and their note (FTR-002, 68 words); the did:web document's two metrics (FEAT-042, 40 words); NIP-05 name: the section and the metric line (FEAT-044, 13 words)"
+      "allowance": 442,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: three settings rows (27) and four metrics bullets (67); the mirror's three settings and their note (FTR-002, 68 words); the did:web document's two metrics (FEAT-042, 40 words); the five organisation settings (FEAT-046, 39 words); the two directory settings (FEAT-047, 12 words); the Sigstore resolver's settings and contract text (FEAT-043, 105 words); FTR-022: the nine binding-life, parking and provisional settings (71 words); NIP-05 name: the section and the metric line (FEAT-044, 13 words)"
     },
     "contributing.md": {
       "words": 209,
@@ -60,13 +75,13 @@
     },
     "keys.md": {
       "words": 456,
-      "allowance": 162,
-      "reason": "the caption of the binding flow (T10); the account page's four tiles, 122 words (FTR-027)"
+      "allowance": 378,
+      "reason": "the caption of the binding flow (T10); the account page's four tiles, 122 words (FTR-027); FTR-022: binding life, confirming and the script (162 words); the caption of the binding flow (T10); the account page's four tiles, 122 words (FTR-027); the key confirmation and parking tiles, 54 words (FTR-027); FTR-022: binding life, confirming and the script (162 words)"
     },
     "looking-up-keys.md": {
       "words": 735,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 118,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: the identity.pending_disable row (23); FEAT-039: the profile_state row (29); FTR-022: the new statuses and binding_until (49 words); the public_key field row (FTR-005, 17 words)"
     },
     "oidc.md": {
       "words": 2567,
@@ -75,28 +90,33 @@
     },
     "permanence.md": {
       "words": 498,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 57,
+      "reason": "stale notes corrected or removed only; no new section; FTR-022: the binding-life line (57 words)"
+    },
+    "profile.md": {
+      "words": 0,
+      "allowance": 195,
+      "reason": "FEAT-039: the Your profile page"
     },
     "quickstart.md": {
       "words": 1558,
-      "allowance": 100,
-      "reason": "the six-row box (T8)"
+      "allowance": 118,
+      "reason": "the six-row box (T8); FTR-022: the second login that publishes (18 words)"
     },
     "recovery.md": {
       "words": 917,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 85,
+      "reason": "stale notes corrected or removed only; no new section; FTR-022: a parked identity (85 words)"
     },
     "register-in-five-minutes.md": {
       "words": 467,
-      "allowance": 226,
-      "reason": "the six-row box and a Takes and an If it goes wrong line per step (T6); the account page's tiles and the colour theme switch, 66 words (FTR-027)"
+      "allowance": 249,
+      "reason": "the six-row box and a Takes and an If it goes wrong line per step (T6); the account page's tiles and the colour theme switch, 66 words (FTR-027); FTR-022: publication at the next login (23 words)"
     },
     "registering.md": {
       "words": 868,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 103,
+      "reason": "stale notes corrected or removed only; no new section; the kind and the invite code step (FEAT-046, 45 words); FTR-022: the provisional registration and its publication (58 words)"
     },
     "reporting.md": {
       "words": 436,
@@ -110,13 +130,13 @@
     },
     "running.md": {
       "words": 6363,
-      "allowance": 150,
-      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9)"
+      "allowance": 215,
+      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9); FTR-024: the live check and the build's limits replace the 75,000-identity workaround (65 words)"
     },
     "sizing.md": {
       "words": 1587,
-      "allowance": 60,
-      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words)"
+      "allowance": 82,
+      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words); FTR-024: F-11 from the bench registry (22 words)"
     },
     "threat-model.md": {
       "words": 748,
@@ -130,8 +150,8 @@
     },
     "use-sigillr-in-your-project.md": {
       "words": 371,
-      "allowance": 100,
-      "reason": "the six-row box (T7)"
+      "allowance": 120,
+      "reason": "the six-row box (T7); the released commit check (FTR-005, 20 words)"
     },
     "verifying-the-registry.md": {
       "words": 1489,
@@ -140,8 +160,18 @@
     },
     "write-a-verifier.md": {
       "words": 1960,
-      "allowance": 82,
-      "reason": "stale notes corrected or removed only; no new section; the mirror block of the lookup answers and its Warning header (FTR-002, 53 words); the did:web routes in the verifier contract (FEAT-042, 22 words); NIP-05 name: the section and the metric line (FEAT-044, 7 words)"
+      "allowance": 315,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: pending_disable in the identity object's fields (9); FEAT-039: profile_state among them (6); the mirror block of the lookup answers and its Warning header (FTR-002, 53 words); the did:web routes in the verifier contract (FEAT-042, 22 words); the memberships field and the two organisation reads (FEAT-046, 99 words); the three directory routes (FEAT-047, 54 words); the Sigstore resolver in the verifier contract (FEAT-043, 13 words); FTR-022: the new statuses, fields and vectors (34 words); the public_key field (FTR-005, 18 words); NIP-05 name: the section and the metric line (FEAT-044, 7 words)"
+    },
+    "sigstore.md": {
+      "words": 550,
+      "allowance": 0,
+      "reason": "FEAT-043's new page (Sigstore resolver: operator guide)"
+    },
+    "verifying-git-commits.md": {
+      "words": 0,
+      "allowance": 628,
+      "reason": "new page: verifying git commits against the registry (FTR-005)"
     }
   }
 }

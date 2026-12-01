@@ -36,6 +36,10 @@ pub enum PublishError {
     /// The registry could not be written (or the identity read); nothing was committed.
     #[error("the registry failed: {0}")]
     Store(StoreError),
+    /// The identity has no `identity.yaml` at head: a provisional registration (or a parked
+    /// identity) publishes nothing until it is published (FTR-022). Nothing was committed.
+    #[error("the identity is not published")]
+    NotPublished,
 }
 
 impl From<NoticeRequired> for PublishError {
@@ -89,17 +93,24 @@ pub(crate) async fn ack_state(
     d: &AccountDeps,
     user: &UserId,
 ) -> Result<(Option<u32>, Option<sigillr_model::OpSeq>), StoreError> {
+    Ok(ack_state_of(d, user).await?.unwrap_or((None, None)))
+}
+
+/// [`ack_state`], `None` when `user` has no `identity.yaml` at head (FTR-022).
+async fn ack_state_of(
+    d: &AccountDeps,
+    user: &UserId,
+) -> Result<Option<(Option<u32>, Option<sigillr_model::OpSeq>)>, StoreError> {
     let reader = d.reader.clone();
     let user = user.clone();
     blocking(move || {
         let snap = reader.snapshot(reader.head()?)?;
-        Ok(match snap.identity(&user)? {
-            Some(dir) => (
+        Ok(snap.identity(&user)?.map(|dir| {
+            (
                 notice::acknowledged_version(&dir.ops),
                 dir.ops.last().map(|o| o.seq),
-            ),
-            None => (None, None),
-        })
+            )
+        }))
     })
     .await
 }
@@ -119,7 +130,9 @@ where
 {
     match target {
         PublishTarget::Existing(user) => {
-            let (v, h) = ack_state(d, &user).await?;
+            let (v, h) = ack_state_of(d, &user)
+                .await?
+                .ok_or(PublishError::NotPublished)?;
             let record = notice::require(v, ack)?;
             let committed = d
                 .commit_and_index(&user, move |e| {

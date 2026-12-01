@@ -511,3 +511,64 @@ async fn lookup(c: &reqwest::Client, server: &TestServer, path: &str) -> serde_j
     assert_eq!(res.status().as_u16(), 200, "GET {path}");
     serde_json::from_str(&res.text().await.expect("body")).expect("json")
 }
+
+/// FTR-022 R-9: a parked identity is recovered with its second factor. It stays parked, and
+/// lookups never show it active, while the recovery waits; when the recovery completes with the
+/// new valid key, the identity is restored and the new key bound, in one commit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn recovery_of_parked_identity_restores_it() {
+    let (_kms, _clients, server) = server(None).await;
+    let s1 = server.client(Some("s1"));
+    let user = sign_up(&s1, "parked-rec").await;
+    let (secret, _) = enrol(&server, &s1).await;
+    let fp1 = TestCa::fingerprint("s1");
+    let end = server
+        .service
+        .index
+        .key(&fp1)
+        .await
+        .expect("index")
+        .0
+        .expect("bound")
+        .key
+        .binding_until
+        .expect("a binding end");
+    server.clock.set(end + Duration::days(366));
+    server.run_identity_park().await.expect("park run");
+    let parked_file = sigillr_store::layout::parked_file(&user);
+    assert!(server.read(&parked_file).is_some(), "parked");
+
+    let s2 = server.client(Some("s2"));
+    let requested = server.clock.now();
+    let done = recover(&s2, "parked-rec", "totp", &code_at(&secret, requested)).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert!(
+        server.read(&parked_file).is_some(),
+        "still parked while it waits"
+    );
+    let id = server.public().get_json("/v1/identities/parked-rec").await;
+    assert_eq!(id.json()["identity"]["status"], "parked", "{}", id.body);
+    server.clock.set(requested + WINDOW - Duration::minutes(1));
+    server.run_finaliser().await.expect("finaliser");
+    assert!(
+        server.read(&parked_file).is_some(),
+        "not before the deadline"
+    );
+
+    server.clock.set(requested + WINDOW + Duration::minutes(1));
+    server.run_finaliser().await.expect("finaliser");
+    assert!(server.read(&parked_file).is_none(), "restored");
+    assert!(
+        server
+            .read(&sigillr_store::layout::identity_file(&user))
+            .is_some()
+    );
+    assert_eq!(
+        server.owner_of(&TestCa::fingerprint("s2")),
+        Some(user.clone())
+    );
+    let id = server.public().get_json("/v1/identities/parked-rec").await;
+    assert_eq!(id.json()["identity"]["status"], "active", "{}", id.body);
+    assert_eq!(s2.get("/me").await.status, 200);
+}

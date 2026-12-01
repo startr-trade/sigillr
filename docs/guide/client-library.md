@@ -81,6 +81,9 @@ not raise it past the server's value, so a revocation reaches every verifier wit
 server's bound. The cache holds up to 8 MiB by default (`max_cache_bytes`) and lives in memory
 only.
 
+`status_at` recomputes a cached key's status for the time of use: `Lapsed` from `binding_until`
+on. `Lapsed`, `Provisional`, `Parked` and any status the client does not know are never valid.
+
 When the registry cannot answer and the cached answer is past its lifetime, the lookup fails
 with `Stale`. A stale answer is never returned. `clear_cache` drops every cached answer.
 

@@ -966,10 +966,10 @@ fn theme_switch_is_wired() {
 /// placed on a plate, never recoloured.
 const LOGO_SHA256: &str = "46c2a53a07d933936bf6495cbcab886ec0ad7fea90139ce296c1bbf58e5459a3";
 
-/// R-13: the logo link has the plate background; the plate is white in both themes; the logo
-/// file is unchanged and its indigo is the one the contrast check uses.
+/// R-13: the logo link has no plate (the dark lockup exists); the plate token stays white in
+/// both themes (the QR code keeps it); the light logo file is unchanged and its indigo is the one the contrast check uses.
 #[test]
-fn logo_sits_on_a_plate_in_both_themes() {
+fn logo_has_no_plate_and_the_plate_token_stays_white() {
     use sha2::Digest as _;
     fn plate_problems(input: &str, layout: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -977,8 +977,9 @@ fn logo_sits_on_a_plate_in_both_themes() {
             .find(r#"<img src="/assets/sigillr-lockup-compact.svg""#)
             .and_then(|i| layout[..i].rfind("<a "))
             .map(|i| &layout[i..layout[i..].find('>').map_or(i, |e| i + e)]);
-        if !link.is_some_and(|l| l.contains("bg-plate")) {
-            out.push("the logo link has no bg-plate".into());
+        // FTR-027: the lockups come in a light and a dark form, so no plate sits behind them
+        if link.is_some_and(|l| l.contains("bg-plate")) {
+            out.push("the logo link has a bg-plate".into());
         }
         let css = without_comments(input);
         let (media, switch) = dark_blocks(&css);
@@ -1672,4 +1673,76 @@ fn dashboard_reads_no_activity() {
     }
     // the check itself
     assert_eq!(activity_named("let t = g.last_used_at;"), ["last_used_at"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// FTR-027 T9: brand lockups by theme
+// ---------------------------------------------------------------------------------------------
+
+/// The web copies of the brand's lockups equal the brand assets; the compact forms drop only
+/// the brand line.
+#[test]
+fn web_lockups_match_brand_assets() {
+    let web = crate_dir().join("assets/brand");
+    let brand = crate_dir().join("../../assets/brand");
+    for name in ["sigillr-lockup-light.svg", "sigillr-lockup-dark.svg"] {
+        let a = std::fs::read(web.join(name)).expect(name);
+        let b = std::fs::read(brand.join(name)).expect(name);
+        assert_eq!(a, b, "{name} differs from the brand asset");
+    }
+    let full = std::fs::read_to_string(web.join("sigillr-lockup-dark.svg")).unwrap();
+    let compact = std::fs::read_to_string(web.join("sigillr-lockup-compact-dark.svg")).unwrap();
+    assert!(compact.contains(r#"viewBox="0 0 720 172""#));
+    assert!(full.contains("#7C82A0") && !compact.contains("#7C82A0"));
+    assert!(compact.contains("#AEB6E8") && !compact.contains("#26317E"));
+}
+
+/// The header carries both forms of both lockups, the full one from the large breakpoint and the
+/// compact one below it, each with a dark twin shown by the theme's CSS hook, announced once.
+#[test]
+fn layout_logo_follows_theme() {
+    for file in [
+        "sigillr-lockup-light.svg",
+        "sigillr-lockup-dark.svg",
+        "sigillr-lockup-compact.svg",
+        "sigillr-lockup-compact-dark.svg",
+    ] {
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
+        let tag = &LAYOUT[at..LAYOUT[at..].find('>').map(|e| at + e).unwrap()];
+        assert!(tag.contains("width=") && tag.contains("height="), "{file}");
+        assert!(tag.contains(r#"alt="Sigillr""#), "{file}");
+    }
+    assert!(!LAYOUT.contains("bg-plate"));
+    let span_of = |file: &str| {
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
+        let open = LAYOUT[..at].rfind("<span").expect(file);
+        &LAYOUT[open..at]
+    };
+    assert!(span_of("sigillr-lockup-light.svg").contains("hidden lg:inline"));
+    assert!(span_of("sigillr-lockup-compact.svg").contains("lg:hidden"));
+    let css = without_comments(INPUT);
+    // the hook follows the system preference unless the switch says light, and the switch's dark
+    assert!(css.contains(":root:not([data-theme=light]) .logo-on-light"));
+    assert!(css.contains(":root[data-theme=dark] .logo-on-light"));
+    assert!(css.contains(":root[data-theme=dark] .logo-on-dark"));
+    assert!(APP_CSS.contains(".logo-on-dark"), "run `make css`");
+}
+
+/// The home page opens with the full lockup, brand line included, large, in both forms.
+#[test]
+fn home_shows_full_lockup_with_brand_line() {
+    let home = include_str!("../templates/public/home.html");
+    let h1 = home.find("<h1").unwrap();
+    for file in ["sigillr-lockup-light.svg", "sigillr-lockup-dark.svg"] {
+        let at = home.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        assert!(at < h1, "{file} opens the page");
+        let tag = &home[at..home[at..].find('>').map(|e| at + e).unwrap()];
+        assert!(tag.contains(r#"width="720" height="200""#), "{file}");
+        assert!(tag.contains(r#"alt="" aria-hidden="true""#), "{file}");
+        assert!(tag.contains("max-w-lg"), "{file}");
+    }
 }

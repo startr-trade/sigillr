@@ -16,7 +16,10 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::pages::{keys, notice, signup};
 
+pub mod binding;
+pub mod key_revocation;
 pub mod moderation;
+pub mod orgs;
 pub mod second_factor;
 
 /// Each JSON route of the certificate host, with its description, on its own.
@@ -31,6 +34,21 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(moderation::file_report)),
         OpenApiRouter::new().routes(routes!(moderation::file_appeal)),
         OpenApiRouter::new().routes(routes!(moderation::appeal_status)),
+        OpenApiRouter::new().routes(routes!(orgs::invite)),
+        OpenApiRouter::new().routes(routes!(orgs::sent)),
+        OpenApiRouter::new().routes(routes!(orgs::mine)),
+        OpenApiRouter::new().routes(routes!(orgs::accept)),
+        OpenApiRouter::new().routes(routes!(orgs::decline)),
+        OpenApiRouter::new().routes(routes!(orgs::remove)),
+        OpenApiRouter::new().routes(routes!(orgs::role)),
+        OpenApiRouter::new().routes(routes!(orgs::issue_code)),
+        OpenApiRouter::new().routes(routes!(orgs::codes)),
+        OpenApiRouter::new().routes(routes!(key_revocation::list)),
+        OpenApiRouter::new().routes(routes!(key_revocation::revoke)),
+        OpenApiRouter::new().routes(routes!(key_revocation::mark)),
+        OpenApiRouter::new().routes(routes!(binding::confirm)),
+        OpenApiRouter::new().routes(routes!(crate::pages::lifecycle::unpark_submit)),
+        OpenApiRouter::new().routes(routes!(crate::pages::lifecycle::provisional_cancel)),
     ]
 }
 

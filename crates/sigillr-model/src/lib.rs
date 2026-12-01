@@ -17,6 +17,7 @@ pub use format::{FormatError, Mapping, Value, Versioned, from_yaml, to_yaml};
 pub use id::{CommitId, Fingerprint, FingerprintError, FpAlg, IdError, OpSeq, Pseudonym, UserId};
 pub use record::{
     Bound, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, Issuer, KeyRecord, KeyStatus,
-    KeyType, KeyUsage, Kind, OpKind, OpRecord, Proofing, Revocation,
+    KeyType, KeyUsage, Kind, LifecyclePolicy, OpKind, OpRecord, ParkedKey, ParkedRecord, Proofing,
+    Revocation,
 };
 pub use restore::RestoreNotice;

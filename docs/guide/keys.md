@@ -71,15 +71,40 @@ or without its `=` padding, and by its hex form, `ssh:<64 hex>` or bare 64 hex. 
 carries the user_id, the key's status, `key_type: ssh`, the `algorithm`, and
 `matched_via: primary`. Short key ids (8 or 16 hex) are refused, as they do not name one key.
 
+## Keeping a key bound
+
+A key stays bound until its certificate ends, or 13 months (`SIGILLR_BINDING_LIFE`, 395 days)
+after it was last bound, renewed or confirmed, whichever comes first. A login with the key in the
+last 60 days before that end (`SIGILLR_BINDING_CONFIRM_WINDOW`) confirms it again; a login outside
+that window writes nothing. Past its end the key is `lapsed`: lookups report it as not valid until
+a login with it confirms it. Signing keys are confirmed with the login key of their identity. The
+account page shows each key's end, and a warning when one is due or lapsed.
+
+Keys bound before the lifecycle policy existed take one first end from the policy the instance
+writes in `.sigillr/lifecycle.yaml`. An identity with no valid key for 365 days
+(`SIGILLR_PARK_AFTER`) is parked: see [Recovering an identity](recovery.md).
+
+A script confirms its key with a call a month, presenting its certificate:
+
+```sh
+curl --cert c.pem --key k.pem -X POST https://<login address>/v1/me/confirm
+```
+
+The answer holds `binding_until` and `confirmed`. `GET /v1/me/keys` lists each key's
+`binding_until` and `due`.
+
 ## Your account at a glance
 
-The account page, `/me`, opens with four tiles. Each shows its state in words and with an icon:
+The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
+shows its state in words and with an icon:
 In order, Due soon, Needs action or None.
 
 | Tile | What it says | What fixes it |
 |---|---|---|
 | Two-factor | Whether a second factor is set up | Set up two-factor |
 | Certificate | When your latest login certificate ends; due soon within 60 days | Add a key from a new certificate |
+| Key confirmation | When the next key binding ends, or which key has lapsed, in the same sentences as the key list | See your keys, and log in with that certificate |
+| Parking | While no key is valid, the date the identity would be parked | Add a key |
 | Bound keys | How many login and signing keys are bound | Add a key |
 | Authorised services | How many services can log you in | Review them, and revoke any you no longer use |
 

@@ -90,6 +90,12 @@ pub fn boolean(text: &str) -> Result<bool, String> {
     }
 }
 
+/// A decimal `u64`, zero allowed (FTR-022: a limit an operator may set to 0).
+pub fn count_or_zero(text: &str) -> Result<u64, String> {
+    text.parse::<u64>()
+        .map_err(|_| "not a whole number".to_owned())
+}
+
 /// A decimal `u32` of at least 1.
 pub fn count(text: &str) -> Result<u32, String> {
     match text.parse::<u32>() {

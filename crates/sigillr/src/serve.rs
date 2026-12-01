@@ -48,6 +48,8 @@ pub enum ServeError {
     Io(std::io::Error),
     /// A provider setting was refused (the sealing key or a key lifetime).
     Oidc(String),
+    /// `SIGILLR_SIGSTORE_ROOTS` names a bundle that cannot be read or holds no root (FEAT-043).
+    Sigstore(String),
 }
 
 impl fmt::Display for ServeError {
@@ -63,6 +65,7 @@ impl fmt::Display for ServeError {
             ServeError::Bind(addr, e) => write!(f, "cannot listen on {addr}: {e}"),
             ServeError::Io(e) => write!(f, "the listener stopped: {e}"),
             ServeError::Oidc(e) => write!(f, "{e}"),
+            ServeError::Sigstore(e) => write!(f, "invalid setting SIGILLR_SIGSTORE_ROOTS: {e}"),
         }
     }
 }
@@ -73,7 +76,10 @@ impl std::error::Error for ServeError {}
 /// anything else 1.
 pub fn exit_code(e: &ServeError) -> u8 {
     match e {
-        ServeError::AcceptedIssuers(_) | ServeError::PublicRoots(_) | ServeError::Oidc(_) => 78,
+        ServeError::AcceptedIssuers(_)
+        | ServeError::PublicRoots(_)
+        | ServeError::Oidc(_)
+        | ServeError::Sigstore(_) => 78,
         ServeError::Bind(..) | ServeError::Io(_) => 1,
     }
 }
@@ -87,7 +93,12 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         Arc::clone(person),
         Arc::new(CaChecks::new(Arc::clone(&service.account))),
         Arc::clone(&service.clock),
-    );
+    )
+    // FTR-022: confirmation at login, parked keys and provisional registrations.
+    .with_life(Arc::new(sigillr_account::binding::Life::new(
+        Arc::clone(&service.account),
+        lifecycle_policy(service),
+    )));
     Ok(AppState {
         login: Arc::new(login),
         account: Arc::clone(&service.account),
@@ -318,6 +329,11 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         Arc::clone(&service.account),
         service.config.recovery.finaliser_interval,
     ));
+    // Completes disables past their deadline (FEAT-036), under `job:disable-finaliser`.
+    jobs.add(sigillr_account::disable::completion_job(
+        Arc::clone(&service.account),
+        service.config.disable.finaliser_interval,
+    ));
     jobs.add(sigillr_oidc::logout::dispatch_job(logout_dispatcher(
         service, provider,
     )));
@@ -340,7 +356,41 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         Arc::clone(&service.account),
         std::time::Duration::from_secs(60),
     ));
+    // Expired organisation invitations and old invite codes (FEAT-046), hourly.
+    jobs.add(sigillr_account::orgs::purge_job(
+        Arc::clone(&service.account),
+        std::time::Duration::from_secs(3600),
+    ));
+    // Finishes a user's key revocation that stopped between the registry and the private store
+    // (FEAT-030), under `job:key-revocation-resume`.
+    jobs.add(sigillr_account::key_revocation::resume_job(Arc::clone(
+        &service.account,
+    )));
+    // FTR-022: parking identities with no valid key, under `job:identity-park`, and purging
+    // unconfirmed provisional registrations, under `job:provisional-purge`.
+    jobs.add(sigillr_account::park::park_job(Arc::clone(
+        &service.account,
+    )));
+    jobs.add(sigillr_account::provisional::purge_job(Arc::clone(
+        &service.account,
+    )));
     jobs
+}
+
+/// The registry's lifecycle policy at its head (FTR-022): written once at start, never changed,
+/// so it is read once here. `None` when it cannot be read (no binding end is then known).
+pub fn lifecycle_policy(service: &Service) -> Option<sigillr_model::LifecyclePolicy> {
+    let reader = service.registry.reader();
+    match reader
+        .snapshot(service.registry.head())
+        .and_then(|s| s.lifecycle())
+    {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(error = %e, "lifecycle policy unreadable");
+            None
+        }
+    }
 }
 
 /// The provider's signing keys in `private`: sealed by the configured sealer
@@ -499,15 +549,21 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 ///
 /// The CA status source stays unset until the revocation item (FEAT-017) provides it.
 // The read-only `/registry.git` route (the store item) is merged in here.
-pub fn public_routes(service: &Service) -> axum::Router {
-    let api = sigillr_api::router(api_state(service));
+pub fn public_routes(
+    service: &Service,
+    sigstore: Option<Arc<sigillr_api::sigstore::SigstoreCfg>>,
+) -> axum::Router {
+    let api = sigillr_api::router(api_state(service, sigstore));
     crate::contract::contract_router().fallback_service(api)
 }
 
 /// The lookup API's state over the service; the public pages (FTR-019) share it, so a page
 /// answers as its JSON does.
-pub fn api_state(service: &Service) -> sigillr_api::ApiState {
-    sigillr_api::ApiState::new(
+pub fn api_state(
+    service: &Service,
+    sigstore: Option<Arc<sigillr_api::sigstore::SigstoreCfg>>,
+) -> sigillr_api::ApiState {
+    let state = sigillr_api::ApiState::new(
         Arc::new(sigillr_api::IndexSource::new(
             service.index.clone(),
             service.registry.reader().clone(),
@@ -524,6 +580,42 @@ pub fn api_state(service: &Service) -> sigillr_api::ApiState {
         service.config.clone(),
     )))
     .with_nip05_source(service.index.clone())
+    .with_directory(service.config.directory)
+    // FTR-022: provisional registrations answer lookups; a mirror never sets this.
+    .with_provisional(Arc::new(
+        sigillr_account::provisional::ProvisionalLookups::new(Arc::clone(&service.account)),
+    ));
+    match sigstore {
+        Some(cfg) => state.with_sigstore(cfg),
+        None => state,
+    }
+}
+
+/// The Sigstore resolver's roots and limits (FEAT-043), loaded once at start:
+/// `SIGILLR_SIGSTORE_ROOTS` unset is `None` (the resolver answers 501); a bundle that cannot be
+/// read or holds no root is [`ServeError::Sigstore`]. Each root's subject and SHA-256 are logged.
+pub fn sigstore_cfg(
+    service: &Service,
+) -> Result<Option<Arc<sigillr_api::sigstore::SigstoreCfg>>, ServeError> {
+    let settings = &service.config.sigstore;
+    let Some(path) = &settings.roots else {
+        return Ok(None);
+    };
+    let roots = sigillr_api::sigstore::TrustRoots::load(path)
+        .map_err(|e| ServeError::Sigstore(e.to_string()))?;
+    for der in roots.anchors_der() {
+        let subject = sigillr_pki::cert::subject_dn(der).unwrap_or_default();
+        let sha256: String = sigillr_model::id::sha256(der)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        tracing::info!(subject = %subject, sha256 = %sha256, "sigstore trust root");
+    }
+    Ok(Some(Arc::new(sigillr_api::sigstore::SigstoreCfg {
+        roots,
+        max_cert_bytes: settings.max_cert_bytes,
+        max_chain_depth: settings.max_chain_depth,
+    })))
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
@@ -541,12 +633,15 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let provider = oidc_provider(service, &person, &client)?;
     bootstrap_keys(service, &provider).await;
-    let public = public_routes(service)
+    let sigstore = sigstore_cfg(service)?;
+    let public = public_routes(service, sigstore.clone())
         .merge(sigillr_oidc::public_routes(Arc::clone(&provider)))
         .merge(sigillr_web::public_page_routes(PublicState {
-            api: api_state(service),
+            api: api_state(service, sigstore),
             origins: state.origins.clone(),
-        }));
+        }))
+        // FEAT-047: the generated icons, outside the pages' headers and the directory's limiter
+        .merge(sigillr_web::icons::router());
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());

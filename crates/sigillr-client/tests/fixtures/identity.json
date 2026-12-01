@@ -9,7 +9,8 @@
       "not_before": "2026-01-01T00:00:00Z",
       "not_after": "2027-01-01T00:00:00Z",
       "revoked": { "at": "2026-06-01T12:00:00Z", "by": "ca", "reason": "ca:keyCompromise" },
-      "issuer": { "dn": "CN=Example CA,O=Example" }
+      "issuer": { "dn": "CN=Example CA,O=Example" },
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA6ZxHRrbH1SvMbUd5i4lBOxgsLPYbHcvQhfqPMDDrZ3g=\n-----END PUBLIC KEY-----\n"
     },
     {
       "fingerprint": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -19,7 +20,8 @@
       "not_before": "2026-11-22T00:00:00Z",
       "not_after": "2027-11-22T00:00:00Z",
       "revoked": null,
-      "issuer": "self-signed"
+      "issuer": "self-signed",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n"
     },
     {
       "fingerprint": "ssh:5d41402abc4b2a76b9719d911017c592",
@@ -30,11 +32,13 @@
       "not_before": "2026-11-22T00:00:00Z",
       "not_after": null,
       "revoked": null,
-      "issuer": "self-signed"
+      "issuer": "self-signed",
+      "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
     }
   ],
   "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
   "checked_at": "2026-11-22T10:00:05Z",
   "cache_max_age": 60,
-  "instance": "https://sigillr.provr.dev"
+  "instance": "https://sigillr.provr.dev",
+  "memberships": []
 }

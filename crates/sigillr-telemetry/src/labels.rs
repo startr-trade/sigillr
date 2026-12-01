@@ -307,6 +307,31 @@ impl HoldEvent {
     }
 }
 
+/// A step of an identity's disable (FEAT-036); `event` on `sigillr.disable.events`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisableEvent {
+    /// A disable was asked for.
+    Requested,
+    /// A pending disable was cancelled.
+    Cancelled,
+    /// A disable took effect: every key revoked, the identity disabled.
+    Completed,
+}
+
+impl DisableEvent {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Requested, Self::Cancelled, Self::Completed];
+
+    /// The label value: `"requested"`, `"cancelled"` or `"completed"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Cancelled => "cancelled",
+            Self::Completed => "completed",
+        }
+    }
+}
+
 /// The kind of signing key bound by a challenge (FEAT-041); `kind` on the key metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SigningKeyKind {
@@ -363,6 +388,64 @@ impl KeyBindOutcome {
             Self::Reused => "reused",
             Self::AlreadyBound => "already_bound",
             Self::RefusedKey => "refused_key",
+        }
+    }
+}
+
+/// How a Sigstore certificate resolution ended (FEAT-043); `outcome` on
+/// `sigillr_sigstore_resolve_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResolveOutcome {
+    /// The certificate resolved to an identity.
+    Ok,
+    /// The body or the certificate was not of the expected form.
+    Malformed,
+    /// The body or the certificate was over the cap.
+    TooLarge,
+    /// Not a code-signing leaf.
+    NotCodeSigning,
+    /// No path to a configured root at issue time.
+    UntrustedChain,
+    /// Issued for another issuer.
+    WrongIssuer,
+    /// No identity of this instance in the certificate's SAN.
+    NoIdentityInSan,
+    /// No identity with that user_id.
+    NotFound,
+    /// No trust roots are configured.
+    NotConfigured,
+    /// The index or the registry could not answer.
+    Unavailable,
+}
+
+impl ResolveOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 10] = [
+        Self::Ok,
+        Self::Malformed,
+        Self::TooLarge,
+        Self::NotCodeSigning,
+        Self::UntrustedChain,
+        Self::WrongIssuer,
+        Self::NoIdentityInSan,
+        Self::NotFound,
+        Self::NotConfigured,
+        Self::Unavailable,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Malformed => "malformed",
+            Self::TooLarge => "too_large",
+            Self::NotCodeSigning => "not_code_signing",
+            Self::UntrustedChain => "untrusted_chain",
+            Self::WrongIssuer => "wrong_issuer",
+            Self::NoIdentityInSan => "no_identity_in_san",
+            Self::NotFound => "not_found",
+            Self::NotConfigured => "not_configured",
+            Self::Unavailable => "unavailable",
         }
     }
 }

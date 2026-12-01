@@ -98,7 +98,7 @@ job's result.
 
 ### What the scripted traffic does not drive
 
-The scenario signs up, looks up and rebuilds the index. The panels (`<dashboard uid>#<panel id>`)
+The scenario signs up, looks up, rebuilds the index and waits for the packing pass. The panels (`<dashboard uid>#<panel id>`)
 and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stayed 0` or
 `no sample` note is expected.
 
@@ -116,6 +116,7 @@ and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stay
 | `sigillr-capacity/SigillrSlowHashSaturated` | second-factor hashes in progress |
 | `sigillr-second-factor/KmsErrors` | a failing Transit engine |
 | `sigillr-revocation/CaStatusUnknown` | a key whose CA status cannot be fetched |
+| `sigillr-disable/DisableOverdue` | a disable past its deadline that the finaliser has not completed |
 
 Local mode reads this table: a quiet panel or rule it does not list fails the run, and so does a
 row that showed data or names no shipped panel or rule. The archtest

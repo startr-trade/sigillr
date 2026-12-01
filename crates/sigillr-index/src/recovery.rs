@@ -136,6 +136,10 @@ pub(crate) async fn due(
         .prepare_cached(
             "SELECT user_id, pending_recovery->>'recovery_id' AS rid FROM identities \
              WHERE pending_recovery IS NOT NULL \
+             AND (pending_recovery->>'effective_after')::timestamptz <= $1 \
+             UNION ALL \
+             SELECT user_id, pending_recovery->>'recovery_id' AS rid FROM parked \
+             WHERE pending_recovery IS NOT NULL \
              AND (pending_recovery->>'effective_after')::timestamptz <= $1 ORDER BY user_id",
         )
         .await?;

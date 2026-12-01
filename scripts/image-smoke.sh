@@ -22,7 +22,7 @@ tmp="$(mktemp -d)"
 
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  docker rm -f "$name" "$name-missing" "$name-prime" "$name-init" "$name-migrate" >/dev/null 2>&1 || true
+  docker rm -f "$name" "$name-missing" "$name-prime" "$name-init" "$name-migrate" "$name-live" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -144,8 +144,34 @@ docker cp "$name:/usr/share/doc/sigillr/public-roots/SOURCE" "$tmp/public-roots-
   || fail "the image lacks /usr/share/doc/sigillr/public-roots/SOURCE"
 docker cp "$name:/usr/share/doc/sigillr/public-roots/LICENSE-CDLA-Permissive-2.0" "$tmp/public-roots-LICENSE" >/dev/null \
   || fail "the image lacks the public roots' licence"
+docker cp "$name:/usr/share/doc/sigillr/places/PLACES-NOTICE.txt" "$tmp/places-NOTICE" >/dev/null \
+  || fail "the image lacks the place-name list's attribution (PLACES-NOTICE.txt)"
 
 docker rm -f "$name" >/dev/null
+
+# image_live_check_passes_during_start (FTR-024): a start that cannot reach its index database keeps
+# retrying; while it does, `healthcheck --live` passes through the start file in the read-only
+# container's /tmp, and the ready check does not.
+docker run -d --name "$name-live" "${run_args[@]}" --env-file "$env_file" \
+  -e SIGILLR_INDEX_DATABASE_URL=postgres://sigillr:unused@127.0.0.1:1/sigillr "$image" >/dev/null
+live=""
+for _ in $(seq 1 8); do
+  if [ "$(docker inspect --format '{{.State.Running}}' "$name-live")" != "true" ]; then
+    docker logs "$name-live" >&2 || true
+    fail "the container with an unreachable index database stopped within 8s"
+  fi
+  if said="$(docker exec "$name-live" /sigillr healthcheck --live 2>&1)"; then
+    live=yes
+    break
+  fi
+  sleep 1
+done
+[ -n "$live" ] || { docker logs "$name-live" >&2 || true; fail "healthcheck --live did not pass during the start: $said"; }
+printf '%s' "$said" | grep -q starting || fail "healthcheck --live did not name the start: $said"
+if docker exec "$name-live" /sigillr healthcheck >/dev/null 2>&1; then
+  fail "the ready check passed while the index database is unreachable"
+fi
+docker rm -f "$name-live" >/dev/null
 
 # A required setting removed: the start exits non-zero naming it (FEAT-022 R-2).
 grep -v '^SIGILLR_REGISTRY_PATH=' "$env_file" >"$tmp/missing.env"

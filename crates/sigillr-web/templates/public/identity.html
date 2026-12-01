@@ -5,11 +5,14 @@
 <h1 class="ui-h1 font-mono break-all">{{ identity.user_id }}</h1>
 <dl class="ui-card mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
 <dt class="font-semibold text-heading">Kind</dt><dd>{{ identity.kind }}</dd>
-<dt class="font-semibold text-heading">Pseudonym</dt><dd>{{ identity.pseudonym }}</dd>
+<dt class="font-semibold text-heading">Pseudonym</dt><dd>{% if let Some(d) = identity.profile_retired %}This profile was retired on {{ d }}.{% else %}{{ identity.pseudonym }}{% endif %}</dd>
 <dt class="font-semibold text-heading">Proofing</dt><dd>{{ identity.proofing }}</dd>
 <dt class="font-semibold text-heading">Status</dt><dd>{{ identity.status }}</dd>
 </dl>
 {% if let Some(d) = identity.recovery_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending recovery">{{ crate::ui::ICON_WARN|safe }}<p>A key recovery is pending and takes effect after {{ d }}.</p></div>{% endif %}
+{% if let Some(d) = identity.disable_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending disable">{{ crate::ui::ICON_WARN|safe }}<p>This identity is being disabled. It takes effect after {{ d }}.</p></div>{% endif %}
+{% if identity.kind == "Organisation" %}<p class="mt-4"><a class="ui-link" href="/o/{{ identity.user_id }}" data-members-link>Members</a></p>{% endif %}
+{% include "partials/membership_badges.html" %}
 <h2 class="ui-h2 mt-8">Keys</h2>
 {% if keys.is_empty() %}<p class="ui-empty mt-4">No key is bound to this identity.</p>{% else %}
 <ul class="ui-list mt-4">

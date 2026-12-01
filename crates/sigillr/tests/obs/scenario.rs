@@ -22,17 +22,28 @@ pub struct Gauge {
     pub healthy: f64,
 }
 
-/// What [`run`] moves: sign-ups, lookups, and the index rebuild `Service::start` runs.
+/// What [`run`] moves: sign-ups, lookups, and the index rebuild and packing pass `Service::start`
+/// runs.
 pub const DRIVEN: Driven = Driven {
     metrics: &[
         "sigillr_registrations_total",
         "sigillr_lookups_total",
         "sigillr_index_rebuild_duration_seconds",
+        "sigillr_registry_pack_last_success_timestamp_seconds",
+        // FTR-022: one sign-up held provisional, counted by the purge run.
+        "sigillr_provisional_held",
     ],
-    gauges: &[Gauge {
-        metric: "sigillr_registry_verified",
-        healthy: 1.0,
-    }],
+    gauges: &[
+        Gauge {
+            metric: "sigillr_registry_verified",
+            healthy: 1.0,
+        },
+        // FTR-022: no used provisional registration has expired.
+        Gauge {
+            metric: "sigillr_provisional_reserved_names",
+            healthy: 0.0,
+        },
+    ],
 };
 
 /// How often the instance under check exports its metrics to the stack.
@@ -75,6 +86,15 @@ pub async fn run(server: &TestServer) -> Driven {
         .post_json("/signup", with_ack(json!({ "user_id": user })))
         .await;
     assert_eq!(r.status, 409, "repeated sign-up {user}: {}", r.body);
+
+    // FTR-022: one sign-up left provisional (no login after it), then a purge run, which sets
+    // the held and reserved-names gauges.
+    let r = server
+        .client(Some("s4"))
+        .post_json_raw("/signup", with_ack(json!({ "user_id": "obs-held" })))
+        .await;
+    assert_eq!(r.status, 201, "held sign-up: {}", r.body);
+    server.run_provisional_purge().await.expect("purge run");
     tokio::time::sleep(BURST_GAP).await;
     DRIVEN
 }

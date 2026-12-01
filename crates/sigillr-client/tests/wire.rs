@@ -247,16 +247,24 @@ proptest! {
     }
 }
 
-/// T11: `public_key` is decoded when the server sends it (FTR-005 T1) and is `None` when it
-/// does not (the server as built today), on a key answer and on an identity's key entries.
+/// FTR-005: `public_key` is decoded from the server's answers (`key.json`, `identity.json`), and is
+/// `None` from a server that does not send it (older servers), on a key answer and on an identity's key
+/// entries.
 #[test]
-fn client_decodes_public_key_when_present() {
-    let key: KeyLookup = serde_json::from_str(KEY).expect("key.json decodes");
-    assert!(key.public_key.is_none(), "absent from the server as built");
-    let id: IdentityLookup = serde_json::from_str(IDENTITY).expect("identity.json decodes");
-    assert!(id.keys.iter().all(|k| k.public_key.is_none()));
-
+fn wire_decodes_public_key() {
     let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    let key: KeyLookup = serde_json::from_str(KEY).expect("key.json decodes");
+    assert!(
+        key.public_key
+            .as_deref()
+            .is_some_and(|p| p.starts_with("-----BEGIN PUBLIC KEY-----\n")),
+        "{:?}",
+        key.public_key
+    );
+    let id: IdentityLookup = serde_json::from_str(IDENTITY).expect("identity.json decodes");
+    assert!(id.keys.iter().all(|k| k.public_key.is_some()));
+    assert_eq!(id.keys[2].public_key.as_deref(), Some(line));
+
     let mut v: Value = serde_json::from_str(KEY).expect("JSON");
     v["fingerprint"] = Value::from(format!("ssh:{}", "ab".repeat(32)));
     v["key_type"] = Value::from("ssh");
@@ -267,13 +275,13 @@ fn client_decodes_public_key_when_present() {
     let key: KeyLookup = round_trip("key with public_key", &with);
     assert_eq!(key.public_key.as_deref(), Some(line));
 
+    // An older server sends no field, or null.
     let mut v: Value = serde_json::from_str(IDENTITY).expect("JSON");
-    v["keys"][2]["public_key"] = Value::from(line);
-    let with = serde_json::to_string(&v).expect("JSON");
-    let id: IdentityLookup = round_trip("identity with public_key", &with);
-    assert_eq!(id.keys[2].public_key.as_deref(), Some(line));
-    assert!(id.keys[0].public_key.is_none());
-
+    for k in v["keys"].as_array_mut().expect("keys") {
+        k.as_object_mut().expect("key").remove("public_key");
+    }
+    let id: IdentityLookup = serde_json::from_value(v).expect("absent decodes");
+    assert!(id.keys.iter().all(|k| k.public_key.is_none()));
     let mut v: Value = serde_json::from_str(KEY).expect("JSON");
     v["public_key"] = Value::Null;
     let key: KeyLookup = serde_json::from_value(v).expect("null decodes");
@@ -372,4 +380,54 @@ fn client_lifted_hold_is_valid_again() {
     let k = ca_key_with("active", Some("good"));
     assert_eq!(k.status, KeyStatus::Active);
     assert!(k.is_valid());
+}
+
+/// FTR-022 R-13: `lapsed`, `provisional` and `parked` parse to their variants and are never
+/// valid; an unknown value is `Other`; an answer without `binding_until` and `parked_since` still
+/// parses; `status_at` turns an active key `Lapsed` from its `binding_until` on.
+#[test]
+fn new_statuses_are_not_valid() {
+    for (word, status) in [
+        ("lapsed", KeyStatus::Lapsed),
+        ("provisional", KeyStatus::Provisional),
+        ("dormant", KeyStatus::Other),
+    ] {
+        let mut v: Value = serde_json::from_str(KEY).unwrap();
+        v["status"] = Value::String(word.into());
+        let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+        assert_eq!(k.status, status, "{word}");
+        assert!(!k.is_valid(), "{word}");
+    }
+    for (word, status) in [
+        ("parked", IdentityStatus::Parked),
+        ("provisional", IdentityStatus::Provisional),
+    ] {
+        let mut v: Value = serde_json::from_str(KEY).unwrap();
+        v["identity"]["status"] = Value::String(word.into());
+        v["identity"]["parked_since"] = Value::String("2027-02-01T00:00:00Z".into());
+        let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+        assert_eq!(k.identity.status, status, "{word}");
+        assert_eq!(k.identity.parked_since, Some(at("2027-02-01T00:00:00Z")));
+        assert!(!k.is_valid(), "{word}");
+    }
+    // Without the new fields: parses, as before.
+    let k: KeyLookup = serde_json::from_str(KEY).expect("decodes");
+    assert_eq!(k.binding_until, None);
+    assert_eq!(k.identity.parked_since, None);
+    assert!(k.is_valid());
+
+    // A binding end passing while cached recomputes to Lapsed; a provisional key stays so.
+    let mut v: Value = serde_json::from_str(KEY).unwrap();
+    v["binding_until"] = Value::String("2027-03-01T00:00:00Z".into());
+    let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+    assert_eq!(k.binding_until, Some(at("2027-03-01T00:00:00Z")));
+    assert_eq!(k.status_at(at("2027-02-28T00:00:00Z")), k.status);
+    assert_eq!(k.status_at(at("2027-03-01T00:00:00Z")), KeyStatus::Lapsed);
+    let mut v: Value = serde_json::from_str(KEY).unwrap();
+    v["status"] = Value::String("provisional".into());
+    let p: KeyLookup = serde_json::from_value(v).expect("decodes");
+    assert_eq!(
+        p.status_at(at("2030-01-01T00:00:00Z")),
+        KeyStatus::Provisional
+    );
 }

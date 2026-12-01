@@ -10,6 +10,7 @@ pub mod answer;
 pub mod ca;
 pub mod cache;
 pub mod did;
+pub mod directory;
 pub mod docs;
 mod fresh;
 pub mod grpc;
@@ -18,8 +19,11 @@ pub mod instance;
 pub mod key_query;
 mod lookup;
 pub mod nip05;
+pub mod orgs;
+pub mod provisional;
 pub mod ratelimit;
 pub mod registry_git;
+pub mod sigstore;
 mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -38,6 +42,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
+pub use provisional::{ProvisionalHit, ProvisionalSource};
 pub use source::{IndexSource, LookupSource, MirrorServed, SnapshotSource};
 
 /// What the handlers share. Cheap to clone.
@@ -66,6 +71,13 @@ pub struct ApiState {
     /// Where NIP-05 names are read (FEAT-044): the index online; `None` on a mirror, which
     /// answers `/.well-known/nostr.json` with 409.
     pub nip05_source: Option<sigillr_index::Index>,
+    /// The directory's page sizes (FEAT-047).
+    pub directory: directory::DirectoryConfig,
+    /// The Sigstore resolver's roots and limits (FEAT-043); `None`: it answers 501.
+    pub sigstore: Option<std::sync::Arc<sigstore::SigstoreCfg>>,
+    /// Where provisional registrations are found (FTR-022); `None` (a mirror, a registry
+    /// copy): none is.
+    pub provisional: Option<std::sync::Arc<dyn ProvisionalSource>>,
 }
 
 impl ApiState {
@@ -88,6 +100,9 @@ impl ApiState {
             limiter: ratelimit::RateLimiter::unlimited(),
             instance: std::sync::Arc::new(instance::NoInstance),
             nip05_source: None,
+            directory: directory::DirectoryConfig::default(),
+            sigstore: None,
+            provisional: None,
         }
     }
 
@@ -135,6 +150,31 @@ impl ApiState {
         self.nip05_source = Some(index);
         self
     }
+
+    /// The directory's page sizes (FEAT-047: `SIGILLR_DIRECTORY_PAGE_SIZE`,
+    /// `SIGILLR_DIRECTORY_MAX_PAGE_SIZE`).
+    #[must_use]
+    pub fn with_directory(mut self, directory: directory::DirectoryConfig) -> ApiState {
+        self.directory = directory;
+        self
+    }
+
+    /// Where provisional registrations are found (FTR-022); only the service sets it.
+    #[must_use]
+    pub fn with_provisional(
+        mut self,
+        provisional: std::sync::Arc<dyn ProvisionalSource>,
+    ) -> ApiState {
+        self.provisional = Some(provisional);
+        self
+    }
+
+    /// The Sigstore resolver's roots and limits.
+    #[must_use]
+    pub fn with_sigstore(mut self, sigstore: std::sync::Arc<sigstore::SigstoreCfg>) -> ApiState {
+        self.sigstore = Some(sigstore);
+        self
+    }
 }
 
 /// The contract's fixed part: its title and version.
@@ -150,18 +190,29 @@ impl ApiState {
     tags(
         (name = "lookup", description = "Public, anonymous lookups"),
         (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
-        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document")
+        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document"),
+        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym")
     )
 )]
 struct ApiDoc;
 
-fn api() -> OpenApiRouter<ApiState> {
+/// The lookup routes, the instance route, the interoperability route and the organisation
+/// routes: every REST route that is not rate limited.
+fn lookup_api() -> OpenApiRouter<ApiState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
+        .routes(routes!(sigstore::resolve::resolve_sigstore))
         .routes(routes!(did::get_did_document))
         .routes(routes!(nip05::get_nostr_json))
+        .routes(routes!(orgs::list_members))
+        .routes(routes!(orgs::get_memberships))
+}
+
+/// Every REST route of the contract: [`lookup_api`] and the directory (FEAT-047).
+fn api() -> OpenApiRouter<ApiState> {
+    lookup_api().merge(directory::routes())
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -172,7 +223,13 @@ pub fn router(state: ApiState) -> Router {
     let grpc = grpc::router(state.clone());
     let health = health::router(state.readiness.clone());
     let git = registry_git::router(state.reader.clone());
-    let (v1, _) = api().split_for_parts();
+    let (lookups, _) = lookup_api().split_for_parts();
+    // FEAT-047: the directory routes only, behind the directory's rate limit.
+    let (dir, _) = directory::routes().split_for_parts();
+    let v1 = lookups.merge(dir.layer(ratelimit::layer(
+        state.limiter.clone(),
+        ratelimit::Class::Directory,
+    )));
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([Method::GET]);
@@ -212,7 +269,13 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
+        (Method::POST, sigstore::RESOLVE_PATH),
         (Method::GET, did::DID_PATH),
         (Method::GET, nip05::NOSTR_PATH),
+        (Method::GET, "/v1/orgs/{org}/members"),
+        (Method::GET, "/v1/identities/{user_id}/memberships"),
+        (Method::GET, "/v1/directory/tags"),
+        (Method::GET, "/v1/directory/tags/{tag}"),
+        (Method::GET, "/v1/directory/search"),
     ]
 }

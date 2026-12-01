@@ -13,7 +13,9 @@ use std::fmt;
 
 use secrecy::SecretString;
 use sigillr_model::UserId;
-use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, Row, SearchPath};
+use sigillr_pg::{
+    DbConfigError, DbError, DbTls, GenericClient, Pool, PoolOptions, Row, SearchPath,
+};
 use time::{Duration, OffsetDateTime};
 use tokio_postgres::row::RowIndex;
 use tokio_postgres::types::FromSql;
@@ -23,6 +25,7 @@ mod auth_txns;
 mod ca_holds;
 mod ca_status;
 mod codes;
+mod disable_completion;
 mod grants;
 mod key_challenges;
 mod key_tickets;
@@ -33,7 +36,11 @@ pub mod migrate;
 mod moderation;
 mod oidc_clients;
 mod op_outbox;
+mod org_codes;
+mod org_invites;
 mod passkeys;
+mod pending_key_revocations;
+mod provisional;
 mod purge;
 mod pushed_requests;
 mod refresh;
@@ -50,6 +57,7 @@ mod second_factor;
 
 pub use ca_holds::{CaHold, CaHolds, HoldReason};
 pub use ca_status::{CaKeyState, CaStatusTable};
+pub use disable_completion::{CompletionRow, DisableCompletion};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_challenges::{ConsumeOutcome, KeyChallenges, NewKeyChallenge};
 pub use key_tickets::{
@@ -63,9 +71,15 @@ pub use moderation::{
 };
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
+pub use org_codes::{IssueError, OrgCodeRow, OrgCodes};
+pub use org_invites::{Invite, OrgInvites, TakeError};
 pub use passkeys::{
     ChallengePurpose, ChallengeRow, PasskeyRow, PasskeySummary, Passkeys,
     short_id as passkey_short_id,
+};
+pub use pending_key_revocations::PendingKeyRevocations;
+pub use provisional::{
+    NewProvisional, ProvisionalError, ProvisionalRow, ProvisionalStore, ProvisionalTake, reserve_in,
 };
 pub use pushed_requests::{PushedRequest, PushedRequests};
 pub use refresh::{
@@ -316,6 +330,18 @@ impl PrivateStore {
     pub async fn delete_user(&self, user_id: &UserId) -> Result<u64, PrivateError> {
         let mut c = self.pool.get().await?;
         let tx = c.transaction().await?;
+        let deleted = Self::delete_user_in(&tx, user_id).await?;
+        tx.commit().await?;
+        tracing::info!(rows = deleted, "deleted a user's private data");
+        Ok(deleted)
+    }
+
+    /// The deletions of [`PrivateStore::delete_user`] inside the caller's transaction (FTR-022:
+    /// the provisional purge deletes a user's rows and reserves the name in one transaction).
+    pub async fn delete_user_in(
+        tx: &impl GenericClient,
+        user_id: &UserId,
+    ) -> Result<u64, PrivateError> {
         let st = tx
             .prepare_cached(
                 "SELECT c.table_name::text FROM information_schema.columns c \
@@ -355,9 +381,12 @@ impl PrivateStore {
             );
             deleted += tx.execute(sql.as_str(), &[&user_id.as_str()]).await?;
         }
-        tx.commit().await?;
-        tracing::info!(rows = deleted, "deleted a user's private data");
         Ok(deleted)
+    }
+
+    /// The provisional registrations and the reserved names (FTR-022).
+    pub fn provisional(&self) -> ProvisionalStore<'_> {
+        ProvisionalStore::new(&self.pool)
     }
 
     /// The interactive authorisations awaiting a decision (FEAT-019).
@@ -413,6 +442,24 @@ impl PrivateStore {
         KeyTickets::new(&self.pool)
     }
 
+    /// The pending organisation invitations (FEAT-046); `delete_user` covers the invited
+    /// person's rows by their `user_id`.
+    pub fn org_invites(&self) -> OrgInvites<'_> {
+        OrgInvites::new(&self.pool)
+    }
+
+    /// The organisation invite codes (FEAT-046), stored only as hashes; `delete_user` covers
+    /// the issuer's rows by their `user_id`.
+    pub fn org_codes(&self) -> OrgCodes<'_> {
+        OrgCodes::new(&self.pool)
+    }
+
+    /// The intent rows of disable completions (FEAT-036); `delete_user` covers them by their
+    /// `user_id`.
+    pub fn disable_completion(&self) -> DisableCompletion<'_> {
+        DisableCompletion::new(&self.pool)
+    }
+
     /// The signing-key challenges (FEAT-041); `delete_user` covers them by their `user_id`.
     pub fn key_challenges(&self) -> KeyChallenges<'_> {
         KeyChallenges::new(&self.pool)
@@ -448,6 +495,12 @@ impl PrivateStore {
     /// The passkey tables (FTR-010): credentials, user handles and ceremony challenges.
     pub fn passkeys(&self) -> Passkeys<'_> {
         Passkeys::new(&self.pool)
+    }
+
+    /// The intents of users' key revocations (FEAT-030); `delete_user` covers them by their
+    /// `user_id`.
+    pub fn pending_key_revocations(&self) -> PendingKeyRevocations<'_> {
+        PendingKeyRevocations::new(&self.pool)
     }
 
     /// What a CA revocation check needs when no certificate is presented (FEAT-017).

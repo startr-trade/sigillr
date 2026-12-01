@@ -12,7 +12,7 @@ GET /v1/identities/{user_id}
 Accept: application/json
 ```
 
-Send them to the instance's origin, for example `https://sigillr.provr.dev`. Follow no redirect: a 3xx is an error (rule R7). The machine-readable contract of these two calls, and of the [instance document](instance-document.md) (`GET /.well-known/sigillr-instance.json`, where the pins come from), is `crates/sigillr-api/openapi-verifier.json` in the source; `sigillr openapi-verifier` prints it. The contract also holds the interoperability routes, such as the [did:web document](interoperability.md) and the NIP-05 name route (`GET /.well-known/nostr.json`), which a verifier does not need. [Looking up keys](looking-up-keys.md) shows the calls with `curl`.
+Send them to the instance's origin, for example `https://sigillr.provr.dev`. Follow no redirect: a 3xx is an error (rule R7). The machine-readable contract of these two calls, of the [instance document](instance-document.md) (`GET /.well-known/sigillr-instance.json`, where the pins come from), and of the [Sigstore](sigstore.md) resolver (`POST /v1/sigstore/resolve`), is `crates/sigillr-api/openapi-verifier.json` in the source; `sigillr openapi-verifier` prints it. The contract also holds the interoperability routes, such as the [did:web document](interoperability.md) and the NIP-05 name route (`GET /.well-known/nostr.json`), which a verifier does not need. [Looking up keys](looking-up-keys.md) shows the calls with `curl`.
 
 ### The key answer
 
@@ -24,7 +24,8 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `key_type` | string | `x509`, `ssh` or `openpgp`. |
 | `algorithm` | string | The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256`. |
 | `usage` | string | `login` or `signing`. |
-| `status` | string | The status at `checked_at`: `active`, `not_yet_valid`, `expired`, `revoked` or `suspended`. Recompute it for the time you use it (R5). Any value you do not know is not valid. |
+| `status` | string | The status at `checked_at`: `active`, `not_yet_valid`, `expired`, `revoked`, `suspended`, `lapsed` or `provisional`. Recompute it for the time you use it (R5). Any value you do not know is not valid. |
+| `binding_until` | RFC 3339 time, absent | The binding's end; the key is `lapsed` from then on. |
 | `not_before` | RFC 3339 time | Start of validity. |
 | `not_after` | RFC 3339 time or null | End of validity; null when the key does not expire. |
 | `revoked` | object or null | The revocation: `at` (when), `by` (`user`, `ca` or `service`) and `reason`. |
@@ -32,6 +33,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `matched_via` | string | Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`, OpenPGP). |
 | `ca_status` | string, absent | CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at the last check. Absent for self-signed keys. Any value but `good` is not valid (R6). |
 | `ca_checked_at` | RFC 3339 time, absent | When the CA's `good` answer was checked. |
+| `public_key` | string | The public key: for SSH `<algorithm> <base64>` with no comment, for X.509 the PEM `SubjectPublicKeyInfo`. |
 | `user_id` | string | The user_id the key is bound to. |
 | `identity` | object | The identity the key is bound to (below). |
 | `registry_commit` | string | The registry commit the answer was read at: 40 or 64 lower-case hex digits, also in the `Sigillr-Registry-Commit` header. |
@@ -39,8 +41,9 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `cache_max_age` | integer | How many seconds the answer may be cached (R2). |
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
 | `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
+| `memberships` | array | The active organisations whose member list names the identity: `org_user_id`, `org_pseudonym`, `since` (RFC 3339) and `admin`. Empty when there are none. |
 
-The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`) and `pending_recovery` (null, or the recovery waiting for its deadline).
+The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`), `parked_since` (absent unless parked), `pending_recovery` (null, or the recovery waiting for its deadline), `pending_disable` (null, or the disable waiting for its deadline) and `profile_state` (`active` or `retired`, with `retired_at`).
 
 ### The identity answer
 
@@ -49,14 +52,23 @@ A 200 to `GET /v1/identities/{user_id}` is an `IdentityLookup`:
 | Field | Type | Meaning |
 |---|---|---|
 | `identity` | object | The identity, as in the key answer. |
-| `keys` | array | Its keys, sorted by fingerprint, revoked and expired ones included. Each has `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer`, and for CA-issued keys `ca_status` and `ca_checked_at`, with the meanings above. |
+| `keys` | array | Its keys, sorted by fingerprint, revoked and expired ones included. Each has `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer`, `public_key`, and for CA-issued keys `ca_status` and `ca_checked_at`, with the meanings above. |
 | `registry_commit` | string | The registry commit the answer was read at. |
 | `checked_at` | RFC 3339 time | When the statuses were computed. |
 | `cache_max_age` | integer | How many seconds the answer may be cached. |
 | `instance` | string | The origin of the instance that answered. |
 | `mirror` | object, absent | As in the key answer. |
+| `memberships` | array | As in the key answer. |
 
 Apply the rules R5 and R6 to each key of an identity answer, with the identity's `status`.
+
+### Members and memberships
+
+`GET /v1/orgs/{org}/members?after=&limit=` lists an organisation's `members` (`user_id`, `since`, `admin`) by user_id, with `next` (pass it as `after`) and `registry_commit`. `limit` defaults to 50 and is read as 100 above that; 0 or a value that is not a number is `400 bad_limit`. A user_id that is not an active organisation is `404 not_an_organisation`. `GET /v1/identities/{user_id}/memberships` answers the `memberships` alone. A mirror answers `409 not_served_by_a_mirror` to both.
+
+### Directory
+
+`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`.
 
 ### Problems and headers
 
@@ -94,15 +106,15 @@ Why: an attacker who can block the registry must not be able to keep a revoked k
 
 ### R5 status recompute
 
-Recompute a key's status for the time you use it, from `not_before`, `not_after` and `revoked`: revoked from `revoked.at` on, then expired from `not_after` on, then not yet valid before `not_before`, else active. `suspended`, `unknown` and values you do not know are kept as they are.
+Recompute a key's status for the time you use it, from `not_before`, `not_after`, `binding_until` and `revoked`: revoked from `revoked.at` on, then expired from `not_after` on, then lapsed from `binding_until` on, then not yet valid before `not_before`, else active. `suspended`, `unknown`, `provisional` and values you do not know are kept as they are.
 
-Why: an answer served from the cache was computed at `checked_at`; a key can expire, or reach its revocation time, while the answer is cached. Vectors: `R5-expired-while-cached`, `R5-revoked`, `R5-not-yet-valid`, `R5-suspended-unchanged`, `R5-unknown-status`.
+Why: an answer served from the cache was computed at `checked_at`; a key can expire, or reach its revocation time, while the answer is cached. Vectors: `R5-expired-while-cached`, `R5-lapsed-while-cached`, `R5-revoked`, `R5-not-yet-valid`, `R5-suspended-unchanged`, `R5-unknown-status`.
 
 ### R6 validity
 
 A key is valid only when its `key_type` is one you know (`x509`, `ssh` or `openpgp`), its recomputed status is `active`, its identity's status is `active` or `disabling`, and its `ca_status` is absent or `good`. `held`, `unknown`, `revoked` and any CA status you do not know are not valid; so is any key status you do not know, and so is a key of a type you do not know, whatever its status: decode it, and fail closed.
 
-Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status or a key type it cannot judge. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`.
+Why: a CA's `held` or `unknown` means the CA cannot vouch for the certificate now, and a disabled identity has given up all its keys. A disabling identity is still in its cancellation window, so its keys stay valid until it ends. Treating unknown values as not valid keeps an old verifier safe when the server adds a status or a key type it cannot judge. Vectors: `R6-active-valid`, `R6-unknown-key-type`, `R6-ca-absent`, `R6-ca-good`, `R6-ca-held`, `R6-ca-unknown`, `R6-ca-revoked`, `R6-identity-disabling`, `R6-identity-disabled`, `R6-key-lapsed`, `R6-identity-parked`, `R6-identity-provisional`.
 
 ### R7 errors
 
@@ -148,7 +160,7 @@ When the Rust client and a vector disagree, the client's tests fail; a changed r
 
 ## Generated clients
 
-Each release carries transport clients for Go, TypeScript and Python, generated by OpenAPI Generator from `openapi-verifier.json`: `sigillr-client-go.tar.gz`, `sigillr-client-typescript.tar.gz` and `sigillr-client-python.tar.gz`. They are transport only: they make the two calls, fetch the instance document and the interoperability routes, and decode the answers. They do not follow any of the rules R1 to R9, and their README says so. Do not ship one as a verifier by itself: wrap it with the rules and check the wrapper against the vectors. Clients for other languages are generated on request.
+Each release carries transport clients for Go, TypeScript and Python, generated by OpenAPI Generator from `openapi-verifier.json`: `sigillr-client-go.tar.gz`, `sigillr-client-typescript.tar.gz` and `sigillr-client-python.tar.gz`. They are transport only: they make the two calls, fetch the instance document, post a Sigstore certificate to the resolver, fetch the interoperability routes, and decode the answers. They do not follow any of the rules R1 to R9, and their README says so. Do not ship one as a verifier by itself: wrap it with the rules and check the wrapper against the vectors. Clients for other languages are generated on request.
 
 ## Pinning
 

@@ -3944,6 +3944,7 @@ dependencies = [
  "hyper-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "proptest",
  "reqwest",
  "rustls",
  "rustls-native-certs",
@@ -3954,6 +3955,7 @@ dependencies = [
  "sigillr-account",
  "sigillr-api",
  "sigillr-audit",
+ "sigillr-client",
  "sigillr-index",
  "sigillr-model",
  "sigillr-oidc",
@@ -3966,6 +3968,7 @@ dependencies = [
  "sigillr-web",
  "ssh-key",
  "tempfile",
+ "thiserror",
  "time",
  "tokio",
  "tokio-rustls",
@@ -4000,6 +4003,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "sigillr-api",
  "sigillr-index",
  "sigillr-model",
  "sigillr-pki",
@@ -4031,6 +4035,7 @@ dependencies = [
  "http-body-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "pem-rfc7468 0.7.0",
  "prost",
  "prost-types",
  "protox",
@@ -4041,6 +4046,7 @@ dependencies = [
  "sigillr-client",
  "sigillr-index",
  "sigillr-model",
+ "sigillr-pki",
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
@@ -4141,6 +4147,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4337,6 +4344,7 @@ version = "0.2.1"
 dependencies = [
  "askama",
  "axum",
+ "criterion",
  "data-encoding",
  "hmac 0.12.1",
  "http",

@@ -22,6 +22,7 @@ qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sigillr-api.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-pki.workspace = true
@@ -67,6 +68,14 @@ harness = false
 
 [[bench]]
 name = "passkey"
+harness = false
+
+[[bench]]
+name = "org_members_scale"
+harness = false
+
+[[bench]]
+name = "key_revoke"
 harness = false
 
 [lints]

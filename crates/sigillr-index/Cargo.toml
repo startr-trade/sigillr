@@ -21,6 +21,8 @@ time.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
 tracing.workspace = true
+# FEAT-047: folding tags and search terms (in the lock through sigillr-model)
+unicode-normalization.workspace = true
 
 [build-dependencies]
 sha2.workspace = true
@@ -33,6 +35,14 @@ sigillr-testkit.workspace = true
 
 [[bench]]
 name = "rebuild"
+harness = false
+
+[[bench]]
+name = "memberships"
+harness = false
+
+[[bench]]
+name = "directory"
 harness = false
 
 [lints]

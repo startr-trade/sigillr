@@ -16,8 +16,10 @@ use std::sync::{Arc, Mutex};
 
 use gix::ObjectId;
 use sigillr_model::{
-    CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
+    CommitId, Fingerprint, IdentityRecord, KeyRecord, LifecyclePolicy, OpRecord, OpSeq,
+    ParkedRecord, UserId, from_yaml,
 };
+use sigillr_telemetry::Progress;
 
 use crate::checked::{self, Fault, Integrity};
 use crate::error::{StoreError, git};
@@ -46,6 +48,8 @@ pub struct Reader {
     integrity: Integrity,
     /// The last head this process accepted (DEF-008); `None` on a bare reader.
     floor: Arc<Mutex<Option<CommitId>>>,
+    /// Counts each commit [`Reader::verify_chain`] verifies (FTR-024); `None`: nothing counted.
+    progress: Option<Progress>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -84,7 +88,16 @@ impl Reader {
             trusted: Arc::new(trusted.clone()),
             integrity: Integrity::default(),
             floor: Arc::new(Mutex::new(None)),
+            progress: None,
         })
+    }
+
+    /// Counts each commit [`Reader::verify_chain`] verifies on `progress` (FTR-024); clones of
+    /// the reader count on it too.
+    #[must_use]
+    pub fn with_progress(mut self, progress: Progress) -> Reader {
+        self.progress = Some(progress);
+        self
     }
 
     fn floor_lock(&self) -> std::sync::MutexGuard<'_, Option<CommitId>> {
@@ -275,6 +288,9 @@ impl Reader {
             }
             verify_commit_bytes(&self.trusted, cid, &data)?;
             count += 1;
+            if let Some(p) = &self.progress {
+                p.add(1);
+            }
             next = parents.first().copied();
         }
         match from {
@@ -583,6 +599,46 @@ impl Snapshot {
         }))
     }
 
+    /// The tombstone of the parked identity `id` (FTR-022); `None` when it has no `parked.yaml`.
+    pub fn parked(&self, id: &UserId) -> Result<Option<ParkedRecord>, StoreError> {
+        match self.read(&layout::parked_file(id))? {
+            None => Ok(None),
+            Some(bytes) => Ok(Some(from_yaml(&bytes)?)),
+        }
+    }
+
+    /// The ops of `id`'s directory, by seq: all of them for an identity, the park op and what
+    /// came after it for a parked one (FTR-022).
+    pub fn ops_of(&self, id: &UserId) -> Result<Vec<OpRecord>, StoreError> {
+        let mut ops = Vec::new();
+        for (name, bytes) in self.files_under(&layout::ops_dir(id))? {
+            if name.ends_with(".yaml") {
+                ops.push(from_yaml::<OpRecord>(&bytes)?);
+            }
+        }
+        ops.sort_by_key(|o| o.seq);
+        Ok(ops)
+    }
+
+    /// The registry's lifecycle policy, `.sigillr/lifecycle.yaml` (FTR-022); `None` on a
+    /// registry written without it.
+    pub fn lifecycle(&self) -> Result<Option<LifecyclePolicy>, StoreError> {
+        match self.read(layout::LIFECYCLE)? {
+            None => Ok(None),
+            Some(bytes) => Ok(Some(from_yaml(&bytes)?)),
+        }
+    }
+
+    /// The (file name, bytes) of every file directly under `dir`, in git's order (FTR-022's
+    /// unpark restages them as read).
+    pub(crate) fn files_under(&self, dir: &str) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
+        let mut out = Vec::new();
+        for (name, oid) in self.list(self.subtree(dir)?)? {
+            out.push((name, self.blob(oid)?));
+        }
+        Ok(out)
+    }
+
     /// The bytes of op `seq` of `id`, if any.
     pub fn op_bytes(&self, id: &UserId, seq: OpSeq) -> Result<Option<Vec<u8>>, StoreError> {
         self.read(&layout::op_file(id, seq))
@@ -800,6 +856,28 @@ mod tests {
         }
         // and the writer's own reader, separate, is still verified
         assert_eq!(reg.reader().integrity().not_verified(), None);
+    }
+
+    /// FTR-024 R-2. Each commit `verify_chain` verifies counts on the reader's progress, a clone
+    /// counts on the same one, and a reader without progress counts nothing.
+    #[test]
+    fn verify_chain_counts_commits() {
+        let (_dir, cfg, reg) = fresh();
+        add(&reg, "alice-1").expect("alice");
+        add(&reg, "bob-2").expect("bob");
+        let head = add(&reg, "carol-3").expect("carol").commit;
+        let progress = Progress::new();
+        let counted = Reader::open(&cfg.path, reg.reader().trusted())
+            .expect("reader")
+            .with_progress(progress.clone());
+        let n = counted.verify_chain(None, head).expect("chain");
+        assert!(n >= 3);
+        assert_eq!(progress.snapshot().done, n);
+        counted.clone().verify_chain(None, head).expect("chain");
+        assert_eq!(progress.snapshot().done, 2 * n);
+        let before = progress.snapshot().done;
+        reg.reader().verify_chain(None, head).expect("chain");
+        assert_eq!(progress.snapshot().done, before);
     }
 
     #[test]

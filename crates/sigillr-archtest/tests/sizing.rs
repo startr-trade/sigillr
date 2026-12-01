@@ -532,3 +532,68 @@ fn lgtm_option_is_pinned_and_wired() {
     assert!(body.contains("default     = false"));
     assert!(read("deploy/tofu/modules/sigillr/main.tf").contains("local.lgtm_rows"));
 }
+
+/// FTR-024 R-4. The apply waits for the migration Job (the resource `kubernetes_manifest.migrate`)
+/// for `migrate_timeout`, 60 minutes by default; the timeouts of the other manifests are not asked
+/// about.
+#[test]
+fn tofu_waits_for_migration_by_variable() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let var = tf_variable(&vars, "migrate_timeout").expect("variable migrate_timeout");
+    assert_eq!(tf_value(var, "default"), Some("60m"));
+    assert!(var.contains("^[0-9]+[mh]$"), "the value is validated");
+
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    let start = main
+        .find("resource \"kubernetes_manifest\" \"migrate\" {")
+        .expect("resource migrate");
+    let body = &main[start..];
+    let end = body[1..].find("\nresource ").map_or(body.len(), |i| i + 1);
+    let body = &body[..end];
+    let timeouts = &body[body.find("timeouts {").expect("a timeouts block")..];
+    let timeouts = &timeouts[..timeouts.find('}').expect("the block ends")];
+    for field in ["create", "update"] {
+        let line = timeouts
+            .lines()
+            .find(|l| l.trim_start().starts_with(field))
+            .unwrap_or_else(|| panic!("timeouts sets {field}"));
+        assert!(
+            line.contains("var.migrate_timeout"),
+            "{field} is not the variable: {line}"
+        );
+    }
+}
+
+/// FTR-024 R-4. The Deployment's startup and liveness probes run the live check, so a long index
+/// build is never killed while it makes progress, and its readiness probe runs the ready check.
+#[test]
+fn deployment_probes_tolerate_a_long_build() {
+    let yaml = read("deploy/k8s/deployment.yaml");
+    let command_of = |probe: &str| -> String {
+        let start = yaml
+            .find(&format!("{probe}:"))
+            .unwrap_or_else(|| panic!("the Deployment has a {probe}"));
+        yaml[start..]
+            .lines()
+            .find(|l| l.trim_start().starts_with("command:"))
+            .unwrap_or_else(|| panic!("{probe} has a command"))
+            .trim()
+            .to_owned()
+    };
+    for probe in ["startupProbe", "livenessProbe"] {
+        assert_eq!(
+            command_of(probe),
+            r#"command: ["/sigillr", "healthcheck", "--live"]"#,
+            "{probe} runs the live check"
+        );
+    }
+    assert_eq!(
+        command_of("readinessProbe"),
+        r#"command: ["/sigillr", "healthcheck"]"#,
+        "readinessProbe runs the ready check"
+    );
+    assert!(
+        !yaml.contains("initialDelaySeconds: 30"),
+        "the startup probe covers the start, so liveness has no initial delay"
+    );
+}

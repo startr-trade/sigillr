@@ -108,6 +108,7 @@ async fn register(e: &Env, id: &str, key: NewKey) -> Fingerprint {
                 tags: Vec::new(),
                 key,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )
@@ -140,6 +141,7 @@ async fn bind(e: &Env, id: &str, key: NewKey) -> Fingerprint {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })

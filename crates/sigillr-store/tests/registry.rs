@@ -11,7 +11,7 @@ use sigillr_model::{
     By, CommitId, IdentityStatus, KeyStatus, OpKind, OpSeq, Proofing, UserId, from_yaml,
 };
 use sigillr_store::sign::{AllowedSigners, COMMIT_NAMESPACE, OP_NAMESPACE, Signer, split_commit};
-use sigillr_store::{MAIN, Reader, Registry, StoreError, layout};
+use sigillr_store::{MAIN, Reader, Registry, StoreError, layout, revoke_in};
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_n, register_request, user_id};
 use sigillr_testkit::keys::{Alg, new_key};
@@ -458,6 +458,67 @@ fn registry_open_refuses_second_writer() {
     tr.reopen().unwrap();
 }
 
+/// FEAT-030: `revoke_in` is the body of `Registry::revoke_key`; a revoke through either gives
+/// byte-equal key records and op details.
+#[test]
+fn revoke_in_matches_registry_revoke_key() {
+    let req = register_request(1, NOW);
+    let (alice, fp) = (req.user_id.clone(), req.key.fingerprint);
+    let later = NOW + time::Duration::hours(1);
+    let (a, b) = (TempRegistry::new(), TempRegistry::new());
+    a.registry().register(req.clone(), NOW).unwrap();
+    b.registry().register(req, NOW).unwrap();
+    let ca = a
+        .registry()
+        .revoke_key(&alice, &fp, By::User, "user", Some(&fp), later)
+        .unwrap();
+    let cb = b
+        .registry()
+        .commit(&alice, later, |e| {
+            revoke_in(e, &fp, By::User, "user", Some(&fp)).map(|_| ())
+        })
+        .unwrap();
+    let dir_a = a
+        .registry()
+        .reader()
+        .snapshot(ca.commit)
+        .unwrap()
+        .identity(&alice)
+        .unwrap()
+        .unwrap();
+    let dir_b = b
+        .registry()
+        .reader()
+        .snapshot(cb.commit)
+        .unwrap()
+        .identity(&alice)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sigillr_model::to_yaml(&dir_a.keys[0]),
+        sigillr_model::to_yaml(&dir_b.keys[0])
+    );
+    let (op_a, op_b) = (dir_a.ops.last().unwrap(), dir_b.ops.last().unwrap());
+    assert_eq!(
+        (&op_a.op, op_a.seq, op_a.by, op_a.key),
+        (&op_b.op, op_b.seq, op_b.by, op_b.key)
+    );
+    assert_eq!(
+        sigillr_model::to_yaml(&op_a.detail),
+        sigillr_model::to_yaml(&op_b.detail)
+    );
+    // the same refusals
+    let again = b.registry().commit(&alice, later, |e| {
+        revoke_in(e, &fp, By::User, "user", None).map(|_| ())
+    });
+    assert!(matches!(again, Err(StoreError::KeyAlreadyRevoked)));
+    let other = new_key(Alg::Ed25519, NOW).fingerprint;
+    let unknown = b.registry().commit(&alice, later, |e| {
+        revoke_in(e, &other, By::User, "user", None).map(|_| ())
+    });
+    assert!(matches!(unknown, Err(StoreError::UnknownKey(f)) if f == other));
+}
+
 #[test]
 fn revoke_marks_key_and_pushes_op() {
     let tr = TempRegistry::new();
@@ -741,4 +802,85 @@ fn registry_commit_duration_is_recorded() {
         bounds,
         &sigillr_telemetry::REGISTRY_COMMIT_BOUNDARIES.to_vec()
     );
+}
+
+/// A tombstone for the identity being edited, from its keys at head (FTR-022).
+fn tombstone(e: &sigillr_store::Edit<'_>, now: OffsetDateTime) -> sigillr_model::ParkedRecord {
+    let id = e.identity().expect("identity");
+    sigillr_model::ParkedRecord {
+        user_id: id.user_id.clone(),
+        kind: id.kind,
+        proofing: id.proofing,
+        parked_at: now,
+        no_valid_key_since: now,
+        parked_from: e.snapshot().commit,
+        last_op: OpSeq::FIRST,
+        keys: e
+            .keys()
+            .map(|k| sigillr_model::ParkedKey {
+                fingerprint: k.fingerprint,
+                key_type: k.key_type,
+                usage: k.usage,
+                algorithm: k.algorithm.clone(),
+                public_key: k.public_key.clone(),
+                not_before: k.not_before,
+                not_after: k.not_after,
+                binding_until: k.binding_until,
+                issuer: k.issuer.clone(),
+                status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                revoked: k.revoked.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// FTR-022: after `Edit::park`, `Snapshot::identity` is `None` and `Snapshot::parked` is
+/// `Some`, so a reader that does not know `parked.yaml` sees no identity there.
+#[test]
+fn parked_dir_reads_as_no_identity() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    reg.register(register_request(1, NOW), NOW).unwrap();
+    reg.register(register_request(2, NOW), NOW).unwrap();
+    let alice = user_id(1);
+    let c = reg
+        .commit(&alice, NOW, |e| {
+            let rec = tombstone(e, NOW);
+            e.park(rec).map(|_| ())
+        })
+        .unwrap();
+    let snap = tr.registry().reader().snapshot(c.commit).unwrap();
+    assert!(snap.identity(&alice).unwrap().is_none());
+    let p = snap.parked(&alice).unwrap().expect("parked");
+    assert_eq!(p.user_id, alice);
+    assert_eq!(p.last_op, OpSeq::new(2));
+    assert_eq!(snap.identities().filter_map(Result::ok).count(), 1);
+}
+
+/// FTR-022: the lifecycle policy is committed once; a second write is `None`.
+#[test]
+fn lifecycle_policy_is_written_once() {
+    let tr = TempRegistry::new();
+    let p = sigillr_model::LifecyclePolicy {
+        legacy_binding_until: NOW + time::Duration::days(395),
+        binding_life_days: 395,
+        confirm_window_days: 60,
+        park_after_days: 365,
+        written: NOW,
+    };
+    let first = tr
+        .registry()
+        .write_lifecycle_policy(&p, NOW)
+        .unwrap()
+        .expect("written");
+    assert!(first.changed.is_empty());
+    assert!(
+        tr.registry()
+            .write_lifecycle_policy(&p, NOW)
+            .unwrap()
+            .is_none()
+    );
+    let snap = tr.registry().reader().snapshot(first.commit).unwrap();
+    assert_eq!(snap.lifecycle().unwrap(), Some(p));
+    assert!(snap.exists(layout::LIFECYCLE_SIG).unwrap());
 }

@@ -199,3 +199,120 @@ fn registry_verify_detects_altered_object() {
     );
     assert!(!err.contains("bad signature"), "{err}");
 }
+
+/// FTR-024 R-2. Starting over 1,200 identities and an emptied index writes the start file: the
+/// phase reaches `index`, `done` grows to `total`, `moved_at` moves when only a beat happens,
+/// and after `finish` the file is gone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn start_file_tracks_build_progress() {
+    use sigillr::start_progress::{START_FILE, StartFile, StartRecord};
+    use sigillr_telemetry::Progress;
+    use std::time::Duration;
+
+    sigillr_pki::provider::install_default_provider();
+    let db = sigillr_testkit::pg::TestDb::new();
+    let mut reg = TempRegistry::new();
+    register_n(reg.registry(), 1200, datetime!(2026-01-01 00:00 UTC));
+    reg.close();
+    let private = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
+        secrecy::SecretString::from(db.url().to_owned()),
+        db.tls(),
+    ))
+    .await
+    .expect("connect the private store");
+    private.migrate().await.expect("migrate the private store");
+    private
+        .registry_head()
+        .record_first(&reg.config().origin, reg.root(), None)
+        .await
+        .expect("record the first head");
+    drop(private);
+    let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    let vars: std::collections::BTreeMap<String, String> = [
+        (
+            "SIGILLR_REGISTRY_PATH",
+            reg.path().to_str().unwrap().to_owned(),
+        ),
+        (
+            "SIGILLR_REGISTRY_SIGNING_KEY_FILE",
+            reg.signing_key_path().to_str().unwrap().to_owned(),
+        ),
+        ("SIGILLR_INDEX_DATABASE_URL", db.url().to_owned()),
+        ("SIGILLR_PRIVATE_DATABASE_URL", db.url().to_owned()),
+        ("SIGILLR_PUBLIC_ORIGIN", reg.config().origin.clone()),
+        (
+            "SIGILLR_TLS_CERT_FILE",
+            "/run/secrets/tls/tls.crt".to_owned(),
+        ),
+        (
+            "SIGILLR_TLS_KEY_FILE",
+            "/run/secrets/tls/tls.key".to_owned(),
+        ),
+        ("SIGILLR_CSRF_KEY", key.to_owned()),
+        ("SIGILLR_SEAL_KEY", key.to_owned()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    let config = sigillr::config::Config::from_map(&vars).expect("config");
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(START_FILE);
+    let progress = Progress::new();
+    let file = StartFile::spawn(path.clone(), progress.clone(), Duration::from_millis(30));
+    let watcher = {
+        let (path, stop) = (
+            path.clone(),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let flag = std::sync::Arc::clone(&stop);
+        let task = tokio::spawn(async move {
+            let mut seen: Vec<StartRecord> = Vec::new();
+            while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(r) = StartRecord::read(&path)
+                    && seen.last() != Some(&r)
+                {
+                    seen.push(r);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            seen
+        });
+        (task, stop)
+    };
+    let mut opts = sigillr::service::StartOptions::default();
+    opts.progress = Some(progress.clone());
+    let service = sigillr::service::Service::start_with(config, opts)
+        .await
+        .expect("the service starts");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    watcher.1.store(true, std::sync::atomic::Ordering::Relaxed);
+    let seen = watcher.0.await.unwrap();
+
+    let registry: Vec<_> = seen.iter().filter(|r| r.phase == "registry").collect();
+    let index: Vec<_> = seen.iter().filter(|r| r.phase == "index").collect();
+    assert!(
+        !registry.is_empty(),
+        "the registry phase was written: {seen:?}"
+    );
+    assert!(!index.is_empty(), "the index phase was written: {seen:?}");
+    assert!(
+        index.iter().all(|r| r.total == 0 || r.total == 1200),
+        "the total is the identities to write once known: {index:?}"
+    );
+    assert_eq!(index.last().unwrap().done, 1200, "done grew to total");
+    assert!(seen.windows(2).all(|w| w[0].moved_at <= w[1].moved_at));
+
+    // a beat alone moves `moved_at`
+    let before = StartRecord::read(&path).expect("a record").moved_at;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(StartRecord::read(&path).unwrap().moved_at, before);
+    progress.beat();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(StartRecord::read(&path).unwrap().moved_at > before);
+
+    file.finish().await;
+    assert!(!path.exists(), "the file is removed when the start ends");
+    drop(service);
+}

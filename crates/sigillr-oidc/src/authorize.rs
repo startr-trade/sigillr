@@ -446,6 +446,13 @@ pub async fn decide(
     req: &AuthorizeRequest,
     who: &LoggedIn,
 ) -> Result<Decision, OidcError> {
+    // FTR-022: a provisional identity signs in, until the reserved names reach their limit.
+    if is_provisional(who)
+        && let Some(refused) =
+            provisional_refusal(sigillr_account::provisional::may_sign_in(&p.account).await)
+    {
+        return Ok(Decision::Refuse(refused));
+    }
     if !acr_allows(req, Acr::of(who.proofing)) {
         return Ok(Decision::Refuse(RedirectError::new(
             "access_denied",
@@ -500,6 +507,24 @@ pub async fn decide(
     })
 }
 
+/// Whether `who` logged in with a provisional registration's key (FTR-022).
+fn is_provisional(who: &LoggedIn) -> bool {
+    who.notices
+        .iter()
+        .any(|n| matches!(n, sigillr_account::LoginNotice::Provisional { .. }))
+}
+
+/// The refusal of a provisional identity's sign-in when the reserved names are at their limit
+/// (FTR-022): `access_denied`, naming `identity_provisional`.
+fn provisional_refusal(may_sign_in: bool) -> Option<RedirectError> {
+    (!may_sign_in).then(|| {
+        RedirectError::new(
+            "access_denied",
+            "identity_provisional: the identity is not published yet",
+        )
+    })
+}
+
 /// Stores a new code (32 random bytes, kept as its SHA-256, valid for the code lifetime) and
 /// returns `redirect_uri?code=…&state=…&iss=…`.
 pub async fn issue_code(
@@ -532,6 +557,18 @@ pub async fn issue_code(
         tracing::warn!(error = %e, "code not stored");
         OidcError::Unavailable
     })?;
+    // FTR-022: a provisional identity that signed in somewhere is used: its name is reserved for
+    // ever if the registration then expires. The ID token's claims stay `iss` and `sub`.
+    if is_provisional(who)
+        && let Err(e) = p
+            .account
+            .private
+            .provisional()
+            .mark_used(&who.user_id)
+            .await
+    {
+        tracing::warn!(error = %e, "provisional registration not marked used");
+    }
     tracing::info!(client_id = %req.client_id.as_str(), "authorization code issued");
     let mut to = req.redirect_uri.clone();
     {
@@ -1042,6 +1079,32 @@ pub fn request_scope(req: &AuthorizeRequest) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// FTR-022 R-16, R-17: a provisional login is recognised by its notice; at the reserved-names
+    /// limit its sign-in is refused `identity_provisional`, below it nothing is refused.
+    #[test]
+    fn provisional_sign_in_follows_the_reserved_names_limit() {
+        assert_eq!(provisional_refusal(true), None);
+        let r = provisional_refusal(false).expect("refused at the limit");
+        assert_eq!(r.error, "access_denied");
+        assert!(r.description.starts_with("identity_provisional"));
+        let mut who = sigillr_account::LoggedIn {
+            user_id: sigillr_model::UserId::from_registry("alice").unwrap(),
+            key_fingerprint: sigillr_model::Fingerprint::of_spki(b"k"),
+            cert_der_sha256: [0; 32],
+            cert_not_after: time::OffsetDateTime::UNIX_EPOCH,
+            proofing: sigillr_model::Proofing::SelfAsserted,
+            auth_time: time::OffsetDateTime::UNIX_EPOCH,
+            notices: vec![],
+        };
+        assert!(!is_provisional(&who));
+        who.notices.push(sigillr_account::LoginNotice::Provisional {
+            confirmable_at: time::OffsetDateTime::UNIX_EPOCH,
+            expires_at: time::OffsetDateTime::UNIX_EPOCH,
+        });
+        assert!(is_provisional(&who));
+    }
+
     use super::*;
     use crate::clients::{AuthMethod, ClientSource, ClientType};
     use crate::jws::Alg;
