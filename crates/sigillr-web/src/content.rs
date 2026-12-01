@@ -216,30 +216,12 @@ pub fn signup_content() -> &'static SignupContent {
     static CONTENT: OnceLock<SignupContent> = OnceLock::new();
     CONTENT.get_or_init(|| {
         render(&[
-            (
-                "intro.md",
-                include_str!("../content/signup/intro.md"),
-            ),
-            (
-                "linux.md",
-                include_str!("../content/signup/linux.md"),
-            ),
-            (
-                "macos.md",
-                include_str!("../content/signup/macos.md"),
-            ),
-            (
-                "windows.md",
-                include_str!("../content/signup/windows.md"),
-            ),
-            (
-                "import.md",
-                include_str!("../content/signup/import.md"),
-            ),
-            (
-                "check.md",
-                include_str!("../content/signup/check.md"),
-            ),
+            ("intro.md", include_str!("../content/signup/intro.md")),
+            ("linux.md", include_str!("../content/signup/linux.md")),
+            ("macos.md", include_str!("../content/signup/macos.md")),
+            ("windows.md", include_str!("../content/signup/windows.md")),
+            ("import.md", include_str!("../content/signup/import.md")),
+            ("check.md", include_str!("../content/signup/check.md")),
             (
                 "safekeeping.md",
                 include_str!("../content/signup/safekeeping.md"),
@@ -292,7 +274,11 @@ mod tests {
             "s.md",
             "## Keep {#keep}\n\n<!-- short -->\n- one\n- two\n<!-- /short -->\n\nBody.\n",
         )]);
-        assert!(c.safekeeping_short.starts_with("<ul"), "{}", c.safekeeping_short);
+        assert!(
+            c.safekeeping_short.starts_with("<ul"),
+            "{}",
+            c.safekeeping_short
+        );
         assert!(c.safekeeping_short.contains("<li>one</li>"));
         assert!(!c.html.contains("one"), "{}", c.html);
         assert!(!c.html.contains("short"), "{}", c.html);
@@ -303,25 +289,45 @@ mod tests {
     fn the_compiled_in_content_is_whole() {
         let c = signup_content();
         for id in [
-            "intro", "linux", "macos", "windows", "import", "check", "safekeeping",
-            "private-key", "totp-qr", "recovery-codes",
+            "intro",
+            "linux",
+            "macos",
+            "windows",
+            "import",
+            "check",
+            "safekeeping",
+            "private-key",
+            "totp-qr",
+            "recovery-codes",
         ] {
             assert!(c.html.contains(&format!("id=\"{id}\"")), "missing #{id}");
         }
-        assert!(!safekeeping_short().contains("<code"), "{}", safekeeping_short());
+        assert!(
+            !safekeeping_short().contains("<code"),
+            "{}",
+            safekeeping_short()
+        );
         assert!(safekeeping_short().matches("<li>").count() == 3);
     }
 
     #[test]
     fn host_of_strips_scheme_and_slash() {
-        assert_eq!(host_of("https://login.sigillr.provr.dev"), "login.sigillr.provr.dev");
-        assert_eq!(host_of("https://login.sigillr.localhost:8443/"), "login.sigillr.localhost:8443");
+        assert_eq!(
+            host_of("https://login.sigillr.provr.dev"),
+            "login.sigillr.provr.dev"
+        );
+        assert_eq!(
+            host_of("https://login.sigillr.localhost:8443/"),
+            "login.sigillr.localhost:8443"
+        );
         assert_eq!(host_of("plain"), "plain");
     }
 
     #[test]
     fn classes_are_tokens_only() {
-        const OUTSIDE: &[&str] = &["gray-", "slate-", "blue-", "red-", "green-", "white", "black", "zinc-"];
+        const OUTSIDE: &[&str] = &[
+            "gray-", "slate-", "blue-", "red-", "green-", "white", "black", "zinc-",
+        ];
         for (element, classes) in CLASSES {
             for class in classes.split_whitespace() {
                 assert!(

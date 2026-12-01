@@ -54,7 +54,9 @@ fn file_problems(name: &str, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let first = text.lines().next().unwrap_or("");
     if !(first.starts_with("## ") && first.trim_end().ends_with('}') && first.contains("{#")) {
-        out.push(format!("{name}: the first line is not a `##` heading with an id"));
+        out.push(format!(
+            "{name}: the first line is not a `##` heading with an id"
+        ));
     }
     let mut fence = false;
     for line in text.lines() {
@@ -78,7 +80,9 @@ fn file_problems(name: &str, text: &str) -> Vec<String> {
             let end = target.find(')').unwrap_or(target.len());
             let t = &target[..end];
             if !(t.starts_with("https://") || t.starts_with('#')) {
-                out.push(format!("{name}: a link that is neither a full URL nor an anchor: {t}"));
+                out.push(format!(
+                    "{name}: a link that is neither a full URL nor an anchor: {t}"
+                ));
             }
             rest = &target[end..];
         }
@@ -110,7 +114,10 @@ fn signup_content_files_exist_and_are_included_in_guide() {
     // The faults, once: an include removed, a relative link, raw HTML and a fixed host.
     let page = read(GUIDE_PAGE);
     let summary = read("docs/guide/SUMMARY.md");
-    let without = page.replace("{{#include ../../crates/sigillr-web/content/signup/check.md}}", "");
+    let without = page.replace(
+        "{{#include ../../crates/sigillr-web/content/signup/check.md}}",
+        "",
+    );
     assert!(
         include_problems(&without, &summary)
             .iter()
@@ -137,21 +144,30 @@ fn signup_content_files_exist_and_are_included_in_guide() {
 #[test]
 fn signup_content_has_canonical_commands() {
     let linux = file("linux.md");
-    assert!(linux.contains(OPENSSL_MAKE), "linux.md: the make block changed");
+    assert!(
+        linux.contains(OPENSSL_MAKE),
+        "linux.md: the make block changed"
+    );
     assert!(
         linux.contains(&format!("{OPENSSL_MAKE}{OPENSSL_EXPORT}\n")),
         "linux.md: the export command changed"
     );
 
     let macos = file("macos.md");
-    assert!(macos.contains(OPENSSL_MAKE), "macos.md: the make block changed");
+    assert!(
+        macos.contains(OPENSSL_MAKE),
+        "macos.md: the make block changed"
+    );
     assert!(
         macos.contains(&format!("{OPENSSL_MAKE}{OPENSSL_EXPORT}{MACOS_FLAGS}\n")),
         "macos.md: the export command is not the canonical one plus the Keychain flags"
     );
 
     let windows = file("windows.md");
-    assert!(windows.contains(POWERSHELL), "windows.md: the PowerShell block changed");
+    assert!(
+        windows.contains(POWERSHELL),
+        "windows.md: the PowerShell block changed"
+    );
     // `chmod` does not exist in PowerShell, so the variant leaves that one line out.
     let variant = OPENSSL_MAKE
         .replace("chmod 600 sigillr-key.pem\n", "")
@@ -161,7 +177,10 @@ fn signup_content_has_canonical_commands() {
         "windows.md: the OpenSSL variant differs by more than the continuation and the missing chmod"
     );
 
-    assert!(file("check.md").contains(CURL), "check.md: the curl block changed");
+    assert!(
+        file("check.md").contains(CURL),
+        "check.md: the curl block changed"
+    );
 
     // The fault, once: one flag changed fails the check.
     let faulty = linux.replace("prime256v1", "secp256r1");
