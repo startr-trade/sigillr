@@ -362,6 +362,14 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.disable.events` (`sigillr_disable_events_total`, `{event}`): label `event` (`requested`,
+  `cancelled`, `completed`), each step of an identity's disable (FEAT-036).
+- `sigillr.disable.pending` (`sigillr_disable_pending`, gauge, `{identity}`): identities in their
+  disable window, set at each finaliser run.
+- `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`, gauge, `s`): how long the oldest
+  disable past its deadline has waited, 0 when none; set at each finaliser run.
+- `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`, `{failure}`): purges of
+  a disabled identity's private data that failed and will be retried.
 - `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
   (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
   bind by challenge (FEAT-041).

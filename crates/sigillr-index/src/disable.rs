@@ -191,11 +191,37 @@ async fn due(pool: &Pool, now: OffsetDateTime) -> Result<Vec<UserId>, IndexError
         .collect()
 }
 
+async fn backlog(
+    pool: &Pool,
+    now: OffsetDateTime,
+) -> Result<(u64, Option<OffsetDateTime>), IndexError> {
+    let c = pool.get().await?;
+    let st = c
+        .prepare_cached(
+            "SELECT count(*) AS n, min((pending_disable->>'effective_at')::timestamptz) \
+             FILTER (WHERE (pending_disable->>'effective_at')::timestamptz <= $1) AS oldest \
+             FROM identities WHERE pending_disable IS NOT NULL",
+        )
+        .await?;
+    let row = c.query_one(&st, &[&now]).await?;
+    let n: i64 = row.try_get("n")?;
+    Ok((u64::try_from(n).unwrap_or(0), row.try_get("oldest")?))
+}
+
 impl Index {
     /// Every identity whose pending disable's `effective_at` is at or before `now` (FEAT-036's
     /// completion job), ordered by user_id.
     pub async fn disable_due(&self, now: OffsetDateTime) -> Result<Vec<UserId>, IndexError> {
         due(&self.pool(), now).await
+    }
+
+    /// How many identities are in their disable window, and the earliest deadline at or
+    /// before `now` among them (`None` when none is overdue), for the completion job's gauges.
+    pub async fn disable_backlog(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<(u64, Option<OffsetDateTime>), IndexError> {
+        backlog(&self.pool(), now).await
     }
 }
 

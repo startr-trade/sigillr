@@ -37,6 +37,11 @@ type Started = (FakeTransit, tempfile::TempDir, TestServer);
 /// A server with the fake KMS (for TOTP) and `clients_yaml` as its OIDC clients file (`None`:
 /// the harness's default clients).
 async fn server_with(clients_yaml: Option<String>) -> Started {
+    server_opts(clients_yaml, Options::default()).await
+}
+
+/// [`server_with`] and `options`.
+async fn server_opts(clients_yaml: Option<String>, options: Options) -> Started {
     let kms = FakeTransit::start().await;
     let (clients, clients_file) = match clients_yaml {
         None => support::oidc::clients_file(None),
@@ -63,7 +68,7 @@ async fn server_with(clients_yaml: Option<String>) -> Started {
         ),
         ("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", "true".to_owned()),
     ];
-    let server = TestServer::start_with_env(Options::default(), &env).await;
+    let server = TestServer::start_with_env(options, &env).await;
     (kms, clients, server)
 }
 
@@ -879,4 +884,206 @@ async fn completion_retries_after_unrelated_op() {
         .expect("get")
         .expect("the intent row stays");
     assert!(row.public_done);
+}
+
+/// `POST /recover` with the new certificate `c`.
+async fn recover(c: &CertClient, user_id: &str, code: &str) -> Answer {
+    let page = c.get("/recover").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let token = csrf_for(&page.body, "/recover");
+    c.post_form(
+        "/recover",
+        &format!("csrf={token}&user_id={user_id}&factor=totp&code={code}"),
+        false,
+    )
+    .await
+}
+
+/// Requests a disable with `c` and runs the completion past the window.
+async fn disabled(server: &TestServer, c: &CertClient, user_id: &str) {
+    assert_eq!(request(c, user_id).await.status, 303);
+    server.clock.advance(WINDOW + Duration::minutes(1));
+    server.run_disable_completion().await.expect("run");
+}
+
+/// R-4: a disabled identity cannot be recovered, even with a valid TOTP code, and its user_id
+/// cannot be registered again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn disabled_identity_not_recoverable() {
+    let (_kms, _clients, server) = server().await;
+    let s1 = server.client(Some("s1"));
+    let user = sign_up(&s1, "gil-1").await;
+    let (secret, _) = enrol(&server, &s1).await;
+    disabled(&server, &s1, "gil-1").await;
+    assert_eq!(status(&server, &user), IdentityStatus::Disabled);
+
+    let head = server.head();
+    let s2 = server.client(Some("s2"));
+    let refused = recover(&s2, "gil-1", &code_at(&secret, server.clock.now())).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert!(
+        refused.body.contains("This identity is disabled"),
+        "{}",
+        refused.body
+    );
+    assert_eq!(server.head(), head);
+    assert_eq!(server.owner_of(&TestCa::fingerprint("s2")), None);
+
+    let s3 = server.client(Some("s3"));
+    let again = s3
+        .post_json("/signup", support::with_ack(json!({ "user_id": "gil-1" })))
+        .await;
+    assert_ne!(again.status, 201, "{}", again.body);
+    assert_eq!(again.error(), "user_id_taken", "{}", again.body);
+    assert_eq!(server.head(), head);
+}
+
+/// R-4: a recovery pending when the disable takes effect is void: the recovery finaliser binds
+/// nothing to the disabled identity.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn recovery_finaliser_skips_disabled_identity() {
+    let (_kms, _clients, server) = server().await;
+    let s1 = server.client(Some("s1"));
+    let user = sign_up(&s1, "gil-2").await;
+    let (secret, _) = enrol(&server, &s1).await;
+    assert_eq!(request(&s1, "gil-2").await.status, 303);
+    let s2 = server.client(Some("s2"));
+    let pending = recover(&s2, "gil-2", &code_at(&secret, server.clock.now())).await;
+    assert_eq!(pending.status, 200, "{}", pending.body);
+
+    server.clock.advance(WINDOW + Duration::minutes(2));
+    server.run_disable_completion().await.expect("run");
+    assert_eq!(status(&server, &user), IdentityStatus::Disabled);
+    let head = server.head();
+    server.run_finaliser().await.expect("finaliser");
+    assert_eq!(server.head(), head, "nothing committed");
+    assert_eq!(server.owner_of(&TestCa::fingerprint("s2")), None);
+}
+
+/// The last exported value of `name`: a counter summed over the points whose `event` is
+/// `event` (all when `None`), or a gauge.
+fn metric(
+    provider: &opentelemetry_sdk::metrics::SdkMeterProvider,
+    exporter: &opentelemetry_sdk::metrics::InMemoryMetricExporter,
+    name: &str,
+    event: Option<&str>,
+) -> u64 {
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    provider.force_flush().expect("flush");
+    let Some(last) = exporter.get_finished_metrics().expect("metrics").pop() else {
+        return 0;
+    };
+    let mut total = 0;
+    for m in last
+        .scope_metrics()
+        .flat_map(|s| s.metrics())
+        .filter(|m| m.name() == name)
+    {
+        match m.data() {
+            AggregatedMetrics::U64(MetricData::Sum(sum)) => {
+                for p in sum.data_points() {
+                    let ok = event.is_none_or(|e| {
+                        p.attributes()
+                            .any(|kv| kv.key.as_str() == "event" && kv.value.as_str() == e)
+                    });
+                    if ok {
+                        total += p.value();
+                    }
+                }
+            }
+            AggregatedMetrics::U64(MetricData::Gauge(g)) => {
+                if let Some(p) = g.data_points().last() {
+                    total = p.value();
+                }
+            }
+            _ => panic!("{name}: unexpected kind"),
+        }
+    }
+    total
+}
+
+/// R-3: each step counts in `sigillr.disable.events` and is audited with the identity and the
+/// commit; the finaliser sets the pending and overdue gauges.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn disable_events_emit_metrics_and_audit() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+    use sigillr_model::{Actor, MemoryAuditSink, Subject};
+    use sigillr_telemetry::{DISABLE_EVENTS, DISABLE_OVERDUE, DISABLE_PENDING, Metrics};
+
+    let exporter = InMemoryMetricExporter::default();
+    let reader = PeriodicReader::builder(exporter.clone())
+        .with_interval(StdDuration::from_secs(3600))
+        .build();
+    let provider = SdkMeterProvider::builder().with_reader(reader).build();
+    let audit = Arc::new(MemoryAuditSink::new());
+    let (_kms, _clients, server) = server_opts(
+        None,
+        Options {
+            metrics: Some(Metrics::new(&provider.meter("sigillr"))),
+            audit: Some(audit.clone()),
+            ..Options::default()
+        },
+    )
+    .await;
+    let events = |e| metric(&provider, &exporter, DISABLE_EVENTS, Some(e));
+    let disable_audit = || {
+        audit
+            .events()
+            .into_iter()
+            .filter(|e| e.kind.starts_with("identity.disable."))
+            .collect::<Vec<_>>()
+    };
+
+    let s1 = server.client(Some("s1"));
+    let user = sign_up(&s1, "hal-1").await;
+    assert_eq!(request(&s1, "hal-1").await.status, 303);
+    let requested_in = server.head();
+    assert_eq!(events("requested"), 1);
+    assert_eq!(cancel_with_key(&s1).await.status, 303);
+    let cancelled_in = server.head();
+    assert_eq!(events("cancelled"), 1);
+
+    server.clock.advance(COOLDOWN + Duration::minutes(1));
+    assert_eq!(request(&s1, "hal-1").await.status, 303);
+    server.run_disable_completion().await.expect("run");
+    assert_eq!(metric(&provider, &exporter, DISABLE_PENDING, None), 1);
+    assert_eq!(metric(&provider, &exporter, DISABLE_OVERDUE, None), 0);
+
+    server.clock.advance(WINDOW + Duration::minutes(1));
+    server.run_disable_completion().await.expect("run");
+    let completed_in = server.head();
+    assert_eq!(events("completed"), 1);
+    assert_eq!(events("requested"), 2);
+    assert_eq!(metric(&provider, &exporter, DISABLE_PENDING, None), 0);
+    assert_eq!(metric(&provider, &exporter, DISABLE_OVERDUE, None), 0);
+
+    let got = disable_audit();
+    let kinds: Vec<&str> = got.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            "identity.disable.requested",
+            "identity.disable.cancelled",
+            "identity.disable.requested",
+            "identity.disable.completed",
+        ]
+    );
+    assert_eq!(got[0].actor, Actor::User(user.clone()));
+    assert_eq!(got[3].actor, Actor::Service);
+    for (e, commit) in [
+        (&got[0], requested_in),
+        (&got[1], cancelled_in),
+        (&got[3], completed_in),
+    ] {
+        assert_eq!(
+            e.subjects,
+            vec![Subject::User(user.clone()), Subject::Commit(commit)],
+            "{}",
+            e.kind
+        );
+    }
 }

@@ -116,6 +116,7 @@ and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stay
 | `sigillr-capacity/SigillrSlowHashSaturated` | second-factor hashes in progress |
 | `sigillr-second-factor/KmsErrors` | a failing Transit engine |
 | `sigillr-revocation/CaStatusUnknown` | a key whose CA status cannot be fetched |
+| `sigillr-disable/DisableOverdue` | a disable past its deadline that the finaliser has not completed |
 
 Local mode reads this table: a quiet panel or rule it does not list fails the run, and so does a
 row that showed data or names no shipped panel or rule. The archtest

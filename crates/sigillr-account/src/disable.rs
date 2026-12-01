@@ -13,12 +13,13 @@
 //! succeeds, so the planners below only re-check the status and the ops head they were planned
 //! against.
 
-use sigillr_model::UserId;
+use sigillr_model::{Actor, AuditEvent, CommitId, Subject, UserId};
 use sigillr_model::{
     By, Fingerprint, IdentityRecord, IdentityStatus, KeyStatus, OpRecord, OpSeq, Revocation,
 };
 use sigillr_private::PrivateError;
 use sigillr_store::{Edit, IdentityDir, Precondition, StoreError};
+use sigillr_telemetry::DisableEvent;
 use time::{Duration, OffsetDateTime};
 
 pub use sigillr_index::disable::{
@@ -365,7 +366,7 @@ pub async fn request(
             DisableState::Disabled { .. } => {
                 return Attempt::Done(Err(DisableError::AlreadyDisabled));
             }
-            p @ DisableState::Pending { .. } => return Attempt::Done(Ok(Some(p))),
+            p @ DisableState::Pending { .. } => return Attempt::Done(Ok(Err(p))),
             DisableState::None => {}
         }
         if dir.identity.status != IdentityStatus::Active {
@@ -381,7 +382,7 @@ pub async fn request(
         })
         .await;
         match published {
-            Ok(_) => Attempt::Done(Ok(None)),
+            Ok(c) => Attempt::Done(Ok(Ok(c.commit))),
             Err(PublishError::NoticeRequired(n)) => Attempt::Done(Err(DisableError::Notice(n))),
             Err(PublishError::Store(e)) => store_attempt(e, "disable request"),
         }
@@ -389,8 +390,16 @@ pub async fn request(
     .await?;
     match committed {
         // Already pending: nothing was committed.
-        Some(p) => Ok(p),
-        None => {
+        Err(p) => Ok(p),
+        Ok(commit) => {
+            d.metrics.disable_event(DisableEvent::Requested);
+            audit(
+                d,
+                "identity.disable.requested",
+                Actor::User(user.clone()),
+                user,
+                Some(commit),
+            );
             let state = state_at_head(d, user).await?;
             if let DisableState::Pending { effective_at, .. } = &state {
                 tracing::info!(effective_at = %effective_at, "disable requested");
@@ -467,10 +476,17 @@ pub async fn cancel(d: &AccountDeps, user: &UserId, by: CancelBy<'_>) -> Result<
     {
         tracing::error!(error = %e, "a spent recovery code could not be released");
     }
-    if result.is_ok() {
-        tracing::info!(via, "disable cancelled");
-    }
-    result
+    let commit = result?;
+    tracing::info!(via, "disable cancelled");
+    d.metrics.disable_event(DisableEvent::Cancelled);
+    audit(
+        d,
+        "identity.disable.cancelled",
+        Actor::User(user.clone()),
+        user,
+        Some(commit),
+    );
+    Ok(())
 }
 
 async fn cancel_committed(
@@ -478,7 +494,7 @@ async fn cancel_committed(
     user: &UserId,
     key: Option<Fingerprint>,
     via: &'static str,
-) -> Result<(), DisableError> {
+) -> Result<CommitId, DisableError> {
     retry(|| async move {
         let dir = match head_dir(d, user).await {
             Ok(Some(dir)) => dir,
@@ -497,7 +513,7 @@ async fn cancel_committed(
             .commit_and_index(user, move |e| plan_cancel(e, seen, key.as_ref(), via))
             .await
         {
-            Ok(_) => Attempt::Done(Ok(())),
+            Ok(c) => Attempt::Done(Ok(c.commit)),
             Err(e) => store_attempt(e, "disable cancel"),
         }
     })
@@ -539,6 +555,26 @@ pub mod seam {
     }
 }
 
+/// An audit event about `user`'s disable; `commit` is the registry commit it made, if any. It
+/// names no key and no code.
+fn audit(
+    d: &AccountDeps,
+    kind: &'static str,
+    actor: Actor,
+    user: &UserId,
+    commit: Option<CommitId>,
+) {
+    let mut subjects = vec![Subject::User(user.clone())];
+    subjects.extend(commit.map(Subject::Commit));
+    d.audit.emit(AuditEvent {
+        kind,
+        at: d.clock.now(),
+        actor,
+        subjects,
+        correlation_id: None,
+    });
+}
+
 fn lock_name(user: &UserId) -> String {
     format!("disable:{}", user.as_str())
 }
@@ -578,7 +614,15 @@ pub async fn complete_public(
             .commit_and_index(user, move |e| plan_complete(e, seen, now).map(|_| ()))
             .await
         {
-            Ok(_) => {
+            Ok(c) => {
+                d.metrics.disable_event(DisableEvent::Completed);
+                audit(
+                    d,
+                    "identity.disable.completed",
+                    Actor::Service,
+                    user,
+                    Some(c.commit),
+                );
                 let revoked = dir
                     .keys
                     .iter()
@@ -670,11 +714,20 @@ pub async fn complete_purge(
     if undelivered > 0 && now < enqueued + d.cfg.disable.logout_wait {
         return Ok(CompletionStep::Waiting);
     }
-    let rows = d
-        .private
-        .delete_user(user)
-        .await
-        .map_err(DisableError::Private)?;
+    let rows = match d.private.delete_user(user).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            d.metrics.disable_purge_failure();
+            audit(
+                d,
+                "identity.disable.purge_failed",
+                Actor::Service,
+                user,
+                None,
+            );
+            return Err(DisableError::Private(e));
+        }
+    };
     tracing::info!(rows, undelivered, "disable complete: private data deleted");
     Ok(CompletionStep::Done)
 }
@@ -725,6 +778,15 @@ pub async fn complete_due(d: &AccountDeps) -> Result<usize, DisableError> {
             Ok(step) => tracing::debug!(?step, "disable not completed in this run"),
             Err(e) => tracing::warn!(error = %e, "disable not completed; retried next run"),
         }
+    }
+    match d.index.disable_backlog(now).await {
+        Ok((pending, oldest)) => {
+            let overdue = oldest.map_or(0, |at| {
+                u64::try_from((now - at).whole_seconds()).unwrap_or(0)
+            });
+            d.metrics.disable_backlog(pending, overdue);
+        }
+        Err(e) => tracing::warn!(error = %e, "disable gauges not set"),
     }
     Ok(done)
 }
