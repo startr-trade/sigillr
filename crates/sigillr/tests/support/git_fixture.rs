@@ -176,6 +176,44 @@ impl GitFixture {
             .expect("bind");
     }
 
+    /// Parks `user` at `at` as FTR-022's park job does: every key `lapsed`, its binding ending at
+    /// `end`; the tombstone keeps each key's public key (FTR-022 T17).
+    pub fn park(&self, user: &str, end: OffsetDateTime, at: OffsetDateTime) {
+        self.tr
+            .registry()
+            .commit(&uid(user), at, move |ed| {
+                let r = ed.identity().cloned().expect("identity");
+                let keys = ed
+                    .keys()
+                    .map(|k| sigillr_model::ParkedKey {
+                        fingerprint: k.fingerprint,
+                        key_type: k.key_type,
+                        usage: k.usage,
+                        algorithm: k.algorithm.clone(),
+                        public_key: k.public_key.clone(),
+                        not_before: k.not_before,
+                        not_after: k.not_after,
+                        binding_until: Some(end),
+                        issuer: k.issuer.clone(),
+                        status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                        revoked: None,
+                    })
+                    .collect();
+                ed.park(sigillr_model::ParkedRecord {
+                    user_id: r.user_id,
+                    kind: r.kind,
+                    proofing: r.proofing,
+                    parked_at: at,
+                    no_valid_key_since: end,
+                    parked_from: ed.snapshot().commit,
+                    last_op: sigillr_model::OpSeq::FIRST,
+                    keys,
+                })
+                .map(|_| ())
+            })
+            .expect("park");
+    }
+
     /// Revokes `key` of `user` at `at` with the literal `reason`.
     pub fn revoke(&self, user: &str, key: &SshKey, by: By, reason: &str, at: OffsetDateTime) {
         self.tr

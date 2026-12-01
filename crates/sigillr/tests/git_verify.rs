@@ -132,6 +132,56 @@ fn signature_after_revocation_fails() {
     }
 }
 
+/// FTR-022 T17 with T13: a parked identity's SSH key is exported from its tombstone, public key
+/// included, ending at its binding end T and not listed revoked; git passes alice's commit dated
+/// T-1h and fails one dated T+1h.
+#[test]
+fn export_lists_parked_identity_key_with_its_end() {
+    if !tools() {
+        return;
+    }
+    let t = now() - Duration::minutes(10);
+    let mut f = GitFixture::new(t - Duration::hours(3));
+    f.register("alice");
+    let ka = f.keygen("ka", ED);
+    f.bind("alice", &ka);
+    f.park("alice", t, t + Duration::minutes(1));
+    let server = f.serve();
+
+    let out = f.home().join("allowed");
+    let o = f.export(&server.url, &["alice"], &out);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let revoked = f.home().join("allowed.revoked");
+    assert_eq!(read(&revoked), "");
+    let text = read(&out);
+    assert!(
+        text.contains("\n# alice (parked, self-asserted)\n"),
+        "{text}"
+    );
+    let t = t.to_offset(time::UtcOffset::UTC);
+    let stamp = format!(
+        "{:04}{:02}{:02}{:02}{:02}{:02}Z",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    );
+    assert!(
+        text.contains(&format!("valid-before=\"{stamp}\" {}", ka.public)),
+        "{text}"
+    );
+
+    let repo = f.repo("r", "sha1");
+    let before = f.commit(&repo, Some(&ka), t - Duration::hours(1), "before");
+    let after = f.commit(&repo, Some(&ka), t + Duration::hours(1), "after");
+    let (code, err) = f.verify(&repo, &before, &out, Some(&revoked));
+    assert_eq!(code, 0, "before T: {err}");
+    let (code, err) = f.verify(&repo, &after, &out, Some(&revoked));
+    assert_ne!(code, 0, "after T: {err}");
+}
+
 /// A key revoked as `key_compromise` at T: with both settings git fails commits dated T-1h and T+1h;
 /// with only the allowed-signers file T-1h passes (so the revocation file refuses it); git's message
 /// for the listed key is `Could not verify signature.`; a configured but missing revocation file only
