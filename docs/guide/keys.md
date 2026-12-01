@@ -95,13 +95,16 @@ The answer holds `binding_until` and `confirmed`. `GET /v1/me/keys` lists each k
 
 ## Your account at a glance
 
-The account page, `/me`, opens with four tiles. Each shows its state in words and with an icon:
+The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
+shows its state in words and with an icon:
 In order, Due soon, Needs action or None.
 
 | Tile | What it says | What fixes it |
 |---|---|---|
 | Two-factor | Whether a second factor is set up | Set up two-factor |
 | Certificate | When your latest login certificate ends; due soon within 60 days | Add a key from a new certificate |
+| Key confirmation | When the next key binding ends, or which key has lapsed, in the same sentences as the key list | See your keys, and log in with that certificate |
+| Parking | While no key is valid, the date the identity would be parked | Add a key |
 | Bound keys | How many login and signing keys are bound | Add a key |
 | Authorised services | How many services can log you in | Review them, and revoke any you no longer use |
 
