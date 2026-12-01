@@ -1032,7 +1032,7 @@ mod tests {
     /// Writes a blob of `n` bytes no commit refers to; its id.
     fn unreferenced_blob(cfg: &RegistryConfig, seed: u64, n: usize) -> ObjectId {
         let repo = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
-        let mut x = seed | 1;
+        let mut x = seed.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let data: Vec<u8> = (0..n)
             .map(|_| {
                 x ^= x << 13;
