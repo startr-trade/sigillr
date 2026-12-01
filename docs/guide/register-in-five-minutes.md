@@ -65,7 +65,12 @@ See [What you publish is permanent](permanence.md) for what the notice says, and
 
 ## 4. Check your account
 
-Open `/me` on the same address. It lists your user_id and your key's status.
+Open `/me` on the same address. It lists your user_id and your key's status. At its top,
+"At a glance" shows four tiles: two-factor, certificate, bound keys and authorised services. Each
+says in words whether it is in order, due soon or needs action, and links to what fixes it.
+
+The site follows your system's light or dark setting. The System, Light and Dark buttons in the
+header override it; the choice stays in your browser and is never sent.
 
 ![The account page listing your user_id and your key with its status](images/screens/account-1280.png)
 

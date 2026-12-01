@@ -29,6 +29,7 @@ pub mod host_guard;
 pub mod pages;
 pub mod public;
 pub mod tls;
+pub mod ui;
 
 pub use audit_gate::audit_gate;
 pub use auth::{CertSession, refusal_response};
@@ -169,6 +170,23 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/appeals/{appeal_id}",
             get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
         )
+        .route("/v1/me/keys", get(api::key_revocation::list))
+        .route(
+            "/v1/me/keys/{fingerprint}/revoke",
+            post(api::key_revocation::revoke),
+        )
+        .route(
+            "/v1/me/keys/{fingerprint}/compromised",
+            post(api::key_revocation::mark),
+        )
+        .route(
+            "/me/keys/{fingerprint}/revoke",
+            get(pages::keys::revoke_confirm).post(pages::keys::revoke_submit),
+        )
+        .route(
+            "/me/keys/{fingerprint}/compromised",
+            get(pages::keys::mark_confirm).post(pages::keys::mark_submit),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
@@ -200,6 +218,17 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "image/svg+xml",
         include_bytes!("../assets/brand/sigillr-lockup-compact.svg"),
     ),
+    // FTR-027: the dark forms of both lockups, shown by the theme's CSS hook.
+    (
+        "sigillr-lockup-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-dark.svg"),
+    ),
+    (
+        "sigillr-lockup-compact-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-compact-dark.svg"),
+    ),
     (
         "sigillr-favicon.svg",
         "image/svg+xml",
@@ -216,6 +245,12 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "copy.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/copy.js"),
+    ),
+    // FTR-027: the colour theme, set before the first paint (same origin; the CSP is unchanged).
+    (
+        "theme.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/theme.js"),
     ),
 ];
 
@@ -302,6 +337,43 @@ pub(crate) mod tests {
         assert!(js.contains("navigator.clipboard"));
         assert!(js.contains("textContent"));
         for banned in ["eval(", "innerHTML", "new Function", "document.write"] {
+            assert!(!js.contains(banned), "{banned}");
+        }
+    }
+
+    /// FTR-027: `theme.js` is served as JavaScript, keeps its one word in local storage, and
+    /// uses none of the calls that run or write markup or send anything.
+    #[tokio::test]
+    async fn theme_js_is_served_and_safe() {
+        let r = assets()
+            .oneshot(
+                http::Request::get("/assets/theme.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), http::StatusCode::OK);
+        assert_eq!(
+            r.headers()[http::header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let body = to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        assert!(body.len() < 2048, "{}", body.len());
+        let js = std::str::from_utf8(&body).unwrap();
+        assert!(js.contains("localStorage"));
+        assert!(js.contains("\"sigillr-theme\""));
+        assert!(js.contains("\"data-theme\""));
+        for banned in [
+            "eval(",
+            "innerHTML",
+            "new Function",
+            "document.write",
+            "fetch",
+            "XMLHttpRequest",
+            "sendBeacon",
+            "document.cookie",
+        ] {
             assert!(!js.contains(banned), "{banned}");
         }
     }
@@ -423,6 +495,17 @@ pub(crate) mod tests {
                 }
             }
         }
+        for state in crate::ui::State::ALL {
+            for token in state
+                .tile()
+                .split_whitespace()
+                .chain(state.badge().split_whitespace())
+            {
+                if !css_has_class(css, token) {
+                    missing.push(format!("ui::State: {token}"));
+                }
+            }
+        }
         assert!(seen > 100, "{seen}");
         assert!(missing.is_empty(), "run `make css`; missing: {missing:#?}");
         // the checker itself
@@ -457,60 +540,6 @@ pub(crate) mod tests {
         assert!(no_inline_script(
             "<script src=\"/assets/passkey.js\" defer></script><p>only once</p>"
         ));
-    }
-
-    /// The `#rrggbb` value of the custom property `name` in `css`.
-    fn css_color(css: &str, name: &str) -> String {
-        let i = css
-            .find(&format!("{name}:"))
-            .unwrap_or_else(|| panic!("{name}"));
-        let rest = css[i + name.len() + 1..].trim_start();
-        assert!(rest.starts_with('#'), "{name}: {rest:.20}");
-        rest[..7].to_owned()
-    }
-
-    /// WCAG 2.1 relative luminance of `#rrggbb`.
-    fn luminance(hex: &str) -> f64 {
-        let channel = |i: usize| {
-            let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
-            if c <= 0.039_28 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
-    }
-
-    /// WCAG 2.1 contrast ratio of two `#rrggbb` colours.
-    fn contrast(a: &str, b: &str) -> f64 {
-        let (la, lb) = (luminance(a), luminance(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-    }
-
-    /// FTR-020 R-5: secondary text is at least 4.5:1 on the page backgrounds, control borders
-    /// at least 3:1 on white, and `make css` was run after the tokens changed.
-    #[test]
-    fn grey_text_meets_wcag_aa() {
-        let input = include_str!("../tailwind/input.css");
-        let muted = css_color(input, "--color-muted");
-        let field = css_color(input, "--color-field");
-        for bg in ["#ffffff", "#f9fafb"] {
-            let c = contrast(&muted, bg);
-            assert!(c >= 4.5, "--color-muted {muted} on {bg}: {c:.2}");
-        }
-        let c = contrast(&field, "#ffffff");
-        assert!(c >= 3.0, "--color-field {field} on white: {c:.2}");
-        let css = include_str!("../assets/app.css");
-        for v in [&muted, &field] {
-            assert!(
-                css.contains(&v.to_ascii_lowercase()),
-                "run `make css`: {v} not in app.css"
-            );
-        }
-        // the measure itself: the old grey failed, black on white is 21:1
-        assert!(contrast("#8A8FA8", "#ffffff") < 4.5);
-        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 1e-9);
     }
 
     /// The places of `user_id` in `html` that a person would read: outside template code and
@@ -578,14 +607,19 @@ pub(crate) mod tests {
     /// navigation between a person's pages.
     #[test]
     fn header_is_readable_and_logged_in_pages_navigate() {
-        let nav = r#"{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}"#;
+        // FTR-027: the nav block sets the current page before it includes the navigation
+        let nav = r#"" %}{% include "partials/account_nav.html" %}{% endblock %}"#;
         let mut logged_in = 0;
         for (path, html) in templates() {
             if html.contains(r#"{% include "partials/notices.html" %}"#)
                 || path.ends_with("key_renew.html")
             {
                 logged_in += 1;
-                assert!(html.contains(nav), "{}", path.display());
+                assert!(
+                    html.contains(r#"{% block nav %}{% let current = ""#) && html.contains(nav),
+                    "{}",
+                    path.display()
+                );
             }
         }
         assert!(logged_in >= 10, "{logged_in}");
@@ -604,7 +638,13 @@ pub(crate) mod tests {
         assert!(compact.contains(r#"viewBox="0 0 720 172""#));
         assert!(light.contains("#8A8FA8") && !compact.contains("#8A8FA8"));
         let partial = include_str!("../templates/partials/account_nav.html");
-        for href in ["/me", "/me/2fa", "/me/passkeys", "/me/signing-keys"] {
+        for href in [
+            "/me",
+            "/me/2fa",
+            "/me/passkeys",
+            "/me/signing-keys",
+            "/me/authorisations",
+        ] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
         }
     }

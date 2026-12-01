@@ -5,8 +5,9 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
+use sigillr_account::key_revocation::{REASON_USER, key_status};
 use sigillr_account::{LoggedIn, LoginNotice, Refusal};
-use sigillr_model::{EffectiveKeyStatus, Issuer};
+use sigillr_model::{EffectiveKeyStatus, Issuer, KeyStatus};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -14,6 +15,7 @@ use time::macros::format_description;
 use crate::AppState;
 use crate::auth::refusal_response;
 use crate::csrf;
+use crate::pages::dashboard::{self, DashboardInputs, Tile};
 use crate::pages::keys::{FORM_CONFIRM, FORM_OPEN, session_of};
 use crate::pages::notice::{self, NoticeView};
 use crate::pages::page;
@@ -28,6 +30,10 @@ pub(crate) struct KeyRow {
     pub(crate) not_after: String,
     pub(crate) status: &'static str,
     pub(crate) this_one: bool,
+    /// The revoke page, unless the key is revoked (FEAT-030).
+    pub(crate) revoke_href: Option<String>,
+    /// The mark-as-compromised page, when the key is revoked as no longer used (FEAT-030).
+    pub(crate) mark_href: Option<String>,
 }
 
 /// A claimed key ticket waiting for this identity's confirmation.
@@ -45,8 +51,9 @@ struct MePage {
     claims: Vec<ClaimRow>,
     open_csrf: String,
     confirm_csrf: String,
-    /// The banner offering two-factor enrolment (FEAT-032).
-    second_factor_missing: bool,
+    /// The "At a glance" tiles, attention first (FTR-027); the two-factor tile offers
+    /// enrolment (FEAT-032).
+    tiles: Vec<Tile>,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
     /// The renewal notice (FTR-011): the presented certificate's new end of validity.
@@ -57,6 +64,16 @@ struct MePage {
     permanence_line: &'static str,
     /// The identity's public page (FTR-019): how others see it.
     public_page: String,
+}
+
+/// The word `/me` and `GET /v1/me/keys` show for a key's status (FEAT-030).
+pub(crate) fn status_word(s: EffectiveKeyStatus) -> &'static str {
+    match s {
+        EffectiveKeyStatus::Active => "active",
+        EffectiveKeyStatus::Revoked => "revoked",
+        EffectiveKeyStatus::Expired => "expired",
+        EffectiveKeyStatus::NotYetValid => "not yet valid",
+    }
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -107,6 +124,26 @@ pub(crate) async fn render(
             return refusal_response(&Refusal::Unavailable, false);
         }
     };
+    // FTR-027: only the count of live grants is kept, for the services tile
+    let live_grants = match st
+        .account
+        .private
+        .grants()
+        .list_for_user(&who.user_id)
+        .await
+    {
+        Ok(grants) => Some(grants.iter().filter(|g| g.is_live(now)).count()),
+        Err(e) => {
+            tracing::warn!(error = %e, "private store unavailable: /me services tile");
+            None
+        }
+    };
+    let tiles = dashboard::build(&DashboardInputs {
+        keys: &answer.keys,
+        live_grants,
+        second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+        now,
+    });
     let session = session_of(who);
     let keys = answer
         .keys
@@ -120,13 +157,15 @@ pub(crate) async fn render(
             },
             not_before: day(k.not_before),
             not_after: k.not_after.map(day).unwrap_or_default(),
-            status: match k.effective_status(now) {
-                EffectiveKeyStatus::Active => "active",
-                EffectiveKeyStatus::Revoked => "revoked",
-                EffectiveKeyStatus::Expired => "expired",
-                EffectiveKeyStatus::NotYetValid => "not yet valid",
-            },
+            status: status_word(key_status(k, now)),
             this_one: k.fingerprint == who.key_fingerprint,
+            revoke_href: (k.status != KeyStatus::Revoked)
+                .then(|| format!("/me/keys/{}/revoke", k.fingerprint)),
+            mark_href: k
+                .revoked
+                .as_ref()
+                .filter(|r| k.status == KeyStatus::Revoked && r.reason == REASON_USER)
+                .map(|_| format!("/me/keys/{}/compromised", k.fingerprint)),
         })
         .collect();
     let record = &answer.identity.record;
@@ -144,7 +183,7 @@ pub(crate) async fn render(
             claims,
             open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
-            second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+            tiles,
             recovery: crate::pages::recover::notice(st, who),
             renewal: who.notices.iter().find_map(|n| match n {
                 LoginNotice::RenewalAvailable(o) => Some(day(o.presented_not_after)),

@@ -8,25 +8,30 @@ use sigillr_api::answer::{
 use time::OffsetDateTime;
 use time::macros::format_description;
 
-/// How a key's status badge looks, besides its word: never colour alone.
+/// How a key's status badge looks, besides its word: never colour alone (an icon too).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
-    /// Active: a grey border.
+    /// Active: in order.
     Plain,
-    /// Expired, not yet valid or on hold: an amber border.
+    /// Expired, not yet valid or on hold: due soon.
     Warn,
-    /// Revoked: a red border.
+    /// Revoked: needs action.
     Danger,
 }
 
 impl Tone {
+    /// The state the badge shows.
+    pub(crate) fn state(self) -> crate::ui::State {
+        match self {
+            Tone::Plain => crate::ui::State::Ok,
+            Tone::Warn => crate::ui::State::DueSoon,
+            Tone::Danger => crate::ui::State::NeedsAction,
+        }
+    }
+
     /// The badge's classes.
     pub(crate) fn badge(self) -> &'static str {
-        match self {
-            Tone::Plain => "rounded-full border border-gray-300 px-2 text-sm",
-            Tone::Warn => "rounded-full border-2 border-amber-600 px-2 text-sm font-semibold",
-            Tone::Danger => "rounded-full border-2 border-red-700 px-2 text-sm font-semibold",
-        }
+        self.state().badge()
     }
 }
 
@@ -85,6 +90,8 @@ pub(crate) struct KeyCard {
     pub(crate) status: &'static str,
     /// The badge's classes.
     pub(crate) badge: &'static str,
+    /// The badge's icon: the state's inline SVG, a compile-time constant.
+    pub(crate) badge_icon: &'static str,
     /// `Valid from … until …` or `Valid from …, no end`.
     pub(crate) validity: String,
     /// `Self-signed` or `Issued by <dn>`.
@@ -115,6 +122,7 @@ impl KeyCard {
             algorithm: None,
             status,
             badge: tone.badge(),
+            badge_icon: tone.state().icon(),
             validity: match k.not_after {
                 Some(end) => format!("Valid from {} until {}", day(k.not_before), day(end)),
                 None => format!("Valid from {}, no end", day(k.not_before)),
@@ -282,9 +290,9 @@ mod tests {
         for (status, ca, word, tone) in cases {
             assert_eq!(key_status(status, ca), (word, tone), "{status:?} {ca:?}");
         }
-        assert!(Tone::Danger.badge().contains("border-red-700"));
-        assert!(Tone::Warn.badge().contains("border-amber-600"));
-        assert!(Tone::Plain.badge().contains("border-gray-300"));
+        assert!(Tone::Danger.badge().contains("ui-badge-danger"));
+        assert!(Tone::Warn.badge().contains("ui-badge-warn"));
+        assert!(Tone::Plain.badge().contains("ui-badge-ok"));
 
         // a revoked key keeps its card, with the revocation in words
         let at = time::macros::datetime!(2026-05-01 10:00 UTC);

@@ -2,7 +2,6 @@
   "words": [
     "organisation",
     "organisations",
-    "sigstore",
     "directory",
     "gpg",
     "nip"
@@ -12,8 +11,7 @@
     "provisional identit",
     "provisional registration",
     "provisional sign-up",
-    "gpg key",
-    "sigstore identit"
+    "gpg key"
   ],
   "plan_pages": [
     "comparison.md",

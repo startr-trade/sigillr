@@ -19,6 +19,8 @@ service Lookup {
   rpc GetKey(GetKeyRequest) returns (KeyLookup);
   // Look up an identity by user_id, folded to lower case.
   rpc GetIdentity(GetIdentityRequest) returns (IdentityLookup);
+  // Resolve a Sigstore signing certificate (PEM) to the identity it names, and its status now.
+  rpc ResolveSigstore(ResolveSigstoreRequest) returns (ResolveSigstoreReply);
 }
 
 message GetKeyRequest {
@@ -169,4 +171,20 @@ message MirrorFreshness {
   bool stale = 3;
   // The mirror's staleness limit, in seconds.
   uint64 stale_after_seconds = 4;
+}
+
+// The request of ResolveSigstore: one PEM signing certificate.
+message ResolveSigstoreRequest {
+  string certificate = 1;
+}
+
+// The answer of ResolveSigstore, as the REST answer.
+message ResolveSigstoreReply {
+  string user_id = 1;
+  string status = 2;
+  string proofing = 3;
+  string issuer = 4;
+  google.protobuf.Timestamp not_before = 5;
+  google.protobuf.Timestamp not_after = 6;
+  string registry_commit = 7;
 }

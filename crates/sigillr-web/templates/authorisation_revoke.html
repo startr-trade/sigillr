@@ -1,8 +1,10 @@
 {% extends "layout.html" %}
 {% block title %}Revoke access for {{ row.client_name }}{% endblock %}
+{% block nav %}{% let current = "services" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Revoke access for {{ row.client_name }}</h1>
-<div class="mt-4 rounded-md border border-gray-300 px-4 py-3">
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Revoke access for {{ row.client_name }}</h1>
+<div class="ui-card mt-4">
 <p><strong>{{ row.client_name }}</strong>{% if !row.redirect_host.is_empty() %} (<code class="font-mono">{{ row.redirect_host }}</code>){% endif %} can no longer renew its access to your Sigillr identity once you revoke it:</p>
 <ul class="mt-2 list-disc pl-6">
 <li>its refresh tokens end now;</li>
@@ -11,9 +13,9 @@
 <li>it asks for your consent again the next time you sign in to it.</li>
 </ul>
 </div>
-<form method="post" action="{{ action }}" class="mt-6 space-y-4">
+<form method="post" action="{{ action }}" class="mt-6 flex flex-wrap items-center gap-3">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Revoke access for {{ row.client_name }}</button>
-<a class="ml-2 text-seal underline" href="/me/authorisations">Cancel</a>
+<button type="submit" class="ui-btn-danger">Revoke access for {{ row.client_name }}</button>
+<a class="ui-btn-secondary" href="/me/authorisations">Cancel</a>
 </form>
 {% endblock %}

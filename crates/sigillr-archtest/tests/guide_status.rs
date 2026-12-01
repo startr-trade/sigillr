@@ -36,6 +36,8 @@ const HOST_PAGES: &[&str] = &[
     // DOC-006's page names the instance in its copyable README paragraph and its sync commands.
     "use-sigillr-in-your-project.md",
     "README.md",
+    // FEAT-043's page shows the public instance's Fulcio entry and cosign commands.
+    "sigstore.md",
     // FEAT-042: the did:web example resolves the public instance's DID.
     "interoperability.md",
     // FTR-005: the git commit check sets the public instance with git config.
