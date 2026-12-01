@@ -7,6 +7,7 @@
 //! Nothing here logs what was looked up: the handlers log nothing, and the request span holds
 //! the route template only.
 
+pub(crate) mod directory;
 pub(crate) mod orgs;
 pub(crate) mod view;
 
@@ -46,6 +47,15 @@ pub struct PublicState {
 
 /// The public pages' routes, with the trace layer (route template only) and [`public_headers`].
 pub fn public_page_routes(state: PublicState) -> Router {
+    // FEAT-047: the directory's pages, behind the directory's rate limit (the icons are not).
+    let directory_pages = Router::new()
+        .route("/directory", get(directory::directory))
+        .route("/tags/{tag}", get(directory::tag))
+        .route("/search", get(directory::search_page))
+        .layer(sigillr_api::ratelimit::layer(
+            state.api.limiter.clone(),
+            sigillr_api::ratelimit::Class::Directory,
+        ));
     Router::new()
         .route("/", get(home))
         .route("/lookup", get(lookup))
@@ -53,6 +63,7 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/key/{fingerprint}", get(key))
         .route("/o/{org}", get(orgs::org))
         .route("/assets/{name}", get(asset))
+        .merge(directory_pages)
         .layer(middleware::from_fn(public_headers))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {

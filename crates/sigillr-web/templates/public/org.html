@@ -15,7 +15,7 @@
 <tbody>
 {% for m in members %}
 <tr data-member>
-<td><a class="ui-link font-mono" href="{{ m.href }}">{{ m.user_id }}</a></td>
+<td><img src="/icons/v1/{{ m.user_id }}.svg" width="24" height="24" alt=""> <a class="ui-link font-mono" href="{{ m.href }}">{{ m.user_id }}</a></td>
 <td>{% if m.admin %}<span class="ui-badge-neutral">admin</span>{% else %}member{% endif %}</td>
 <td>{{ m.since }}</td>
 </tr>
