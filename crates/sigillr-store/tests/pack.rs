@@ -369,6 +369,7 @@ fn pack_stores_path_deltas() {
             newer.insert(name, id);
         }
     }
+    let root = repo.find_commit(head).unwrap().tree_id().unwrap().detach();
     let identities = repo
         .find_tree(root)
         .unwrap()

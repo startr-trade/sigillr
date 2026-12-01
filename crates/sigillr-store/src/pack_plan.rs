@@ -46,8 +46,10 @@ pub(crate) struct PlanOptions {
     pub corrupt: Corrupt,
 }
 
-/// A fault the planner injects into each delta after its own check (a test seam).
+/// A fault the planner injects into each delta after its own check (a test seam: only unit
+/// tests set the faults).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Corrupt {
     No,
     FlipLastByte,
