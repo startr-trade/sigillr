@@ -361,7 +361,12 @@ pub fn run(opts: MirrorOptions) -> ExitCode {
                 return ExitCode::from(crate::cli::EXIT_CONFIG);
             }
         };
-        let code = match serve_mirror(&opts, exporter.metrics.clone()).await {
+        let code = match serve_mirror(
+            &opts,
+            exporter.metrics.clone().unwrap_or_else(Metrics::noop),
+        )
+        .await
+        {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");

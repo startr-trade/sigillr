@@ -45,7 +45,10 @@ fn main() {
             .register(register_request(i, now), now)
             .expect("register");
     }
-    println!("registry of {n} identities built in {:?}", started.elapsed());
+    println!(
+        "registry of {n} identities built in {:?}",
+        started.elapsed()
+    );
     let reader = tr.registry().reader().clone();
     let app = sigillr::mirror::router(ApiState::new(
         Arc::new(SnapshotSource::for_tests(
