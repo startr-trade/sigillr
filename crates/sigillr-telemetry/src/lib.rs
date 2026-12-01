@@ -6,6 +6,7 @@
 
 pub mod labels;
 mod metrics;
+mod progress;
 
 pub use labels::CommitResult;
 pub use labels::{
@@ -15,6 +16,7 @@ pub use labels::{
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::REGISTRY_PACK_OBJECTS;
+pub use progress::{PULSE_MAX, Progress, ProgressSnapshot, Pulse, StartPhase};
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
