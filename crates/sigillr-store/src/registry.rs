@@ -648,6 +648,7 @@ impl Registry {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: now, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })

@@ -134,6 +134,7 @@ impl Env {
             issuer: key.issuer,
             status: KeyStatus::Active,
             bound,
+            binding_until: None,
             revoked: None,
             subkeys: key.subkeys,
         })
@@ -156,6 +157,7 @@ impl Env {
             issuer: Issuer::SelfSigned,
             status: KeyStatus::Active,
             bound,
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         })

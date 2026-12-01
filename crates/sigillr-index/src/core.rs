@@ -222,6 +222,7 @@ pub(crate) fn key_from_row(row: &Row) -> Result<(UserId, KeyRecord), IndexError>
             at: row.try_get("k_bound_at")?,
             op: op_from_db(row.try_get("k_bound_op")?)?,
         },
+        binding_until: None,
         revoked: revoked.map(from_json).transpose()?,
         subkeys: subkeys
             .into_iter()

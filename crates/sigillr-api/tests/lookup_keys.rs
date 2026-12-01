@@ -123,6 +123,7 @@ async fn lookup_resolves_ssh_keys() {
                 issuer: Issuer::SelfSigned,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: Vec::new(),
             })

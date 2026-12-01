@@ -41,6 +41,7 @@ pub(crate) fn key_status(status: KeyStatus, ca: Option<CaStatus>) -> (&'static s
     match (status, ca) {
         (KeyStatus::Revoked, _) => ("Revoked", Tone::Danger),
         (KeyStatus::Expired, _) => ("Expired", Tone::Warn),
+        (KeyStatus::Lapsed, _) => ("Lapsed", Tone::Warn),
         (KeyStatus::Suspended, _)
         | (KeyStatus::Active | KeyStatus::NotYetValid, Some(CaStatus::Held)) => {
             ("On hold", Tone::Warn)

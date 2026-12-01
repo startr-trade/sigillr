@@ -135,7 +135,7 @@ fn certificate(i: &DashboardInputs<'_>) -> Tile {
         .keys
         .iter()
         .filter(login)
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Active)
         .collect();
     // the latest end among the active login keys; a key without an end never ends
     let latest = if active.iter().any(|k| k.not_after.is_none()) {
@@ -174,7 +174,7 @@ fn certificate(i: &DashboardInputs<'_>) -> Tile {
         .keys
         .iter()
         .filter(login)
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Expired)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Expired)
     {
         if !detail.is_empty() {
             detail.push(' ');
@@ -199,7 +199,7 @@ fn bound_keys(i: &DashboardInputs<'_>) -> Tile {
     let active: Vec<&KeyRecord> = i
         .keys
         .iter()
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Active)
         .collect();
     let login = active.iter().filter(|k| k.usage == KeyUsage::Login).count();
     let signing = active.len() - login;
@@ -296,6 +296,7 @@ mod tests {
                 at: NOW - Duration::days(400),
                 op: OpSeq::FIRST,
             },
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         }

@@ -146,6 +146,7 @@ async fn client_wire_round_trips_api_answers() {
                 issuer: gpg.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: gpg.subkeys,
             })

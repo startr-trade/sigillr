@@ -98,7 +98,7 @@ pub enum KeyRevokeError {
 /// The one status rule of a key for the account pages, the list route and
 /// [`plan_user_revoke`].
 pub fn key_status(k: &KeyRecord, now: OffsetDateTime) -> EffectiveKeyStatus {
-    k.effective_status(now)
+    k.effective_status(now, None)
 }
 
 /// Checks a revoke before anything is written: `NotYours` if `key` is not among `keys`,

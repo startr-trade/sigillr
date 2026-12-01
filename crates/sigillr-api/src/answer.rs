@@ -65,11 +65,15 @@ pub enum KeyStatus {
     /// The issuing CA has put the certificate on hold (FTR-013): not usable while the hold
     /// lasts, and not final. Nothing about a hold is in the registry.
     Suspended,
+    /// The binding's end has passed while the certificate is still valid: not valid until its
+    /// owner confirms it by logging in (FTR-022).
+    Lapsed,
 }
 
 impl KeyStatus {
     /// The status once a CA-issued key's suspension is known: a suspended key is `suspended`
-    /// unless it is revoked or expired (revoked, expired, suspended, not yet valid, active).
+    /// unless it is revoked, expired or lapsed (revoked, expired, lapsed, suspended, not yet valid,
+    /// active).
     pub fn with_suspension(self, suspended: bool) -> KeyStatus {
         match self {
             KeyStatus::Active | KeyStatus::NotYetValid if suspended => KeyStatus::Suspended,
@@ -813,6 +817,7 @@ fn status(s: EffectiveKeyStatus) -> KeyStatus {
         EffectiveKeyStatus::NotYetValid => KeyStatus::NotYetValid,
         EffectiveKeyStatus::Expired => KeyStatus::Expired,
         EffectiveKeyStatus::Revoked => KeyStatus::Revoked,
+        EffectiveKeyStatus::Lapsed => KeyStatus::Lapsed,
     }
 }
 
@@ -874,7 +879,7 @@ impl Key {
             fingerprint: k.fingerprint.to_string(),
             key_type: key_type(k.key_type),
             usage: usage(k.usage),
-            status: status(k.effective_status(now)),
+            status: status(k.effective_status(now, None)),
             not_before: k.not_before,
             not_after: k.not_after,
             revoked: k.revoked.as_ref().map(|r| Revocation {
@@ -970,6 +975,7 @@ mod tests {
         );
         assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
         assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
+        assert_eq!(KeyStatus::Lapsed.with_suspension(true), KeyStatus::Lapsed);
         assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
         assert_eq!(
             KeyStatus::NotYetValid.with_suspension(false),

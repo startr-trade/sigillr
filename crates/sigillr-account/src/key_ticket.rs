@@ -180,6 +180,7 @@ impl StoredKey {
             },
             status: KeyStatus::Active,
             bound: Bound { at, op },
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         })

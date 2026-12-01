@@ -332,6 +332,7 @@ async fn edit_survives_unrelated_op_between_get_and_post() {
             issuer: key.issuer,
             status: KeyStatus::Active,
             bound: Bound { at, op: seq },
+            binding_until: None,
             revoked: None,
             subkeys: key.subkeys,
         })

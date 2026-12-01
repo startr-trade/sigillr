@@ -155,11 +155,12 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             fingerprint: k.fingerprint.to_string(),
             algorithm: k.algorithm.clone(),
             bound: day(k.bound.at),
-            status: match k.effective_status(now) {
+            status: match k.effective_status(now, None) {
                 EffectiveKeyStatus::Active => "active",
                 EffectiveKeyStatus::Revoked => "revoked",
                 EffectiveKeyStatus::Expired => "expired",
                 EffectiveKeyStatus::NotYetValid => "not yet valid",
+                EffectiveKeyStatus::Lapsed => "lapsed",
             },
         })
         .collect();

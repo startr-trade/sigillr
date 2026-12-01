@@ -81,6 +81,7 @@ fn setup(rt: &tokio::runtime::Runtime) -> Fixture {
                     issuer: key.issuer,
                     status: KeyStatus::Active,
                     bound: Bound { at: now, op: seq },
+                    binding_until: None,
                     revoked: None,
                     subkeys: key.subkeys,
                 })

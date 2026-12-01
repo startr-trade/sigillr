@@ -619,6 +619,7 @@ mod tests {
                     at: now,
                     op: OpSeq::FIRST,
                 },
+                binding_until: None,
                 revoked: None,
                 subkeys: vec![],
             },

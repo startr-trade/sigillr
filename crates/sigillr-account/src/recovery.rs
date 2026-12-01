@@ -295,6 +295,7 @@ fn key_record_of(new_key: &Mapping, at: OffsetDateTime, op: OpSeq) -> Option<Key
         },
         status: KeyStatus::Active,
         bound: Bound { at, op },
+        binding_until: None,
         revoked: None,
         subkeys: Vec::new(),
     })

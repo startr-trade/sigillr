@@ -133,6 +133,7 @@ async fn bind(e: &Env, id: &str, key: NewKey) -> Fingerprint {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })
@@ -852,6 +853,7 @@ async fn lookup_accepts_registered_id_outside_signup_rules() {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })

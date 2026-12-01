@@ -77,6 +77,7 @@ pub(crate) fn status_word(s: EffectiveKeyStatus) -> &'static str {
         EffectiveKeyStatus::Revoked => "revoked",
         EffectiveKeyStatus::Expired => "expired",
         EffectiveKeyStatus::NotYetValid => "not yet valid",
+        EffectiveKeyStatus::Lapsed => "lapsed",
     }
 }
 

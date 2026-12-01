@@ -139,6 +139,7 @@ pub fn key_record(key: &BoundKeyInput, now: OffsetDateTime) -> KeyRecord {
                 at: now,
                 op: OpSeq::FIRST,
             },
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         },

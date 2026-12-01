@@ -242,6 +242,7 @@ async fn altered_record_is_never_served() {
                 issuer: k2.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: k2.subkeys,
             })

@@ -65,6 +65,7 @@ fn record_of(cert: &str) -> KeyRecord {
             at: k.not_before,
             op: OpSeq::FIRST,
         },
+        binding_until: None,
         revoked: None,
         subkeys: k.subkeys,
     }
