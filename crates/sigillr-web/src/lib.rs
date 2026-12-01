@@ -201,6 +201,17 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "image/svg+xml",
         include_bytes!("../assets/brand/sigillr-lockup-compact.svg"),
     ),
+    // FTR-027: the dark forms of both lockups, shown by the theme's CSS hook.
+    (
+        "sigillr-lockup-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-dark.svg"),
+    ),
+    (
+        "sigillr-lockup-compact-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-compact-dark.svg"),
+    ),
     (
         "sigillr-favicon.svg",
         "image/svg+xml",
