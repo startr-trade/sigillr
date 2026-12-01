@@ -15,8 +15,8 @@
 <header class="border-b-2 border-saffron bg-surface">
 <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
 <a href="/" class="rounded-lg px-2 py-1">{#- FTR-027: the full lockup with its brand line at desktop width, the compact one below; the theme's CSS hook shows the light or the dark image, and only the shown one is announced. -#}
-<span class="logo-wide hidden lg:inline"><img src="/assets/sigillr-lockup-light.svg" alt="Sigillr" width="346" height="96" class="logo-on-light h-24 w-auto"><img src="/assets/sigillr-lockup-dark.svg" alt="Sigillr" width="346" height="96" class="logo-on-dark h-24 w-auto"></span>
-<span class="logo-narrow lg:hidden"><img src="/assets/sigillr-lockup-compact.svg" alt="Sigillr" width="201" height="48" class="logo-on-light h-12 w-auto"><img src="/assets/sigillr-lockup-compact-dark.svg" alt="Sigillr" width="201" height="48" class="logo-on-dark h-12 w-auto"></span></a>
+<span class="hidden lg:inline"><img src="/assets/sigillr-lockup-light.svg" alt="Sigillr" width="346" height="96" class="logo-on-light h-24 w-auto"><img src="/assets/sigillr-lockup-dark.svg" alt="Sigillr" width="346" height="96" class="logo-on-dark h-24 w-auto"></span>
+<span class="lg:hidden"><img src="/assets/sigillr-lockup-compact.svg" alt="Sigillr" width="201" height="48" class="logo-on-light h-12 w-auto"><img src="/assets/sigillr-lockup-compact-dark.svg" alt="Sigillr" width="201" height="48" class="logo-on-dark h-12 w-auto"></span></a>
 {#- The navigation slot: the public pages include partials/public_nav.html (FTR-019), logged-in pages partials/account_nav.html. -#}
 {% block nav %}{% endblock %}
 {% include "partials/theme_switch.html" %}
