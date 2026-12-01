@@ -91,6 +91,11 @@ fn status_reason(key: &KeyLookup, status: KeyStatus) -> Option<String> {
             None => "expired".into(),
         }),
         KeyStatus::NotYetValid => Some(format!("not yet valid until {}", rfc(key.not_before))),
+        // FTR-022: the binding's end passed; a confirmation by login makes it valid again
+        KeyStatus::Lapsed => Some(match key.binding_until {
+            Some(t) => format!("lapsed at {}", rfc(t)),
+            None => "lapsed".into(),
+        }),
         other => Some(format!("status {} not understood", word(&other))),
     }
 }
@@ -111,9 +116,9 @@ fn identity_live(s: IdentityStatus) -> bool {
 /// - `Now`: verified when [`KeyLookup::is_valid`] holds (status `active`, identity `active` or
 ///   `disabling`, `ca_status` absent or `good`, a known key type).
 /// - `CommitDate`: verified when the status at `committer_time` is `active`, a revoked key is not
-///   listed revoked for git, the identity is `active` or `disabling` or the key carries a `revoked`
-///   block (a disabled identity's keys end when the disable completes), and `ca_status` is absent or
-///   `good`.
+///   listed revoked for git, the identity is `active`, `disabling` or `parked` or the key carries
+///   a `revoked` block (a disabled identity's keys end when the disable completes), and
+///   `ca_status` is absent or `good`.
 pub fn verdict(key: &KeyLookup, committer_time: OffsetDateTime, judged: Judged) -> Verdict {
     let not = Verdict::NotValid;
     match judged {
@@ -139,7 +144,11 @@ pub fn verdict(key: &KeyLookup, committer_time: OffsetDateTime, judged: Judged) 
             if let Some(r) = status_reason(key, key.status_at(committer_time)) {
                 return not(r);
             }
-            if !identity_live(key.identity.status) && key.revoked.is_none() {
+            // a parked identity's keys end as their own records say (FTR-022), as in the export
+            if !identity_live(key.identity.status)
+                && key.identity.status != IdentityStatus::Parked
+                && key.revoked.is_none()
+            {
                 return not(format!("identity {}", word(&key.identity.status)));
             }
             if let Some(r) = ca_reason(key) {

@@ -29,6 +29,9 @@ pub enum Skipped {
     NotSigning,
     StatusNotUnderstood(String),
     EndedWithoutTime,
+    /// A provisional key or identity (FTR-022): never in the registry, so no mirror could give
+    /// the same bytes.
+    NotPublished,
 }
 
 /// One identity's part of the export.
@@ -122,6 +125,10 @@ pub fn entries_with<'a>(
             out.skipped.push((fp.clone(), Skipped::NotSigning));
             continue;
         }
+        if id.identity.status == IdentityStatus::Provisional {
+            out.skipped.push((fp.clone(), Skipped::NotPublished));
+            continue;
+        }
         if id.identity.status == IdentityStatus::Other {
             out.skipped.push((
                 fp.clone(),
@@ -149,6 +156,19 @@ pub fn entries_with<'a>(
                     continue;
                 }
             },
+            // a lapse is not a compromise: an entry ending at the binding's end, never listed; a
+            // later confirmation moves `binding_until`, and the next run moves the end (FTR-022)
+            KeyStatus::Lapsed => match key.binding_until {
+                Some(t) => valid_before = Some(key.not_after.map_or(t, |na| na.min(t))),
+                None => {
+                    out.skipped.push((fp.clone(), Skipped::EndedWithoutTime));
+                    continue;
+                }
+            },
+            KeyStatus::Provisional => {
+                out.skipped.push((fp.clone(), Skipped::NotPublished));
+                continue;
+            }
             KeyStatus::Revoked => match &key.revoked {
                 Some(r) => {
                     valid_before = Some(key.not_after.map_or(r.at, |na| na.min(r.at)));
@@ -272,6 +292,7 @@ fn skipped_word(s: &Skipped) -> String {
         Skipped::NotSigning => "not a signing key".into(),
         Skipped::StatusNotUnderstood(_) => "status unknown".into(),
         Skipped::EndedWithoutTime => "ended without a time".into(),
+        Skipped::NotPublished => "not published".into(),
     }
 }
 
@@ -693,5 +714,65 @@ mod tests {
             entries_with(&id, "a b", |_| None),
             Err(SignersError::BadUserId(_))
         ));
+    }
+
+    /// R-1 (FTR-022's statuses): a lapsed key gets an entry ending at its binding's end and is
+    /// not listed revoked; a parked identity's keys follow their own records.
+    #[test]
+    fn lapsed_key_entry_ends_at_binding_end() {
+        let mut lapsed = key_json(0, "lapsed", None, None);
+        lapsed["binding_until"] = json!("2026-11-25T00:00:00Z");
+        let id = identity("alice", "active", vec![lapsed.clone()]);
+        let s = run(&id).unwrap();
+        assert_eq!(s.entries.len(), 1);
+        assert_eq!(s.entries[0].valid_before, Some(at("2026-11-25T00:00:00Z")));
+        assert!(s.revoked.is_empty());
+        assert_eq!(render_revocations(std::slice::from_ref(&s)), "");
+        let text = render_signers("https://x", &commits(), &[s]);
+        assert!(text.contains("valid-before=\"20261125000000Z\""), "{text}");
+
+        // a certificate ending before the binding: the earlier end
+        let mut early = lapsed.clone();
+        early["not_after"] = json!("2026-11-24T00:00:00Z");
+        let s = run(&identity("alice", "active", vec![early])).unwrap();
+        assert_eq!(s.entries[0].valid_before, Some(at("2026-11-24T00:00:00Z")));
+
+        // no binding end given: skipped, never an entry without an end
+        let s = run(&identity(
+            "alice",
+            "active",
+            vec![key_json(0, "lapsed", None, None)],
+        ))
+        .unwrap();
+        assert!(s.entries.is_empty());
+        assert_eq!(s.skipped[0].1, Skipped::EndedWithoutTime);
+
+        // a parked identity: its keys as their own records say
+        let s = run(&identity("alice", "parked", vec![lapsed])).unwrap();
+        assert_eq!(s.entries.len(), 1);
+        assert_eq!(s.entries[0].valid_before, Some(at("2026-11-25T00:00:00Z")));
+    }
+
+    /// R-2 (FTR-022's statuses): a provisional key, or any key of a provisional identity, gets
+    /// no entry: it was never published, so no mirror could give the same bytes.
+    #[test]
+    fn provisional_keys_get_no_entry() {
+        let s = run(&identity(
+            "alice",
+            "active",
+            vec![key_json(0, "provisional", None, None)],
+        ))
+        .unwrap();
+        assert!(s.entries.is_empty() && s.revoked.is_empty());
+        assert_eq!(s.skipped, [(fp_of(KEYS[0]), Skipped::NotPublished)]);
+
+        let s = run(&identity(
+            "alice",
+            "provisional",
+            vec![key_json(0, "active", None, None)],
+        ))
+        .unwrap();
+        assert!(s.entries.is_empty());
+        assert_eq!(s.skipped, [(fp_of(KEYS[0]), Skipped::NotPublished)]);
     }
 }
