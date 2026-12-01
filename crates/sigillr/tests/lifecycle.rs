@@ -4,7 +4,7 @@
 mod support;
 
 use serde_json::json;
-use sigillr_model::UserId;
+use sigillr_model::{Clock as _, UserId};
 use sigillr_store::layout;
 use support::{TestCa, TestServer};
 use time::Duration;
