@@ -1,27 +1,28 @@
 {% extends "layout.html" %}
 {% block title %}Replace your second factor{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "two-factor" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Replace your second factor</h1>
-<p class="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="note">This replaces your old authenticator entry and all your old recovery codes once you confirm. Until then they keep working.</p>
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Replace your second factor</h1>
+<p class="ui-alert-warn mt-4" role="note">This replaces your old authenticator entry and all your old recovery codes once you confirm. Until then they keep working.</p>
 <ol class="mt-6 list-decimal space-y-6 pl-6">
 {% if let Some(s) = shown %}
 <li>
-<p class="font-semibold">Add the new entry to your authenticator app</p>
+<p class="font-semibold text-heading">Add the new entry to your authenticator app</p>
 <p class="mt-1 text-sm">Scan this code. It is shown only on this page.</p>
 <div class="mt-4 flex flex-wrap gap-6">
-<div class="rounded-md border border-gray-200 p-3">{{ s.qr_svg|safe }}</div>
-<div>
-<label for="totp_uri" class="block text-sm font-semibold">Or add it by hand</label>
-<textarea id="totp_uri" readonly rows="3" class="mt-1 block w-full max-w-md rounded-md border border-field px-3 py-1.5 font-mono text-sm">{{ s.totp_uri }}</textarea>
+<div class="ui-qr min-w-0 max-w-full rounded-xl border border-line bg-plate p-3">{{ s.qr_svg|safe }}</div>
+<div class="ui-field min-w-0 grow basis-48">
+<label for="totp_uri" class="ui-label">Or add it by hand</label>
+<textarea id="totp_uri" readonly rows="3" class="ui-control py-2 font-mono text-sm">{{ s.totp_uri }}</textarea>
 </div>
 </div>
 </li>
 <li>
-<p class="font-semibold">Keep your new recovery codes</p>
+<p class="font-semibold text-heading">Keep your new recovery codes</p>
 <p class="mt-1 text-sm">They are shown only now. Print them or write them down, apart from your authenticator app. Each code works once.</p>
-<ul class="mt-4 grid max-w-md grid-cols-2 gap-2 rounded-md border border-gray-200 p-3">
+<ul class="ui-card mt-4 grid max-w-md grid-cols-1 gap-2 sm:grid-cols-2">
 {% for c in s.codes %}
 <li><code class="font-mono">{{ c }}</code></li>
 {% endfor %}
@@ -29,21 +30,21 @@
 </li>
 {% endif %}
 <li>
-<p class="font-semibold">Confirm with a code from the new entry</p>
+<p class="font-semibold text-heading">Confirm with a code from the new entry</p>
 {% if let Some(e) = error %}
-<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+<p id="form-error" class="ui-alert-danger mt-4" role="alert">{{ e }}</p>
 {% endif %}
 <form method="post" action="/me/2fa/renew/confirm" class="mt-4 space-y-4" data-publishes>
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div>
-<label for="code" class="block text-sm font-semibold">Enter the 6-digit code from the new entry</label>
-<input id="code" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="mt-1 block w-full max-w-sm rounded-md border border-field px-3 py-1.5 font-mono">
+<div class="ui-field">
+<label for="code" class="ui-label">Enter the 6-digit code from the new entry</label>
+<input id="code" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="ui-control font-mono"{% if error.is_some() %} aria-describedby="form-error" aria-invalid="true"{% endif %}>
 </div>
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}
-<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Replace my second factor</button>
+<button type="submit" class="ui-btn-primary">Replace my second factor</button>
 </form>
 </li>
 </ol>
-<p class="mt-6"><a class="text-seal underline" href="/me/2fa">Cancel and keep my current second factor</a></p>
+<p class="mt-6"><a class="ui-btn-secondary" href="/me/2fa">Cancel and keep my current second factor</a></p>
 {% endblock %}

@@ -24,6 +24,64 @@ impl Persona {
     }
 }
 
+/// Which host a screen is on: the certificate (login) host or the public host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// `SHOTS_BASE`: the login host, which asks for the client certificate.
+    Login,
+    /// `SHOTS_PUBLIC`: the public host (the home page and the lookup pages).
+    Public,
+}
+
+/// The colour theme a screen is captured in. Each screen is captured in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    /// Both themes, light first.
+    pub const ALL: [Theme; 2] = [Theme::Light, Theme::Dark];
+
+    /// The value the site's theme script keeps under `THEME_KEY`, and the manifest's `theme`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+
+    /// The image's file name: the screen's own for light, with `-dark` before `.png` for dark.
+    pub fn file(self, file: &str) -> String {
+        match self {
+            Theme::Light => file.to_owned(),
+            Theme::Dark => match file.strip_suffix(".png") {
+                Some(stem) => format!("{stem}-dark.png"),
+                None => format!("{file}-dark"),
+            },
+        }
+    }
+}
+
+/// The browser storage key of the site's theme switch (`crates/sigillr-web/assets/theme.js`).
+pub const THEME_KEY: &str = "sigillr-theme";
+
+/// The width of the reflow pass: every screen, in both themes, must fit it without scrolling
+/// sideways (WCAG 1.4.10).
+pub const REFLOW_WIDTH: i64 = 320;
+
+/// The page's `document.documentElement.scrollWidth` at `REFLOW_WIDTH` must not exceed it.
+pub fn guard_reflow(file: &str, theme: Theme, scroll_width: i64) -> Result<()> {
+    if scroll_width > REFLOW_WIDTH {
+        bail!(
+            "{file} ({}): the page is {scroll_width} pixels wide at a {REFLOW_WIDTH} pixel window: it scrolls sideways",
+            theme.name()
+        );
+    }
+    Ok(())
+}
+
 /// What the tool does on the page after loading it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -35,11 +93,38 @@ pub enum Action {
     },
     /// Click the element and wait for the page to change.
     Click(&'static str),
+    /// A screen shown once: the page is reached by the two-factor flow, taken once for both
+    /// themes (the theme switch changes the theme without reloading, as a reload would lose it).
+    Flow(Step),
+}
+
+/// The steps of the two-factor flow, in the order the tool runs them, after every other screen
+/// of the identity (they change its state: set up, then replaced).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Step {
+    /// The set-up screen: QR code and secret key.
+    Setup,
+    /// The recovery codes, after confirming the set-up with a code made from the secret.
+    Codes,
+    /// The renewal screen of a set-up identity.
+    Renew,
+}
+
+impl Action {
+    /// The step of a flow screen.
+    pub fn step(self) -> Option<Step> {
+        match self {
+            Action::Flow(step) => Some(step),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
     pub file: &'static str,
+    /// The host the route is on.
+    pub host: Host,
     pub page: &'static str,
     pub route: &'static str,
     pub persona: Persona,
@@ -61,7 +146,7 @@ pub struct Screen {
 
 /// The permanence notice's wrapper inside the sign-up form
 /// (`crates/sigillr-web/templates/partials/permanence_notice.html`).
-pub const NOTICE_BLOCK: &str = "form[data-publishes] div.rounded-md";
+pub const NOTICE_BLOCK: &str = "form[data-publishes] [data-notice]";
 
 /// The one address-looking string allowed on screen: the refusal screen's input.
 pub const REFUSED_USER_ID: &str = "someone@example.org";
@@ -76,6 +161,7 @@ const fn load(
 ) -> Screen {
     Screen {
         file,
+        host: Host::Login,
         page,
         route,
         persona,
@@ -92,6 +178,28 @@ const fn load(
 pub fn screens(forms: bool) -> Vec<Screen> {
     use Persona::{Newcomer, None, Registered};
     let mut v = vec![
+        Screen {
+            host: Host::Public,
+            ..load(
+                "home-1280.png",
+                "the home page",
+                "/",
+                None,
+                1280,
+                "Look up a key or an identity",
+            )
+        },
+        Screen {
+            host: Host::Public,
+            ..load(
+                "home-390.png",
+                "the home page",
+                "/",
+                None,
+                390,
+                "Look up a key or an identity",
+            )
+        },
         load(
             "account-1280.png",
             "the account page",
@@ -229,8 +337,38 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             )
         });
     }
-    v.sort_by(|a, b| (a.persona, a.file).cmp(&(b.persona, b.file)));
+    v.extend([
+        flow(
+            "two-factor-setup-1280.png",
+            "two-factor set-up, with its QR code and secret key",
+            Step::Setup,
+            "Set up two-factor",
+        ),
+        flow(
+            "two-factor-codes-1280.png",
+            "the recovery codes, shown once",
+            Step::Codes,
+            "Recovery codes",
+        ),
+        flow(
+            "two-factor-renewal-1280.png",
+            "replacing the second factor",
+            Step::Renew,
+            "Replace your second factor",
+        ),
+    ]);
+    v.sort_by(|a, b| {
+        (a.persona, a.action.step(), a.file).cmp(&(b.persona, b.action.step(), b.file))
+    });
     v
+}
+
+/// A screen of the two-factor flow: from the two-factor page of the registered identity.
+fn flow(file: &'static str, page: &'static str, step: Step, title: &'static str) -> Screen {
+    Screen {
+        action: Action::Flow(step),
+        ..load(file, page, "/me/2fa", Persona::Registered, 1280, title)
+    }
 }
 
 /// The title a screen expects, with the user id filled in.
@@ -305,13 +443,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 13);
-        assert_eq!(screens(true).len(), 15);
+        assert_eq!(screens(false).len(), 18);
+        assert_eq!(screens(true).len(), 20);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 15, "file names are unique");
+        assert_eq!(files.len(), 20, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
@@ -337,6 +475,37 @@ mod tests {
         assert_eq!(cropped, ["permanence-notice-1280.png"]);
     }
 
+    /// R-12 (FTR-027): the screens shown once are captured, each in both themes, last for the
+    /// identity, in the order the flow runs.
+    #[test]
+    fn screens_shown_once_are_captured() {
+        let all = screens(true);
+        let flows: Vec<(&str, Step)> = all
+            .iter()
+            .filter_map(|s| s.action.step().map(|st| (s.file, st)))
+            .collect();
+        assert_eq!(
+            flows,
+            [
+                ("two-factor-setup-1280.png", Step::Setup),
+                ("two-factor-codes-1280.png", Step::Codes),
+                ("two-factor-renewal-1280.png", Step::Renew),
+            ]
+        );
+        let registered: Vec<&Screen> = all
+            .iter()
+            .filter(|s| s.persona == Persona::Registered)
+            .collect();
+        let first = registered.iter().position(|s| s.action.step().is_some());
+        assert_eq!(first, Some(registered.len() - 3), "the flow screens come last");
+        let files: Vec<String> = flows
+            .iter()
+            .flat_map(|(f, _)| Theme::ALL.map(|t| t.file(f)))
+            .collect();
+        assert_eq!(files.len(), 6);
+        assert!(files.contains(&"two-factor-codes-1280-dark.png".to_string()));
+    }
+
     #[test]
     fn form_screens_are_listed_when_forms_are_on() {
         let on: Vec<&str> = screens(true)
@@ -353,7 +522,7 @@ mod tests {
             assert!(s.width == 1280 || s.width == 390, "{}", s.file);
             if s.width == 390 {
                 assert!(
-                    ["sign-up", "account", "not-registered"]
+                    ["sign-up", "account", "not-registered", "home"]
                         .iter()
                         .any(|p| s.file.starts_with(p)),
                     "{} is a phone-width screen",
@@ -361,6 +530,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn home_screens_are_on_the_public_host() {
+        let all = screens(true);
+        let public: Vec<&str> = all
+            .iter()
+            .filter(|s| s.host == Host::Public)
+            .map(|s| s.file)
+            .collect();
+        assert_eq!(public, ["home-1280.png", "home-390.png"]);
+        for s in all.iter().filter(|s| s.host == Host::Public) {
+            assert_eq!(s.route, "/");
+            assert_eq!(s.persona, Persona::None);
+            assert_eq!(s.title, "Look up a key or an identity");
+        }
+        // every other screen is on the login host
+        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 18);
+    }
+
+    #[test]
+    fn dark_images_have_their_own_file_names() {
+        assert_eq!(Theme::Light.file("account-1280.png"), "account-1280.png");
+        assert_eq!(
+            Theme::Dark.file("account-1280.png"),
+            "account-1280-dark.png"
+        );
+        assert_eq!(Theme::ALL.map(Theme::name), ["light", "dark"]);
+        let mut files: Vec<String> = screens(true)
+            .iter()
+            .flat_map(|s| Theme::ALL.map(|t| t.file(s.file)))
+            .collect();
+        let n = files.len();
+        files.sort();
+        files.dedup();
+        assert_eq!(files.len(), n, "every file name once");
+        assert_eq!(n, 40);
+        assert_eq!(THEME_KEY, "sigillr-theme");
+    }
+
+    #[test]
+    fn a_page_wider_than_320_pixels_fails_the_reflow_pass() {
+        assert!(guard_reflow("a-1280.png", Theme::Light, 320).is_ok());
+        assert!(guard_reflow("a-1280.png", Theme::Dark, 300).is_ok());
+        assert!(guard_reflow("a-1280.png", Theme::Dark, 321).is_err());
     }
 
     #[test]
