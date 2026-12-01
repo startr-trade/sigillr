@@ -1,0 +1,511 @@
+//! The account page's "At a glance" tiles (FTR-027): a pure function from what `/me` already
+//! reads about the signed-in identity to the tiles, attention first. It reads no activity
+//! record: no login history, no use times, no event log, no lookup count.
+
+use sigillr_model::{EffectiveKeyStatus, KeyRecord, KeyUsage};
+use sigillr_pki::fingerprint::short;
+use time::OffsetDateTime;
+use time::macros::format_description;
+
+use crate::ui::State;
+
+/// A certificate whose latest end is within this many days is "due soon".
+pub(crate) const CERT_DUE_SOON_DAYS: i64 = 60;
+
+/// Everything a tile needs; `me::render` reads it and nothing else is read.
+pub(crate) struct DashboardInputs<'a> {
+    /// The identity's keys, as the index answers them.
+    pub(crate) keys: &'a [KeyRecord],
+    /// The number of live grants of OpenID Connect clients; `None` when unreadable.
+    pub(crate) live_grants: Option<usize>,
+    /// The login found no second factor.
+    pub(crate) second_factor_missing: bool,
+    /// The time the page is built for.
+    pub(crate) now: OffsetDateTime,
+}
+
+/// One tile: its id (`data-tile`), title, state, value, detail and the action that resolves it.
+pub(crate) struct Tile {
+    pub(crate) id: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) state: State,
+    pub(crate) value: String,
+    pub(crate) detail: String,
+    pub(crate) action: Option<Action>,
+}
+
+/// What a tile offers to resolve its state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// A link.
+    Link {
+        href: &'static str,
+        text: &'static str,
+    },
+    /// The "Add a key" form (a key ticket).
+    AddKey,
+}
+
+impl Tile {
+    /// The link of the action, if it is one.
+    pub(crate) fn link(&self) -> Option<(&'static str, &'static str)> {
+        match self.action {
+            Some(Action::Link { href, text }) => Some((href, text)),
+            _ => None,
+        }
+    }
+
+    /// The action is the "Add a key" form.
+    pub(crate) fn add_key(&self) -> bool {
+        self.action == Some(Action::AddKey)
+    }
+}
+
+/// Whole days from `now` to `t`, rounded up; 0 when `t` is not after `now`.
+pub(crate) fn days_left(now: OffsetDateTime, t: OffsetDateTime) -> i64 {
+    let secs = (t - now).whole_seconds();
+    if secs <= 0 {
+        0
+    } else {
+        (secs + 86_399) / 86_400
+    }
+}
+
+fn day(t: OffsetDateTime) -> String {
+    t.format(format_description!("[year]-[month]-[day]"))
+        .unwrap_or_default()
+}
+
+/// `1 day left`, `12 days left`.
+fn days_text(n: i64) -> String {
+    if n == 1 {
+        "1 day left".to_owned()
+    } else {
+        format!("{n} days left")
+    }
+}
+
+/// `1 key`, `3 services`.
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// How urgently a state asks for attention: needs action first.
+fn rank(s: State) -> u8 {
+    match s {
+        State::NeedsAction => 0,
+        State::DueSoon => 1,
+        State::Ok => 2,
+        State::None => 3,
+    }
+}
+
+fn two_factor(i: &DashboardInputs<'_>) -> Tile {
+    if i.second_factor_missing {
+        Tile {
+            id: "two-factor",
+            title: "Two-factor",
+            state: State::NeedsAction,
+            value: "Not set up".into(),
+            detail: "Without it, a lost certificate means a lost identity.".into(),
+            action: Some(Action::Link {
+                href: "/me/2fa",
+                text: "Set up two-factor",
+            }),
+        }
+    } else {
+        Tile {
+            id: "two-factor",
+            title: "Two-factor",
+            state: State::Ok,
+            value: "Set up".into(),
+            detail: "You can recover your identity if you lose your certificate.".into(),
+            action: None,
+        }
+    }
+}
+
+fn certificate(i: &DashboardInputs<'_>) -> Tile {
+    let login = |k: &&KeyRecord| k.usage == KeyUsage::Login;
+    let active: Vec<&KeyRecord> = i
+        .keys
+        .iter()
+        .filter(login)
+        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .collect();
+    // the latest end among the active login keys; a key without an end never ends
+    let latest = if active.iter().any(|k| k.not_after.is_none()) {
+        None
+    } else {
+        active.iter().filter_map(|k| k.not_after).max()
+    };
+    let (state, value, mut detail) = if active.is_empty() {
+        (
+            State::NeedsAction,
+            "Ended".to_owned(),
+            "Add a key from a current certificate.".to_owned(),
+        )
+    } else {
+        match latest {
+            None => (State::None, "No end date".to_owned(), String::new()),
+            Some(end) => {
+                let left = days_left(i.now, end);
+                if left <= CERT_DUE_SOON_DAYS {
+                    (
+                        State::DueSoon,
+                        days_text(left),
+                        format!("This certificate ends on {}.", day(end)),
+                    )
+                } else {
+                    (
+                        State::Ok,
+                        format!("Until {}", day(end)),
+                        "Your certificates are valid.".to_owned(),
+                    )
+                }
+            }
+        }
+    };
+    for k in i
+        .keys
+        .iter()
+        .filter(login)
+        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Expired)
+    {
+        if !detail.is_empty() {
+            detail.push(' ');
+        }
+        detail.push_str(&format!(
+            "The certificate {} has ended; revoke it when you no longer need it.",
+            short(&k.fingerprint)
+        ));
+    }
+    let action = matches!(state, State::NeedsAction | State::DueSoon).then_some(Action::AddKey);
+    Tile {
+        id: "certificate",
+        title: "Certificate",
+        state,
+        value,
+        detail,
+        action,
+    }
+}
+
+fn bound_keys(i: &DashboardInputs<'_>) -> Tile {
+    let active: Vec<&KeyRecord> = i
+        .keys
+        .iter()
+        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .collect();
+    let login = active.iter().filter(|k| k.usage == KeyUsage::Login).count();
+    let signing = active.len() - login;
+    let mut detail = format!("{login} login, {signing} signing.");
+    if login == 1 {
+        detail.push_str(" A second login key keeps you in if this certificate is lost.");
+    }
+    Tile {
+        id: "keys",
+        title: "Bound keys",
+        state: if login > 0 { State::Ok } else { State::None },
+        value: count(active.len(), "key", "keys"),
+        detail,
+        action: Some(Action::AddKey),
+    }
+}
+
+fn services(i: &DashboardInputs<'_>) -> Tile {
+    let review = Some(Action::Link {
+        href: "/me/authorisations",
+        text: "Review them",
+    });
+    let (state, value, detail, action) = match i.live_grants {
+        Some(0) => (
+            State::None,
+            "None".to_owned(),
+            "No service can log you in with your identity.",
+            None,
+        ),
+        Some(n) => (
+            State::Ok,
+            count(n, "service", "services"),
+            "They can log you in with your identity. Revoke any you no longer use.",
+            review,
+        ),
+        None => (
+            State::None,
+            "Not available now".to_owned(),
+            "Open authorised services to try again.",
+            review,
+        ),
+    };
+    Tile {
+        id: "services",
+        title: "Authorised services",
+        state,
+        value,
+        detail: detail.to_owned(),
+        action,
+    }
+}
+
+/// The tiles, attention first (needs action, due soon, in order, none), and within a state in
+/// the order two-factor, certificate, bound keys, services. Pure: no I/O, no clock read.
+pub(crate) fn build(i: &DashboardInputs<'_>) -> Vec<Tile> {
+    let mut tiles = vec![two_factor(i), certificate(i), bound_keys(i), services(i)];
+    tiles.sort_by_key(|t| rank(t.state));
+    tiles
+}
+
+#[cfg(test)]
+mod tests {
+    use askama::Template;
+    use sigillr_model::{Bound, Fingerprint, Issuer, KeyStatus, KeyType, OpSeq};
+    use time::Duration;
+    use time::macros::datetime;
+
+    use super::*;
+
+    const NOW: OffsetDateTime = datetime!(2026-06-01 00:00 UTC);
+
+    fn fp(n: u8) -> Fingerprint {
+        format!("sha256:{}", format!("{n:02x}").repeat(32))
+            .parse()
+            .unwrap()
+    }
+
+    fn key(n: u8, usage: KeyUsage, end: Option<OffsetDateTime>, revoked: bool) -> KeyRecord {
+        KeyRecord {
+            fingerprint: fp(n),
+            key_type: KeyType::X509,
+            usage,
+            algorithm: "ed25519".into(),
+            public_key: String::new(),
+            not_before: NOW - Duration::days(400),
+            not_after: end,
+            issuer: Issuer::SelfSigned,
+            status: if revoked {
+                KeyStatus::Revoked
+            } else {
+                KeyStatus::Active
+            },
+            bound: Bound {
+                at: NOW - Duration::days(400),
+                op: OpSeq::FIRST,
+            },
+            revoked: None,
+            subkeys: Vec::new(),
+        }
+    }
+
+    fn inputs(keys: &[KeyRecord]) -> DashboardInputs<'_> {
+        DashboardInputs {
+            keys,
+            live_grants: Some(1),
+            second_factor_missing: false,
+            now: NOW,
+        }
+    }
+
+    fn tile<'a>(tiles: &'a [Tile], id: &str) -> &'a Tile {
+        tiles
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    }
+
+    /// R-8: the tiles of the Design's table, with their values and actions, attention first.
+    #[test]
+    fn dashboard_tiles_from_identity_data() {
+        // one login key ending in 60 days: due soon; no second factor; one service
+        let keys = [key(
+            1,
+            KeyUsage::Login,
+            Some(NOW + Duration::days(60)),
+            false,
+        )];
+        let mut i = inputs(&keys);
+        i.second_factor_missing = true;
+        let tiles = build(&i);
+        let ids: Vec<&str> = tiles.iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["two-factor", "certificate", "keys", "services"]);
+        let t = tile(&tiles, "two-factor");
+        assert_eq!(
+            (t.state, t.value.as_str()),
+            (State::NeedsAction, "Not set up")
+        );
+        assert_eq!(t.link(), Some(("/me/2fa", "Set up two-factor")));
+        let c = tile(&tiles, "certificate");
+        assert_eq!(
+            (c.state, c.value.as_str()),
+            (State::DueSoon, "60 days left")
+        );
+        assert_eq!(c.detail, "This certificate ends on 2026-07-31.");
+        assert!(c.add_key());
+        let k = tile(&tiles, "keys");
+        assert_eq!((k.state, k.value.as_str()), (State::Ok, "1 key"));
+        assert_eq!(
+            k.detail,
+            "1 login, 0 signing. A second login key keeps you in if this certificate is lost."
+        );
+        assert!(k.add_key());
+        let s = tile(&tiles, "services");
+        assert_eq!((s.state, s.value.as_str()), (State::Ok, "1 service"));
+        assert_eq!(s.link(), Some(("/me/authorisations", "Review them")));
+
+        // 61 days: in order, and the order puts the in-order tiles after the two-factor one
+        let keys = [key(
+            1,
+            KeyUsage::Login,
+            Some(NOW + Duration::days(61)),
+            false,
+        )];
+        let tiles = build(&inputs(&keys));
+        let c = tile(&tiles, "certificate");
+        assert_eq!((c.state, c.value.as_str()), (State::Ok, "Until 2026-08-01"));
+        assert_eq!(c.detail, "Your certificates are valid.");
+        assert_eq!(c.action, None);
+
+        // renewed: one active key ending in 300 days, one unrevoked key that ended yesterday
+        let keys = [
+            key(1, KeyUsage::Login, Some(NOW + Duration::days(300)), false),
+            key(2, KeyUsage::Login, Some(NOW - Duration::days(1)), false),
+            key(3, KeyUsage::Signing, None, false),
+        ];
+        let tiles = build(&inputs(&keys));
+        let c = tile(&tiles, "certificate");
+        assert_eq!(c.state, State::Ok);
+        assert!(
+            c.detail.ends_with(&format!(
+                "The certificate {} has ended; revoke it when you no longer need it.",
+                short(&fp(2))
+            )),
+            "{}",
+            c.detail
+        );
+        let k = tile(&tiles, "keys");
+        assert_eq!(
+            (k.value.as_str(), k.detail.as_str()),
+            (
+                "2 keys",
+                "1 login, 1 signing. A second login key keeps you in if this certificate is lost."
+            )
+        );
+
+        // no active login key: needs action; a revoked key is not "ended"
+        let keys = [
+            key(1, KeyUsage::Login, Some(NOW - Duration::days(1)), false),
+            key(2, KeyUsage::Login, Some(NOW + Duration::days(30)), true),
+        ];
+        let tiles = build(&inputs(&keys));
+        assert_eq!(tiles[0].id, "certificate");
+        let c = &tiles[0];
+        assert_eq!((c.state, c.value.as_str()), (State::NeedsAction, "Ended"));
+        assert!(
+            c.detail
+                .starts_with("Add a key from a current certificate.")
+        );
+        assert_eq!(c.detail.matches("has ended").count(), 1);
+        assert_eq!(tile(&tiles, "keys").state, State::None);
+
+        // no end date
+        let keys = [key(1, KeyUsage::Login, None, false)];
+        let tiles = build(&inputs(&keys));
+        let c = tile(&tiles, "certificate");
+        assert_eq!((c.state, c.value.as_str()), (State::None, "No end date"));
+
+        // services: none, unreadable, several
+        let keys = [key(1, KeyUsage::Login, None, false)];
+        let mut i = inputs(&keys);
+        i.live_grants = Some(0);
+        let s = build(&i).into_iter().find(|t| t.id == "services").unwrap();
+        assert_eq!(
+            (s.state, s.value.as_str(), s.action),
+            (State::None, "None", None)
+        );
+        i.live_grants = None;
+        let s = build(&i).into_iter().find(|t| t.id == "services").unwrap();
+        assert_eq!(
+            (s.state, s.value.as_str()),
+            (State::None, "Not available now")
+        );
+        assert_eq!(s.detail, "Open authorised services to try again.");
+        assert_eq!(s.link(), Some(("/me/authorisations", "Review them")));
+        i.live_grants = Some(3);
+        let s = build(&i).into_iter().find(|t| t.id == "services").unwrap();
+        assert_eq!(s.value, "3 services");
+
+        // attention first, then the table's order within a state
+        let keys = [key(1, KeyUsage::Login, None, false)];
+        let mut i = inputs(&keys);
+        i.live_grants = None;
+        let ids: Vec<&str> = build(&i).iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["two-factor", "keys", "certificate", "services"]);
+    }
+
+    #[test]
+    fn days_left_rounds_up() {
+        assert_eq!(days_left(NOW, NOW), 0);
+        assert_eq!(days_left(NOW, NOW - Duration::days(3)), 0);
+        assert_eq!(days_left(NOW, NOW + Duration::seconds(1)), 1);
+        assert_eq!(days_left(NOW, NOW + Duration::days(1)), 1);
+        assert_eq!(
+            days_left(NOW, NOW + Duration::days(1) + Duration::seconds(1)),
+            2
+        );
+        assert_eq!(days_left(NOW, NOW + Duration::days(60)), 60);
+    }
+
+    #[derive(Template)]
+    #[template(
+        source = r#"<ul class="ui-tiles">{% for t in tiles %}{% include "partials/tile.html" %}{% endfor %}</ul>"#,
+        ext = "html"
+    )]
+    struct Tiles {
+        tiles: Vec<Tile>,
+        open_csrf: String,
+    }
+
+    /// R-10: every state has its own word and icon shape, and a tile shows both, never the
+    /// colour alone.
+    #[test]
+    fn dashboard_states_carry_words_and_icons() {
+        for (n, a) in State::ALL.iter().enumerate() {
+            assert!(!a.word().is_empty());
+            assert!(a.icon().starts_with("<svg aria-hidden=\"true\""), "{a:?}");
+            for b in &State::ALL[n + 1..] {
+                assert_ne!(a.word(), b.word());
+                assert_ne!(a.icon(), b.icon());
+            }
+        }
+        let tiles = State::ALL
+            .iter()
+            .map(|s| Tile {
+                id: "probe",
+                title: "Probe",
+                state: *s,
+                value: "v".into(),
+                detail: "d".into(),
+                action: Some(Action::AddKey),
+            })
+            .collect();
+        let html = Tiles {
+            tiles,
+            open_csrf: "c".into(),
+        }
+        .render()
+        .unwrap();
+        for s in State::ALL {
+            assert!(
+                html.contains(&format!("<span>{}</span>", s.word())),
+                "{html}"
+            );
+            assert!(html.contains(s.icon()), "{html}");
+            assert!(html.contains(&format!("class=\"{}\"", s.tile())), "{html}");
+        }
+        assert!(html.contains("action=\"/me/keys/tickets\""));
+    }
+}

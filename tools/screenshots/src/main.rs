@@ -8,10 +8,15 @@
 //! Environment:
 //!   SELENIUM_URL  WebDriver endpoint of the grid   (default http://localhost:4444)
 //!   SHOTS_BASE    base URL of the login host       (default https://login.sigillr.localhost:18444)
+//!   SHOTS_PUBLIC  base URL of the public host      (default https://sigillr.localhost:18444)
 //!   SHOTS_USER_ID the quickstart's user id          (default shots-demo)
 //!   SHOTS_GRID    the grid's container name         (default sigillr-screenshots-grid)
 //!   SHOTS_FORMS   on or off: also the form screens  (default on)
 //!   OUT_DIR       output folder                     (default <repo>/docs/guide/images/screens)
+//!
+//! Every screen is captured in the light and the dark theme (`<name>-dark.png`), set through the
+//! site's own theme switch storage. Then a reflow pass loads every screen, in both themes, at a
+//! 320 pixel window and fails the run when a page scrolls sideways.
 //!
 //! `--check` runs no browser: it reports screenshots older than the page templates and exits 1.
 
@@ -28,7 +33,7 @@ use thirtyfour::prelude::*;
 use tokio::process::Command;
 
 use manifest::{Entry, Manifest};
-use screens::{Action, Persona, Screen};
+use screens::{Action, Host, Persona, Screen, Theme};
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
@@ -57,7 +62,12 @@ async fn main() -> Result<()> {
     }
 
     let grid_url = env("SELENIUM_URL", "http://localhost:4444");
-    let base = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let login = env("SHOTS_BASE", "https://login.sigillr.localhost:18444");
+    let public = env("SHOTS_PUBLIC", "https://sigillr.localhost:18444");
+    let base_of = |s: &Screen| match s.host {
+        Host::Login => login.clone(),
+        Host::Public => public.clone(),
+    };
     let user_id = env("SHOTS_USER_ID", "shots-demo");
     let container = env("SHOTS_GRID", "sigillr-screenshots-grid");
     let forms = env("SHOTS_FORMS", "on") == "on";
@@ -84,13 +94,17 @@ async fn main() -> Result<()> {
         let result = async {
             let mut phone = false;
             for s in &mine {
-                let entry = capture(&driver, &base, &user_id, s, &tmp, &mut phone).await?;
-                println!(
-                    "{}  {}x{}  {} bytes",
-                    entry.file, entry.width, entry.height, entry.bytes
-                );
-                entries.push(entry);
+                for theme in Theme::ALL {
+                    let entry =
+                        capture(&driver, &base_of(s), &user_id, s, theme, &tmp, &mut phone).await?;
+                    println!(
+                        "{}  {}x{}  {} bytes",
+                        entry.file, entry.width, entry.height, entry.bytes
+                    );
+                    entries.push(entry);
+                }
             }
+            reflow(&driver, &mine, &base_of).await?;
             Ok::<(), anyhow::Error>(())
         }
         .await;
@@ -188,14 +202,71 @@ document.documentElement.appendChild(band);"#,
     Ok(png)
 }
 
+/// Sets the site's theme for this host through its own switch storage, and reloads the page.
+async fn set_theme(driver: &WebDriver, theme: Theme) -> Result<()> {
+    driver
+        .execute(
+            "window.localStorage.setItem(arguments[0], arguments[1])",
+            vec![json!(screens::THEME_KEY), json!(theme.name())],
+        )
+        .await?;
+    driver.refresh().await?;
+    wait_ready(driver).await
+}
+
+/// The reflow pass: every screen, in both themes, at a 320 pixel window; fails when a page is
+/// wider than the window. The device override is cleared again afterwards.
+async fn reflow(
+    driver: &WebDriver,
+    mine: &[Screen],
+    base_of: &impl Fn(&Screen) -> String,
+) -> Result<()> {
+    let dev = ChromeDevTools::new(driver.handle.clone());
+    dev.execute_cdp_with_params(
+        "Emulation.setDeviceMetricsOverride",
+        json!({"width": screens::REFLOW_WIDTH, "height": 800, "deviceScaleFactor": 1, "mobile": true}),
+    )
+    .await?;
+    let result = async {
+        for s in mine {
+            driver
+                .goto(format!("{}{}", base_of(s), s.route))
+                .await
+                .with_context(|| s.file.to_string())?;
+            wait_ready(driver).await?;
+            for theme in Theme::ALL {
+                set_theme(driver, theme).await?;
+                let w = driver
+                    .execute("return document.documentElement.scrollWidth", vec![])
+                    .await?;
+                let w = w.json().as_i64().unwrap_or(i64::MAX);
+                screens::guard_reflow(s.file, theme, w)?;
+                println!(
+                    "{}  {}  fits {} px ({w})",
+                    s.file,
+                    theme.name(),
+                    screens::REFLOW_WIDTH
+                );
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    dev.execute_cdp_with_params("Emulation.clearDeviceMetricsOverride", json!({}))
+        .await?;
+    result
+}
+
 async fn capture(
     driver: &WebDriver,
     base: &str,
     user_id: &str,
     s: &Screen,
+    theme: Theme,
     out: &Path,
     phone: &mut bool,
 ) -> Result<Entry> {
+    let file = theme.file(s.file);
     let dev = ChromeDevTools::new(driver.handle.clone());
     if s.width == 390 {
         if !*phone {
@@ -234,6 +305,9 @@ async fn capture(
     wait_ready(driver)
         .await
         .with_context(|| s.file.to_string())?;
+    set_theme(driver, theme)
+        .await
+        .with_context(|| file.clone())?;
 
     match s.action {
         Action::Load => {}
@@ -303,13 +377,14 @@ async fn capture(
             .await
             .with_context(|| format!("{}: cropping to {sel}", s.file))?,
     };
-    let height = screens::guard_size(s.file, &png, s.width)?;
-    std::fs::write(out.join(s.file), &png)?;
+    let height = screens::guard_size(&file, &png, s.width)?;
+    std::fs::write(out.join(&file), &png)?;
     Ok(Entry {
-        file: s.file.into(),
+        file,
         page: s.page.into(),
         route: s.route.into(),
         persona: s.persona.name().into(),
+        theme: theme.name().into(),
         width: s.width,
         height,
         bytes: png.len() as u64,
