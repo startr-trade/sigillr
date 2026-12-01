@@ -4011,11 +4011,13 @@ name = "sigillr-api"
 version = "0.2.1"
 dependencies = [
  "axum",
+ "const-oid 0.9.6",
  "criterion",
  "http",
  "http-body-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "pem-rfc7468 0.7.0",
  "prost",
  "prost-types",
  "protox",
@@ -4026,6 +4028,7 @@ dependencies = [
  "sigillr-client",
  "sigillr-index",
  "sigillr-model",
+ "sigillr-pki",
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
@@ -4041,6 +4044,7 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "utoipa-axum",
+ "x509-cert",
 ]
 
 [[package]]
