@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sigillr serve --mirror` (or `SIGILLR_MODE=mirror`) serves the lookups read-only from a copy `sigillr sync` keeps, syncs it every `SIGILLR_MIRROR_SYNC_INTERVAL`, marks answers stale after `SIGILLR_MIRROR_STALE_AFTER`, asks for no client certificate and answers `409 not_served_by_a_mirror` to every other path (FTR-002).
 - The guide page Running a mirror; the client library guide describes `mirror(url)` as usable (FTR-002).
 - Key answers carry the key's `public_key` (SSH `<algorithm> <base64>`, X.509 the PEM `SubjectPublicKeyInfo`), in the key lookup and in each key of an identity lookup, over REST and gRPC, online and from a mirror (FTR-005).
+- `sigillr allowed-signers` writes git's allowed-signers file, and a revocation file listing compromised keys, for the user_ids a project names, so plain `git verify-commit` checks SSH-signed commits against the registry; `sigillr verify-commit` prints the identity, status and registry commit behind one commit's SSH signature, judged now or at the commit date; both read online or from a mirror; the guide page Verifying git commits (FTR-005).
 ### Changed
 
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).

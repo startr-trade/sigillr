@@ -38,6 +38,8 @@ const HOST_PAGES: &[&str] = &[
     "README.md",
     // FEAT-042: the did:web example resolves the public instance's DID.
     "interoperability.md",
+    // FTR-005: the git commit check sets the public instance with git config.
+    "verifying-git-commits.md",
 ];
 
 /// The roadmap line, the one Status line that may speak of plans.
