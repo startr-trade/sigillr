@@ -11,15 +11,57 @@ pub enum Persona {
     Newcomer,
     /// No certificate at all.
     None,
+    /// The demonstration organisation's own login (`ORG_ID`).
+    Org,
+    /// An organisation admin with a profile and tags (`ADMIN_ID`).
+    Admin,
+    /// An organisation member who adds a NIP-05 name and has a key to revoke (`MEMBER_ID`).
+    Member,
+    /// An identity with an invitation waiting (`PENDING_ID`).
+    Pending,
+    /// An identity that disables itself (`LEAVER_ID`).
+    Leaver,
+    /// An identity that the park job has parked (`PARKEE_ID`).
+    Parkee,
 }
 
+/// The demonstration identities `capture.sh` makes for the run: pseudonyms that exist only in the
+/// run's own local registry.
+pub const ORG_ID: &str = "shots-org";
+pub const ADMIN_ID: &str = "shots-admin";
+pub const MEMBER_ID: &str = "shots-member";
+pub const PENDING_ID: &str = "shots-guest";
+pub const LEAVER_ID: &str = "shots-leaver";
+pub const PARKEE_ID: &str = "shots-parked";
+/// A public Nostr key (the first BIP-340 test vector's), used for the NIP-05 screen.
+pub const NOSTR_KEY: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
+
 impl Persona {
+    /// Every persona, in the order the tool runs them.
+    pub const ALL: [Persona; 9] = [
+        Persona::Registered,
+        Persona::Newcomer,
+        Persona::None,
+        Persona::Org,
+        Persona::Admin,
+        Persona::Member,
+        Persona::Pending,
+        Persona::Leaver,
+        Persona::Parkee,
+    ];
+
     /// The name `grid/persona.sh` takes.
     pub fn name(self) -> &'static str {
         match self {
             Persona::Registered => "registered",
             Persona::Newcomer => "newcomer",
             Persona::None => "none",
+            Persona::Org => "org",
+            Persona::Admin => "admin",
+            Persona::Member => "member",
+            Persona::Pending => "pending",
+            Persona::Leaver => "leaver",
+            Persona::Parkee => "parkee",
         }
     }
 }
@@ -108,6 +150,11 @@ pub enum Step {
     Codes,
     /// The renewal screen of a set-up identity.
     Renew,
+    /// The identity disables itself on `/me/disable`; the page shown is the account page with
+    /// its pending-disable banner.
+    Disabled,
+    /// A NIP-05 name is turned on at `/me/nostr`; the page shown is the saved form.
+    NostrOn,
 }
 
 impl Action {
@@ -139,10 +186,29 @@ pub struct Screen {
     #[allow(dead_code)]
     pub forms: bool,
     pub action: Action,
+    /// A host whose `name@host` forms the page may show (a NIP-05 name looks like an address).
+    pub allow_host: Option<&'static str>,
     /// What the page title must start with; `{user_id}` stands for the quickstart's user id. A page
     /// of another title means the certificate was not presented as the screen assumes.
     pub title: &'static str,
 }
+
+/// The screens DOC-008 adds for the pages of v0.2.2, by file name (each in both themes).
+pub const RELEASE_SCREENS: &[&str] = &[
+    "invite-codes-1280.png",
+    "organisation-1280.png",
+    "organisation-admin-1280.png",
+    "invitations-1280.png",
+    "directory-1280.png",
+    "profile-1280.png",
+    "profile-retire-1280.png",
+    "disable-1280.png",
+    "disable-cancel-1280.png",
+    "disable-pending-1280.png",
+    "key-revoke-1280.png",
+    "nostr-name-1280.png",
+    "unpark-1280.png",
+];
 
 /// The permanence notice's wrapper inside the sign-up form
 /// (`crates/sigillr-web/templates/partials/permanence_notice.html`).
@@ -170,13 +236,14 @@ const fn load(
         crop: None,
         forms: false,
         action: Action::Load,
+        allow_host: None,
         title,
     }
 }
 
 /// The screens, sorted by persona then file. `forms` adds the two that submit a form.
 pub fn screens(forms: bool) -> Vec<Screen> {
-    use Persona::{Newcomer, None, Registered};
+    use Persona::{Admin, Leaver, Member, Newcomer, None, Org, Parkee, Pending, Registered};
     let mut v = vec![
         Screen {
             host: Host::Public,
@@ -337,6 +404,129 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             )
         });
     }
+    // The screens of v0.2.2: organisations, directory, profile, disable, parked, key revoke, NIP-05.
+    v.extend([
+        load(
+            "invite-codes-1280.png",
+            "the codes for registering an organisation",
+            "/me/org-codes",
+            Registered,
+            1280,
+            "Codes for registering an organisation",
+        ),
+        Screen {
+            host: Host::Public,
+            ..load(
+                "organisation-1280.png",
+                "an organisation's public page, with its members",
+                "/o/shots-org",
+                None,
+                1280,
+                "Members of shots-org",
+            )
+        },
+        load(
+            "organisation-admin-1280.png",
+            "an organisation's admin page: invite form, pending invitations, members and roles",
+            "/o/shots-org/admin",
+            Org,
+            1280,
+            "Members of shots-org",
+        ),
+        load(
+            "invitations-1280.png",
+            "an invitation to join an organisation, with Accept and Decline",
+            "/me/invites",
+            Pending,
+            1280,
+            "Organisation invitations",
+        ),
+        Screen {
+            host: Host::Public,
+            ..load(
+                "directory-1280.png",
+                "the directory, listed by tag",
+                "/directory",
+                None,
+                1280,
+                "Directory",
+            )
+        },
+        load(
+            "profile-1280.png",
+            "the profile page with a pseudonym and tags",
+            "/me/profile",
+            Admin,
+            1280,
+            "Your profile",
+        ),
+        load(
+            "profile-retire-1280.png",
+            "retiring the profile",
+            "/me/profile/retire",
+            Admin,
+            1280,
+            "Retire your profile",
+        ),
+        load(
+            "disable-1280.png",
+            "disabling the identity, with the cancellation window",
+            "/me/disable",
+            Leaver,
+            1280,
+            "Disable this identity",
+        ),
+        load(
+            "disable-cancel-1280.png",
+            "cancelling a pending disable with a code",
+            "/disable/cancel",
+            None,
+            1280,
+            "Cancel a disable",
+        ),
+        Screen {
+            action: Action::Flow(Step::Disabled),
+            ..load(
+                "disable-pending-1280.png",
+                "the account page with the pending-disable banner",
+                "/me/disable",
+                Leaver,
+                1280,
+                LEAVER_ID,
+            )
+        },
+        Screen {
+            action: Action::Click(r#"a[href$="/revoke"]"#),
+            ..load(
+                "key-revoke-1280.png",
+                "the confirmation page for revoking a key",
+                "/me",
+                Member,
+                1280,
+                "Revoke a key",
+            )
+        },
+        Screen {
+            action: Action::Flow(Step::NostrOn),
+            allow_host: Some("sigillr.localhost"),
+            ..load(
+                "nostr-name-1280.png",
+                "the NIP-05 name turned on",
+                "/me/nostr",
+                Member,
+                1280,
+                "Nostr name",
+            )
+        },
+        load(
+            "unpark-1280.png",
+            "restoring a parked identity",
+            "/me/unpark",
+            Parkee,
+            1280,
+            "Restore this identity",
+        ),
+    ]);
     v.extend([
         flow(
             "two-factor-setup-1280.png",
@@ -390,11 +580,14 @@ pub fn guard_page_text(s: &Screen, user_id: &str, title: &str, text: &str) -> Re
             s.file
         );
     }
-    let text = if allowed.is_empty() {
+    let mut text = if allowed.is_empty() {
         text.to_string()
     } else {
         text.replace(allowed, "")
     };
+    if let Some(host) = s.allow_host {
+        text = text.replace(&format!("@{host}"), "");
+    }
     for token in text.split_whitespace().chain(title.split_whitespace()) {
         if let Some((local, domain)) = token.split_once('@')
             && !local.is_empty()
@@ -443,13 +636,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 18);
-        assert_eq!(screens(true).len(), 20);
+        assert_eq!(screens(false).len(), 31);
+        assert_eq!(screens(true).len(), 33);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 20, "file names are unique");
+        assert_eq!(files.len(), 33, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
@@ -490,20 +683,47 @@ mod tests {
                 ("two-factor-setup-1280.png", Step::Setup),
                 ("two-factor-codes-1280.png", Step::Codes),
                 ("two-factor-renewal-1280.png", Step::Renew),
+                ("nostr-name-1280.png", Step::NostrOn),
+                ("disable-pending-1280.png", Step::Disabled),
             ]
         );
-        let registered: Vec<&Screen> = all
-            .iter()
-            .filter(|s| s.persona == Persona::Registered)
-            .collect();
-        let first = registered.iter().position(|s| s.action.step().is_some());
-        assert_eq!(first, Some(registered.len() - 3), "the flow screens come last");
+        for persona in [Persona::Registered, Persona::Leaver, Persona::Member] {
+            let mine: Vec<&Screen> = all.iter().filter(|s| s.persona == persona).collect();
+            let first = mine.iter().position(|s| s.action.step().is_some()).unwrap();
+            assert!(
+                mine[first..].iter().all(|s| s.action.step().is_some()),
+                "{persona:?}: the flow screens come last"
+            );
+        }
         let files: Vec<String> = flows
             .iter()
             .flat_map(|(f, _)| Theme::ALL.map(|t| t.file(f)))
             .collect();
-        assert_eq!(files.len(), 6);
+        assert_eq!(files.len(), 10);
         assert!(files.contains(&"two-factor-codes-1280-dark.png".to_string()));
+    }
+
+    /// R-6 (DOC-008 T16): the screens of the release's new pages are captured; each is in both
+    /// themes (every screen is) and the names are the ones the guide's pages show.
+    #[test]
+    fn screens_of_the_release_are_captured() {
+        let all = screens(true);
+        for file in RELEASE_SCREENS {
+            assert!(all.iter().any(|s| s.file == *file), "{file} is captured");
+            assert!(Theme::ALL.iter().all(|t| t.file(file).ends_with(".png")));
+        }
+        // The pages that need a state the run makes name a demonstration identity, never the
+        // quickstart's own.
+        for s in all.iter().filter(|s| RELEASE_SCREENS.contains(&s.file)) {
+            assert!(!s.title.contains("{user_id}"), "{}", s.file);
+        }
+        // Only the NIP-05 screen may show an address-looking name, and only at the local host.
+        let allowed: Vec<&str> = all
+            .iter()
+            .filter(|s| s.allow_host.is_some())
+            .map(|s| s.file)
+            .collect();
+        assert_eq!(allowed, ["nostr-name-1280.png"]);
     }
 
     #[test]
@@ -540,14 +760,20 @@ mod tests {
             .filter(|s| s.host == Host::Public)
             .map(|s| s.file)
             .collect();
-        assert_eq!(public, ["home-1280.png", "home-390.png"]);
+        assert_eq!(
+            public,
+            [
+                "home-1280.png",
+                "home-390.png",
+                "organisation-1280.png",
+                "directory-1280.png"
+            ]
+        );
         for s in all.iter().filter(|s| s.host == Host::Public) {
-            assert_eq!(s.route, "/");
             assert_eq!(s.persona, Persona::None);
-            assert_eq!(s.title, "Look up a key or an identity");
         }
         // every other screen is on the login host
-        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 18);
+        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 29);
     }
 
     #[test]
@@ -566,7 +792,7 @@ mod tests {
         files.sort();
         files.dedup();
         assert_eq!(files.len(), n, "every file name once");
-        assert_eq!(n, 40);
+        assert_eq!(n, 66);
         assert_eq!(THEME_KEY, "sigillr-theme");
     }
 

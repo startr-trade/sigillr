@@ -10,6 +10,8 @@ registry already publishes.
 identities that carry it, 50 to a page, ordered by user_id. Tags are compared without case, so
 `Rust` and `rust` are the same tag; `lang:` and `geo:` tags are listed like any other.
 
+![The directory, listed by tag](images/screens/directory-1280.png)
+
 ## Searching by pseudonym
 
 `/search` finds identities whose pseudonym has a word starting with each word you type: `jo`

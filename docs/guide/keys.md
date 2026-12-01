@@ -110,3 +110,5 @@ In order, Due soon, Needs action or None.
 
 A certificate that has ended but is not revoked is named in the certificate tile; revoke it when
 you no longer need it.
+
+![The page that asks why a key is revoked](images/screens/key-revoke-1280.png)

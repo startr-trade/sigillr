@@ -15,9 +15,13 @@ identity**, logged in with one of your certificates, and type your user_id to co
   signed in to are told you logged out.
 - What was published stays in the public history of the registry.
 
+![The disable page, where you type your user_id](images/screens/disable-1280.png)
+
 ## Cancelling
 
 Anyone holding the identity's keys can start a disable, so you can stop one until its deadline:
+
+![The account page with the pending-disable banner](images/screens/disable-pending-1280.png)
 
 - logged in with any of your keys, with **Cancel** on your account page;
 - without a certificate, on the cancel page, with your user_id and a code from your authenticator

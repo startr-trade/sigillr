@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
 
     let all = screens::screens(forms);
     let mut entries = Vec::new();
-    for persona in [Persona::Registered, Persona::Newcomer, Persona::None] {
+    for persona in Persona::ALL {
         let mut mine: Vec<Screen> = all
             .iter()
             .copied()
@@ -246,6 +246,17 @@ async fn reflow(
                 .await
                 .with_context(|| s.file.to_string())?;
             wait_ready(driver).await?;
+            if let Action::Click(selector) = s.action {
+                let before = driver.title().await?;
+                driver.find(By::Css(selector)).await?.click().await?;
+                for _ in 0..40 {
+                    if driver.title().await? != before {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                wait_ready(driver).await?;
+            }
             for theme in Theme::ALL {
                 set_theme(driver, theme).await?;
                 let w = driver
@@ -355,8 +366,26 @@ async fn capture_flow(
             driver.find(By::Id("code")).await?.send_keys(code).await?;
             press_for(driver, r#"form[action="/me/2fa/confirm"] button"#, s.title).await?;
         }
-        Step::Renew => {
-            press_for(driver, r#"form[action="/me/2fa/renew"] button"#, s.title).await?
+        Step::Renew => press_for(driver, r#"form[action="/me/2fa/renew"] button"#, s.title).await?,
+        Step::Disabled => {
+            // The identity types its own user_id and acknowledges the notice; the account page
+            // then shows the pending-disable banner.
+            driver
+                .find(By::Id("user_id"))
+                .await?
+                .send_keys(screens::LEAVER_ID)
+                .await?;
+            submit_publishing(driver, r#"form[action="/me/disable"] button[type=submit]"#).await?;
+            driver.goto(format!("{base}/me")).await?;
+            wait_ready(driver).await?;
+        }
+        Step::NostrOn => {
+            driver
+                .find(By::Css("input[name=key]"))
+                .await?
+                .send_keys(screens::NOSTR_KEY)
+                .await?;
+            submit_publishing(driver, r#"button[name=action][value=enable]"#).await?;
         }
     }
     let title = driver.title().await?;
@@ -412,10 +441,39 @@ async fn capture_flow(
     Ok(entries)
 }
 
+/// Ticks the permanence acknowledgement of a publishing form, presses `button` and waits until the
+/// page answers: its title changes, or a status line appears. A refusal (an alert) fails the run.
+async fn submit_publishing(driver: &WebDriver, button: &str) -> Result<()> {
+    let before = driver.title().await?;
+    driver
+        .find(By::Css("input[name=notice_ack]"))
+        .await?
+        .click()
+        .await?;
+    driver.find(By::Css(button)).await?.click().await?;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let Ok(title) = driver.title().await else {
+            continue;
+        };
+        if let Ok(alert) = driver.find(By::Css("[role=alert]")).await {
+            let text = alert.text().await.unwrap_or_default();
+            bail!("the form was refused: {text}");
+        }
+        if title != before || driver.find(By::Css("[role=status]")).await.is_ok() {
+            return wait_ready(driver).await;
+        }
+    }
+    bail!("no answer after pressing {button}");
+}
+
 /// Presses the page's own theme switch, which applies and remembers the theme without a reload.
 async fn choose_theme(driver: &WebDriver, theme: Theme) -> Result<()> {
     driver
-        .find(By::Css(format!("button[data-theme-choice={}]", theme.name())))
+        .find(By::Css(format!(
+            "button[data-theme-choice={}]",
+            theme.name()
+        )))
         .await?
         .click()
         .await?;

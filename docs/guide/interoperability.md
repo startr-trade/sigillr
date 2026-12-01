@@ -29,6 +29,8 @@ The 200, 304, 404 and 410 answers carry the registry commit they were read at in
 
 You can use your user_id as a NIP-05 name for Nostr clients: `alice@sigillr.provr.dev` for `alice` on the public instance. It is off until you turn it on. On your account page, open **Nostr name**, paste your Nostr public key (64 hexadecimal characters or an `npub`), acknowledge the notice and turn the name on. Turning it off removes the key from your current record.
 
+![The Nostr name page with the name turned on](images/screens/nostr-name-1280.png)
+
 Clients find the key by fetching:
 
 ```sh

@@ -101,6 +101,8 @@ whose certificate is still valid offers **Restore this identity**, which brings 
 and confirms that key. When the certificate has expired too, recover the identity as above with
 your second factor. To delete a parked identity's private data, restore it first, then disable it.
 
+![The page that restores a parked identity](images/screens/unpark-1280.png)
+
 ## What verifiers see
 
 Every step is an operation in the identity's public ledger: `state: pending` with the new key's
