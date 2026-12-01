@@ -763,10 +763,10 @@ mod tests {
         assert_eq!(
             public,
             [
+                "directory-1280.png",
                 "home-1280.png",
                 "home-390.png",
-                "organisation-1280.png",
-                "directory-1280.png"
+                "organisation-1280.png"
             ]
         );
         for s in all.iter().filter(|s| s.host == Host::Public) {
