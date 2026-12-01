@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::json;
 use sigillr_account::LoggedIn;
 use sigillr_account::orgs::{self, OrgCode};
-use sigillr_model::{AuditSink, IdentityStatus, MemoryAuditSink, Proofing, UserId};
+use sigillr_model::{AuditSink, Clock as _, IdentityStatus, MemoryAuditSink, Proofing, UserId};
 use sigillr_store::layout;
 use support::{Options, TestCa, TestServer};
 use time::Duration;
