@@ -11,20 +11,10 @@ use sigillr_client::{Client, KeyStatus, Proofing, Source};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{Kind, Pseudonym, UserId};
 use sigillr_store::Register;
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
 use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
 use time::OffsetDateTime;
-
-struct Ready;
-
-#[sigillr_api::health::async_trait]
-impl sigillr_api::health::ReadinessSource for Ready {
-    async fn readiness(&self) -> sigillr_api::health::Readiness {
-        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
-    }
-}
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
@@ -65,17 +55,15 @@ fn client_lookup_returns_identity_and_commit() {
         ix.ensure(&reader, head).await.expect("ensure");
         ix
     });
-    let server = LookupServer::start(ApiState {
-        index,
+    let server = LookupServer::start(ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            index,
+            reader.clone(),
+            Duration::from_secs(2),
+        )),
         reader,
-        cache_max_age: Duration::from_secs(60),
-        catchup_timeout: Duration::from_secs(2),
-        metrics: Metrics::noop(),
-        readiness: Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
 
     let client = Client::builder(TEST_ORIGIN)
         .online(&server.url)

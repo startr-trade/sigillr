@@ -12,6 +12,18 @@ struct Cli {
     command: Option<Command>,
 }
 
+/// `sigillr serve`'s flags.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct ServeArgs {
+    /// Serve as a read-only mirror of the registry copy in SIGILLR_SYNC_CLONE (FTR-002): only
+    /// the lookups, `/registry.git`, the contract and the health routes. Requires
+    /// SIGILLR_SYNC_UPSTREAM, SIGILLR_SYNC_INSTANCE, SIGILLR_SYNC_TRUSTED_SIGNERS,
+    /// SIGILLR_SYNC_CLONE, SIGILLR_TLS_CERT_FILE and SIGILLR_TLS_KEY_FILE; reads none of the
+    /// service's other required settings.
+    #[arg(long)]
+    pub mirror: bool,
+}
+
 #[derive(clap::Subcommand)]
 enum Command {
     /// Run an instance: read the configuration, open the registry, the index and the private
@@ -20,8 +32,9 @@ enum Command {
     /// SIGILLR_REGISTRY_PATH, SIGILLR_REGISTRY_SIGNING_KEY_FILE, SIGILLR_INDEX_DATABASE_URL,
     /// SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_PUBLIC_ORIGIN, SIGILLR_TLS_CERT_FILE,
     /// SIGILLR_TLS_KEY_FILE, SIGILLR_CSRF_KEY and SIGILLR_SEAL_KEY; with SIGILLR_CERT_ORIGIN set, also
-    /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE.
-    Serve,
+    /// SIGILLR_CERT_ORIGIN_TLS_CERT_FILE and SIGILLR_CERT_ORIGIN_TLS_KEY_FILE. With --mirror (or
+    /// SIGILLR_MODE=mirror), serve the lookups read-only from a copy `sigillr sync` keeps instead.
+    Serve(ServeArgs),
     /// Print the contract (lookup API, certificate-host JSON routes, OIDC token and userinfo) (OpenAPI 3.1 JSON), as `/openapi.json` serves it.
     Openapi,
     /// Print the verifier contract (the key and identity lookups and the instance document)
@@ -117,7 +130,22 @@ pub fn run() -> ExitCode {
     }
     match cli.command {
         None => ExitCode::SUCCESS,
-        Some(Command::Serve) => serve(),
+        Some(Command::Serve(args)) => match crate::mirror::mode(args.mirror) {
+            Ok(crate::mirror::MirrorMode::Service) => serve(),
+            Ok(crate::mirror::MirrorMode::Mirror) => {
+                match crate::mirror::MirrorOptions::resolve(true) {
+                    Ok(opts) => crate::mirror::run(opts),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::from(e.exit_code())
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(e.exit_code())
+            }
+        },
         Some(Command::Openapi) => {
             print!("{}", crate::contract::openapi_json());
             ExitCode::SUCCESS

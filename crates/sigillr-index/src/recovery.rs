@@ -57,7 +57,7 @@ fn text<'a>(d: &'a Mapping, k: &str) -> Option<&'a str> {
 }
 
 /// The pending recovery the ops leave, as the JSON the index stores; `None` when there is none.
-pub(crate) fn pending_of(ops: &[OpRecord]) -> Option<serde_json::Value> {
+pub fn pending_of(ops: &[OpRecord]) -> Option<serde_json::Value> {
     let mut pending: Option<&Mapping> = None;
     for op in ops.iter().filter(|o| o.op == RECOVERY) {
         let d = &op.detail;

@@ -1,5 +1,6 @@
-//! The catch-up guard: before answering, the index has applied the registry head this process
-//! sees, so a revocation shows from the next answer on even if the write path's own apply failed.
+//! The catch-up guard: before answering, the lookup source is at the registry head this process
+//! sees (online, the index has applied it), so a revocation shows from the next answer on even if
+//! the write path's own apply failed.
 
 #![allow(
     clippy::result_large_err,
@@ -7,20 +8,27 @@
 )]
 
 use sigillr_index::IndexError;
-use sigillr_store::StoreError;
+use sigillr_model::CommitId;
+use sigillr_store::{Reader, StoreError};
 
 use crate::ApiState;
 use crate::answer::Problem;
 
-/// Makes the index catch up to the registry head, within the catch-up timeout.
+/// Before answering: the registry is verified and the lookup source is as current as it can be
+/// (the index caught up online, the verified clone on a mirror).
 pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
+    s.source.fresh().await
+}
+
+/// The registry head, read through the reader's floor; both lookup sources use it.
+pub(crate) fn verified_head(reader: &Reader) -> Result<CommitId, Problem> {
     // a registry found not to match its content answers nothing, even from an index at its
     // head (DEF-007)
-    if s.reader.integrity().not_verified().is_some() {
+    if reader.integrity().not_verified().is_some() {
         return Err(Problem::registry_not_verified());
     }
     // the head is read through the floor (DEF-008): one that went back is not verified
-    let head = s.reader.head().map_err(|e| match e {
+    reader.head().map_err(|e| match e {
         StoreError::NotVerified { .. } | StoreError::RolledBack { .. } => {
             Problem::registry_not_verified()
         }
@@ -28,15 +36,7 @@ pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
             tracing::error!(error = %e, "registry head unreadable");
             Problem::index_unavailable()
         }
-    })?;
-    if s.index.applied() == Some(head) {
-        return Ok(());
-    }
-    match tokio::time::timeout(s.catchup_timeout, s.index.catch_up(&s.reader, head)).await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(index_problem(&e)),
-        Err(_) => Err(Problem::index_behind()),
-    }
+    })
 }
 
 /// The problem an index failure answers with.

@@ -59,6 +59,9 @@ pub struct TlsSettings {
     pub public_cert: CertFiles,
     /// The certificate host's own server certificate; required when `cert_host` is set.
     pub cert_host_cert: Option<CertFiles>,
+    /// Never ask for a client certificate, even in single-host mode: a mirror (FTR-002) logs no
+    /// one in.
+    pub public_only: bool,
 }
 
 /// Why the listener could not be built or a certificate not loaded.
@@ -341,7 +344,11 @@ impl TlsListener {
     pub fn new(settings: &TlsSettings) -> Result<Self, TlsError> {
         let provider = provider::provider();
         let single_host = settings.cert_host.is_none();
-        let public = host_config(&settings.public_cert, single_host, &provider)?;
+        let public = host_config(
+            &settings.public_cert,
+            single_host && !settings.public_only,
+            &provider,
+        )?;
         let cert_host = match (&settings.cert_host, &settings.cert_host_cert) {
             (Some(host), Some(files)) => Some((host.clone(), host_config(files, true, &provider)?)),
             (Some(_), None) => return Err(TlsError::MissingCertHostCert),
@@ -708,6 +715,7 @@ mod tests {
                 cert_host: Some("login.sigillr.test".into()),
                 public_cert: paths("server_public"),
                 cert_host_cert: Some(paths("server_login")),
+                public_only: false,
             })
             .unwrap(),
         );
@@ -739,5 +747,26 @@ mod tests {
             "the public host never asks for a certificate"
         );
         assert_eq!(tls.expected_host(HostRole::Public), Some("sigillr.test"));
+    }
+
+    /// FTR-002 R-4: a public-only listener in single-host mode (a mirror) does not ask for a
+    /// client certificate: one offered is never received.
+    #[tokio::test]
+    async fn public_only_listener_does_not_request_client_certificate() {
+        let tls = Arc::new(
+            TlsListener::new(&TlsSettings {
+                public_host: String::new(),
+                cert_host: None,
+                public_cert: paths("server_public"),
+                cert_host_cert: None,
+                public_only: true,
+            })
+            .unwrap(),
+        );
+        let conn = handshake(tls, "sigillr.test", Some("s1")).await;
+        assert!(
+            conn.chain.is_none(),
+            "a public-only listener never asks for a certificate"
+        );
     }
 }
