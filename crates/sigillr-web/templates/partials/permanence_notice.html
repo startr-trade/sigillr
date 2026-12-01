@@ -1,7 +1,9 @@
 {#- FEAT-037: the full permanence notice and its acknowledgement, inside a publishing form. The server checks version and hash; the checkbox alone is never trusted. -#}
-<div class="rounded-md border {% if notice.highlight %}border-red-300 bg-red-50 text-red-800{% else %}border-gray-300{% endif %} p-3"{% if notice.highlight %} role="alert"{% endif %}>
+<div class="{% if notice.highlight %}ui-alert-danger{% else %}ui-card{% endif %}" data-notice{% if notice.highlight %} role="alert"{% endif %}>
+<div>
 <div>{{ notice.html|safe }}</div>
 <input type="hidden" name="notice_version" value="{{ notice.version }}">
 <input type="hidden" name="notice_sha256" value="{{ notice.sha256 }}">
-<label class="mt-2 block"><input type="checkbox" name="notice_ack" value="yes" required> I understand that what I publish here is public and permanent</label>
+<label class="ui-check mt-2 font-semibold"><input type="checkbox" name="notice_ack" value="yes" required> I understand that what I publish here is public and permanent</label>
+</div>
 </div>
