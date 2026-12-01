@@ -384,7 +384,8 @@ fn parked_record_round_trips() {
     let text = String::from_utf8(yaml.clone()).unwrap();
     assert!(text.starts_with("format: sigillr.parked/v1\n"), "{text}");
     assert!(text.contains("status: lapsed"), "{text}");
-    assert!(!text.contains("public_key"), "{text}");
+    // decided on 2026-12-01: the tombstone keeps each key's public key (FTR-022 T17)
+    assert!(text.contains("public_key: "), "{text}");
     assert_eq!(from_yaml::<ParkedRecord>(&yaml).unwrap(), rec);
     assert_eq!(to_yaml(&rec), yaml, "deterministic");
 }
