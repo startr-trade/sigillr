@@ -29,15 +29,6 @@ use tower::ServiceExt;
 const CERT_ORIGIN: &str = "https://cert.sigillr.test";
 const MAX_AGE: u64 = 60;
 
-struct Ready;
-
-#[sigillr_api::health::async_trait]
-impl sigillr_api::health::ReadinessSource for Ready {
-    async fn readiness(&self) -> sigillr_api::health::Readiness {
-        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
-    }
-}
-
 /// A registry, a database and an index at the registry's head; the public pages and the lookup
 /// API on the same state.
 struct Env {
@@ -59,17 +50,16 @@ impl Env {
         ix.ensure(&reader, tr.registry().head())
             .await
             .expect("ensure");
-        let state = ApiState {
-            index: ix.clone(),
+        let state = ApiState::new(
+            std::sync::Arc::new(sigillr_api::IndexSource::new(
+                ix.clone(),
+                reader.clone(),
+                Duration::from_secs(2),
+            )),
             reader,
-            cache_max_age: Duration::from_secs(MAX_AGE),
-            catchup_timeout: Duration::from_secs(2),
-            metrics: Metrics::noop(),
-            readiness: Arc::new(Ready),
-            ca_status: None,
-            limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-            instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-        };
+            std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+        )
+        .with_cache_max_age(Duration::from_secs(MAX_AGE));
         let pages = public_page_routes(PublicState {
             api: state.clone(),
             origins: Origins {

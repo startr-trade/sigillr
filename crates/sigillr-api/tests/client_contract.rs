@@ -36,15 +36,6 @@ fn uid(s: &str) -> UserId {
     UserId::from_registry(s).expect("a user_id")
 }
 
-struct Ready;
-
-#[sigillr_api::health::async_trait]
-impl sigillr_api::health::ReadinessSource for Ready {
-    async fn readiness(&self) -> sigillr_api::health::Readiness {
-        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
-    }
-}
-
 async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
     let req = Request::get(uri).body(Body::empty()).expect("request");
     let r = app.clone().oneshot(req).await.expect("response");
@@ -94,17 +85,15 @@ async fn client_wire_round_trips_api_answers() {
         .expect("connect");
     let reg = tr.registry();
     ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
-    let app = router(ApiState {
-        index: ix.clone(),
-        reader: reg.reader().clone(),
-        cache_max_age: Duration::from_secs(60),
-        catchup_timeout: Duration::from_secs(2),
-        metrics: Metrics::noop(),
-        readiness: std::sync::Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
 
     // alice: a P-256 login key, then an OpenPGP signing key with one subkey.
     let login = new_key(Alg::P256, now());

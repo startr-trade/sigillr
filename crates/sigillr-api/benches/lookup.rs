@@ -36,15 +36,6 @@ use sigillr_testkit::pg::TestDb;
 use time::OffsetDateTime;
 use tower::ServiceExt;
 
-struct Ready;
-
-#[async_trait]
-impl ReadinessSource for Ready {
-    async fn readiness(&self) -> Readiness {
-        Readiness::new(true, true, true, Vec::new())
-    }
-}
-
 fn env_num(name: &str, default: u64) -> u64 {
     std::env::var(name)
         .ok()
@@ -102,17 +93,15 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
          FROM generate_series(1, {keys}) i; \
          ANALYZE sigillr_index.keys; ANALYZE sigillr_index.identities;"
     ));
-    let app = router(ApiState {
-        index: ix,
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix,
+            reader.clone(),
+            Duration::from_secs(2),
+        )),
         reader,
-        cache_max_age: Duration::from_secs(60),
-        catchup_timeout: Duration::from_secs(2),
-        metrics: Metrics::noop(),
-        readiness: Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
     let samples = keys.min(1000);
     let step = (keys / samples).max(1);
     let picks = (0..samples).map(|n| 1 + n * step);
