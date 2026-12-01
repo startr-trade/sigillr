@@ -52,6 +52,8 @@ reqwest = { version = "0.12.28", default-features = false, features = ["rustls-t
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
+# FEAT-044: the on-curve check of a Nostr key (x-only secp256k1), pure Rust.
+k256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
 getrandom = "0.2.16"
 rusty-s3 = { version = "0.7.0", default-features = false }
 # FEAT-016: certificates and the TLS listener (pure Rust, Q-2).

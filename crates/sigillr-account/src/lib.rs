@@ -21,6 +21,7 @@ pub mod jobs;
 pub mod key_ticket;
 pub mod login;
 pub mod moderation;
+pub mod nip05;
 pub mod notice;
 pub mod passkey;
 pub mod publish;
