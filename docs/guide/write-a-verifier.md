@@ -32,6 +32,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `matched_via` | string | Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`, OpenPGP). |
 | `ca_status` | string, absent | CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at the last check. Absent for self-signed keys. Any value but `good` is not valid (R6). |
 | `ca_checked_at` | RFC 3339 time, absent | When the CA's `good` answer was checked. |
+| `public_key` | string | The public key: for SSH `<algorithm> <base64>` with no comment, for X.509 the PEM `SubjectPublicKeyInfo`. |
 | `user_id` | string | The user_id the key is bound to. |
 | `identity` | object | The identity the key is bound to (below). |
 | `registry_commit` | string | The registry commit the answer was read at: 40 or 64 lower-case hex digits, also in the `Sigillr-Registry-Commit` header. |
@@ -49,7 +50,7 @@ A 200 to `GET /v1/identities/{user_id}` is an `IdentityLookup`:
 | Field | Type | Meaning |
 |---|---|---|
 | `identity` | object | The identity, as in the key answer. |
-| `keys` | array | Its keys, sorted by fingerprint, revoked and expired ones included. Each has `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer`, and for CA-issued keys `ca_status` and `ca_checked_at`, with the meanings above. |
+| `keys` | array | Its keys, sorted by fingerprint, revoked and expired ones included. Each has `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer`, `public_key`, and for CA-issued keys `ca_status` and `ca_checked_at`, with the meanings above. |
 | `registry_commit` | string | The registry commit the answer was read at. |
 | `checked_at` | RFC 3339 time | When the statuses were computed. |
 | `cache_max_age` | integer | How many seconds the answer may be cached. |

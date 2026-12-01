@@ -551,6 +551,7 @@ fn pb_key(k: &pb::Key) -> Value {
         "not_after": pb_time(&k.not_after),
         "revoked": pb_revoked(&k.revoked),
         "issuer": pb_issuer(&k.issuer),
+        "public_key": k.public_key,
     })
 }
 
@@ -566,6 +567,7 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
         "not_after": pb_time(&k.not_after),
         "revoked": pb_revoked(&k.revoked),
         "issuer": pb_issuer(&k.issuer),
+        "public_key": k.public_key,
         "user_id": k.user_id,
         "identity": pb_identity(k.identity.as_ref().expect("identity")),
         "registry_commit": k.registry_commit,

@@ -54,7 +54,7 @@ The answer carries no public key.
 curl -s https://sigillr.example/v1/identities/alice
 ```
 
-The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds the identity (as above), `keys` sorted by fingerprint with each key's `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked` and `issuer`, and the same `registry_commit`, `checked_at`, `cache_max_age` and `instance` as a key answer. Revoked and expired keys are listed, with their status, so you can tell a key that was never bound from one that no longer counts.
+The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds the identity (as above), `keys` sorted by fingerprint with each key's `fingerprint`, `key_type`, `usage`, `status`, `not_before`, `not_after`, `revoked`, `issuer` and `public_key`, and the same `registry_commit`, `checked_at`, `cache_max_age` and `instance` as a key answer. Revoked and expired keys are listed, with their status, so you can tell a key that was never bound from one that no longer counts.
 
 ## What the fields mean
 
@@ -64,6 +64,7 @@ The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds 
 | `revoked` | Null, or `{at, by, reason}`; `by` is `user`, `ca` or `service`. |
 | `issuer` | `"self-signed"`, or `{"dn": "<issuer distinguished name>"}` for a key a CA issued. |
 | `ca_status`, `ca_checked_at` | Only for CA-issued keys: `good`, `revoked` or `unknown`, as the issuing CA last answered (CRL or OCSP), and when a `good` answer was checked. `good` holds only while that answer is at most one hour old. Treat anything but `good` as not valid. Absent for self-signed keys. |
+| `public_key` | The key itself: for SSH `<algorithm> <base64>` with no comment, for X.509 the PEM `SubjectPublicKeyInfo`. |
 | `identity.kind` | `person` or `organisation`. |
 | `identity.proofing` | `self-asserted` or `verified`. |
 | `identity.status` | `active`, `disabling`, `disabled` or `retired`. A disabled identity has no valid keys. |

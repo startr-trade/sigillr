@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lookup answers from a mirror carry a `mirror` block (upstream, sync time, staleness) over REST and gRPC; a stale one carries `Warning: 110` and is cached at most 60 seconds (FTR-002).
 - `sigillr serve --mirror` (or `SIGILLR_MODE=mirror`) serves the lookups read-only from a copy `sigillr sync` keeps, syncs it every `SIGILLR_MIRROR_SYNC_INTERVAL`, marks answers stale after `SIGILLR_MIRROR_STALE_AFTER`, asks for no client certificate and answers `409 not_served_by_a_mirror` to every other path (FTR-002).
 - The guide page Running a mirror; the client library guide describes `mirror(url)` as usable (FTR-002).
+- Key answers carry the key's `public_key` (SSH `<algorithm> <base64>`, X.509 the PEM `SubjectPublicKeyInfo`), in the key lookup and in each key of an identity lookup, over REST and gRPC, online and from a mirror (FTR-005).
 ### Changed
 
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
