@@ -8,13 +8,23 @@
 pub mod jwk;
 pub mod material;
 
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
-use sigillr_model::{EffectiveKeyStatus, KeyRecord, KeyType, UserId};
-use sigillr_telemetry::DidKeyKind;
+use sha2::{Digest, Sha256};
+use sigillr_model::{EffectiveKeyStatus, IdentityStatus, KeyRecord, KeyType, UserId};
+use sigillr_telemetry::{DidKeyKind, DidOutcome};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::ApiState;
+use crate::answer::Problem;
 use crate::ca::{CaState, CaVerdict};
+use crate::cache::max_age;
+use crate::fresh::fresh;
+use crate::lookup::{COMMIT_HEADER, ca_state, instance};
 
 pub use jwk::{Jwk, to_jwk};
 pub use material::{EcCurve, MaterialError, PublicMaterial, material};
@@ -189,6 +199,179 @@ pub fn document(did: &str, keys: &[&KeyRecord]) -> (DidDocument, Vec<Skipped>) {
         });
     }
     (doc, skipped)
+}
+
+/// The route of a did:web document.
+pub const DID_PATH: &str = "/u/{user_id}/did.json";
+
+/// The outcome a problem answer counts as.
+fn problem_outcome(p: &Problem) -> DidOutcome {
+    match p.status {
+        400 => DidOutcome::Invalid,
+        404 => DidOutcome::NotFound,
+        410 => DidOutcome::Deactivated,
+        _ => DidOutcome::Unavailable,
+    }
+}
+
+/// Whether `If-None-Match` names `etag` (with or without `W/`, in a list, or `*`).
+fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == etag)
+}
+
+/// The document of `user_id` (200 or 304, counted here), or the problem that answers instead.
+#[allow(
+    clippy::result_large_err,
+    reason = "Problem is the error the Design names; an error answer is rare and leaves at once"
+)]
+async fn answer(s: &ApiState, user_id: &str, headers: &HeaderMap) -> Result<Response, Problem> {
+    let id = UserId::from_registry(user_id).map_err(|_| Problem::invalid_user_id())?;
+    fresh(s).await?;
+    let (found, commit) = s.source.identity(&id).await?;
+    let now = OffsetDateTime::now_utc();
+    let Some(a) = found else {
+        return Err(Problem::identity_not_found(
+            commit.to_string(),
+            max_age(s.cache_max_age, now, &[]),
+        ));
+    };
+    let configured = u32::try_from(s.cache_max_age.as_secs()).unwrap_or(u32::MAX);
+    if matches!(
+        a.identity.record.status,
+        IdentityStatus::Disabled | IdentityStatus::Retired
+    ) {
+        return Err(Problem::identity_disabled(commit.to_string(), configured));
+    }
+    let all: Vec<&KeyRecord> = a.keys.iter().collect();
+    let n = max_age(s.cache_max_age, now, &all);
+    let host = DidHost::from_origin(&instance(s, commit)?).map_err(|_| {
+        tracing::error!("registry origin is not a did:web host");
+        Problem::index_unavailable()
+    })?;
+    let did = did_for(&host, &id);
+    let mut keys = Vec::with_capacity(all.len());
+    for k in all {
+        let ca = ca_state(s, k).await;
+        if listed(k, ca.as_ref(), now) {
+            keys.push(k);
+        }
+    }
+    let (doc, skipped) = document(&did, &keys);
+    for sk in &skipped {
+        tracing::warn!(
+            kind = sk.kind.as_str(),
+            "key left out of a did:web document: its stored text does not parse"
+        );
+        s.metrics.did_key_skipped(sk.kind);
+    }
+    let body = serde_json::to_vec(&doc).map_err(|e| {
+        tracing::error!(error = %e, "did:web document did not serialise");
+        Problem::index_unavailable()
+    })?;
+    let etag = format!("\"{}\"", hex(&Sha256::digest(&body)));
+    let fresh_copy = not_modified(headers, &etag);
+    let mut r = if fresh_copy {
+        s.metrics.did_request(DidOutcome::NotModified);
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        s.metrics.did_request(DidOutcome::Ok);
+        let mut r = Response::new(Body::from(body));
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(DID_MEDIA_TYPE),
+        );
+        r
+    };
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        h.insert(header::ETAG, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age={n}")) {
+        h.insert(header::CACHE_CONTROL, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&commit.to_string()) {
+        h.insert(COMMIT_HEADER, v);
+    }
+    Ok(r)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// The did:web DID document of an identity.
+///
+/// `did:web:<host>:u:<user_id>` resolves here. The document lists the identity's valid keys
+/// (active, and for a CA-issued key a good answer from its CA) as `JsonWebKey2020` methods:
+/// X.509 keys in `authentication` and `assertionMethod`, SSH keys in `assertionMethod`.
+#[utoipa::path(
+    get,
+    path = "/u/{user_id}/did.json",
+    tag = "interop",
+    operation_id = "get_did_document",
+    params(
+        ("user_id" = String, Path, description = "The user_id, exactly as the registry holds it (lower case)")
+    ),
+    responses(
+        (status = 200, description = "The DID document", body = DidDocument,
+         content_type = "application/did+ld+json",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<n>`"),
+             ("ETag" = String, description = "The SHA-256 of the body, lower-case hex, quoted"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 304, description = "The copy named by `If-None-Match` is current",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<n>`"),
+             ("ETag" = String, description = "The SHA-256 of the body, lower-case hex, quoted"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 400, description = "`invalid_user_id`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 404, description = "`identity_not_found`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 410, description = "`identity_disabled`: the identity is disabled for good", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`no-store`"),
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
+         ))
+    )
+)]
+pub(crate) async fn get_did_document(
+    State(s): State<ApiState>,
+    Path(user_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    match answer(&s, &user_id, &headers).await {
+        Ok(r) => r,
+        Err(p) => {
+            s.metrics.did_request(problem_outcome(&p));
+            p.into_response()
+        }
+    }
 }
 
 #[cfg(test)]

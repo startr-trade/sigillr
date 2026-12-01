@@ -137,7 +137,8 @@ impl ApiState {
     ),
     tags(
         (name = "lookup", description = "Public, anonymous lookups"),
-        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys")
+        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
+        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document")
     )
 )]
 struct ApiDoc;
@@ -147,6 +148,7 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
+        .routes(routes!(did::get_did_document))
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -197,5 +199,6 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
+        (Method::GET, did::DID_PATH),
     ]
 }

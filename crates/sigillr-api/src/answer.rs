@@ -384,7 +384,8 @@ pub struct Problem {
     /// What went wrong, for people.
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
-    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`.
+    /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
+    /// `registry_not_verified`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,7 +401,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(status: u16, title: &str, code: &str, detail: &str) -> Problem {
+    pub(crate) fn new(status: u16, title: &str, code: &str, detail: &str) -> Problem {
         Problem {
             problem_type: "about:blank".to_owned(),
             title: title.to_owned(),
@@ -457,6 +458,21 @@ impl Problem {
                 "Not Found",
                 "identity_not_found",
                 "No identity with this user_id is registered.",
+            )
+        }
+    }
+
+    /// 410 `identity_disabled` (FEAT-042): the identity is disabled or retired for good, read at
+    /// `commit`, cacheable for `cache_max_age` seconds.
+    pub fn identity_disabled(commit: String, cache_max_age: u32) -> Problem {
+        Problem {
+            registry_commit: Some(commit),
+            cache_max_age: Some(cache_max_age),
+            ..Problem::new(
+                410,
+                "Gone",
+                "identity_disabled",
+                "This identity is disabled for good; it has no DID document.",
             )
         }
     }

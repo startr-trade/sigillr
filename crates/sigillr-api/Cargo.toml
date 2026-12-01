@@ -65,5 +65,9 @@ harness = false
 name = "ratelimit"
 harness = false
 
+[[bench]]
+name = "did"
+harness = false
+
 [lints]
 workspace = true
