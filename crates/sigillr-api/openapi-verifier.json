@@ -10,6 +10,89 @@
     "version": "1"
   },
   "paths": {
+    "/.well-known/nostr.json": {
+      "get": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "The NIP-05 name of a user (Nostr).",
+        "description": "Answers `{\"names\":{\"<name>\":\"<64 hex>\"}}` while the user has turned their name on, and\n`{\"names\":{}}` for every other name, a missing one, or a query that cannot be read. The name\nshows only that this user pointed it at that key: identification, not verification.",
+        "operationId": "get_nostr_json",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The local part of the NIP-05 name: a user_id, any case, at most 64 characters",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The name's key, or an empty `names` object",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at, when the index was read"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NostrNames"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/.well-known/sigillr-instance.json": {
       "get": {
         "tags": [
@@ -53,6 +136,166 @@
                   "minimum": 0
                 },
                 "description": "60"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/u/{user_id}/did.json": {
+      "get": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "The did:web DID document of an identity.",
+        "description": "`did:web:<host>:u:<user_id>` resolves here. The document lists the identity's valid keys\n(active, and for a CA-issued key a good answer from its CA) as `JsonWebKey2020` methods:\nX.509 keys in `authentication` and `assertionMethod`, SSH keys in `assertionMethod`.",
+        "operationId": "get_did_document",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The user_id, exactly as the registry holds it (lower case)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The DID document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/did+ld+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidDocument"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The copy named by `If-None-Match` is current",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<n>`"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The SHA-256 of the body, lower-case hex, quoted"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`identity_not_found`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`identity_disabled`: the identity is disabled for good",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
               }
             },
             "content": {
@@ -306,6 +549,51 @@
           "held"
         ]
       },
+      "DidDocument": {
+        "type": "object",
+        "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
+        "required": [
+          "@context",
+          "id",
+          "verificationMethod",
+          "authentication",
+          "assertionMethod"
+        ],
+        "properties": {
+          "@context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The DID Core context, then the `JsonWebKey2020` context."
+          },
+          "assertionMethod": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of every listed key."
+          },
+          "authentication": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the X.509 (login) keys."
+          },
+          "id": {
+            "type": "string",
+            "description": "The DID."
+          },
+          "verificationMethod": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationMethod"
+            },
+            "description": "The listed keys, sorted by fragment."
+          }
+        }
+      },
       "HostPins": {
         "type": "object",
         "description": "One host's pins, each `sha256//<base64 of the SHA-256 of the SubjectPublicKeyInfo>`, the form\n`curl --pinnedpubkey` and `sigillr-client` take.",
@@ -507,6 +795,85 @@
           }
         ],
         "description": "The issuer of the key's certificate: `\"self-signed\"`, or the CA."
+      },
+      "Jwk": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.",
+            "required": [
+              "kty",
+              "crv",
+              "x"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "`Ed25519`"
+              },
+              "kty": {
+                "type": "string",
+                "description": "`OKP`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The public key."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An EC key (RFC 7518 section 6.2): `kty` `EC`, `crv` `P-256`, `P-384` or `P-521`.",
+            "required": [
+              "kty",
+              "crv",
+              "x",
+              "y"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`EC`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate, of the curve's size."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate, of the curve's size."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (RFC 7518 section 6.3): `kty` `RSA`.",
+            "required": [
+              "kty",
+              "n",
+              "e"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent, with no leading zero."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`RSA`"
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus, with no leading zero."
+              }
+            }
+          }
+        ],
+        "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding."
       },
       "Key": {
         "type": "object",
@@ -745,6 +1112,25 @@
           "subkey"
         ]
       },
+      "NostrNames": {
+        "type": "object",
+        "description": "The answer: a map of the name asked about to its 64-hex public key, or empty.",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "type": "object",
+            "description": "The name (lower case) and its Nostr public key (64 lower-case hex), or nothing.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "PendingRecovery": {
         "type": "object",
         "description": "A recovery waiting for its deadline: the key it will bind, the second factor that\nauthorised it, and when it takes effect unless one of the identity's bound keys cancels it.",
@@ -802,7 +1188,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`."
           },
           "detail": {
             "type": "string",
@@ -954,6 +1340,34 @@
             "description": "The public host."
           }
         }
+      },
+      "VerificationMethod": {
+        "type": "object",
+        "description": "One key of a DID document.",
+        "required": [
+          "id",
+          "type",
+          "controller",
+          "publicKeyJwk"
+        ],
+        "properties": {
+          "controller": {
+            "type": "string",
+            "description": "The DID."
+          },
+          "id": {
+            "type": "string",
+            "description": "`<DID>#<fingerprint file name>`."
+          },
+          "publicKeyJwk": {
+            "$ref": "#/components/schemas/Jwk",
+            "description": "The public key."
+          },
+          "type": {
+            "type": "string",
+            "description": "`JsonWebKey2020`."
+          }
+        }
       }
     }
   },
@@ -965,6 +1379,10 @@
     {
       "name": "instance",
       "description": "The instance's name, TLS key pins and registry signing keys"
+    },
+    {
+      "name": "interop",
+      "description": "Documents for other ecosystems' tools: the did:web DID document"
     }
   ]
 }
