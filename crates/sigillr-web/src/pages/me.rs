@@ -14,6 +14,7 @@ use time::macros::format_description;
 use crate::AppState;
 use crate::auth::refusal_response;
 use crate::csrf;
+use crate::pages::dashboard::{self, DashboardInputs, Tile};
 use crate::pages::keys::{FORM_CONFIRM, FORM_OPEN, session_of};
 use crate::pages::notice::{self, NoticeView};
 use crate::pages::page;
@@ -45,8 +46,9 @@ struct MePage {
     claims: Vec<ClaimRow>,
     open_csrf: String,
     confirm_csrf: String,
-    /// The banner offering two-factor enrolment (FEAT-032).
-    second_factor_missing: bool,
+    /// The "At a glance" tiles, attention first (FTR-027); the two-factor tile offers
+    /// enrolment (FEAT-032).
+    tiles: Vec<Tile>,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
     /// The renewal notice (FTR-011): the presented certificate's new end of validity.
@@ -107,6 +109,26 @@ pub(crate) async fn render(
             return refusal_response(&Refusal::Unavailable, false);
         }
     };
+    // FTR-027: only the count of live grants is kept, for the services tile
+    let live_grants = match st
+        .account
+        .private
+        .grants()
+        .list_for_user(&who.user_id)
+        .await
+    {
+        Ok(grants) => Some(grants.iter().filter(|g| g.is_live(now)).count()),
+        Err(e) => {
+            tracing::warn!(error = %e, "private store unavailable: /me services tile");
+            None
+        }
+    };
+    let tiles = dashboard::build(&DashboardInputs {
+        keys: &answer.keys,
+        live_grants,
+        second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+        now,
+    });
     let session = session_of(who);
     let keys = answer
         .keys
@@ -144,7 +166,7 @@ pub(crate) async fn render(
             claims,
             open_csrf: csrf::issue(&st.csrf, &session, FORM_OPEN, now),
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
-            second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+            tiles,
             recovery: crate::pages::recover::notice(st, who),
             renewal: who.notices.iter().find_map(|n| match n {
                 LoginNotice::RenewalAvailable(o) => Some(day(o.presented_not_after)),

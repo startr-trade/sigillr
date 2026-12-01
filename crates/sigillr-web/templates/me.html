@@ -15,12 +15,12 @@
 <p class="mt-2"><a class="ui-btn-primary ui-btn-sm" href="/keys/renew">Record the new validity</a></p>
 </div></div>
 {% endif %}
-{% if second_factor_missing %}
-<div class="ui-alert-warn mt-4" role="region" aria-label="Two-factor">{{ crate::ui::ICON_WARN|safe }}<div>
-<p>Two-factor is not set up for this identity.</p>
-<p class="mt-2"><a class="ui-btn-primary ui-btn-sm" href="/me/2fa">Set up two-factor</a></p>
-</div></div>
-{% endif %}
+<section class="mt-8" aria-labelledby="glance">
+<h2 id="glance" class="ui-h2">At a glance</h2>
+<ul class="ui-tiles mt-4">
+{% for t in tiles %}{% include "partials/tile.html" %}{% endfor %}
+</ul>
+</section>
 <h2 id="keys" class="ui-h2 mt-8">Keys</h2>
 <ul class="ui-list mt-4">
 {% for k in keys %}

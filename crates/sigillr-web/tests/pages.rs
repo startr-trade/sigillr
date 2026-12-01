@@ -29,6 +29,9 @@ const PUBLIC_ORIGIN: &str = "https://sigillr.test";
 struct Site {
     app: Router,
     registry: Arc<Registry>,
+    /// The private store (FTR-027: grants for the dashboard).
+    private: PrivateStore,
+    clock: Arc<FixedClock>,
     _tr: TempRegistry,
     _db: TestDb,
 }
@@ -65,7 +68,7 @@ impl Site {
             reader: registry.reader().clone(),
             registry: registry.clone(),
             index: index.clone(),
-            private,
+            private: private.clone(),
             clock: clock.clone(),
             audit: Arc::new(MemoryAuditSink::new()),
             metrics: sigillr_telemetry::Metrics::noop(),
@@ -100,6 +103,8 @@ impl Site {
         Site {
             app: cert_host_routes(state),
             registry,
+            private,
+            clock: clock.clone(),
             _tr: tr,
             _db: db,
         }
@@ -321,6 +326,75 @@ async fn signup_error_is_tied_to_the_field() {
     let error = html.find("id=\"form-error\"").expect("the error");
     let tag = &html[html[..error].rfind('<').unwrap()..error + html[error..].find('>').unwrap()];
     assert!(tag.contains("role=\"alert\""), "{tag}");
+}
+
+/// FTR-027 R-8: the account page opens with the "At a glance" tiles, attention first, each with
+/// the action that resolves it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn account_dashboard_shows_tiles_with_actions() {
+    let site = Site::new().await;
+    let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
+    let res = site
+        .send(Some("s1"), req, Body::from(ack_json("erin-5")))
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    // a month before the certificate ends (2036-01-01): due soon
+    let now = datetime!(2035-12-01 00:00 UTC);
+    site.clock.set(now);
+    let user = sigillr_model::UserId::from_registry("erin-5").expect("user id");
+    let login_key = text(site.get(Some("s1"), "/me").await).await;
+    let full = login_key
+        .split("data-copy=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .expect("the key's full fingerprint")
+        .parse()
+        .expect("fingerprint");
+    site.private
+        .grants()
+        .create(
+            sigillr_private::NewGrant {
+                user_id: user,
+                client_id: "rp-1".to_owned(),
+                scopes: vec!["openid".to_owned()],
+                login_key: full,
+                expires_at: now + time::Duration::days(30),
+                resource: None,
+            },
+            now,
+        )
+        .await
+        .expect("grant");
+
+    let res = site.get(Some("s1"), "/me").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = text(res).await;
+    let glance = &html[html.find("id=\"glance\"").expect("At a glance")..];
+    let glance = &glance[..glance.find("</section>").unwrap()];
+    assert!(glance.contains(">At a glance</h2>"), "{glance}");
+    let ids: Vec<&str> = glance
+        .split("data-tile=\"")
+        .skip(1)
+        .filter_map(|t| t.split('"').next())
+        .collect();
+    assert_eq!(
+        ids,
+        ["two-factor", "certificate", "keys", "services"],
+        "{glance}"
+    );
+    let tile = |id: &str| {
+        let at = glance.find(&format!("data-tile=\"{id}\"")).unwrap();
+        let t = &glance[at..];
+        &t[..t.find("</li>").unwrap()]
+    };
+    assert!(tile("two-factor").contains("Needs action"), "{glance}");
+    assert!(tile("two-factor").contains(r#"href="/me/2fa">Set up two-factor</a>"#));
+    assert!(tile("certificate").contains("Due soon"), "{glance}");
+    assert!(tile("certificate").contains("31 days left"), "{glance}");
+    assert!(tile("certificate").contains(r#"action="/me/keys/tickets""#));
+    assert!(tile("services").contains("1 service"), "{glance}");
+    assert!(tile("services").contains(r#"href="/me/authorisations">Review them</a>"#));
 }
 
 /// FTR-019 R-8: the account page links to the identity's own public page.

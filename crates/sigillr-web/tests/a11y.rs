@@ -1637,3 +1637,36 @@ fn pages_use_shared_components() {
     assert!(!component_problems(r#"<p class="mt-4" role="alert">x</p>"#).is_empty());
     assert!(component_problems(r#"<p class="ui-alert-danger" role="alert">x</p>"#).is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------
+// R-11: the dashboard reads no activity
+// ---------------------------------------------------------------------------------------------
+
+/// The activity records `src` names, of those the dashboard must not read.
+fn activity_named(src: &str) -> Vec<&'static str> {
+    [
+        "last_used_at",
+        "consented_at",
+        "audit",
+        "AuditSink",
+        "metrics",
+    ]
+    .into_iter()
+    .filter(|n| src.contains(n))
+    .collect()
+}
+
+/// R-11: the dashboard is built from the identity's keys, its second factor and a count of live
+/// grants, and names no activity record; the theme script sends nothing.
+#[test]
+fn dashboard_reads_no_activity() {
+    let dashboard = include_str!("../src/pages/dashboard.rs");
+    assert!(dashboard.contains("pub(crate) fn build("));
+    let named = activity_named(dashboard);
+    assert!(named.is_empty(), "{named:?}");
+    for banned in ["fetch", "XMLHttpRequest", "sendBeacon", "document.cookie"] {
+        assert!(!THEME_JS.contains(banned), "{banned}");
+    }
+    // the check itself
+    assert_eq!(activity_named("let t = g.last_used_at;"), ["last_used_at"]);
+}
