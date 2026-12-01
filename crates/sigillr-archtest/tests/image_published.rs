@@ -55,18 +55,20 @@ printf %s "$code"
             dir.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let out = Command::new("bash")
-            .args([
-                "scripts/image-published.sh",
-                "ghcr.io/startr-trade/sigillr",
-                "0.2.0",
-            ])
-            .current_dir(repo_root())
-            .env("PATH", path)
-            .env("GITHUB_TOKEN", "tok")
-            .env("RETRY_SECONDS", "0")
-            .output()
-            .expect("run the script");
+        let out = sigillr_testkit::tool::run_tool(
+            Command::new("bash")
+                .args([
+                    "scripts/image-published.sh",
+                    "ghcr.io/startr-trade/sigillr",
+                    "0.2.0",
+                ])
+                .current_dir(repo_root())
+                .env("PATH", path)
+                .env("GITHUB_TOKEN", "tok")
+                .env("RETRY_SECONDS", "0"),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .expect("run the script");
         Run { dir, out }
     }
 

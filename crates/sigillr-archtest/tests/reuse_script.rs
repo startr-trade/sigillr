@@ -25,14 +25,16 @@ cat "$D/runs.json"
         fs::write(&gh, GH).expect("stand-in");
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod");
         fs::write(dir.join("runs.json"), runs).expect("runs");
-        let out = Command::new("bash")
-            .arg("scripts/find-dry-run.sh")
-            .arg(SHA)
-            .current_dir(repo_root())
-            .env("GH", &gh)
-            .env("GITHUB_REPOSITORY", "owner/repo")
-            .output()
-            .expect("run the script");
+        let out = sigillr_testkit::tool::run_tool(
+            Command::new("bash")
+                .arg("scripts/find-dry-run.sh")
+                .arg(SHA)
+                .current_dir(repo_root())
+                .env("GH", &gh)
+                .env("GITHUB_REPOSITORY", "owner/repo"),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .expect("run the script");
         let call = fs::read_to_string(dir.join("call")).unwrap_or_default();
         let _ = fs::remove_dir_all(&dir);
         (

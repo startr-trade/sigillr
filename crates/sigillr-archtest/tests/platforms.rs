@@ -298,10 +298,11 @@ mod digests {
     use std::process::{Command, Output};
 
     fn have(tool: &str) -> bool {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
+        sigillr_testkit::tool::run_tool(
+            Command::new(tool).arg("--version"),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .is_ok_and(|o| o.status.success())
     }
 
     fn sha(bytes: &[u8]) -> String {
@@ -353,24 +354,29 @@ mod digests {
         std::fs::write(dir.join("oci-layout"), r#"{"imageLayoutVersion":"1.0.0"}"#)
             .expect("layout");
         let tar = root.join(format!("{name}.tar"));
-        let st = Command::new("tar")
-            .arg("-cf")
-            .arg(&tar)
-            .arg("-C")
-            .arg(&dir)
-            .args(["oci-layout", "index.json", "blobs"])
-            .status()
-            .expect("tar");
+        let st = sigillr_testkit::tool::run_tool(
+            Command::new("tar")
+                .arg("-cf")
+                .arg(&tar)
+                .arg("-C")
+                .arg(&dir)
+                .args(["oci-layout", "index.json", "blobs"]),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .map(|o| o.status)
+        .expect("tar");
         assert!(st.success());
         (tar, top, digests)
     }
 
     fn run(tar: &Path) -> Output {
-        Command::new("bash")
-            .arg(repo_root().join("scripts/image-digests.sh"))
-            .arg(tar)
-            .output()
-            .expect("run image-digests.sh")
+        sigillr_testkit::tool::run_tool(
+            Command::new("bash")
+                .arg(repo_root().join("scripts/image-digests.sh"))
+                .arg(tar),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .expect("run image-digests.sh")
     }
 
     pub fn check() {
