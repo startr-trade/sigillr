@@ -18,6 +18,10 @@ clap = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
+# FTR-005: allowed-signers and verify-commit read through the client and check SSH keys and signatures.
+sigillr-client = { workspace = true }
+ssh-key = { workspace = true, features = ["p256", "p384", "p521", "rsa"] }
+thiserror = { workspace = true }
 sigillr-api = { workspace = true }
 sigillr-audit = { workspace = true }
 sigillr-index = { workspace = true }
@@ -50,6 +54,10 @@ tempfile = { workspace = true }
 test-hooks = []
 
 [dev-dependencies]
+# FTR-005: tests/git_verify.rs serves the registry through sigillr_api::testing::LookupServer.
+sigillr-api = { workspace = true, features = ["testing"] }
+# FTR-005: git_parsers_do_not_panic feeds arbitrary bytes to the commit and signature parsers.
+proptest = { workspace = true }
 # FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
 axum = { workspace = true }
 base64 = { workspace = true }

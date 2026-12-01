@@ -4550,7 +4550,8 @@
           "not_before",
           "not_after",
           "revoked",
-          "issuer"
+          "issuer",
+          "public_key"
         ],
         "properties": {
           "binding_until": {
@@ -4605,6 +4606,10 @@
             "format": "date-time",
             "description": "Start of validity."
           },
+          "public_key": {
+            "type": "string",
+            "description": "The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM\n`SubjectPublicKeyInfo`, as the registry record holds it (FTR-005)."
+          },
           "revoked": {
             "oneOf": [
               {
@@ -4639,6 +4644,7 @@
           "not_after",
           "revoked",
           "issuer",
+          "public_key",
           "matched_via",
           "user_id",
           "identity",
@@ -4744,6 +4750,10 @@
             "type": "string",
             "format": "date-time",
             "description": "Start of validity."
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM\n`SubjectPublicKeyInfo`, as the registry record holds it (FTR-005)."
           },
           "registry_commit": {
             "type": "string",

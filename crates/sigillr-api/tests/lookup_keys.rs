@@ -1,4 +1,5 @@
-//! Key lookups by every form `parse_key_query` accepts, for SSH signing keys (FEAT-041 R-4).
+//! Key lookups by every form `parse_key_query` accepts, for SSH signing keys (FEAT-041 R-4), and the
+//! key's `public_key` in every key answer (FTR-005).
 //! Run with `make test-pg`.
 
 use std::time::Duration;
@@ -9,6 +10,8 @@ use http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde_json::Value;
+use sigillr_api::grpc::pb;
+use sigillr_api::grpc::pb::lookup_client::LookupClient;
 use sigillr_api::{ApiState, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{
@@ -167,4 +170,117 @@ async fn lookup_resolves_ssh_keys() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "revoked");
     assert_eq!(body["user_id"], "alice");
+}
+
+/// FTR-005: REST and gRPC answers of an SSH key, and of its identity, carry the record's `public_key`;
+/// so does the X.509 login key the identity registered with.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_answer_carries_public_key() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+
+    let login = new_key(Alg::P256, now());
+    let login_text = login.public_key.clone();
+    let login_fp = login.fingerprint;
+    let c = reg
+        .register(
+            Register {
+                user_id: uid("alice"),
+                kind: Kind::Person,
+                pseudonym: Some(Pseudonym::from_registry("Alice").expect("pseudonym")),
+                tags: Vec::new(),
+                key: login,
+                notice_version: None,
+                binding_until: None,
+            },
+            now(),
+        )
+        .expect("register");
+    ix.apply(reg.reader(), c.commit).await.expect("apply");
+
+    let blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20lookup-carries-public-key-blob-32";
+    let fp = Fingerprint::of_ssh_blob(blob);
+    let text = format!("ssh-ed25519 {}", base64(blob, true));
+    let t = now();
+    let record_text = text.clone();
+    let c = reg
+        .commit(&uid("alice"), t, move |ed| {
+            let seq = ed.push_op(OpKind::BIND, By::User, Some(fp), Mapping::new())?;
+            ed.put_key(KeyRecord {
+                fingerprint: fp,
+                key_type: KeyType::Ssh,
+                usage: KeyUsage::Signing,
+                algorithm: "ssh-ed25519".into(),
+                public_key: record_text,
+                not_before: t,
+                not_after: None,
+                issuer: Issuer::SelfSigned,
+                status: KeyStatus::Active,
+                bound: Bound { at: t, op: seq },
+                binding_until: None,
+                revoked: None,
+                subkeys: Vec::new(),
+            })
+        })
+        .expect("bind");
+    ix.apply(reg.reader(), c.commit).await.expect("apply");
+
+    let (st, body) = get(&app, &format!("/v1/keys/{fp}")).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["public_key"], text.as_str());
+    let (st, body) = get(&app, &format!("/v1/keys/{login_fp}")).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["public_key"], login_text.as_str());
+    let (st, body) = get(&app, "/v1/identities/alice").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let keys = body["keys"].as_array().expect("keys");
+    let of = |f: &str| {
+        keys.iter()
+            .find(|k| k["fingerprint"] == f)
+            .unwrap_or_else(|| panic!("{f} in {body}"))["public_key"]
+            .clone()
+    };
+    assert_eq!(of(&fp.to_string()), text.as_str());
+    assert_eq!(of(&login_fp.to_string()), login_text.as_str());
+
+    let mut client = LookupClient::new(app.clone());
+    let k = client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: fp.to_string(),
+        })
+        .await
+        .expect("grpc key")
+        .into_inner();
+    assert_eq!(k.public_key, text);
+    let i = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "alice".into(),
+        })
+        .await
+        .expect("grpc identity")
+        .into_inner();
+    let by_fp = |f: &str| {
+        i.keys
+            .iter()
+            .find(|k| k.fingerprint == f)
+            .map(|k| k.public_key.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(by_fp(&fp.to_string()), text);
+    assert_eq!(by_fp(&login_fp.to_string()), login_text);
 }

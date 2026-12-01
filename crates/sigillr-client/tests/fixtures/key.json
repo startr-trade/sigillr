@@ -7,6 +7,7 @@
   "not_after": "2027-11-22T00:00:00Z",
   "revoked": null,
   "issuer": "self-signed",
+  "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n",
   "user_id": "alice",
   "identity": { "user_id": "alice", "kind": "person", "pseudonym": "Alice", "proofing": "self-asserted", "status": "active", "pending_recovery": null },
   "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",

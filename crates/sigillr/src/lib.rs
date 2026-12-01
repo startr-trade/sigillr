@@ -7,12 +7,14 @@ pub mod cli;
 pub mod cmd;
 pub mod config;
 pub mod contract;
+pub mod git;
 #[cfg(test)]
 mod guide_commands;
 pub mod instance;
 pub mod mirror;
 pub mod oidc_cmd;
 mod readiness;
+pub mod registry_client;
 pub mod serve;
 pub mod service;
 pub mod start_progress;

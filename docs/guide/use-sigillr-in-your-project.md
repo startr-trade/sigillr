@@ -65,7 +65,18 @@ What you lose is new registrations and live revocation answers. What you keep is
 4. Rust program? See [The client library](client-library.md).
 
 <!-- commit-checks:start -->
-## Not yet: checking signed commits
+## Checking signed commits
 
-Checking that commits are signed by a key registered in Sigillr, a file of allowed signers and a CI check you can copy, and a badge, are not released yet. See the [roadmap](roadmap.md).
+Plain git can check that each commit is signed by an SSH key bound in Sigillr to one of the people you name in a `.sigillr-signers` file of user_ids:
+
+```sh
+git config sigillr.instance https://sigillr.provr.dev
+dir="$(git rev-parse --absolute-git-dir)"
+sigillr allowed-signers --users-file .sigillr-signers -o "$dir/sigillr-allowed-signers"
+git config gpg.ssh.allowedSignersFile "$dir/sigillr-allowed-signers"
+git config gpg.ssh.revocationFile "$dir/sigillr-allowed-signers.revoked"
+git verify-commit HEAD
+```
+
+[Verifying git commits](verifying-git-commits.md) shows what git's answer means, how to refresh the files and how to check a change in CI. A badge is not released.
 <!-- commit-checks:end -->
