@@ -197,8 +197,8 @@ fn view(dir: &IdentityDir) -> IdentityView {
     IdentityView {
         record: dir.identity.clone(),
         pending_recovery: pending_of(&dir.ops),
-        pending_disable: sigillr_index::disable::pending_disable(dir),
-        profile_retired_at: sigillr_index::profile::retired_at(&dir.ops),
+        pending_disable: None,
+        profile_retired_at: None,
     }
 }
 
