@@ -223,12 +223,7 @@ pub(crate) async fn render(
                     EffectiveKeyStatus::Revoked | EffectiveKeyStatus::Expired
                 )
             })
-            .map(|k| {
-                (
-                    k.fingerprint.clone(),
-                    binding::key_life(k, Some(p), now, cfg),
-                )
-            })
+            .map(|k| (k.fingerprint, binding::key_life(k, Some(p), now, cfg)))
             .collect(),
         identity: binding::identity_life(&answer.keys, Some(p), now, cfg),
         confirmed,

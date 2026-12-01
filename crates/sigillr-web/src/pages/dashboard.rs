@@ -643,7 +643,7 @@ mod tests {
         let life = |keys: &[KeyRecord]| Lifecycle {
             keys: keys
                 .iter()
-                .map(|k| (k.fingerprint.clone(), key_life(k, Some(&policy), NOW, &cfg)))
+                .map(|k| (k.fingerprint, key_life(k, Some(&policy), NOW, &cfg)))
                 .collect(),
             identity: identity_life(keys, Some(&policy), NOW, &cfg),
             confirmed: None,
