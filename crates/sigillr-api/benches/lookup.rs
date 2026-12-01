@@ -15,7 +15,6 @@
 //! estimates it prints the p95 over `SIGILLR_BENCH_SECONDS` (default 10) of paced requests at
 //! `SIGILLR_BENCH_RATE` per second (default 500), each route in turn.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -24,12 +23,10 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use http::{Request, StatusCode};
 use secrecy::SecretString;
 use sha2::{Digest, Sha256};
-use sigillr_api::health::{Readiness, ReadinessSource, async_trait};
 use sigillr_api::{ApiState, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{Kind, Pseudonym, UserId};
 use sigillr_store::Register;
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;

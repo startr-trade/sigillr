@@ -19,7 +19,6 @@ use sigillr_model::{
     Pseudonym, UserId,
 };
 use sigillr_store::{NewKey, Register};
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;

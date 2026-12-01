@@ -11,7 +11,6 @@ use sigillr_client::{Client, KeyStatus, Proofing, Source};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{Kind, Pseudonym, UserId};
 use sigillr_store::Register;
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
 use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
@@ -57,13 +56,13 @@ fn client_lookup_returns_identity_and_commit() {
         ix
     });
     let server = LookupServer::start(ApiState::new(
-        std::sync::Arc::new(sigillr_api::IndexSource::new(
+        Arc::new(sigillr_api::IndexSource::new(
             index,
             reader.clone(),
             Duration::from_secs(2),
         )),
         reader,
-        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+        Arc::new(sigillr_api::health::AlwaysReady),
     ));
 
     let client = Client::builder(TEST_ORIGIN)

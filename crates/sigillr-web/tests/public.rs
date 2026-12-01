@@ -18,7 +18,6 @@ use sigillr_model::{
     Pseudonym, UserId,
 };
 use sigillr_store::{NewKey, Register, Registry};
-use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
 use sigillr_testkit::pg::TestDb;
@@ -51,13 +50,13 @@ impl Env {
             .await
             .expect("ensure");
         let state = ApiState::new(
-            std::sync::Arc::new(sigillr_api::IndexSource::new(
+            Arc::new(sigillr_api::IndexSource::new(
                 ix.clone(),
                 reader.clone(),
                 Duration::from_secs(2),
             )),
             reader,
-            std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+            Arc::new(sigillr_api::health::AlwaysReady),
         )
         .with_cache_max_age(Duration::from_secs(MAX_AGE));
         let pages = public_page_routes(PublicState {
