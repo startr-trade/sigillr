@@ -92,7 +92,7 @@ impl Site {
             login: Arc::new(login),
             account: Arc::new(account),
             csrf: Arc::new(CsrfKey::new([7; 32])),
-            clock,
+            clock: clock.clone(),
             metrics: sigillr_telemetry::Metrics::noop(),
             limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
             origins: Origins {
