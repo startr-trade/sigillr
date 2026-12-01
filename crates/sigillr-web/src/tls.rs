@@ -346,7 +346,7 @@ impl TlsListener {
         let single_host = settings.cert_host.is_none();
         let public = host_config(
             &settings.public_cert,
-            single_host && !settings.public_only,
+            single_host || settings.public_only,
             &provider,
         )?;
         let cert_host = match (&settings.cert_host, &settings.cert_host_cert) {

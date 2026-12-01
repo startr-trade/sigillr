@@ -236,7 +236,8 @@ impl Mirror {
         // the checked head is the floor (DEF-008): a head that does not descend from it is
         // refused until a restart checks the copy again
         reader
-            .check_descends(&[st.head], st.head)
+            .floor()
+            .map_or(Ok(0), |_| reader.check_descends(&[st.head], st.head))
             .map_err(|e| MirrorError::CopyInvalid(e.to_string()))?;
         let source = Arc::new(SnapshotSource::new(
             reader.clone(),
