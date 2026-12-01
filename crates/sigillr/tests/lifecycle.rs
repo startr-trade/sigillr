@@ -259,6 +259,7 @@ async fn unpark_restores_identity_and_confirms_key() {
 async fn upgrade_gives_existing_keys_a_first_confirmation_date() {
     let mut setup = support::Setup::new();
     let old = setup.register_n(2, support::server::START);
+    setup.record(old).await;
     let server = setup
         .start(support::Options::default())
         .await
