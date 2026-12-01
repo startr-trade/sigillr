@@ -413,10 +413,13 @@ async fn logout_retries_then_fails() {
     eventually("the first attempt", || rx.got().len() == 1).await;
     let waits = sigillr_oidc::logout::DEFAULT_BACKOFF_SECS;
     for (i, wait) in waits.iter().enumerate() {
+        // The attempt's outcome is recorded before the clock moves: the retry is due one wait
+        // after it.
+        rx.release();
+        settled(&s, &carol, i + 1).await;
         // Not before the wait is over.
         s.clock
             .advance(Duration::seconds(i64::try_from(*wait).unwrap() - 2));
-        rx.release();
         tokio::time::sleep(StdDuration::from_millis(1500)).await;
         assert_eq!(
             rx.got().len(),
