@@ -229,3 +229,25 @@ fn own_binary_found_at_run_time() {
         found.join("\n")
     );
 }
+
+/// DEF-029 R-3. The architecture tests and the audit tests are under the rule: both crates have
+/// `sigillr-testkit` as a dependency, and the files that start `tofu` and `versitygw` are checked.
+#[test]
+fn outside_tools_rule_covers_archtest_and_audit() {
+    for krate in ["sigillr-archtest", "sigillr-audit"] {
+        let manifest =
+            std::fs::read_to_string(repo_root().join(format!("crates/{krate}/Cargo.toml")))
+                .expect("manifest");
+        assert!(
+            manifest.contains("sigillr-testkit"),
+            "{krate} has no sigillr-testkit dependency, so the rule skips it"
+        );
+    }
+    let code = test_code();
+    for path in [
+        "crates/sigillr-archtest/tests/image.rs",
+        "crates/sigillr-audit/tests/support/versitygw.rs",
+    ] {
+        assert!(code.iter().any(|(p, _)| p == path), "{path} is not checked");
+    }
+}
