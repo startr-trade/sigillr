@@ -58,21 +58,18 @@ fn install_crypto_provider() {
 
 /// Runs `docker <args>` with `stdin`, panics unless it exits 0, and returns its stdout.
 fn docker(args: &[&str], stdin: Option<&[u8]>) -> String {
-    let mut child = Command::new("docker")
-        .args(args)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run docker (the versitygw tests need docker)");
-    if let Some(input) = stdin {
-        child.stdin.take().unwrap().write_all(input).unwrap();
+    let mut cmd = Command::new("docker");
+    cmd.args(args);
+    // `docker run` may pull the image first
+    let out = match stdin {
+        Some(input) => sigillr_testkit::tool::run_tool_input(
+            &mut cmd,
+            input,
+            sigillr_testkit::tool::PULL_TIMEOUT,
+        ),
+        None => sigillr_testkit::tool::run_tool(&mut cmd, sigillr_testkit::tool::PULL_TIMEOUT),
     }
-    let out = child.wait_with_output().unwrap();
+    .expect("run docker (the versitygw tests need docker)");
     assert!(
         out.status.success(),
         "docker {args:?}: {}{}",
@@ -84,11 +81,10 @@ fn docker(args: &[&str], stdin: Option<&[u8]>) -> String {
 
 impl Drop for Versitygw {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.id])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = sigillr_testkit::tool::run_tool(
+            Command::new("docker").args(["rm", "-f", "-v", &self.id]),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        );
     }
 }
 

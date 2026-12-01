@@ -149,7 +149,8 @@ fi
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let out = cmd.output().expect("run the script");
+        let out = sigillr_testkit::tool::run_tool(&mut cmd, sigillr_testkit::tool::TOOL_TIMEOUT)
+            .expect("run the script");
         Run { dir, out }
     }
 

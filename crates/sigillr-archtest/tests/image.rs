@@ -919,13 +919,22 @@ mod tofu_cache {
         args: &[&str],
         _lock: &CacheLock,
     ) -> Output {
-        std::process::Command::new(tofu)
-            .arg(format!("-chdir={}", dir.display()))
-            .args(args)
-            .env("TF_PLUGIN_CACHE_DIR", cache)
-            .env("TF_IN_AUTOMATION", "1")
-            .output()
-            .expect("run tofu")
+        // `init` may download providers; the other commands are bounded as well, so a hung
+        // `tofu` ends its run, releases the lock and fails the test naming the program
+        let timeout = if args.first() == Some(&"init") {
+            sigillr_testkit::tool::PULL_TIMEOUT
+        } else {
+            std::time::Duration::from_secs(300)
+        };
+        sigillr_testkit::tool::run_tool(
+            std::process::Command::new(tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", cache)
+                .env("TF_IN_AUTOMATION", "1"),
+            timeout,
+        )
+        .expect("run tofu")
     }
 }
 
@@ -1065,10 +1074,11 @@ fn tofu_tests_take_the_cache_lock() {
 #[test]
 fn tofu_module_validates() {
     let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
-    if std::process::Command::new(&tofu)
-        .arg("version")
-        .output()
-        .is_err()
+    if sigillr_testkit::tool::run_tool(
+        std::process::Command::new(&tofu).arg("version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
     {
         println!("tofu_module_validates: skipped, `{tofu}` is not on PATH");
         return;
@@ -1997,10 +2007,11 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
 #[test]
 fn module_refuses_high_value_keys_without_state_encryption() {
     let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
-    if std::process::Command::new(&tofu)
-        .arg("version")
-        .output()
-        .is_err()
+    if sigillr_testkit::tool::run_tool(
+        std::process::Command::new(&tofu).arg("version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
     {
         println!(
             "module_refuses_high_value_keys_without_state_encryption: skipped, `{tofu}` is not on PATH"
