@@ -42,6 +42,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | registry clone connect timeout | `SIGILLR_SYNC_CONNECT_TIMEOUT` | `5s` | read |
 | registry clone size limit | `SIGILLR_SYNC_MAX_BYTES` | `512MiB` | read |
 | registry clone object limit | `SIGILLR_SYNC_MAX_OBJECTS` | `5000000` | read |
+| serving mode | `SIGILLR_MODE` | `service` | read |
+| mirror sync interval | `SIGILLR_MIRROR_SYNC_INTERVAL` | `15m` | read |
+| mirror staleness limit | `SIGILLR_MIRROR_STALE_AFTER` | `24h` | read |
 | private store database (*secret*) | `SIGILLR_PRIVATE_DATABASE_URL` | required | read |
 | private store connections | `SIGILLR_PRIVATE_MAX_CONNECTIONS` | `5` | read |
 | ended authorisations kept | `SIGILLR_PRIVATE_KEEP_ENDED_GRANTS` | `30d` | read |
@@ -278,8 +281,8 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - On SIGTERM the service stops accepting connections and gives requests in flight
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
-- The `SIGILLR_SYNC_*` settings are read by `sigillr sync` and by `sigillr migrate`, not by the
-  server. `SIGILLR_SYNC_UPSTREAM` is an instance's clone address
+- The `SIGILLR_SYNC_*` settings are read by `sigillr sync`, by `sigillr migrate` and by a
+  mirror, not by the service. `SIGILLR_SYNC_UPSTREAM` is an instance's clone address
   (`https://<origin>/registry.git`; `http://` only to a loopback address, and never with user
   info). With it set, `SIGILLR_SYNC_INSTANCE` (the origin the registry must name) and
   `SIGILLR_SYNC_TRUSTED_SIGNERS` (an OpenSSH `allowed_signers` file, the trust anchor, taken out
@@ -290,6 +293,10 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   file means the system roots. `SIGILLR_SYNC_MAX_BYTES` is a size such as `512MiB`. The time,
   size and object limits are placeholders until the `sync_clone_throughput` bench measures them
   (see [Running](running.md)).
+- `SIGILLR_MODE` is `service` or `mirror` (`sigillr serve --mirror` is the same as `mirror`); any
+  other value refuses to start. A mirror serves the lookups from the copy in `SIGILLR_SYNC_CLONE`,
+  syncs it every `SIGILLR_MIRROR_SYNC_INTERVAL` (`0s`: never), and marks its answers stale once
+  the last sync is older than `SIGILLR_MIRROR_STALE_AFTER`.
 - The listen port 8443 is the unprivileged HTTPS port, since the image runs as a non-root user.
 - Metrics (FEAT-024) use the standard OpenTelemetry variables, not `SIGILLR_*` ones, and are not in
   the table above. `OTEL_EXPORTER_OTLP_ENDPOINT` is the collector's `http` or `https` URL (OTLP over

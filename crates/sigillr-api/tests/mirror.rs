@@ -1,0 +1,305 @@
+//! A mirror's lookups (FTR-002): the same answers as the online service for the same commit
+//! (R-2), the `mirror` block with its staleness (R-3) and the instance it names (R-6).
+//! `mirror_answers_match_online_for_same_commit` needs PostgreSQL: run with `make test-pg`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use http::{HeaderMap, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use secrecy::SecretString;
+use serde_json::Value;
+use sigillr_api::{ApiState, IndexSource, SnapshotSource, router};
+use sigillr_index::{Index, IndexConfig};
+use sigillr_model::{
+    Bound, By, Fingerprint, FixedClock, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind,
+    Mapping, OpKind, Pseudonym, UserId,
+};
+use sigillr_store::{NewKey, Reader, Register, Registry};
+use sigillr_testkit::keys::{Alg, new_key};
+use sigillr_testkit::pg::TestDb;
+use sigillr_testkit::{TEST_ORIGIN, TempRegistry};
+use time::OffsetDateTime;
+use tower::ServiceExt;
+
+const UPSTREAM: &str = "https://upstream.test/registry.git";
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole seconds")
+}
+
+fn uid(s: &str) -> UserId {
+    UserId::from_registry(s).expect("a user_id")
+}
+
+/// The lookup API as a mirror serves it: over the registry `reader`, last synced `synced_at`,
+/// with time from `clock`.
+fn mirror_app(reader: &Reader, clock: Arc<FixedClock>, synced_at: OffsetDateTime) -> Router {
+    router(ApiState::new(
+        Arc::new(SnapshotSource::for_tests(
+            reader.clone(),
+            clock,
+            UPSTREAM,
+            synced_at,
+        )),
+        reader.clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ))
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Value) {
+    let r = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    let status = r.status();
+    let headers = r.headers().clone();
+    let bytes = r.into_body().collect().await.expect("body").to_bytes();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).expect("a JSON body"),
+    )
+}
+
+fn register(reg: &Registry, id: &str, key: NewKey) -> Fingerprint {
+    let fp = key.fingerprint;
+    reg.register(
+        Register {
+            user_id: uid(id),
+            kind: Kind::Person,
+            pseudonym: Some(Pseudonym::from_registry("Alice").expect("pseudonym")),
+            tags: Vec::new(),
+            key,
+            notice_version: None,
+        },
+        now(),
+    )
+    .expect("register");
+    fp
+}
+
+/// Binds a second key (`key`) to `id`, as the bind op of the write path records it.
+fn bind(reg: &Registry, id: &str, rec: KeyRecord) {
+    let fp = rec.fingerprint;
+    reg.commit(&uid(id), rec.bound.at, move |ed| {
+        let seq = ed.push_op(OpKind::BIND, By::User, Some(fp), Mapping::new())?;
+        ed.put_key(KeyRecord {
+            bound: Bound {
+                at: rec.bound.at,
+                op: seq,
+            },
+            ..rec
+        })
+    })
+    .expect("bind");
+}
+
+/// An SSH signing key record; the registry does not parse the blob.
+fn ssh_key(t: OffsetDateTime) -> KeyRecord {
+    let blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20mirror-answers-match-online-blob";
+    KeyRecord {
+        fingerprint: Fingerprint::of_ssh_blob(blob),
+        key_type: KeyType::Ssh,
+        usage: KeyUsage::Signing,
+        algorithm: "ssh-ed25519".into(),
+        public_key: "ssh-ed25519 AAAA".into(),
+        not_before: t,
+        not_after: None,
+        issuer: Issuer::SelfSigned,
+        status: KeyStatus::Active,
+        bound: Bound {
+            at: t,
+            op: sigillr_model::OpSeq::FIRST,
+        },
+        revoked: None,
+        subkeys: Vec::new(),
+    }
+}
+
+/// A pending recovery of `id` to the (unbound) key `new_key`, as the recovery flow records it.
+fn pending_recovery(reg: &Registry, id: &str, new_key: Fingerprint) {
+    let t = now();
+    let rfc = |t: OffsetDateTime| {
+        t.format(&time::format_description::well_known::Rfc3339)
+            .expect("rfc3339")
+    };
+    let mut nk = Mapping::new();
+    nk.insert("fingerprint", new_key.to_string());
+    let mut detail = Mapping::new();
+    detail.insert("state", "pending");
+    detail.insert("recovery_id", "0123456789abcdef0123456789abcdef");
+    detail.insert("new_key", sigillr_model::Value::Map(nk));
+    detail.insert("authorised_by", "recovery_code");
+    detail.insert("requested_at", rfc(t));
+    detail.insert("effective_after", rfc(t + time::Duration::days(7)));
+    reg.commit(&uid(id), t, move |ed| {
+        ed.push_op(OpKind::new_static("recovery"), By::User, None, detail)
+            .map(|_| ())
+    })
+    .expect("recovery");
+}
+
+/// An answer without what may differ between two reads of the same commit: when it was
+/// checked, and the mirror block.
+fn comparable(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("checked_at");
+        o.remove("mirror");
+    }
+    v
+}
+
+/// R-2: the same registry commit served by the index and by the mirror's snapshot gives equal
+/// JSON for a key, an identity with a revoked key and a pending recovery, an SSH key and two
+/// not-found answers, except the mirror block. No key here is CA-issued, the one stated
+/// difference (a mirror answers its `ca_status` as `unknown`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn mirror_answers_match_online_for_same_commit() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let login = register(reg, "alice", new_key(Alg::P256, now()));
+    let ssh = ssh_key(now());
+    let ssh_fp = ssh.fingerprint;
+    bind(reg, "alice", ssh);
+    let second = new_key(Alg::P256, now());
+    let second_fp = second.fingerprint;
+    bind(
+        reg,
+        "alice",
+        KeyRecord {
+            fingerprint: second.fingerprint,
+            key_type: second.key_type,
+            usage: second.usage,
+            algorithm: second.algorithm,
+            public_key: second.public_key,
+            not_before: second.not_before,
+            not_after: second.not_after,
+            issuer: second.issuer,
+            subkeys: second.subkeys,
+            ..ssh_key(now())
+        },
+    );
+    reg.revoke_key(&uid("alice"), &second_fp, By::User, "user", None, now())
+        .expect("revoke");
+    pending_recovery(reg, "alice", new_key(Alg::P256, now()).fingerprint);
+    register(reg, "bob", new_key(Alg::P256, now()));
+
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let online = router(ApiState::new(
+        Arc::new(IndexSource::new(
+            ix,
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let mirror = mirror_app(reg.reader(), FixedClock::new(now()), now());
+
+    let unknown = Fingerprint::of_spki(b"never registered");
+    for path in [
+        format!("/v1/keys/{login}"),
+        format!("/v1/keys/{second_fp}"),
+        format!("/v1/keys/ssh:{}", ssh_fp.hex()),
+        "/v1/identities/alice".to_owned(),
+        "/v1/identities/bob".to_owned(),
+        format!("/v1/keys/{unknown}"),
+        "/v1/identities/nobody".to_owned(),
+    ] {
+        let (st_on, _, on) = get(&online, &path).await;
+        let (st_mi, _, mi) = get(&mirror, &path).await;
+        assert_eq!(st_on, st_mi, "{path}");
+        if st_mi == StatusCode::OK {
+            assert_eq!(mi["mirror"]["upstream"], UPSTREAM, "{path}");
+        } else {
+            assert!(mi.get("mirror").is_none(), "{path}: {mi}");
+        }
+        assert_eq!(comparable(on), comparable(mi), "{path}");
+    }
+    let (_, _, alice) = get(&mirror, "/v1/identities/alice").await;
+    assert!(alice["identity"]["pending_recovery"].is_object(), "{alice}");
+    assert_eq!(alice["keys"].as_array().map(Vec::len), Some(3), "{alice}");
+}
+
+/// R-3: a mirror answer carries the commit, the sync time and its staleness: within 24 h of
+/// the last sync `stale: false` with no `Warning`; past it `stale: true`, `Warning: 110` and a
+/// cache lifetime of at most 60 s. An error answer carries no mirror block.
+#[tokio::test(flavor = "multi_thread")]
+async fn mirror_answer_carries_commit_sync_time_and_staleness() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let fp = register(reg, "alice", new_key(Alg::P256, now()));
+    let synced = now() - time::Duration::hours(1);
+    let clock = FixedClock::new(now());
+    let app = mirror_app(reg.reader(), clock.clone(), synced);
+    let head = reg.head().to_string();
+
+    for path in [format!("/v1/keys/{fp}"), "/v1/identities/alice".to_owned()] {
+        let (st, h, body) = get(&app, &path).await;
+        assert_eq!(st, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["registry_commit"], head, "{path}");
+        assert_eq!(body["mirror"]["upstream"], UPSTREAM, "{path}");
+        assert_eq!(
+            body["mirror"]["synced_at"],
+            synced
+                .format(&time::format_description::well_known::Rfc3339)
+                .expect("rfc3339"),
+            "{path}"
+        );
+        assert_eq!(body["mirror"]["stale"], false, "{path}");
+        assert_eq!(body["mirror"]["stale_after_seconds"], 86_400, "{path}");
+        assert!(h.get(header::WARNING).is_none(), "{path}");
+    }
+
+    clock.advance(time::Duration::hours(24));
+    for path in [format!("/v1/keys/{fp}"), "/v1/identities/alice".to_owned()] {
+        let (st, h, body) = get(&app, &path).await;
+        assert_eq!(st, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["mirror"]["stale"], true, "{path}");
+        assert_eq!(
+            h.get(header::WARNING).and_then(|v| v.to_str().ok()),
+            Some("110 - \"Response is stale\""),
+            "{path}"
+        );
+        let cc = h
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        let n: u32 = cc
+            .strip_prefix("public, max-age=")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(u32::MAX);
+        assert!(n <= 60, "{path}: {cc}");
+        assert_eq!(body["cache_max_age"], n, "{path}");
+    }
+
+    let (st, _, body) = get(&app, "/v1/identities/nobody").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert!(body.get("mirror").is_none(), "{body}");
+}
+
+/// R-6: a mirror's answer names the instance whose registry it serves: the origin recorded in
+/// the registry, which the sync compared with the pinned instance.
+#[tokio::test(flavor = "multi_thread")]
+async fn mirror_answer_names_its_instance() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let fp = register(reg, "alice", new_key(Alg::P256, now()));
+    let app = mirror_app(reg.reader(), FixedClock::new(now()), now());
+    for path in [format!("/v1/keys/{fp}"), "/v1/identities/alice".to_owned()] {
+        let (st, _, body) = get(&app, &path).await;
+        assert_eq!(st, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["instance"], TEST_ORIGIN, "{path}");
+    }
+}

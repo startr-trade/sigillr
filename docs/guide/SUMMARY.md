@@ -34,6 +34,7 @@
 - [Running an instance](running.md)
 - [Sizing and capacity](sizing.md)
 - [Configuration](configuration.md)
+- [Running a mirror](running-a-mirror.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)
 - [The observability check](observability-check.md)
