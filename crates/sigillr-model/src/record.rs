@@ -15,10 +15,11 @@ use crate::format::{Versioned, rfc3339};
 use crate::id::{Fingerprint, OpSeq, Pseudonym, UserId, from_hex, to_hex};
 
 /// A person or an organisation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
-    /// `person`
+    /// `person` (the default, FEAT-046)
+    #[default]
     Person,
     /// `organisation`
     Organisation,
@@ -263,6 +264,10 @@ pub struct IdentityRecord {
     /// Members, for organisations only (FEAT-046).
     #[serde(default)]
     pub members: Vec<UserId>,
+    /// The members with the admin role, for organisations only: always a subset of `members`,
+    /// sorted (FEAT-046); omitted when empty.
+    #[serde(default)]
+    pub admins: Vec<UserId>,
     /// When the identity was registered.
     #[serde(with = "ts")]
     pub created: OffsetDateTime,
@@ -291,6 +296,7 @@ impl IdentityRecord {
             nip05: false,
             nip05_pubkey: None,
             members: Vec::new(),
+            admins: Vec::new(),
             created: now,
         }
     }
@@ -298,7 +304,7 @@ impl IdentityRecord {
 
 impl Serialize for IdentityRecord {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("IdentityRecord", 11)?;
+        let mut st = s.serialize_struct("IdentityRecord", 12)?;
         st.serialize_field("format", Self::FORMAT)?;
         st.serialize_field("user_id", &self.user_id)?;
         st.serialize_field("kind", &self.kind)?;
@@ -315,6 +321,11 @@ impl Serialize for IdentityRecord {
             None => st.skip_field("nip05_pubkey")?,
         }
         st.serialize_field("members", &self.members)?;
+        if self.admins.is_empty() {
+            st.skip_field("admins")?;
+        } else {
+            st.serialize_field("admins", &self.admins)?;
+        }
         st.serialize_field("created", &Ts(&self.created))?;
         st.end()
     }

@@ -184,6 +184,7 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
         nip05: row.try_get("i_nip05")?,
         nip05_pubkey: row.try_get("i_nip05_pubkey")?,
         members: members.into_iter().map(user_id).collect::<Result<_, _>>()?,
+        admins: Vec::new(),
         created: row.try_get("i_created")?,
     };
     Ok(IdentityView {

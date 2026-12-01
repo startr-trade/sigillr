@@ -226,3 +226,38 @@ fn spki_pem_round_trips() {
         b"\x30\x03\x02\x01\x00"
     );
 }
+
+/// FEAT-046 R-1: `admins` is written only when it is not empty, so every record without
+/// admins keeps its v0.2.1 bytes; a record with admins round-trips.
+#[test]
+fn admins_field_absent_when_empty() {
+    let a = alice();
+    assert!(a.admins.is_empty());
+    let yaml = String::from_utf8(to_yaml(&a)).expect("utf-8");
+    assert_eq!(
+        yaml,
+        "format: sigillr.identity/v1\nuser_id: alice\nkind: person\npseudonym: Alice\ntags: []\n\
+         proofing: self-asserted\nstatus: active\nnip05: false\nmembers: []\n\
+         created: 2026-11-22T10:00:00Z\n"
+    );
+    assert!(!yaml.contains("admins"));
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, a);
+
+    let mut org = alice();
+    org.kind = Kind::Organisation;
+    let bob = UserId::from_registry("bob").unwrap();
+    let carol = UserId::from_registry("carol").unwrap();
+    org.members = vec![bob.clone(), carol];
+    org.admins = vec![bob];
+    let yaml = String::from_utf8(to_yaml(&org)).expect("utf-8");
+    let (m, ad, c) = (
+        yaml.find("members:").expect("members"),
+        yaml.find("admins:").expect("admins written"),
+        yaml.find("created:").expect("created"),
+    );
+    assert!(m < ad && ad < c, "admins after members: {yaml}");
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, org);
+    assert_eq!(Kind::default(), Kind::Person);
+}
