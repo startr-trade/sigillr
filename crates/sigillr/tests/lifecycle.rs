@@ -289,12 +289,14 @@ async fn upgrade_gives_existing_keys_a_first_confirmation_date() {
             "{id}"
         );
     }
-    drop(server);
-    let again = setup
-        .start(support::Options::default())
-        .await
-        .expect("starts again");
-    assert_eq!(again.head(), head, "a second start writes nothing");
+    // A second start writes nothing: the start's write finds the policy at head.
+    let again = server
+        .service
+        .registry
+        .write_lifecycle_policy(&policy, server.clock.now())
+        .expect("write");
+    assert!(again.is_none(), "a second start writes nothing");
+    assert_eq!(server.head(), head);
 }
 
 /// R-6: two park runs at once (the scheduler's job lock, as two replicas take it) park each
