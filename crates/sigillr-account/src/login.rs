@@ -615,6 +615,7 @@ mod tests {
                     now,
                 ),
                 pending_recovery: None,
+                profile_retired_at: None,
             },
             commit: "0000000000000000000000000000000000000001"
                 .parse::<CommitId>()

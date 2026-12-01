@@ -110,6 +110,8 @@ pub struct IdentityView {
     pub record: IdentityRecord,
     /// A pending recovery (FEAT-033's projection); `None` until then.
     pub pending_recovery: Option<serde_json::Value>,
+    /// When the profile was retired (FEAT-039's projection); `None` while it is active.
+    pub profile_retired_at: Option<OffsetDateTime>,
 }
 
 /// The answer to a key lookup.

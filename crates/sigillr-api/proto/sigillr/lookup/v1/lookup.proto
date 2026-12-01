@@ -66,6 +66,16 @@ message Identity {
   string status = 5;
   // The recovery waiting for its deadline; absent when none is pending.
   PendingRecovery pending_recovery = 6;
+  // Whether the public profile is active or retired; retiring leaves `status` alone.
+  ProfileState profile_state = 8;
+}
+
+// The public profile's state.
+message ProfileState {
+  // `active` or `retired`.
+  string state = 1;
+  // When the profile was retired; absent while it is active.
+  google.protobuf.Timestamp retired_at = 2;
 }
 
 // A recovery waiting for its deadline: the key it will bind, the second factor that

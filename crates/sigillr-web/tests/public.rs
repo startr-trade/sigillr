@@ -528,3 +528,42 @@ async fn lookup_pages_log_no_identifiers() {
         assert!(!lower.contains(&secret), "the logs carry {secret}:\n{logs}");
     }
 }
+
+/// FEAT-039 R-3: a retired profile reads as retired on the identity page, with the day, in place
+/// of the pseudonym; the identity's status is unchanged.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_page_shows_retired_profile() {
+    let e = Env::new().await;
+    let fp = e.register("alice", new_key(Alg::P256, now())).await;
+    let t = now();
+    let c = e
+        .reg()
+        .commit(&uid("alice"), t, move |ed| {
+            let mut r = ed.identity().cloned().expect("identity");
+            r.pseudonym = None;
+            r.tags.clear();
+            ed.put_identity(r)?;
+            ed.push_op(
+                sigillr_index::profile::RETIRE,
+                By::User,
+                Some(fp),
+                Mapping::new(),
+            )?;
+            Ok(())
+        })
+        .expect("retire");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    let (st, _, html) = get(&e.pages, "/id/alice").await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    let day = t
+        .format(time::macros::format_description!("[year]-[month]-[day]"))
+        .expect("day");
+    assert!(
+        html.contains(&format!("This profile was retired on {day}.")),
+        "{html}"
+    );
+    assert!(!html.contains(">Alice<"), "{html}");
+    assert!(html.contains("<dd>Active</dd>"), "{html}");
+}

@@ -101,6 +101,10 @@ fn identity(i: Identity) -> pb::Identity {
             requested_at: Some(ts(p.requested_at)),
             effective_after: Some(ts(p.effective_after)),
         }),
+        profile_state: Some(pb::ProfileState {
+            state: word(&i.profile_state.state),
+            retired_at: i.profile_state.retired_at.map(ts),
+        }),
     }
 }
 

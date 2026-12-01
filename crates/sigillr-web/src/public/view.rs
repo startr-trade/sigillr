@@ -185,6 +185,8 @@ pub(crate) struct IdentityFacts {
     pub(crate) status: &'static str,
     /// When a pending key recovery takes effect.
     pub(crate) recovery_after: Option<String>,
+    /// The day the profile was retired; `None` while it is active.
+    pub(crate) profile_retired: Option<String>,
 }
 
 impl IdentityFacts {
@@ -210,6 +212,7 @@ impl IdentityFacts {
                 .pending_recovery
                 .as_ref()
                 .map(|p| moment(p.effective_after)),
+            profile_retired: i.profile_state.retired_at.map(day),
         }
     }
 }

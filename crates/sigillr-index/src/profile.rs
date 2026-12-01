@@ -6,8 +6,12 @@
 //! `identities.profile_retired_at`.
 
 use sigillr_model::format::{Mapping, Value};
-use sigillr_model::{OpKind, OpRecord};
+use sigillr_model::{OpKind, OpRecord, UserId};
+use sigillr_pg::GenericClient;
+use sigillr_store::IdentityDir;
 use time::OffsetDateTime;
+
+use crate::IndexError;
 
 /// The op kind of a profile edit.
 pub const PROFILE_EDIT: OpKind = OpKind::new_static("profile_edit");
@@ -41,6 +45,47 @@ pub fn edited_fields(detail: &Mapping) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Clears `profile_retired_at` of `ids` (their rows are deleted next by the core projection).
+pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = ids.iter().map(UserId::as_str).collect();
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities SET profile_retired_at = NULL WHERE user_id = ANY($1::text[])",
+        )
+        .await?;
+    tx.execute(&st, &[&ids]).await?;
+    Ok(())
+}
+
+/// Sets `profile_retired_at` for each of `dirs` whose profile is retired.
+pub(crate) async fn insert(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
+    let mut users = Vec::new();
+    let mut values = Vec::new();
+    for d in dirs {
+        if let Some(at) = retired_at(&d.ops) {
+            users.push(d.identity.user_id.as_str().to_owned());
+            values.push(at);
+        }
+    }
+    if users.is_empty() {
+        return Ok(());
+    }
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities i SET profile_retired_at = x.r \
+             FROM UNNEST($1::text[], $2::timestamptz[]) AS x(u, r) WHERE i.user_id = x.u",
+        )
+        .await?;
+    tx.execute(&st, &[&users, &values]).await?;
+    Ok(())
 }
 
 #[cfg(test)]

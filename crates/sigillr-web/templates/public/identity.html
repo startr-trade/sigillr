@@ -5,7 +5,7 @@
 <h1 class="ui-h1 font-mono break-all">{{ identity.user_id }}</h1>
 <dl class="ui-card mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
 <dt class="font-semibold text-heading">Kind</dt><dd>{{ identity.kind }}</dd>
-<dt class="font-semibold text-heading">Pseudonym</dt><dd>{{ identity.pseudonym }}</dd>
+<dt class="font-semibold text-heading">Pseudonym</dt><dd>{% if let Some(d) = identity.profile_retired %}This profile was retired on {{ d }}.{% else %}{{ identity.pseudonym }}{% endif %}</dd>
 <dt class="font-semibold text-heading">Proofing</dt><dd>{{ identity.proofing }}</dd>
 <dt class="font-semibold text-heading">Status</dt><dd>{{ identity.status }}</dd>
 </dl>

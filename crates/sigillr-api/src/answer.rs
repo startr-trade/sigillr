@@ -218,6 +218,46 @@ pub struct Identity {
     /// The recovery waiting for its deadline; null when none is pending.
     #[schema(required = true)]
     pub pending_recovery: Option<PendingRecovery>,
+    /// Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves
+    /// `status` alone.
+    pub profile_state: IdentityProfileState,
+}
+
+/// The public profile's state: `active`, or `retired` (blanked and frozen for good) since
+/// `retired_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IdentityProfileState {
+    /// `active` or `retired`.
+    #[schema(required = true)]
+    pub state: ProfileStateKind,
+    /// When the profile was retired; null while it is active.
+    #[schema(required = true)]
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+/// Whether the profile is active or retired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileStateKind {
+    /// The profile can be edited.
+    Active,
+    /// The profile is retired for good.
+    Retired,
+}
+
+impl IdentityProfileState {
+    /// The state of a profile retired at `retired_at`, or active when `None`.
+    pub fn from_retired_at(retired_at: Option<OffsetDateTime>) -> IdentityProfileState {
+        IdentityProfileState {
+            state: if retired_at.is_some() {
+                ProfileStateKind::Retired
+            } else {
+                ProfileStateKind::Active
+            },
+            retired_at,
+        }
+    }
 }
 
 /// The second factor that authorised a recovery.
@@ -551,7 +591,11 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
+fn identity_record(
+    r: &IdentityRecord,
+    pending_recovery: Option<PendingRecovery>,
+    profile_retired_at: Option<OffsetDateTime>,
+) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -570,6 +614,7 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>
             ModelIdentityStatus::Retired => IdentityStatus::Retired,
         },
         pending_recovery,
+        profile_state: IdentityProfileState::from_retired_at(profile_retired_at),
     }
 }
 
@@ -580,6 +625,7 @@ impl From<&IdentityView> for Identity {
             v.pending_recovery
                 .as_ref()
                 .and_then(PendingRecovery::from_index),
+            v.profile_retired_at,
         )
     }
 }
