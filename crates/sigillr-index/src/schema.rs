@@ -147,6 +147,9 @@ pub(crate) async fn build(
         .max(1);
     tracing::info!(identities = total, threads, "index build started");
 
+    // Taking a connection, dropping the old next schema and running the migrations write no
+    // identity either.
+    let setup_pulse = progress.pulse(opts.pulse_every);
     let mut conn = pool.get().await?;
     let tx = conn.transaction().await?;
     tx.batch_execute(&format!(
@@ -160,6 +163,8 @@ pub(crate) async fn build(
             IndexError::from(e)
         })?;
     }
+
+    drop(setup_pulse);
 
     let chunks = ids.len().div_ceil(BATCH);
     let (send, mut recv) = tokio::sync::mpsc::channel::<Batch>(2 * threads);
