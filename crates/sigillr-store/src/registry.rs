@@ -901,7 +901,12 @@ impl Registry {
 
     /// Steps 3 to 9 of [`Registry::commit`], shared with the restore notice: the staged blobs
     /// and the tree on `old`'s tree, the signed commit, the compare-and-swap of main, the
-    /// fsync of the ref, and the marker. Called with the write mutex held (`state`).
+    /// fsync of the ref, and the marker. Called with the write mutex held (`state`). `removed`
+    /// paths leave the tree before the staged blobs are written (FTR-022).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the write's parts, each named at the three call sites"
+    )]
     fn write_commit(
         &self,
         state: &mut WriteState,

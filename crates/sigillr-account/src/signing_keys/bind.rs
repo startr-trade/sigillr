@@ -86,6 +86,7 @@ impl BindError {
             BindError::Challenge(ChallengeError::Unavailable | ChallengeError::Private(_)) => {
                 "unavailable"
             }
+            BindError::NotPublished => "not_published",
             BindError::Key(KeyError::Malformed) => "malformed",
             BindError::Key(KeyError::UnsupportedAlgorithm(_)) => "unsupported_algorithm",
             BindError::Key(KeyError::RsaTooSmall(_)) => "rsa_too_small",

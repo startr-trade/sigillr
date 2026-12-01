@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::pages::{keys, notice, signup};
 
+pub mod binding;
 pub mod key_revocation;
 pub mod moderation;
 pub mod orgs;
@@ -45,6 +46,9 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(key_revocation::list)),
         OpenApiRouter::new().routes(routes!(key_revocation::revoke)),
         OpenApiRouter::new().routes(routes!(key_revocation::mark)),
+        OpenApiRouter::new().routes(routes!(binding::confirm)),
+        OpenApiRouter::new().routes(routes!(crate::pages::lifecycle::unpark_submit)),
+        OpenApiRouter::new().routes(routes!(crate::pages::lifecycle::provisional_cancel)),
     ]
 }
 

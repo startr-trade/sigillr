@@ -420,6 +420,9 @@ fn accepts_json(headers: &HeaderMap) -> bool {
 fn ticket_error(e: TicketError, json: bool) -> Response {
     let (status, code, title, reason, next) = match e {
         TicketError::Refused(r) => return refusal_response(&r, json),
+        TicketError::NotPublished => {
+            return crate::pages::lifecycle::identity_provisional(json);
+        }
         TicketError::NoticeRequired(_) if json => return notice::required_json(),
         TicketError::NoticeRequired(_) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -692,6 +695,7 @@ pub async fn renew_submit(State(st): State<AppState>, req: Request) -> Response 
 fn renew_error(e: RenewError, json: bool) -> Response {
     match e {
         RenewError::Refused(r) => refusal_response(&r, json),
+        RenewError::NotPublished => crate::pages::lifecycle::identity_provisional(json),
         RenewError::NoticeRequired(_) => notice::required_json(),
         RenewError::Store(err) => {
             tracing::warn!(error = %err, "registry write failed: key not renewed");

@@ -238,6 +238,7 @@ pub async fn submit(
             "Nothing was changed.",
         ),
         Err(DisableError::Conflict) => changed(),
+        Err(DisableError::NotPublished) => crate::pages::lifecycle::identity_provisional(false),
         Err(DisableError::AlreadyDisabled | DisableError::NotUsable) => message(
             StatusCode::CONFLICT,
             "Not possible",

@@ -435,17 +435,24 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     // bound key), not for a certificate problem or a store failure.
     match &result {
         Ok(_) => st.metrics.registration(RegistrationOutcome::Accepted),
-        Err(SignUpError::Name(_) | SignUpError::UserIdTaken | SignUpError::AlreadyBound { .. }) => {
-            st.metrics.registration(RegistrationOutcome::Refused)
-        }
+        Err(
+            SignUpError::Name(_)
+            | SignUpError::UserIdTaken
+            | SignUpError::AlreadyBound { .. }
+            | SignUpError::KeyHeld,
+        ) => st.metrics.registration(RegistrationOutcome::Refused),
         Err(_) => {}
     }
     match result {
         Ok(done) if json => (
             StatusCode::CREATED,
+            // FTR-022: held provisional; nothing is committed until a later login or a second
+            // key publishes it.
             Json(serde_json::json!({
                 "user_id": done.user_id.as_str(),
-                "commit": done.commit.to_string(),
+                "status": "provisional",
+                "confirmable_at": sigillr_model::format::rfc3339(done.confirmable_at).unwrap_or_default(),
+                "expires_at": sigillr_model::format::rfc3339(done.expires_at).unwrap_or_default(),
             })),
         )
             .into_response(),
@@ -528,8 +535,16 @@ fn refused(
                 tags_message(&errors),
             )
         }
-        SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
-        SignUpError::AlreadyBound { .. } => return already_registered(),
+        SignUpError::AlreadyBound { .. } | SignUpError::KeyHeld if !json => {
+            return see_other("/me");
+        }
+        SignUpError::AlreadyBound { .. } | SignUpError::KeyHeld => return already_registered(),
+        SignUpError::Full => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "signups_full",
+            "Too many registrations are waiting to be confirmed. Nothing was stored; try again later."
+                .to_owned(),
+        ),
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",

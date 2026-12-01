@@ -20,6 +20,7 @@ pub mod disable;
 pub mod end_session;
 pub mod home;
 pub mod keys;
+pub mod lifecycle;
 pub mod me;
 pub mod moderation;
 pub mod notice;

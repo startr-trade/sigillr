@@ -232,6 +232,15 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(pages::orgs::codes).post(pages::orgs::issue_code),
         )
         .route("/v1/me/keys", get(api::key_revocation::list))
+        .route("/v1/me/confirm", post(api::binding::confirm))
+        .route(
+            "/me/unpark",
+            get(pages::lifecycle::unpark_show).post(pages::lifecycle::unpark_submit),
+        )
+        .route(
+            "/me/provisional/cancel",
+            post(pages::lifecycle::provisional_cancel),
+        )
         .route(
             "/v1/me/keys/{fingerprint}/revoke",
             post(api::key_revocation::revoke),
