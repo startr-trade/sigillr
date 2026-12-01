@@ -31,17 +31,35 @@ struct Received {
 struct Receiver {
     got: Arc<Mutex<Vec<Received>>>,
     status: Arc<Mutex<u16>>,
+    /// When set, each answer waits for a permit the test gives with `release`.
+    gate: Option<Arc<tokio::sync::Semaphore>>,
     port: u16,
 }
 
 impl Receiver {
     async fn start(status: u16) -> Receiver {
+        Receiver::start_with(status, None).await
+    }
+
+    /// Like `start`, but each POST is recorded and then held until the test calls `release`:
+    /// the test, not a sleep, decides when the dispatcher gets its answer.
+    async fn start_gated(status: u16) -> Receiver {
+        Receiver::start_with(status, Some(Arc::new(tokio::sync::Semaphore::new(0)))).await
+    }
+
+    /// Lets one held answer go.
+    fn release(&self) {
+        self.gate.as_ref().expect("a gated receiver").add_permits(1);
+    }
+
+    async fn start_with(status: u16, gate: Option<Arc<tokio::sync::Semaphore>>) -> Receiver {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
         let r = Receiver {
             got: Arc::default(),
             status: Arc::new(Mutex::new(status)),
+            gate,
             port: listener.local_addr().expect("addr").port(),
         };
         async fn logout(State(r): State<Receiver>, headers: HeaderMap, body: String) -> StatusCode {
@@ -57,6 +75,9 @@ impl Receiver {
                 cache_control: h("cache-control"),
                 body,
             });
+            if let Some(gate) = &r.gate {
+                gate.acquire().await.expect("the gate stays open").forget();
+            }
             StatusCode::from_u16(*r.status.lock().unwrap()).unwrap()
         }
         let app = axum::Router::new()
@@ -152,6 +173,27 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
         tokio::time::sleep(StdDuration::from_millis(100)).await;
     }
     panic!("timed out waiting until {what}");
+}
+
+/// Waits (at most 20 s) until `who`'s single pending logout row shows `attempts` attempts: the
+/// outcome of the last one is recorded, and with it the time of the next.
+async fn settled(s: &TestServer, who: &UserId, attempts: usize) {
+    let want = vec![i32::try_from(attempts).expect("a small count")];
+    let mut last = Vec::new();
+    for _ in 0..400 {
+        last = s
+            .service
+            .private
+            .logout_outbox()
+            .attempts_for_user(who)
+            .await
+            .expect("attempts");
+        if last == want {
+            return;
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+    panic!("timed out waiting until {attempts} attempts are recorded; the rows show {last:?}");
 }
 
 /// The published key set.
@@ -316,13 +358,45 @@ async fn revoked_cert_sends_logout_for_its_grants() {
     );
 }
 
+/// DEF-034 R-3: a failed attempt's retry is due one backoff wait after its outcome is recorded,
+/// not after the POST was sent. The receiver holds its answer while the clock moves 8 s; the
+/// retry is then due 10 s after the moved clock.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn logout_retry_is_due_one_wait_after_the_outcome_is_recorded() {
+    let rx = Receiver::start_gated(503).await;
+    let audit = Arc::new(MemoryAuditSink::new());
+    let (s, _dir) = server(&[("rp-held", Some(rx.uri()))], Arc::clone(&audit)).await;
+    let dora = user("logout-dora");
+    grant(&s, &dora, "rp-held", &key()).await;
+    let ended = s
+        .service
+        .private
+        .grants()
+        .revoke_for_user(&dora, RevokeReason::KeyRevoked, s.clock.now())
+        .await
+        .expect("revoke");
+    assert_eq!(ended.len(), 1);
+
+    eventually("the first attempt", || rx.got().len() == 1).await;
+    s.clock.advance(Duration::seconds(8));
+    rx.release();
+    settled(&s, &dora, 1).await;
+    s.clock.advance(Duration::seconds(3));
+    tokio::time::sleep(StdDuration::from_millis(1500)).await;
+    assert_eq!(rx.got().len(), 1, "the retry is still 7 s away");
+    s.clock.advance(Duration::seconds(8));
+    eventually("the retry", || rx.got().len() == 2).await;
+    rx.release();
+}
+
 /// R-1 support: a receiver that keeps failing is retried after each backoff wait (10 s, 60 s,
 /// 300 s, 1800 s, 7200 s), six attempts in all, then given up with `logout.failed`; each
 /// attempt carries a fresh token.
 #[tokio::test]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn logout_retries_then_fails() {
-    let rx = Receiver::start(503).await;
+    let rx = Receiver::start_gated(503).await;
     let audit = Arc::new(MemoryAuditSink::new());
     let (s, _dir) = server(&[("rp-down", Some(rx.uri()))], Arc::clone(&audit)).await;
     let carol = user("logout-carol");
@@ -342,6 +416,7 @@ async fn logout_retries_then_fails() {
         // Not before the wait is over.
         s.clock
             .advance(Duration::seconds(i64::try_from(*wait).unwrap() - 2));
+        rx.release();
         tokio::time::sleep(StdDuration::from_millis(1500)).await;
         assert_eq!(
             rx.got().len(),
@@ -351,6 +426,7 @@ async fn logout_retries_then_fails() {
         s.clock.advance(Duration::seconds(3));
         eventually("the next attempt", || rx.got().len() == i + 2).await;
     }
+    rx.release();
     eventually("the row is given up", || {
         audit.events().iter().any(|e| e.kind == LOGOUT_FAILED)
     })
