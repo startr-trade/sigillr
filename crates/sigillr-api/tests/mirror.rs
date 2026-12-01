@@ -113,7 +113,10 @@ fn ssh_key(t: OffsetDateTime) -> KeyRecord {
         not_after: None,
         issuer: Issuer::SelfSigned,
         status: KeyStatus::Active,
-        bound: Bound { at: t, op: 0 },
+        bound: Bound {
+            at: t,
+            op: sigillr_model::OpSeq::FIRST,
+        },
         revoked: None,
         subkeys: Vec::new(),
     }
