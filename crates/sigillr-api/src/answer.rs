@@ -297,6 +297,9 @@ pub struct Key {
         skip_serializing_if = "Option::is_none"
     )]
     pub ca_checked_at: Option<OffsetDateTime>,
+    /// The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
+    /// `SubjectPublicKeyInfo`, as the registry record holds it (FTR-005).
+    pub public_key: String,
 }
 
 /// The answer to `GET /v1/keys/{fingerprint}`.
@@ -336,6 +339,9 @@ pub struct KeyLookup {
         skip_serializing_if = "Option::is_none"
     )]
     pub ca_checked_at: Option<OffsetDateTime>,
+    /// The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
+    /// `SubjectPublicKeyInfo`, as the registry record holds it (FTR-005).
+    pub public_key: String,
     /// Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`).
     pub matched_via: MatchedVia,
     /// The user_id the key is bound to.
@@ -646,6 +652,7 @@ impl Key {
             issuer: issuer(&k.issuer),
             ca_status: None,
             ca_checked_at: None,
+            public_key: k.public_key.clone(),
         }
     }
 }
@@ -674,6 +681,7 @@ impl KeyLookup {
             issuer: k.issuer,
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
+            public_key: k.public_key,
             user_id: a.identity.record.user_id.as_str().to_owned(),
             identity: Identity::from(&a.identity),
             registry_commit: a.commit.to_string(),

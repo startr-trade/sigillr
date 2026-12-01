@@ -106,6 +106,9 @@ message Key {
   optional string ca_status = 9;
   // When the CA's `good` answer was checked; absent otherwise.
   google.protobuf.Timestamp ca_checked_at = 10;
+  // The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
+  // SubjectPublicKeyInfo, as the registry record holds it.
+  string public_key = 11;
 }
 
 // The answer to GetKey.
@@ -136,7 +139,9 @@ message KeyLookup {
   string algorithm = 17;
   // `primary` (the key's own fingerprint) or `subkey` (one of its subkeys).
   string matched_via = 18;
-  // Fields 19 and 20 are reserved for the key's public key (FTR-005) and its binding lifetime (FTR-022).
+  // The public key, as in `Key.public_key`.
+  string public_key = 19;
+  // Field 20 is reserved for the key's binding lifetime (FTR-022).
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 21;
 }

@@ -155,6 +155,7 @@ impl KeyCard {
             issuer: k.issuer.clone(),
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
+            public_key: k.public_key.clone(),
         };
         KeyCard {
             algorithm: Some(k.algorithm.clone()),
@@ -304,6 +305,7 @@ mod tests {
             }),
             ca_status: Some(CaStatus::Revoked),
             ca_checked_at: None,
+            public_key: String::new(),
         };
         let card = KeyCard::from_key(&key);
         assert_eq!(card.status, "Revoked");

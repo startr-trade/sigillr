@@ -444,6 +444,7 @@ mod tests {
             issuer: Issuer::SelfSigned(SelfSigned::SelfSigned),
             ca_status: None,
             ca_checked_at: None,
+            public_key: String::new(),
         }
     }
 

@@ -135,6 +135,7 @@ fn key(k: Key) -> pb::Key {
         issuer: Some(issuer(k.issuer)),
         ca_status: k.ca_status.map(|c| word(&c)),
         ca_checked_at: k.ca_checked_at.map(ts),
+        public_key: k.public_key,
     }
 }
 
@@ -152,6 +153,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         issuer: Some(issuer(k.issuer)),
         ca_status: k.ca_status.map(|c| word(&c)),
         ca_checked_at: k.ca_checked_at.map(ts),
+        public_key: k.public_key,
         user_id: k.user_id,
         identity: Some(identity(k.identity)),
         registry_commit: k.registry_commit,
