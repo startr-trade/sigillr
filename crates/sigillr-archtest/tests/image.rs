@@ -907,6 +907,7 @@ mod tofu_cache {
             .write(true)
             .open(&path)
             .unwrap_or_else(|e| panic!("cannot create the lock file in {}: {e}", cache.display()));
+        file.lock().expect("lock the plugin cache");
         CacheLock(file)
     }
 
@@ -968,6 +969,89 @@ fn tofu_runs_on_one_cache_never_overlap() {
         assert_eq!(pair, ["start", "end"], "runs overlapped: {lines:?}");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// DEF-029 R-1. What is wrong with how `text` (the source of this file) starts `tofu`: a test of
+/// the two that run OpenTofu without `lock_cache(` before its first `run_tofu(`, or a `tofu` start
+/// outside `run_tofu` that is not the `version` probe.
+fn tofu_lock_gaps(text: &str) -> Vec<String> {
+    let mut gaps = Vec::new();
+    for name in [
+        "tofu_module_validates",
+        "module_refuses_high_value_keys_without_state_encryption",
+    ] {
+        let Some(start) = text.find(&format!("\nfn {name}(")) else {
+            gaps.push(format!("{name}: not found"));
+            continue;
+        };
+        let body = &text[start + 1..];
+        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+        match (body.find("lock_cache("), body.find("run_tofu(")) {
+            (Some(l), Some(r)) if l < r => {}
+            _ => gaps.push(format!("{name}: no lock_cache( before its first run_tofu(")),
+        }
+    }
+    let inner = text
+        .find("pub fn run_tofu(")
+        .map(|s| s..text[s..].find("\n    }\n").map_or(text.len(), |e| s + e));
+    for pat in ["Command::new(&tofu)", "Command::new(\"tofu\")"] {
+        for (at, _) in text.match_indices(pat) {
+            if inner.as_ref().is_some_and(|r| r.contains(&at)) {
+                continue;
+            }
+            let after: String = text[at..].chars().take(80).collect();
+            if !after.contains(".arg(\"version\")") {
+                gaps.push(format!("a tofu start outside run_tofu: {after:?}"));
+            }
+        }
+    }
+    gaps
+}
+
+/// DEF-029 R-1. Both tests that run OpenTofu take the cache lock before their first `tofu`
+/// command, and no other `tofu` start but the `version` probes exists.
+#[test]
+fn tofu_tests_take_the_cache_lock() {
+    // `§` keeps the samples from matching the scan of this file; it is removed here.
+    let sample = |s: &str| s.replace('§', "");
+    let good = sample(
+        "\nfn tofu_module§_validates() {\n    let lock = lock_cache(&c);\n    run_tofu(a);\n}\n\
+         fn module_refuses_high_value_keys_without_state_encryption() {\n    lock_cache(&c);\n    run_tofu(a);\n}\n",
+    );
+    assert!(
+        tofu_lock_gaps(&good).is_empty(),
+        "{:?}",
+        tofu_lock_gaps(&good)
+    );
+    let unlocked = good.replace(
+        "lock_cache(&c);\n    run_tofu(a);\n}\nfn module",
+        "run_tofu(a);\n}\nfn module",
+    );
+    assert!(
+        tofu_lock_gaps(&unlocked)
+            .iter()
+            .any(|g| g.contains("tofu_module_validates")),
+        "a test body without the lock call was not found: {:?}",
+        tofu_lock_gaps(&unlocked)
+    );
+    let stray = format!("{good}\nfn x() {{ std::process::Command::new(&§tofu).arg(\"init\"); }}\n");
+    let stray = sample(&stray);
+    assert!(
+        tofu_lock_gaps(&stray)
+            .iter()
+            .any(|g| g.contains("outside run_tofu")),
+        "a start outside run_tofu was not found: {:?}",
+        tofu_lock_gaps(&stray)
+    );
+    let text = std::fs::read_to_string(
+        sigillr_archtest::repo_root().join("crates/sigillr-archtest/tests/image.rs"),
+    )
+    .expect("read image.rs");
+    let gaps = tofu_lock_gaps(&text);
+    assert!(
+        gaps.is_empty(),
+        "image.rs does not take the cache lock: {gaps:?}"
+    );
 }
 
 /// Pending Q-15, R-1 supporting (B-012). `tofu validate` passes for the module and each env. Runs
