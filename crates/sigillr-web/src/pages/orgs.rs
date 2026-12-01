@@ -678,7 +678,7 @@ mod tests {
             .find("action=\"/o/acme/admin/members/bob/remove\"")
             .expect("the removal form");
         assert!(html[form..].contains("name=\"notice_ack\""), "{html}");
-        assert!(html.contains(notice::line()));
+        assert!(html.contains("data-confirm-remove"), "{html}");
 
         // The invitations page: the accept line above the notice, and decline.
         let html = InvitesPage {
