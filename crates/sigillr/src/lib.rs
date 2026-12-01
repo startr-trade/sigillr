@@ -7,6 +7,7 @@ pub mod cli;
 pub mod cmd;
 pub mod config;
 pub mod contract;
+pub mod git;
 #[cfg(test)]
 mod guide_commands;
 pub mod instance;

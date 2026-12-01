@@ -1,4 +1,4 @@
-//! Allowed-signers entries and the revocation list, built from lookup answers (FTR-005 T2). Pure: no I/O.
+//! Allowed-signers entries and the revocation list, built from lookup answers (FTR-005). Pure: no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use sigillr_client::{
     IdentityLookup, IdentityStatus, KeyEntry, KeyStatus, KeyType, KeyUsage, Proofing,
 };
+use sigillr_model::Fingerprint;
 use ssh_key::PublicKey;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -65,20 +66,16 @@ pub fn principal(user_id: &str, instance_host: &str) -> String {
     format!("{user_id}@{instance_host}")
 }
 
-/// True when a revoked key must be listed revoked for git: reason `key_compromise`, or any code this
-/// client does not know. False only for `retired` and `identity_disabled`.
+/// True when a revoked key must be listed revoked for git. False for exactly the codes `user` and
+/// `identity_disabled`; true for every other code (`key_compromise`, any `ca:*`, and any code this client
+/// does not know), failing closed.
 pub fn listed_revoked(reason: &str) -> bool {
-    !matches!(reason, "retired" | "identity_disabled")
+    !matches!(reason, "user" | "identity_disabled")
 }
 
-/// The public key text of an answer's key.
-///
-/// FEAT-021's key answer does not yet carry `public_key` on the client's types (FTR-005 T1 adds it to
-/// the service, and the client follows when FEAT-021's Design is corrected). Until then this returns
-/// `None`, so [`entries`] fails closed with `MissingPublicKey`; [`entries_with`] takes the text from the
-/// caller. When the client's `KeyEntry` gains the field, this is the one function to change.
-fn public_key_text(_key: &KeyEntry) -> Option<&str> {
-    None
+/// The public key text of an answer's key, as the service sends it.
+fn public_key_text(key: &KeyEntry) -> Option<&str> {
+    key.public_key.as_deref()
 }
 
 /// The entries for one identity, by the key table in the Design.
@@ -192,22 +189,22 @@ pub fn entries_with<'a>(
     Ok(out)
 }
 
-/// Parse `text`, require its SHA-256 fingerprint to equal `fingerprint`, and re-emit `<algorithm> <base64>`.
+/// The registry's fingerprint of an SSH public key: `Fingerprint::of_ssh_blob` of its comment-free blob,
+/// as FEAT-041's `parse_ssh` derives it.
+fn ssh_fingerprint(key: &PublicKey) -> Option<String> {
+    let stripped = PublicKey::new(key.key_data().clone(), "");
+    let blob = stripped.to_bytes().ok()?;
+    Some(Fingerprint::of_ssh_blob(&blob).to_string())
+}
+
+/// Parse `text`, require its registry fingerprint to equal `fingerprint`, and re-emit `<algorithm> <base64>`.
 fn checked_key(fingerprint: &str, text: &str) -> Result<String, SignersError> {
-    let mut key = PublicKey::from_openssh(text)
+    let parsed = PublicKey::from_openssh(text)
         .map_err(|_| SignersError::BadPublicKey(clean(fingerprint)))?;
-    let digest = key
-        .fingerprint(ssh_key::HashAlg::Sha256)
-        .as_bytes()
-        .to_vec();
-    let mut hex = String::from("ssh:");
-    for b in &digest {
-        let _ = write!(hex, "{b:02x}");
-    }
-    if hex != fingerprint {
+    let key = PublicKey::new(parsed.key_data().clone(), "");
+    if ssh_fingerprint(&key).as_deref() != Some(fingerprint) {
         return Err(SignersError::FingerprintMismatch(clean(fingerprint)));
     }
-    key.set_comment("");
     let line = key
         .to_openssh()
         .map_err(|_| SignersError::BadPublicKey(clean(fingerprint)))?;
@@ -301,9 +298,8 @@ pub fn render_signers(
     let _ = writeln!(out, "# sigillr allowed-signers for {}", clean(instance));
     let _ = writeln!(
         out,
-        "# registry commit {}; written by sigillr {}; re-run to refresh, do not edit",
-        clean(&commits.join(", ")),
-        env!("CARGO_PKG_VERSION")
+        "# registry commit {}; re-run to refresh, do not edit",
+        clean(&commits.join(", "))
     );
     out.push_str("# revocations in the paired .revoked file; set gpg.ssh.revocationFile to it\n");
     let mut sorted: Vec<&IdentitySigners> = identities.iter().collect();
@@ -361,6 +357,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Generated once with `ssh-keygen` (ecdsa 256/384/521, rsa 3072); comments dropped.
+    const ALGS: [&str; 4] = [
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAHJHKTj2SxEBvL1a8/5v6705s8MCYRaRdyO+0aet5WwYabwV7jQodrx6ozufsq8X2kE78I0LvgUU17uTrNC7zQ=",
+        "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBNucZBgPJx065y7KtLaA5rRnX9tA2weweB4vd2K0GnzJolNovrtV1t6wNswnfPycTSsrjvoO/DzGddz44/LJU8//PO4xJ4FliYapze1zhSwDiUaa7vRhynhC3m6/UmZ8VA==",
+        "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAHgKIdqf75xthUX3XFh+oODXqu8U/+ce6rzhwtrrPdRnaUiNIGIBqg/OxqEQk1DFeVthrts/Ua/F1h8jh9PrHnnXABpORxor7QhQgv4F/7XvKtKnu7XUR7gY8gBKXZqjNWAXVqgRBto50DKqtW8+tW9wnUXCwfE7bKXNCqyDYi/VZ977w==",
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCNBCRxAuy34BcS0jcPAiP4INDURp/7lmEt82UXKb1GfleahfM7YrKCLatJPL4LU0UPcE9SZgeF46fWkJ6dM+Lr8n8UsdnmfFeN9wzhlfr4L87XUHYTDv/S3299icpnmb80c27ODwIQ+azoM6ebrloNzO3LFjqoft0astKyLHTm11wdqrdctWge1mrdQBrlIVEWd9g9a6pl9vkHrocQrBwVNCa0QXbzqHnBysgWuMN+LdvsOw/TqGhp74HVlHuLQVVAVKufU4BcaZRLPtUcjuvbbYPBtpkCR8Fp4AsIzby9xesYTl7WOlPiZPEArvNDY3y2EHK9XWBpuYTuXHyy4phlE7yYq/bRljs43QrQt/Jf3vrHN1gB15BXLdtOU334wAEd/FgjTWK7X+MZ7ngF6piMiNnULUYZAxSkVUJjhtGswSBvzYHsSdBYuyd6XgWxhUCxAp97JKZn1Sdgnee8yAEvK4KNCWktTSF3SdTGcCHUd3Wpu8xq36g9c2id0Jpk/HE=",
+    ];
+
     const KEYS: [&str; 3] = [
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdulTqgZ8iDkjAV1pdLSrjy/8NnqfJRXdXICfkd1A5K",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILrLvntqmHRJzuBjrPitKtbBxhSJLUZyRIHAayPRXLQg",
@@ -368,13 +372,11 @@ mod tests {
     ];
     const HOST: &str = "sigillr.provr.dev";
 
+    /// The registry's derivation, independent of the code under test.
     fn fp_of(text: &str) -> String {
         let k = PublicKey::from_openssh(text).unwrap();
-        let mut s = String::from("ssh:");
-        for b in k.fingerprint(ssh_key::HashAlg::Sha256).as_bytes() {
-            let _ = write!(s, "{b:02x}");
-        }
-        s
+        let blob = PublicKey::new(k.key_data().clone(), "").to_bytes().unwrap();
+        Fingerprint::of_ssh_blob(&blob).to_string()
     }
 
     fn key_json(
@@ -388,7 +390,8 @@ mod tests {
             "usage": "signing", "status": status, "not_before": "2026-11-22T00:00:00Z",
             "not_after": not_after,
             "revoked": revoked.map(|(at, reason)| json!({"at": at, "by": "user", "reason": reason})),
-            "issuer": "self-signed"
+            "issuer": "self-signed",
+            "public_key": KEYS[i]
         })
     }
 
@@ -401,11 +404,8 @@ mod tests {
         .unwrap()
     }
 
-    /// Public key text by fingerprint, standing in for the field the client's types do not yet carry.
     fn run(id: &IdentityLookup) -> Result<IdentitySigners, SignersError> {
-        entries_with(id, HOST, |k| {
-            KEYS.iter().copied().find(|t| fp_of(t) == k.fingerprint)
-        })
+        entries(id, HOST)
     }
 
     fn at(s: &str) -> OffsetDateTime {
@@ -416,8 +416,32 @@ mod tests {
         ["3f2a".to_string()].into()
     }
 
+    /// A key whose text is `text`, for the keys beyond `KEYS`.
+    fn key_text_json(text: &str, status: &str, revoked: Option<(&str, &str)>) -> serde_json::Value {
+        json!({
+            "fingerprint": fp_of(text), "key_type": "ssh", "algorithm": text.split(' ').next().unwrap(),
+            "usage": "signing", "status": status, "not_before": "2026-11-22T00:00:00Z",
+            "not_after": null,
+            "revoked": revoked.map(|(at, reason)| json!({"at": at, "by": "user", "reason": reason})),
+            "issuer": "self-signed",
+            "public_key": text
+        })
+    }
+
+    fn skipped_json(fp: &str, key_type: &str, status: &str) -> serde_json::Value {
+        json!({
+            "fingerprint": fp, "key_type": key_type, "algorithm": "x",
+            "usage": "signing", "status": status, "not_before": "2026-11-22T00:00:00Z",
+            "not_after": null, "revoked": null, "issuer": "self-signed"
+        })
+    }
+
     #[test]
     fn allowed_signers_line_format() {
+        let unknown = format!("ssh:{}", "0".repeat(64));
+        let suspended = format!("ssh:{}", "1".repeat(64));
+        let pgp = format!("gpg:{}", "2".repeat(40));
+        let x509 = format!("sha256:{}", "3".repeat(64));
         let id = identity(
             "alice",
             "active",
@@ -430,34 +454,134 @@ mod tests {
                     None,
                     Some(("2026-11-20T09:00:00Z", "key_compromise")),
                 ),
+                key_text_json(ALGS[0], "revoked", Some(("2026-11-21T09:00:00Z", "user"))),
+                key_text_json(
+                    ALGS[1],
+                    "revoked",
+                    Some(("2026-11-22T09:00:00Z", "identity_disabled")),
+                ),
+                key_text_json(ALGS[2], "revoked", Some(("2026-11-23T09:00:00Z", "holder"))),
+                key_text_json(ALGS[3], "not_yet_valid", None),
+                skipped_json(&unknown, "ssh", "unknown"),
+                skipped_json(&suspended, "ssh", "suspended"),
+                skipped_json(&pgp, "openpgp", "active"),
+                skipped_json(&x509, "x509", "active"),
             ],
         );
         let s = run(&id).unwrap();
-        let mut sorted = [fp_of(KEYS[0]), fp_of(KEYS[1]), fp_of(KEYS[2])];
-        sorted.sort();
-        assert_eq!(
-            s.entries
+        let p = format!("alice@{HOST} namespaces=\"git\"");
+        // (fingerprint, comment line before the entry, entry line)
+        let mut rows: Vec<(String, Option<String>, String)> = vec![
+            (fp_of(KEYS[0]), None, format!("{p} {}", KEYS[0])),
+            (
+                fp_of(KEYS[1]),
+                None,
+                format!("{p},valid-before=\"20261126143000Z\" {}", KEYS[1]),
+            ),
+            (
+                fp_of(KEYS[2]),
+                Some("key_compromise"),
+                format!("{p},valid-before=\"20261120090000Z\" {}", KEYS[2]),
+            ),
+            (
+                fp_of(ALGS[0]),
+                None,
+                format!("{p},valid-before=\"20261121090000Z\" {}", ALGS[0]),
+            ),
+            (
+                fp_of(ALGS[1]),
+                None,
+                format!("{p},valid-before=\"20261122090000Z\" {}", ALGS[1]),
+            ),
+            (
+                fp_of(ALGS[2]),
+                Some("holder"),
+                format!("{p},valid-before=\"20261123090000Z\" {}", ALGS[2]),
+            ),
+            (
+                fp_of(ALGS[3]),
+                None,
+                format!("{p},valid-after=\"20261122000000Z\" {}", ALGS[3]),
+            ),
+        ]
+        .into_iter()
+        .map(|(fp, c, l)| {
+            let c = c.map(|r| format!("# revoked {fp}: {r}; listed in the revocation file"));
+            (fp, c, l)
+        })
+        .collect();
+        rows.sort();
+        let mut want = String::from(
+            "# sigillr allowed-signers for https://sigillr.provr.dev\n\
+             # registry commit 3f2a; re-run to refresh, do not edit\n\
+             # revocations in the paired .revoked file; set gpg.ssh.revocationFile to it\n\
+             # alice (active, self-asserted)\n",
+        );
+        for (fp, why) in [
+            (&unknown, "status unknown"),
+            (&suspended, "status unknown"),
+            (&pgp, "not an SSH key"),
+            (&x509, "not an SSH key"),
+        ] {
+            want.push_str(&format!("# skipped {fp} ({why})\n"));
+        }
+        for (_, c, l) in &rows {
+            if let Some(c) = c {
+                want.push_str(c);
+                want.push('\n');
+            }
+            want.push_str(l);
+            want.push('\n');
+        }
+        let text = render_signers(
+            "https://sigillr.provr.dev",
+            &commits(),
+            std::slice::from_ref(&s),
+        );
+        assert_eq!(text, want);
+        let mut listed = [(fp_of(KEYS[2]), KEYS[2]), (fp_of(ALGS[2]), ALGS[2])];
+        listed.sort();
+        let want_revoked: String = listed.iter().map(|(_, k)| format!("{k}\n")).collect();
+        assert_eq!(render_revocations(&[s]), want_revoked);
+    }
+
+    #[test]
+    fn listed_revoked_follows_the_contract_codes() {
+        // The released contract documents `user`, `key_compromise`, `ca:<crl reason>`, `identity_disabled`.
+        assert!(!listed_revoked("user"));
+        assert!(!listed_revoked("identity_disabled"));
+        for code in [
+            "key_compromise",
+            "ca:key_compromise",
+            "ca:superseded",
+            "holder",
+            "retired",
+            "",
+        ] {
+            assert!(
+                listed_revoked(code),
+                "{code:?} must be listed (fail closed)"
+            );
+        }
+    }
+
+    #[test]
+    fn entries_accept_every_bindable_algorithm() {
+        let keys: Vec<serde_json::Value> = KEYS[..1]
+            .iter()
+            .chain(ALGS.iter())
+            .map(|t| key_text_json(t, "active", None))
+            .collect();
+        let id = identity("alice", "active", keys);
+        let s = run(&id).unwrap();
+        assert_eq!(s.entries.len(), 5);
+        for t in KEYS[..1].iter().chain(ALGS.iter()) {
+            let e = s
+                .entries
                 .iter()
-                .map(|e| e.fingerprint.clone())
-                .collect::<Vec<_>>(),
-            sorted
-        );
-        let text = render_signers("https://sigillr.provr.dev", &commits(), &[s]);
-        assert!(text.starts_with("# sigillr allowed-signers for https://sigillr.provr.dev\n# registry commit 3f2a; written by sigillr "));
-        assert!(text.contains("\n# alice (active, self-asserted)\n"));
-        assert!(text.ends_with('\n'));
-        let l0 = format!("alice@{HOST} namespaces=\"git\" {}\n", KEYS[0]);
-        let l1 = format!(
-            "alice@{HOST} namespaces=\"git\",valid-before=\"20261126143000Z\" {}\n",
-            KEYS[1]
-        );
-        let l2 = format!(
-            "# revoked {}: key_compromise; listed in the revocation file\nalice@{HOST} namespaces=\"git\",valid-before=\"20261120090000Z\" {}\n",
-            fp_of(KEYS[2]),
-            KEYS[2]
-        );
-        for l in [l0, l1, l2] {
-            assert!(text.contains(&l), "missing {l:?} in {text}");
+                .find(|e| e.public_key == *t)
+                .unwrap_or_else(|| panic!("{t} not re-emitted unchanged"));
+            assert_eq!(e.fingerprint, fp_of(t));
         }
     }
 
@@ -471,12 +595,12 @@ mod tests {
         );
         let r = entries_with(&id, HOST, |_| Some("not a key"));
         assert!(matches!(r, Err(SignersError::BadPublicKey(_))));
-        let r = entries(&id, HOST);
+        let r = entries_with(&id, HOST, |_| None);
         assert!(matches!(r, Err(SignersError::MissingPublicKey(_))));
     }
 
     #[test]
-    fn signature_after_revocation_fails() {
+    fn revoked_key_entry_ends_at_revocation() {
         // The entry half of R-2: a key revoked at T ends at T, so a signature made after T fails git's check.
         let id = identity(
             "alice",
@@ -485,7 +609,7 @@ mod tests {
                 0,
                 "revoked",
                 None,
-                Some(("2026-11-20T09:00:00Z", "retired")),
+                Some(("2026-11-20T09:00:00Z", "user")),
             )],
         );
         let s = run(&id).unwrap();
@@ -501,7 +625,7 @@ mod tests {
     fn reasons_decide_the_revocation_file() {
         assert!(listed_revoked("key_compromise"));
         assert!(listed_revoked("ca:keyCompromise"));
-        assert!(!listed_revoked("retired"));
+        assert!(!listed_revoked("user"));
         assert!(!listed_revoked("identity_disabled"));
         let id = identity(
             "alice",
@@ -513,12 +637,7 @@ mod tests {
                     None,
                     Some(("2026-11-20T09:00:00Z", "key_compromise")),
                 ),
-                key_json(
-                    1,
-                    "revoked",
-                    None,
-                    Some(("2026-11-20T09:00:00Z", "retired")),
-                ),
+                key_json(1, "revoked", None, Some(("2026-11-20T09:00:00Z", "user"))),
                 key_json(2, "revoked", None, Some(("2026-11-20T09:00:00Z", "weird"))),
             ],
         );

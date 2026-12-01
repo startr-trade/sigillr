@@ -18,6 +18,10 @@ clap = { workspace = true }
 rustls = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
+# FTR-005: allowed-signers and verify-commit read through the client and check SSH keys and signatures.
+sigillr-client = { workspace = true }
+ssh-key = { workspace = true, features = ["p256", "p384", "p521", "rsa"] }
+thiserror = { workspace = true }
 sigillr-api = { workspace = true }
 sigillr-audit = { workspace = true }
 sigillr-index = { workspace = true }
