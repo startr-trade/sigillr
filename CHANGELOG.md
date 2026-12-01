@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A logged-in person can revoke one of their keys as no longer used or as compromised, on the account page or with `POST /v1/me/keys/{fingerprint}/revoke`, and later mark a key revoked as no longer used as compromised; lookups report the revocation and its reason at once, and every authorisation made with the key ends. `GET /v1/me/keys` lists the person's keys with their status (FEAT-030).
+
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).

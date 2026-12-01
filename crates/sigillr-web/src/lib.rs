@@ -170,6 +170,23 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/appeals/{appeal_id}",
             get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
         )
+        .route("/v1/me/keys", get(api::key_revocation::list))
+        .route(
+            "/v1/me/keys/{fingerprint}/revoke",
+            post(api::key_revocation::revoke),
+        )
+        .route(
+            "/v1/me/keys/{fingerprint}/compromised",
+            post(api::key_revocation::mark),
+        )
+        .route(
+            "/me/keys/{fingerprint}/revoke",
+            get(pages::keys::revoke_confirm).post(pages::keys::revoke_submit),
+        )
+        .route(
+            "/me/keys/{fingerprint}/compromised",
+            get(pages::keys::mark_confirm).post(pages::keys::mark_submit),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

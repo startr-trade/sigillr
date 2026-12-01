@@ -5,8 +5,9 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
+use sigillr_account::key_revocation::{REASON_USER, key_status};
 use sigillr_account::{LoggedIn, LoginNotice, Refusal};
-use sigillr_model::{EffectiveKeyStatus, Issuer};
+use sigillr_model::{EffectiveKeyStatus, Issuer, KeyStatus};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -29,6 +30,10 @@ pub(crate) struct KeyRow {
     pub(crate) not_after: String,
     pub(crate) status: &'static str,
     pub(crate) this_one: bool,
+    /// The revoke page, unless the key is revoked (FEAT-030).
+    pub(crate) revoke_href: Option<String>,
+    /// The mark-as-compromised page, when the key is revoked as no longer used (FEAT-030).
+    pub(crate) mark_href: Option<String>,
 }
 
 /// A claimed key ticket waiting for this identity's confirmation.
@@ -59,6 +64,16 @@ struct MePage {
     permanence_line: &'static str,
     /// The identity's public page (FTR-019): how others see it.
     public_page: String,
+}
+
+/// The word `/me` and `GET /v1/me/keys` show for a key's status (FEAT-030).
+pub(crate) fn status_word(s: EffectiveKeyStatus) -> &'static str {
+    match s {
+        EffectiveKeyStatus::Active => "active",
+        EffectiveKeyStatus::Revoked => "revoked",
+        EffectiveKeyStatus::Expired => "expired",
+        EffectiveKeyStatus::NotYetValid => "not yet valid",
+    }
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -142,13 +157,15 @@ pub(crate) async fn render(
             },
             not_before: day(k.not_before),
             not_after: k.not_after.map(day).unwrap_or_default(),
-            status: match k.effective_status(now) {
-                EffectiveKeyStatus::Active => "active",
-                EffectiveKeyStatus::Revoked => "revoked",
-                EffectiveKeyStatus::Expired => "expired",
-                EffectiveKeyStatus::NotYetValid => "not yet valid",
-            },
+            status: status_word(key_status(k, now)),
             this_one: k.fingerprint == who.key_fingerprint,
+            revoke_href: (k.status != KeyStatus::Revoked)
+                .then(|| format!("/me/keys/{}/revoke", k.fingerprint)),
+            mark_href: k
+                .revoked
+                .as_ref()
+                .filter(|r| k.status == KeyStatus::Revoked && r.reason == REASON_USER)
+                .map(|_| format!("/me/keys/{}/compromised", k.fingerprint)),
         })
         .collect();
     let record = &answer.identity.record;

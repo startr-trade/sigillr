@@ -1,0 +1,45 @@
+{% extends "layout.html" %}
+{% block title %}{% if mark %}Mark a key as compromised{% else %}Revoke a key{% endif %}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+{% if mark %}
+<h1 class="ui-h1">Mark a key as compromised</h1>
+<p class="ui-lede">You revoked this key as no longer used. Mark it as compromised if someone else may have had it: verifiers then distrust its signatures whatever their date. The mark cannot be undone.</p>
+{% else %}
+<h1 class="ui-h1">Revoke a key</h1>
+<p class="ui-lede">A revoked key no longer logs in. Its sessions end, and so does every service you signed in to with it. A revocation cannot be undone.</p>
+{% endif %}
+<div class="ui-card mt-4">
+<p><code class="font-mono break-all">{{ fingerprint }}</code>{% if this_one %} <span class="text-sm text-muted">(this certificate)</span>{% endif %}</p>
+<p class="ui-hint mt-1 break-all font-mono">{{ full }}</p>
+</div>
+{% if this_one && !mark %}
+<div class="ui-alert-warn mt-4" role="region" aria-label="Key in use">{{ crate::ui::ICON_WARN|safe }}<p>You are logged in with this key. Once it is revoked, this certificate is signed out and cannot log in again.</p></div>
+{% endif %}
+<form method="post" action="{{ action }}" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if !mark %}
+{% if reason_missing %}<p id="reason-error" class="ui-alert-danger" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>Choose why you revoke the key.</span></p>{% endif %}
+<fieldset class="space-y-2"{% if reason_missing %} aria-describedby="reason-error"{% endif %}>
+<legend class="ui-label">Why do you revoke it?</legend>
+<label class="ui-check"><input type="radio" name="reason" value="user" required{% if chosen == "user" %} checked{% endif %}> I no longer use this key</label>
+<label class="ui-check"><input type="radio" name="reason" value="key_compromise" required{% if chosen == "key_compromise" %} checked{% endif %}> This key may be compromised</label>
+<p class="ui-hint">The reason is published with the revocation. Verifiers distrust a compromised key's signatures whatever their date.</p>
+</fieldset>
+{% if last_key %}
+<div class="ui-alert-warn" role="region" aria-label="Last key">{{ crate::ui::ICON_WARN|safe }}<div>
+<p>This is your last active key that logs in. Without another one, only a recovery brings you back to your identity.</p>
+<label class="ui-check mt-2 font-semibold"><input type="checkbox" name="confirm_last_key" value="yes"{% if last_key_refused %} aria-invalid="true"{% endif %}> I understand this is my last active key</label>
+</div></div>
+{% endif %}
+{% endif %}
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<div class="flex flex-wrap items-center gap-2">
+<button type="submit" class="ui-btn-danger">{% if mark %}Mark as compromised{% else %}Revoke the key{% endif %}</button>
+<a class="ui-btn-secondary" href="/me">Cancel</a>
+</div>
+</form>
+{% endblock %}

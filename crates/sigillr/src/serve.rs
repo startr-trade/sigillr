@@ -340,6 +340,11 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         Arc::clone(&service.account),
         std::time::Duration::from_secs(60),
     ));
+    // Finishes a user's key revocation that stopped between the registry and the private store
+    // (FEAT-030), under `job:key-revocation-resume`.
+    jobs.add(sigillr_account::key_revocation::resume_job(Arc::clone(
+        &service.account,
+    )));
     jobs
 }
 

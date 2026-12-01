@@ -5,11 +5,21 @@
 //! commit, lets the `key-revocation-resume` job finish a revoke that crashed between the two
 //! stores.
 
-use sigillr_model::{By, EffectiveKeyStatus, Fingerprint, KeyRecord, KeyStatus, KeyUsage, OpSeq};
-use sigillr_store::{Edit, StoreError, revoke_in};
-use time::OffsetDateTime;
+use std::sync::Arc;
 
-use crate::notice::NoticeRequired;
+use sigillr_model::{
+    Actor, AuditEvent, By, CommitId, EffectiveKeyStatus, Fingerprint, KeyRecord, KeyStatus,
+    KeyUsage, Mapping, OpKind, OpSeq, Subject, UserId,
+};
+use sigillr_private::{AdvisoryGuard, PrivateError, RevokeReason};
+use sigillr_store::{Committed, Edit, Precondition, StoreError, revoke_in};
+use sigillr_telemetry::RevokedBy;
+use time::{Duration, OffsetDateTime};
+
+use crate::login::LoggedIn;
+use crate::notice::{NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
+use crate::{AccountDeps, Job, JobError, blocking};
 
 /// The revocation code a holder writes when the key is no longer used.
 pub const REASON_USER: &str = "user";
@@ -17,6 +27,10 @@ pub const REASON_USER: &str = "user";
 pub const REASON_KEY_COMPROMISE: &str = "key_compromise";
 /// The audit kind of a user's key revocation.
 pub const KEY_REVOKED: &str = "key.revoked";
+/// The op kind of a holder's later mark of a key revoked as no longer used as compromised.
+pub const MARK_COMPROMISED: OpKind = OpKind::new_static("mark_compromised");
+/// The audit kind of that mark.
+pub const KEY_MARKED_COMPROMISED: &str = "key.marked_compromised";
 
 /// Why the holder revokes a key; the only two codes a holder can publish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +143,380 @@ pub fn apply_user_revoke(
     revoke_in(e, key, By::User, reason.as_str(), Some(authorised_by))
 }
 
+/// What a user's revoke did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRevokeOutcome {
+    /// The registry commit that revoked the key.
+    pub commit: CommitId,
+    /// The holder's reason.
+    pub reason: HolderReason,
+    /// The grants ended (0 while `grants_pending`).
+    pub grants_revoked: usize,
+    /// The grants are not ended yet; the resume job ends them.
+    pub grants_pending: bool,
+    /// The key revoked is the one this session logged in with.
+    pub was_login_key: bool,
+}
+
+/// How many times a commit refused by the identity's ops-head check is tried.
+const ATTEMPTS: usize = 3;
+/// How long an intent row waits before the resume job judges it.
+const RESUME_AGE: Duration = Duration::seconds(10);
+/// How often the resume job runs.
+const RESUME_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn lock_name(key: &Fingerprint) -> String {
+    format!("revoke:{key}")
+}
+
+/// A publishing error as a refusal; `None` for the ops-head refusal, which is tried again.
+fn publish_refusal(e: PublishError) -> Option<KeyRevokeError> {
+    match e {
+        PublishError::NoticeRequired(n) => Some(KeyRevokeError::NoticeRequired(n)),
+        PublishError::Store(StoreError::UnknownKey(_) | StoreError::UnknownIdentity(_)) => {
+            Some(KeyRevokeError::NotYours)
+        }
+        PublishError::Store(StoreError::KeyAlreadyRevoked) => Some(KeyRevokeError::AlreadyRevoked),
+        PublishError::Store(StoreError::PreconditionFailed(_)) => None,
+        PublishError::Store(e) => {
+            tracing::warn!(error = %e, "key revocation: registry write failed");
+            Some(KeyRevokeError::RegistryUnavailable)
+        }
+    }
+}
+
+/// The identity's keys as the index has them; an unknown identity has none.
+async fn keys_of(d: &AccountDeps, user: &UserId) -> Result<Vec<KeyRecord>, KeyRevokeError> {
+    match d.index.identity(user).await {
+        Ok((answer, _)) => Ok(answer.map(|a| a.keys).unwrap_or_default()),
+        Err(e) => {
+            tracing::warn!(error = %e, "key revocation: index unavailable");
+            Err(KeyRevokeError::RegistryUnavailable)
+        }
+    }
+}
+
+/// Steps 1 to 3 of a user's revoke: the checks from the index, then under the lock
+/// `revoke:<fingerprint>` the intent row and one commit through the publishing gate. Leaves the
+/// intent row in place on success; deletes it on any error. Records the user-revocation counter
+/// and emits `key.revoked` once per committed revoke.
+pub async fn commit_step(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    key: &Fingerprint,
+    reason: HolderReason,
+    confirm_last_key: bool,
+    ack: Option<&NoticeAck>,
+) -> Result<Committed, KeyRevokeError> {
+    let keys = keys_of(d, &who.user_id).await?;
+    plan_user_revoke(&keys, key, confirm_last_key, d.clock.now())?;
+    let lock = lock_name(key);
+    let committed = d
+        .private
+        .with_advisory_lock(&lock, || commit_locked(d, who, key, reason, ack))
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "key revocation: lock unavailable");
+            KeyRevokeError::StoreUnavailable
+        })??;
+    d.metrics.revocation(RevokedBy::User);
+    d.audit.emit(AuditEvent {
+        kind: KEY_REVOKED,
+        at: d.clock.now(),
+        actor: Actor::User(who.user_id.clone()),
+        subjects: vec![Subject::Key(*key), Subject::Commit(committed.commit)],
+        correlation_id: None,
+    });
+    Ok(committed)
+}
+
+/// Steps 2 and 3, under the lock.
+async fn commit_locked(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    key: &Fingerprint,
+    reason: HolderReason,
+    ack: Option<&NoticeAck>,
+) -> Result<Committed, KeyRevokeError> {
+    let intents = d.private.pending_key_revocations();
+    if let Err(e) = intents.insert(key, &who.user_id, d.clock.now()).await {
+        tracing::warn!(error = %e, "key revocation: intent not written; nothing committed");
+        return Err(KeyRevokeError::StoreUnavailable);
+    }
+    let mut result = Err(KeyRevokeError::Conflict);
+    for _ in 0..ATTEMPTS {
+        let (k, by) = (*key, who.key_fingerprint);
+        let target = PublishTarget::Existing(who.user_id.clone());
+        match publish(d, target, ack, move |e| {
+            apply_user_revoke(e, &k, reason, &by).map(|_| ())
+        })
+        .await
+        {
+            Ok(c) => {
+                result = Ok(c);
+                break;
+            }
+            Err(e) => match publish_refusal(e) {
+                Some(refusal) => {
+                    result = Err(refusal);
+                    break;
+                }
+                None => result = Err(KeyRevokeError::Conflict),
+            },
+        }
+    }
+    if result.is_err()
+        && let Err(e) = intents.delete(key).await
+    {
+        tracing::warn!(error = %e, "key revocation: intent of a failed revoke left to the resume job");
+    }
+    result
+}
+
+/// Steps 4 and 5: ends every grant made with `key` (its refresh tokens deleted, its access tokens
+/// marked revoked and the logout queued) and deletes the intent row. An error leaves the row for
+/// [`resume_pending`].
+pub async fn finish_step(
+    d: &AccountDeps,
+    user: &UserId,
+    key: &Fingerprint,
+) -> Result<usize, PrivateError> {
+    let ended = d
+        .private
+        .grants()
+        .revoke_for_key(key, RevokeReason::KeyRevoked, d.clock.now())
+        .await?;
+    d.private.pending_key_revocations().delete(key).await?;
+    tracing::info!(user = %user, grants = ended.len(), "grants of a user-revoked key ended");
+    Ok(ended.len())
+}
+
+/// The outcome of a committed revoke, whatever its grant step did: an error gives
+/// `grants_pending: true` with no grant counted (the key is revoked either way).
+pub fn finish_outcome(
+    c: &Committed,
+    reason: HolderReason,
+    was_login_key: bool,
+    finish: Result<usize, PrivateError>,
+) -> KeyRevokeOutcome {
+    let (grants_revoked, grants_pending) = match finish {
+        Ok(n) => (n, false),
+        Err(e) => {
+            tracing::error!(error = %e, commit = %c.commit, "grants of a user-revoked key left to the resume job");
+            (0, true)
+        }
+    };
+    KeyRevokeOutcome {
+        commit: c.commit,
+        reason,
+        grants_revoked,
+        grants_pending,
+        was_login_key,
+    }
+}
+
+/// A user's revoke: [`commit_step`], then [`finish_step`] outside the lock. After the commit the
+/// answer is a success even if the grant step failed (`grants_pending`).
+pub async fn revoke_key(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    key: &Fingerprint,
+    reason: HolderReason,
+    confirm_last_key: bool,
+    ack: Option<&NoticeAck>,
+) -> Result<KeyRevokeOutcome, KeyRevokeError> {
+    let committed = commit_step(d, who, key, reason, confirm_last_key, ack).await?;
+    let finish = finish_step(d, &who.user_id, key).await;
+    Ok(finish_outcome(
+        &committed,
+        reason,
+        *key == who.key_fingerprint,
+        finish,
+    ))
+}
+
+/// The status of `key` of `user` at the registry's head: `None` if absent.
+async fn status_at_head(
+    d: &AccountDeps,
+    user: &UserId,
+    key: &Fingerprint,
+) -> Result<Option<KeyStatus>, StoreError> {
+    let reader = d.reader.clone();
+    let (user, key) = (user.clone(), *key);
+    blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        Ok(snap
+            .identity(&user)?
+            .and_then(|dir| dir.keys.into_iter().find(|k| k.fingerprint == key))
+            .map(|k| k.status))
+    })
+    .await
+}
+
+/// Finishes every intent older than 10 s whose lock is free: a key revoked at the registry's head
+/// gets its grant step; a key not revoked (or absent) had no commit, and its row is dropped. A
+/// row whose lock is held (a revoke, renewal or CA revocation in progress) waits for the next run.
+/// Returns the number of rows finished or dropped.
+pub async fn resume_pending(d: &AccountDeps) -> Result<usize, KeyRevokeError> {
+    let intents = d.private.pending_key_revocations();
+    let rows = intents
+        .older_than(d.clock.now() - RESUME_AGE)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "key revocation resume: private store unavailable");
+            KeyRevokeError::StoreUnavailable
+        })?;
+    let mut done = 0;
+    for (key, user) in rows {
+        let guard = match d.private.try_advisory_lock(&lock_name(&key)).await {
+            Ok(Some(g)) => g,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "key revocation resume: lock unavailable");
+                return Err(KeyRevokeError::StoreUnavailable);
+            }
+        };
+        let finished = match status_at_head(d, &user, &key).await {
+            Ok(Some(KeyStatus::Revoked)) => finish_step(d, &user, &key).await.map(|_| ()),
+            Ok(_) => intents.delete(&key).await,
+            Err(e) => {
+                tracing::warn!(error = %e, "key revocation resume: registry unreadable; row kept");
+                release(guard).await;
+                continue;
+            }
+        };
+        release(guard).await;
+        match finished {
+            Ok(()) => done += 1,
+            Err(e) => {
+                tracing::warn!(error = %e, "key revocation resume: row kept for the next run")
+            }
+        }
+    }
+    Ok(done)
+}
+
+async fn release(guard: AdvisoryGuard) {
+    if let Err(e) = guard.release().await {
+        tracing::warn!(error = %e, "key revocation resume: lock release failed");
+    }
+}
+
+/// The name of the resume job.
+pub const RESUME_JOB: &str = "key-revocation-resume";
+
+/// The resume job: every 30 s, [`resume_pending`].
+pub fn resume_job(d: Arc<AccountDeps>) -> Job {
+    Job {
+        name: RESUME_JOB,
+        every: RESUME_EVERY,
+        run: Arc::new(move || {
+            let d = Arc::clone(&d);
+            Box::pin(async move {
+                resume_pending(&d)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| JobError::Failed(e.to_string()))
+            })
+        }),
+    }
+}
+
+/// Checks a mark before anything is written: `NotYours` if `key` is not among `keys`,
+/// `NotRevoked` if it is not revoked, `AlreadyCompromised` if its revocation's code is
+/// `key_compromise`, `NotMarkable` if it is anything but `user` (a CA's or a disable's).
+pub fn plan_mark(keys: &[KeyRecord], key: &Fingerprint) -> Result<(), KeyRevokeError> {
+    let k = keys
+        .iter()
+        .find(|k| k.fingerprint == *key)
+        .ok_or(KeyRevokeError::NotYours)?;
+    if k.status != KeyStatus::Revoked {
+        return Err(KeyRevokeError::NotRevoked);
+    }
+    match k.revoked.as_ref().map(|r| r.reason.as_str()) {
+        Some(REASON_USER) => Ok(()),
+        Some(REASON_KEY_COMPROMISE) => Err(KeyRevokeError::AlreadyCompromised),
+        _ => Err(KeyRevokeError::NotMarkable),
+    }
+}
+
+/// The registry half of a mark: a `mark_compromised` op (`detail.reason: key_compromise`,
+/// `authorised_by`, `revoke_op`) and the key record's `revoked.reason` rewritten; the
+/// revocation's time, author and op stay. `UnknownKey` if absent; `PreconditionFailed` if the key
+/// at head is not revoked as `user`.
+pub fn apply_mark(
+    e: &mut Edit<'_>,
+    key: &Fingerprint,
+    authorised_by: &Fingerprint,
+) -> Result<OpSeq, StoreError> {
+    let mut k = e.key(key).cloned().ok_or(StoreError::UnknownKey(*key))?;
+    let revoke_op = match &k.revoked {
+        Some(r) if k.status == KeyStatus::Revoked && r.reason == REASON_USER => r.op,
+        _ => {
+            return Err(StoreError::PreconditionFailed(Precondition::OpsHeadIs(
+                e.ops_head(),
+            )));
+        }
+    };
+    let mut detail = Mapping::new();
+    detail.insert("reason", REASON_KEY_COMPROMISE);
+    detail.insert("authorised_by", authorised_by.to_string());
+    detail.insert("revoke_op", revoke_op.get());
+    let seq = e.push_op(MARK_COMPROMISED, By::User, Some(*key), detail)?;
+    if let Some(r) = k.revoked.as_mut() {
+        REASON_KEY_COMPROMISE.clone_into(&mut r.reason);
+    }
+    e.put_key(k)?;
+    Ok(seq)
+}
+
+/// A holder marks a key they revoked as no longer used as compromised: the checks from the
+/// index, then under the lock `revoke:<fingerprint>` one commit through the publishing gate,
+/// tried again (with the checks) when the identity changed meanwhile. No grant changes. Emits
+/// `key.marked_compromised`.
+pub async fn mark_compromised(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    key: &Fingerprint,
+    ack: Option<&NoticeAck>,
+) -> Result<CommitId, KeyRevokeError> {
+    let lock = lock_name(key);
+    let committed = d
+        .private
+        .with_advisory_lock(&lock, || async {
+            let mut result = Err(KeyRevokeError::Conflict);
+            for _ in 0..ATTEMPTS {
+                plan_mark(&keys_of(d, &who.user_id).await?, key)?;
+                let (k, by) = (*key, who.key_fingerprint);
+                let target = PublishTarget::Existing(who.user_id.clone());
+                match publish(d, target, ack, move |e| apply_mark(e, &k, &by).map(|_| ())).await {
+                    Ok(c) => {
+                        result = Ok(c);
+                        break;
+                    }
+                    Err(e) => match publish_refusal(e) {
+                        Some(refusal) => return Err(refusal),
+                        None => result = Err(KeyRevokeError::Conflict),
+                    },
+                }
+            }
+            result
+        })
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "key mark: lock unavailable");
+            KeyRevokeError::StoreUnavailable
+        })??;
+    d.audit.emit(AuditEvent {
+        kind: KEY_MARKED_COMPROMISED,
+        at: d.clock.now(),
+        actor: Actor::User(who.user_id.clone()),
+        subjects: vec![Subject::Key(*key), Subject::Commit(committed.commit)],
+        correlation_id: None,
+    });
+    Ok(committed.commit)
+}
+
 #[cfg(test)]
 mod tests {
     use sigillr_model::{OpKind, UserId};
@@ -218,6 +606,62 @@ mod tests {
             plan_user_revoke(&keys_of(tr.registry(), &user), &fp, true, NOW),
             Err(KeyRevokeError::AlreadyRevoked)
         ));
+    }
+
+    /// R-3 support: only a revocation by its holder as no longer used can be marked.
+    #[test]
+    fn plan_mark_refuses_other_codes() {
+        let tr = TempRegistry::new();
+        let (user, fp) = one_identity(&tr);
+        let active = keys_of(tr.registry(), &user);
+        assert!(matches!(
+            plan_mark(&active, &fp),
+            Err(KeyRevokeError::NotRevoked)
+        ));
+        let stranger = new_key(Alg::P256, NOW).fingerprint;
+        assert!(matches!(
+            plan_mark(&active, &stranger),
+            Err(KeyRevokeError::NotYours)
+        ));
+        tr.registry()
+            .commit(&user, NOW, move |e| {
+                apply_user_revoke(e, &fp, HolderReason::NoLongerUsed, &fp).map(|_| ())
+            })
+            .expect("revoke");
+        let revoked = keys_of(tr.registry(), &user);
+        assert!(plan_mark(&revoked, &fp).is_ok());
+        for (code, refusal) in [
+            ("key_compromise", "already"),
+            ("ca:key_compromise", "not markable"),
+            ("identity_disabled", "not markable"),
+            ("ca:unspecified", "not markable"),
+        ] {
+            let mut keys = revoked.clone();
+            keys[0].revoked.as_mut().expect("revoked").reason = code.to_owned();
+            let got = plan_mark(&keys, &fp);
+            match refusal {
+                "already" => assert!(
+                    matches!(got, Err(KeyRevokeError::AlreadyCompromised)),
+                    "{code}"
+                ),
+                _ => assert!(matches!(got, Err(KeyRevokeError::NotMarkable)), "{code}"),
+            }
+        }
+        // the registry half refuses the same at head, and moves nothing
+        let head = tr.registry().head();
+        tr.registry()
+            .commit(&user, NOW, move |e| apply_mark(e, &fp, &fp).map(|_| ()))
+            .expect("mark");
+        let marked = keys_of(tr.registry(), &user);
+        let r = marked[0].revoked.as_ref().expect("revoked");
+        assert_eq!((r.reason.as_str(), r.at), ("key_compromise", NOW));
+        assert_ne!(tr.registry().head(), head);
+        let head = tr.registry().head();
+        let again = tr
+            .registry()
+            .commit(&user, NOW, move |e| apply_mark(e, &fp, &fp).map(|_| ()));
+        assert!(matches!(again, Err(StoreError::PreconditionFailed(_))));
+        assert_eq!(tr.registry().head(), head);
     }
 
     /// R-1 support: only active keys of usage login count; an expired second login key does not
