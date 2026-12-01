@@ -90,10 +90,8 @@ fn signed_commit(r: &Path, msg: &str) {
     std::fs::write(r.join("f"), msg).unwrap();
     git(r, &["add", "f"]);
     let date = "2026-11-20T08:00:00Z";
-    let args: Vec<&OsStr> = ["commit", "-q", "-S", "-m", msg]
-        .iter()
-        .map(OsStr::new)
-        .collect();
+    let words = ["commit", "-q", "-S", "-m", msg];
+    let args: Vec<&OsStr> = words.iter().map(OsStr::new).collect();
     git_env(
         r,
         &[("GIT_COMMITTER_DATE", date), ("GIT_AUTHOR_DATE", date)],
