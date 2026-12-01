@@ -15,6 +15,7 @@
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
+- [Disabling your identity](disable.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
 - [Reporting and appeals](reporting.md)

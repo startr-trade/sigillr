@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A person can disable their identity for good from the account page. The disable is published with its deadline 48 hours later, shown at every login and in lookups as `pending_disable`, and any bound key, the TOTP code or a recovery code cancels it until then; at the deadline every key is revoked, the identity becomes `disabled`, its user_id is never reused, services get a back-channel logout and all private data of the person is deleted. New settings `SIGILLR_DISABLE_FINALISER_INTERVAL`, `SIGILLR_DISABLE_LOGOUT_WAIT` and `SIGILLR_DISABLE_COOLDOWN` (FEAT-036).
+
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
