@@ -92,6 +92,7 @@ data-encoding = "2"
 # FTR-010: passkeys (WebAuthn CBOR; pure Rust, already in the lock through criterion).
 ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
 subtle = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 # FEAT-017: revocation checks and the job scheduler (pure Rust).
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }

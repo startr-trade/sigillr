@@ -25,7 +25,7 @@ openssl req -new -x509 -key client.key -subj "/CN=my test certificate" -days 30 
 openssl pkcs12 -export -inkey client.key -in client.crt -name "sigillr test" -out client.p12
 ```
 
-The third command packs both into one file for the browser and asks for a password to protect it.
+The third command packs both into one file for the browser and asks for a password to protect it. This certificate is short-lived on purpose; to make one to keep, see [Making a certificate](certificates.md).
 
 Keep `client.key` private. Nothing in the certificate's name is published, and the subject above says nothing about you.
 

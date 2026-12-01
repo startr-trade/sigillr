@@ -25,6 +25,7 @@ http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 percent-encoding.workspace = true
+pulldown-cmark.workspace = true
 rustls.workspace = true
 sigillr-pki.workspace = true
 thiserror.workspace = true

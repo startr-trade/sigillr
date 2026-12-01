@@ -4,6 +4,7 @@
 <p class="ui-eyebrow">New identity</p>
 <h1 class="ui-h1">Sign up</h1>
 <p class="ui-lede">Register the key of the certificate you are using under a new User ID.</p>
+<p class="ui-hint mt-2"><a class="ui-link" href="/certificates">Need a certificate? How to make one</a></p>
 <p class="ui-hint mt-2">Certificate key: <code class="font-mono break-all">{{ fingerprint }}</code></p>
 {% if let Some(e) = error %}
 <p id="form-error" class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>

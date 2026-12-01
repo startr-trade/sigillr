@@ -133,13 +133,13 @@ pub(crate) fn wording(
             "No certificate",
             "Your browser did not present a client certificate.",
             "Install your certificate in this browser (or this browser profile), then reload the page and choose it when asked.",
-            None,
+            Some(("/certificates", "How to make and install a certificate")),
         ),
         Refusal::Malformed | Refusal::UnsupportedKey => (
             "Certificate not usable",
             "The certificate your browser presented cannot be used here.",
             "Use an X.509 certificate with an ECDSA P-256 or P-384 key, or an RSA key of at least 2048 bits.",
-            None,
+            Some(("/certificates", "How to make and install a certificate")),
         ),
         Refusal::NotYetValid { .. } => (
             "Certificate not valid yet",
@@ -295,6 +295,23 @@ mod tests {
             serde_json::json!({"error": "certificate_expired", "key_status": "expired"})
         );
 
+        let res = refusal_response(&Refusal::NoCertificate, true);
+        let v: serde_json::Value = serde_json::from_str(&body(res).await).unwrap();
+        assert_eq!(v, serde_json::json!({"error": "no_certificate"}));
+    }
+
+    /// FEAT-038 R-2: the "No certificate" and the unusable-certificate refusals link to the
+    /// instructions; the JSON answer is unchanged.
+    #[tokio::test]
+    async fn no_certificate_screen_links_instructions() {
+        for r in [
+            Refusal::NoCertificate,
+            Refusal::Malformed,
+            Refusal::UnsupportedKey,
+        ] {
+            let html = body(refusal_response(&r, false)).await;
+            assert!(html.contains("href=\"/certificates\""), "{html}");
+        }
         let res = refusal_response(&Refusal::NoCertificate, true);
         let v: serde_json::Value = serde_json::from_str(&body(res).await).unwrap();
         assert_eq!(v, serde_json::json!({"error": "no_certificate"}));
