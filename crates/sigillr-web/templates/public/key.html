@@ -2,20 +2,20 @@
 {% block title %}Key {{ short }}{% endblock %}
 {% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Key <span class="font-mono">{{ short }}</span></h1>
-<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+<h1 class="ui-h1">Key <span class="font-mono">{{ short }}</span></h1>
+<ul class="ui-list mt-4">
 {% let k = key %}{% include "partials/key_card.html" %}
 </ul>
-<h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">Bound to</h2>
-<p class="mt-4"><a class="font-mono text-seal underline" href="/id/{{ identity.user_id }}">{{ identity.user_id }}</a></p>
-<dl class="mt-4 space-y-1">
-<div><dt class="inline font-semibold">Kind</dt> <dd class="inline">{{ identity.kind }}</dd></div>
-<div><dt class="inline font-semibold">Pseudonym</dt> <dd class="inline">{{ identity.pseudonym }}</dd></div>
-<div><dt class="inline font-semibold">Proofing</dt> <dd class="inline">{{ identity.proofing }}</dd></div>
-<div><dt class="inline font-semibold">Status</dt> <dd class="inline">{{ identity.status }}</dd></div>
+<h2 class="ui-h2 mt-8">Bound to</h2>
+<p class="mt-4"><a class="ui-link font-mono" href="/id/{{ identity.user_id }}">{{ identity.user_id }}</a></p>
+<dl class="ui-card mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+<dt class="font-semibold text-heading">Kind</dt><dd>{{ identity.kind }}</dd>
+<dt class="font-semibold text-heading">Pseudonym</dt><dd>{{ identity.pseudonym }}</dd>
+<dt class="font-semibold text-heading">Proofing</dt><dd>{{ identity.proofing }}</dd>
+<dt class="font-semibold text-heading">Status</dt><dd>{{ identity.status }}</dd>
 </dl>
-{% if let Some(d) = identity.recovery_after %}<p class="mt-4 rounded-md border-2 border-amber-600 px-4 py-3">A key recovery is pending and takes effect after {{ d }}.</p>{% endif %}
-<p class="mt-8 text-sm text-muted">Read from the registry at commit <code class="font-mono">{{ read.commit }}</code> on {{ read.checked_at }}. This page may be up to {{ read.max_age }} seconds old.</p>
-<p class="mt-2"><a class="text-seal underline" href="{{ read.json }}">The same answer as JSON</a> · <a class="text-seal underline" href="/">Look up another</a></p>
-<p class="mt-2 text-sm" data-report-link><a class="text-seal underline" href="{{ nav.cert }}/report?target={{ identity.user_id }}">Report impersonation</a></p>
+{% if let Some(d) = identity.recovery_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending recovery">{{ crate::ui::ICON_WARN|safe }}<p>A key recovery is pending and takes effect after {{ d }}.</p></div>{% endif %}
+<p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ read.commit }}</code> on {{ read.checked_at }}. This page may be up to {{ read.max_age }} seconds old.</p>
+<p class="mt-2"><a class="ui-link" href="{{ read.json }}">The same answer as JSON</a> · <a class="ui-link" href="/">Look up another</a></p>
+<p class="mt-2 text-sm" data-report-link><a class="ui-link" href="{{ nav.cert }}/report?target={{ identity.user_id }}">Report impersonation</a></p>
 {% endblock %}

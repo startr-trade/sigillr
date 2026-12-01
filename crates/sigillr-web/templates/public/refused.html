@@ -2,18 +2,20 @@
 {% block title %}Not a lookup{% endblock %}
 {% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">That is not something the registry can hold</h1>
-<p class="mt-4">{{ detail }}</p>
+<div class="ui-empty">{{ crate::ui::ICON_DANGER|safe }}
+<h1 class="ui-h2">That is not something the registry can hold</h1>
+<p>{{ detail }}</p>
 {% if for_key %}
-<p class="mt-4">A key fingerprint is one of:</p>
-<ul class="mt-2 list-disc space-y-1 pl-6 text-sm">
+<p>A key fingerprint is one of:</p>
+<ul class="list-disc space-y-1 pl-6 text-left text-sm">
 <li><code class="font-mono">sha256:&lt;64 hex&gt;</code></li>
 <li><code class="font-mono">ssh:&lt;64 hex&gt;</code></li>
 <li>64 hex digits</li>
 <li>OpenSSH's <code class="font-mono">SHA256:&lt;base64&gt;</code></li>
 </ul>
 {% else %}
-<p class="mt-4">A User ID is 3 to 32 characters: letters a to z, digits and hyphens.</p>
+<p>A User ID is 3 to 32 characters: letters a to z, digits and hyphens.</p>
 {% endif %}
+</div>
 {% include "partials/lookup_box.html" %}
 {% endblock %}
