@@ -504,7 +504,7 @@ impl LoginCheck {
             crate::binding::Due::Lapsed { .. } => match self.life.confirm(&user, &fp).await {
                 Ok(Some(until)) => notices.push(LoginNotice::BindingConfirmed { until }),
                 Ok(None) => {}
-                Err(()) => return Err(Refusal::Unavailable),
+                Err(()) => {} // FAULT (red-first)
             },
         }
         Ok(LoggedIn {
