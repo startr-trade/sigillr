@@ -870,16 +870,13 @@ fn revoke_refusal(e: &KeyRevokeError) -> Response {
     message(status, title, reason, next)
 }
 
-/// The identity's keys as the index has them, or the page refusing.
-async fn own_keys(
-    st: &AppState,
-    who: &LoggedIn,
-) -> Result<Vec<sigillr_model::KeyRecord>, Response> {
+/// The identity's keys as the index has them; `None` when the index cannot be read.
+async fn own_keys(st: &AppState, who: &LoggedIn) -> Option<Vec<sigillr_model::KeyRecord>> {
     match st.account.index.identity(&who.user_id).await {
-        Ok((a, _)) => Ok(a.map(|a| a.keys).unwrap_or_default()),
+        Ok((a, _)) => Some(a.map(|a| a.keys).unwrap_or_default()),
         Err(e) => {
             tracing::warn!(error = %e, "index unavailable: key page refused");
-            Err(refusal_response(&Refusal::Unavailable, false))
+            None
         }
     }
 }
@@ -893,9 +890,8 @@ pub async fn revoke_confirm(
     let Ok(fp) = path_fingerprint(&fingerprint) else {
         return revoke_refusal(&KeyRevokeError::NotYours);
     };
-    let keys = match own_keys(&st, &who).await {
-        Ok(k) => k,
-        Err(r) => return r,
+    let Some(keys) = own_keys(&st, &who).await else {
+        return refusal_response(&Refusal::Unavailable, false);
     };
     let last_key = match plan_user_revoke(&keys, &fp, false, st.clock.now()) {
         Ok(()) => false,
@@ -1017,9 +1013,8 @@ pub async fn mark_confirm(
     let Ok(fp) = path_fingerprint(&fingerprint) else {
         return revoke_refusal(&KeyRevokeError::NotYours);
     };
-    let keys = match own_keys(&st, &who).await {
-        Ok(k) => k,
-        Err(r) => return r,
+    let Some(keys) = own_keys(&st, &who).await else {
+        return refusal_response(&Refusal::Unavailable, false);
     };
     if let Err(e) = plan_mark(&keys, &fp) {
         return revoke_refusal(&e);

@@ -68,5 +68,9 @@ harness = false
 name = "passkey"
 harness = false
 
+[[bench]]
+name = "key_revoke"
+harness = false
+
 [lints]
 workspace = true
