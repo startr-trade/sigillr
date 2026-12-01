@@ -110,6 +110,16 @@ impl Setup {
         self.vars.insert(var.to_owned(), value.into());
     }
 
+    /// Registers `n` identities directly in the registry before any server starts (testkit's
+    /// `register_n`): a registry written without the lifecycle policy (FTR-022). Returns the head.
+    pub fn register_n(&mut self, n: usize, now: OffsetDateTime) -> CommitId {
+        self.registry.reopen().expect("reopen");
+        sigillr_testkit::fixtures::register_n(self.registry.registry(), n, now);
+        let head = self.registry.registry().head();
+        self.registry.close();
+        head
+    }
+
     /// The private store the settings name, connected and migrated.
     pub async fn private(&self) -> sigillr_private::PrivateStore {
         private_store(&self.vars["SIGILLR_PRIVATE_DATABASE_URL"]).await

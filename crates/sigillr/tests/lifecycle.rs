@@ -250,3 +250,103 @@ async fn unpark_restores_identity_and_confirms_key() {
     assert_eq!(key.json()["status"], "active", "{}", key.body);
     assert_eq!(c.get("/me").await.status, 200);
 }
+
+/// R-12: a registry written without the lifecycle policy gets one `lifecycle policy` commit at
+/// the service's first start, `legacy_binding_until` = start + 395 days, and every old key reports
+/// that binding end; a second start writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn upgrade_gives_existing_keys_a_first_confirmation_date() {
+    let mut setup = support::Setup::new();
+    let old = setup.register_n(2, support::server::START);
+    let server = setup
+        .start(support::Options::default())
+        .await
+        .expect("starts");
+    let head = server.head();
+    assert_ne!(head, old);
+    let reader = server.service.registry.reader();
+    let policy = reader
+        .snapshot(head)
+        .expect("snapshot")
+        .lifecycle()
+        .expect("read")
+        .expect("written");
+    assert_eq!(
+        policy.legacy_binding_until,
+        support::server::START + Duration::days(395)
+    );
+    let parent = reader.snapshot(old).expect("snapshot");
+    assert!(parent.lifecycle().expect("read").is_none());
+    for i in 1..=2 {
+        let id = sigillr_testkit::fixtures::user_id(i);
+        let (answer, _) = server.service.index.identity(&id).await.expect("index");
+        let keys = answer.expect("identity").keys;
+        assert_eq!(
+            keys[0].binding_until,
+            Some(policy.legacy_binding_until),
+            "{id}"
+        );
+    }
+    drop(server);
+    let again = setup
+        .start(support::Options::default())
+        .await
+        .expect("starts again");
+    assert_eq!(again.head(), head, "a second start writes nothing");
+}
+
+/// R-6: two park runs at once (the scheduler's job lock, as two replicas take it) park each
+/// candidate once.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn park_job_is_safe_with_two_replicas() {
+    let server = TestServer::start().await;
+    let end = published(&server, "s1", "twice-one").await;
+    published(&server, "s2", "twice-two").await;
+    server.clock.set(end + Duration::days(367));
+    let (a, b) = tokio::join!(server.run_identity_park(), server.run_identity_park());
+    a.expect("first run");
+    b.expect("second run");
+    server.run_identity_park().await.expect("third run");
+    for user in ["twice-one", "twice-two"] {
+        let dir = layout::ops_dir(&UserId::from_registry(user).unwrap());
+        let parks = server
+            .files_containing("op: park")
+            .iter()
+            .filter(|p| p.contains(&dir))
+            .count();
+        assert_eq!(parks, 1, "{user} parked once");
+    }
+}
+
+/// R-10: logins outside the confirmation window and lookups write nothing to the registry, nor
+/// to the provisional tables of the private store.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn no_login_time_is_stored() {
+    let server = TestServer::start().await;
+    let end = published(&server, "s1", "quiet-one").await;
+    server.clock.set(end - Duration::days(200));
+    let head = server.head();
+    let p = server.service.private.provisional();
+    let counts = (
+        p.held_count().await.unwrap(),
+        p.reserved_count().await.unwrap(),
+    );
+    let c = server.client(Some("s1"));
+    let fp = TestCa::fingerprint("s1");
+    for _ in 0..20 {
+        assert_eq!(c.get("/me").await.status, 200);
+        let r = server.public().get_json(&format!("/v1/keys/{fp}")).await;
+        assert_eq!(r.status, 200);
+    }
+    assert_eq!(server.head(), head);
+    assert_eq!(
+        (
+            p.held_count().await.unwrap(),
+            p.reserved_count().await.unwrap()
+        ),
+        counts
+    );
+}

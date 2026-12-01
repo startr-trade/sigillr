@@ -156,3 +156,97 @@ async fn provisional_identity_cannot_publish() {
     assert_ne!(res.status, 200, "{}", res.body);
     assert_eq!(server.head(), head);
 }
+
+fn text_after<'a>(html: &'a str, marker: &str) -> &'a str {
+    let at = html
+        .find(marker)
+        .unwrap_or_else(|| panic!("{marker} not in {html}"))
+        + marker.len();
+    html[at..].split('<').next().expect("text")
+}
+
+/// R-14: a key ticket opened by the provisional identity and claimed by a second certificate
+/// publishes the identity, then binds the second key.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn second_key_publishes_provisional() {
+    let server = server_with(&[]).await;
+    assert_eq!(sign_up(&server, "s1", "second-one").await.status, 201);
+    let head = server.head();
+    let (s1, s2) = (server.client(Some("s1")), server.client(Some("s2")));
+    let me = s1.get("/me").await;
+    assert_eq!(me.status, 200, "{}", me.body);
+    let token = support::client::csrf_for(&me.body, "/me/keys/tickets");
+    let opened = s1
+        .post_form("/me/keys/tickets", &format!("csrf={token}"), false)
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let ticket = text_after(
+        &opened.body,
+        "<dt class=\"text-sm font-semibold\">Ticket</dt> <dd><span class=\"font-mono\">",
+    )
+    .to_owned();
+    let code = text_after(
+        &opened.body,
+        "<dd class=\"font-mono text-2xl tracking-widest\">",
+    )
+    .to_owned();
+    let form = s2.get(&format!("/keys/claim?ticket={ticket}")).await;
+    assert_eq!(form.status, 200, "{}", form.body);
+    let token = support::client::first_csrf(&form.body);
+    let claimed = s2
+        .post_form(
+            "/keys/claim",
+            &format!("ticket={ticket}&code={code}&csrf={token}"),
+            false,
+        )
+        .await;
+    assert_eq!(claimed.status, 200, "{}", claimed.body);
+    assert_eq!(server.head(), head, "a claim publishes nothing");
+    let token = server.csrf_token("s1", "key_confirm");
+    let res = s1
+        .post_form(
+            &format!("/me/keys/tickets/{ticket}/confirm"),
+            &format!("csrf={token}"),
+            false,
+        )
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let user = UserId::from_registry("second-one").unwrap();
+    assert!(server.read(&layout::identity_file(&user)).is_some());
+    assert_eq!(
+        server.owner_of(&TestCa::fingerprint("s1")),
+        Some(user.clone())
+    );
+    assert_eq!(server.owner_of(&TestCa::fingerprint("s2")), Some(user));
+}
+
+/// R-16: a provisional identity signs in to a relying party (the ID token's `sub` is the
+/// user_id, no other identity claim), its key looks up `provisional`, and the sign-in marks it
+/// used.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn provisional_identity_signs_in_and_answers_provisional() {
+    let (_dir, file) = support::oidc::clients_file(None);
+    let server = server_with(&[("SIGILLR_CLIENTS_FILE", file.to_str().expect("utf-8"))]).await;
+    assert_eq!(sign_up(&server, "s1", "signin-one").await.status, 201);
+    let person = server.client(Some("s1"));
+    let rp = support::oidc::OidcTestClient::new(server.addr, support::oidc::RpKind::Public).await;
+    let v = support::oidc::verifier(5);
+    let code = rp.authorize(&person, &v, "n").await;
+    let tokens = rp
+        .exchange(&code, &v, server.clock.now().unix_timestamp())
+        .await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let claims = support::oidc::jwt_claims(&support::oidc::id_token_of(&tokens));
+    assert_eq!(claims["sub"], "signin-one");
+    for absent in ["name", "email", "preferred_username", "status"] {
+        assert!(claims.get(absent).is_none(), "{absent}: {claims}");
+    }
+    let user = UserId::from_registry("signin-one").unwrap();
+    let p = server.service.private.provisional();
+    assert!(p.by_user_id(&user).await.expect("row").expect("held").used);
+    let fp = TestCa::fingerprint("s1");
+    let r = server.public().get_json(&format!("/v1/keys/{fp}")).await;
+    assert_eq!(r.json()["status"], "provisional", "{}", r.body);
+}
