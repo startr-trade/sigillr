@@ -2,6 +2,7 @@
 //! adding a key (`/me/keys/tickets`, `/keys/claim`), two-factor (`/me/2fa`) and recovery
 //! (`/recover`, `/me/recoveries/{id}/cancel`), passkeys (`/me/passkeys`, FTR-010) and signing
 //! keys (`/me/signing-keys`, FEAT-041).
+//! The NIP-05 name (`/me/nostr`, FEAT-044).
 
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ pub mod home;
 pub mod keys;
 pub mod me;
 pub mod moderation;
+pub mod nostr;
 pub mod notice;
 pub mod passkeys;
 pub mod recover;

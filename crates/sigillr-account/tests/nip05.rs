@@ -5,9 +5,9 @@
 
 mod support;
 
-use sigillr_account::nip05::{NIP05_SET, Nip05Error, parse_nostr_key, plan_set};
+use sigillr_account::nip05::{NIP05_SET, Nip05Error, parse_nostr_key, plan_set, set};
 use sigillr_account::{LoggedIn, SignUp, register};
-use sigillr_model::UserId;
+use sigillr_model::{Actor, MemoryAuditSink, Subject, UserId};
 use support::{Env, NOW, chain};
 
 /// The NIP-19 pair used while designing: the same 32 bytes as hex and as an npub.
@@ -168,4 +168,163 @@ async fn nip05_turned_off_clears_key_at_head_keeps_history() {
         Some(HEX),
         "history keeps the key"
     );
+}
+
+/// The ops head of `user` at the registry's head.
+fn ops_head(env: &Env, user: &UserId) -> Option<sigillr_model::OpSeq> {
+    env.deps
+        .reader
+        .snapshot(env.deps.registry.head())
+        .expect("snapshot")
+        .identity(user)
+        .expect("read")
+        .expect("identity")
+        .ops
+        .last()
+        .map(|o| o.seq)
+}
+
+/// R-1 (write half): an identity that has not acknowledged the current notice gets `Notice`,
+/// and nothing is committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn nip05_enable_without_ack_commits_nothing() {
+    let env = Env::new().await;
+    let alice = signed_up(&env, "s1", "alice").await;
+    // bob is registered straight through the registry, with no acknowledgement op.
+    let key = sigillr_testkit::keys::new_key(sigillr_testkit::keys::Alg::P256, NOW);
+    let bob = LoggedIn {
+        user_id: UserId::from_registry("bob").expect("user_id"),
+        key_fingerprint: key.fingerprint,
+        ..alice.clone()
+    };
+    env.deps
+        .registry
+        .register(
+            sigillr_store::Register {
+                user_id: bob.user_id.clone(),
+                kind: sigillr_model::Kind::Person,
+                pseudonym: None,
+                tags: Vec::new(),
+                key,
+                notice_version: None,
+            },
+            NOW,
+        )
+        .expect("register");
+    let before = env.deps.registry.head();
+    let seen = ops_head(&env, &bob.user_id);
+    let key = parse_nostr_key(HEX).expect("key");
+    let r = set(&env.deps, &bob, seen, true, Some(key), None).await;
+    assert!(matches!(r, Err(Nip05Error::Notice(_))), "{r:?}");
+    assert_eq!(env.deps.registry.head(), before, "something was committed");
+    // With the acknowledgement, the same request commits.
+    let ack = sigillr_account::NoticeAck::of(&sigillr_account::notice::CURRENT);
+    let c = set(&env.deps, &bob, seen, true, Some(key), Some(&ack))
+        .await
+        .expect("set")
+        .expect("a commit");
+    assert_eq!(env.deps.registry.head(), c);
+}
+
+/// R-1 (write half): an edit between the page and the submission gives `Conflict`, with
+/// nothing committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn nip05_set_conflict_on_stale_ops_head() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let key = parse_nostr_key(HEX).expect("key");
+    let page_seen = ops_head(&env, &who.user_id);
+    // Another tab turns it on meanwhile.
+    set(&env.deps, &who, page_seen, true, Some(key), None)
+        .await
+        .expect("set")
+        .expect("a commit");
+    let head = env.deps.registry.head();
+    let other = parse_nostr_key(HEX2).expect("key");
+    let r = set(&env.deps, &who, page_seen, true, Some(other), None).await;
+    assert!(matches!(r, Err(Nip05Error::Conflict)), "{r:?}");
+    assert_eq!(env.deps.registry.head(), head, "something was committed");
+}
+
+/// R-1 (write half): setting the stored state again commits nothing and needs no
+/// acknowledgement; turning on without a key is `KeyRequired`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn nip05_noop_when_unchanged() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let head = env.deps.registry.head();
+    let seen = ops_head(&env, &who.user_id);
+    // Off, and off again.
+    assert_eq!(
+        set(&env.deps, &who, seen, false, None, None)
+            .await
+            .expect("no change"),
+        None
+    );
+    assert_eq!(env.deps.registry.head(), head);
+    assert!(matches!(
+        set(&env.deps, &who, seen, true, None, None).await,
+        Err(Nip05Error::KeyRequired)
+    ));
+    let key = parse_nostr_key(HEX).expect("key");
+    set(&env.deps, &who, seen, true, Some(key), None)
+        .await
+        .expect("set")
+        .expect("a commit");
+    let head = env.deps.registry.head();
+    // On with the same key, from the npub form, even with a stale ops head: nothing.
+    let same = parse_nostr_key(NPUB).expect("npub");
+    assert_eq!(
+        set(&env.deps, &who, seen, true, Some(same), None)
+            .await
+            .expect("no change"),
+        None
+    );
+    assert_eq!(env.deps.registry.head(), head);
+}
+
+/// R-1 (write half): one `nip05.enabled` and one `nip05.disabled`, naming the user and the
+/// commit, with no key text anywhere in the events.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn nip05_events_emit_audit() {
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let sink = std::sync::Arc::new(MemoryAuditSink::new());
+    let d = sigillr_account::AccountDeps {
+        audit: sink.clone(),
+        ..env.deps.clone()
+    };
+    let key = parse_nostr_key(HEX).expect("key");
+    let on = set(
+        &d,
+        &who,
+        ops_head(&env, &who.user_id),
+        true,
+        Some(key),
+        None,
+    )
+    .await
+    .expect("set")
+    .expect("a commit");
+    let off = set(&d, &who, ops_head(&env, &who.user_id), false, None, None)
+        .await
+        .expect("set")
+        .expect("a commit");
+    let events = sink.events();
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, ["nip05.enabled", "nip05.disabled"]);
+    for (e, c) in events.iter().zip([on, off]) {
+        assert_eq!(
+            e.subjects,
+            vec![Subject::User(who.user_id.clone()), Subject::Commit(c)]
+        );
+        assert_eq!(e.actor, Actor::User(who.user_id.clone()));
+    }
+    let dump = format!("{events:?}");
+    assert!(!dump.contains(HEX), "key in the audit");
+    assert!(!dump.contains(&NPUB[5..]), "key in the audit");
 }

@@ -11,10 +11,15 @@
 
 use k256::AffinePoint;
 use k256::elliptic_curve::point::DecompactPoint;
-use sigillr_model::{By, Fingerprint, Mapping, OpKind, OpSeq};
+use sigillr_model::{
+    Actor, AuditEvent, By, CommitId, Fingerprint, IdentityStatus, Mapping, OpKind, OpSeq, Subject,
+};
 use sigillr_store::{Edit, Precondition, StoreError};
 
-use crate::notice::NoticeRequired;
+use crate::login::LoggedIn;
+use crate::notice::{NoticeAck, NoticeRequired};
+use crate::publish::{PublishError, PublishTarget, publish};
+use crate::{AccountDeps, blocking};
 
 /// The op written when a user turns the name on or off.
 pub const NIP05_SET: OpKind = OpKind::new_static("nip05_set");
@@ -189,4 +194,91 @@ pub fn plan_set(
     detail.insert("enabled", enabled);
     edit.push_op(NIP05_SET, By::User, Some(*by_key), detail)?;
     Ok(())
+}
+
+/// What `set` reads at head: the identity's status, flag, key and last op.
+async fn head_state(
+    d: &AccountDeps,
+    user: &sigillr_model::UserId,
+) -> Result<Option<(IdentityStatus, bool, Option<String>)>, StoreError> {
+    let reader = d.reader.clone();
+    let user = user.clone();
+    blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        Ok(snap.identity(&user)?.map(|dir| {
+            (
+                dir.identity.status,
+                dir.identity.nip05,
+                dir.identity.nip05_pubkey,
+            )
+        }))
+    })
+    .await
+}
+
+/// Turns the logged-in user's NIP-05 name on (with `key`) or off. The identity at head must be
+/// `Active` or `Disabling` (else [`Nip05Error::NotUsable`]). When nothing would change (same
+/// flag and same key) it returns `Ok(None)`: no commit, no acknowledgement needed. Otherwise one
+/// commit through [`publish`] (the permanence notice, then [`plan_set`] with `OpsHeadIs(seen)`),
+/// the audit event `nip05.enabled` or `nip05.disabled` (the user and the commit; never the key),
+/// and the commit.
+///
+/// # Errors
+/// [`Nip05Error`]; nothing is committed.
+pub async fn set(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    seen: Option<OpSeq>,
+    enabled: bool,
+    key: Option<NostrKey>,
+    ack: Option<&NoticeAck>,
+) -> Result<Option<CommitId>, Nip05Error> {
+    if enabled && key.is_none() {
+        return Err(Nip05Error::KeyRequired);
+    }
+    let Some((status, on, stored)) = head_state(d, &who.user_id)
+        .await
+        .map_err(Nip05Error::Store)?
+    else {
+        return Err(Nip05Error::NotUsable);
+    };
+    if !matches!(status, IdentityStatus::Active | IdentityStatus::Disabling) {
+        return Err(Nip05Error::NotUsable);
+    }
+    let wanted = if enabled {
+        key.as_ref().map(NostrKey::hex)
+    } else {
+        None
+    };
+    if on == enabled && stored == wanted {
+        return Ok(None);
+    }
+    let login_key = who.key_fingerprint;
+    let committed = publish(
+        d,
+        PublishTarget::Existing(who.user_id.clone()),
+        ack,
+        move |edit| plan_set(edit, seen, enabled, key.as_ref(), &login_key),
+    )
+    .await
+    .map_err(|e| match e {
+        PublishError::NoticeRequired(n) => Nip05Error::Notice(n),
+        PublishError::Store(StoreError::PreconditionFailed(_)) => Nip05Error::Conflict,
+        PublishError::Store(other) => Nip05Error::Store(other),
+    })?;
+    d.audit.emit(AuditEvent {
+        kind: if enabled {
+            "nip05.enabled"
+        } else {
+            "nip05.disabled"
+        },
+        at: d.clock.now(),
+        actor: Actor::User(who.user_id.clone()),
+        subjects: vec![
+            Subject::User(who.user_id.clone()),
+            Subject::Commit(committed.commit),
+        ],
+        correlation_id: None,
+    });
+    Ok(Some(committed.commit))
 }
