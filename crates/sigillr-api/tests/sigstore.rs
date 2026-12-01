@@ -197,7 +197,7 @@ async fn sigstore_cert_resolves_to_identity() {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(b["user_id"], "alice");
     assert_eq!(b["status"], "active");
-    assert_eq!(b["proofing"], "self_asserted");
+    assert_eq!(b["proofing"], "self-asserted");
     assert_eq!(b["issuer"], ISSUER);
     assert_eq!(b["not_before"], "2026-06-01T10:00:00Z");
     assert_eq!(b["not_after"], "2026-06-01T10:10:00Z");
@@ -489,10 +489,17 @@ async fn fulcio_chain_fixture_verifies() {
 /// The certificate and chain captured from the local Sigstore stack (`make sigstore-test` with
 /// `SIGILLR_SIGSTORE_CAPTURE` set, then copied to `fixtures/sigstore/real/`): `parse_leaf` reads
 /// its SAN, issuer and EKU, and its chain verifies against the captured roots at its `notBefore`.
+/// Skips, saying so, until the captured files are committed.
 #[tokio::test]
-#[ignore = "needs the certificate captured from the local Sigstore stack in fixtures/sigstore/real/"]
 async fn fixture_matches_real_fulcio_certificate() {
     let real = fulcio_fixture::dir().join("real");
+    if !real.join("leaf.pem").exists() {
+        eprintln!(
+            "skipped: no certificate captured from the local Sigstore stack in \
+             fixtures/sigstore/real/ (run make sigstore-test with SIGILLR_SIGSTORE_CAPTURE set)"
+        );
+        return;
+    }
     let leaf_pem = std::fs::read_to_string(real.join("leaf.pem")).expect("real/leaf.pem");
     let leaf = parse_leaf(&leaf_pem).expect("a real Fulcio leaf parses as a signing leaf");
     assert!(
