@@ -74,6 +74,9 @@ pub const REGISTRY_PACK_DURATION: &str = "sigillr.registry.pack.duration";
 pub const REGISTRY_PACK_LAST_SUCCESS: &str = "sigillr.registry.pack.last_success_timestamp";
 /// `sigillr.registry.pack.failures` (`sigillr_registry_pack_failures_total`), DEF-026.
 pub const REGISTRY_PACK_FAILURES: &str = "sigillr.registry.pack.failures";
+/// `sigillr.mirror.sync_failures` (`sigillr_mirror_sync_failures_total`), FTR-002: a mirror's
+/// in-process sync attempts that failed.
+pub const MIRROR_SYNC_FAILURES: &str = "sigillr.mirror.sync_failures";
 /// `sigillr.registry.commit.sync_duration` (`sigillr_registry_commit_sync_duration_seconds`,
 /// histogram), DEF-026: the time a registry commit spent inside its syncs.
 pub const REGISTRY_COMMIT_SYNC_DURATION: &str = "sigillr.registry.commit.sync_duration";
@@ -190,6 +193,7 @@ struct Instruments {
     pack_duration: Gauge<f64>,
     pack_last_success: Gauge<f64>,
     pack_failures: Counter<u64>,
+    mirror_sync_failures: Counter<u64>,
     commit_sync: opentelemetry::metrics::Histogram<f64>,
     ratelimit_refused: Counter<u64>,
     reports: Counter<u64>,
@@ -422,6 +426,11 @@ impl Metrics {
                 .with_unit("{pass}")
                 .with_description("Registry packing passes that failed")
                 .build(),
+            mirror_sync_failures: meter
+                .u64_counter(MIRROR_SYNC_FAILURES)
+                .with_unit("{attempt}")
+                .with_description("Mirror sync attempts that failed")
+                .build(),
             commit_sync: meter
                 .f64_histogram(REGISTRY_COMMIT_SYNC_DURATION)
                 .with_unit("s")
@@ -612,6 +621,13 @@ impl Metrics {
     pub fn registry_pack_failed(&self) {
         if let Some(i) = &self.inner {
             i.pack_failures.add(1, &[]);
+        }
+    }
+
+    /// A mirror's in-process sync attempt failed (FTR-002); the mirror keeps serving.
+    pub fn mirror_sync_failure(&self) {
+        if let Some(i) = &self.inner {
+            i.mirror_sync_failures.add(1, &[]);
         }
     }
 
