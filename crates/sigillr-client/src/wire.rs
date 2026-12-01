@@ -2,7 +2,8 @@
 //!
 //! Forward compatibility: a field the server adds is ignored (no `deny_unknown_fields`), a
 //! field that is absent or `null` decodes as `None` where the type is an `Option`, and an
-//! enum value the client does not know decodes as `Other`. Every `Other` status is not valid.
+//! enum value the client does not know decodes as `Other`. Every `Other` status is not valid,
+//! and neither is a key whose `key_type` is `Other`.
 
 use std::fmt;
 
@@ -40,6 +41,17 @@ pub struct KeyLookup {
     /// Whether the query matched the primary key or a subkey (OpenPGP).
     #[serde(default)]
     pub matched_via: Option<MatchedVia>,
+    /// The public key itself; `None` from a server that does not send it (FEAT-021 as built,
+    /// before FTR-005 T1).
+    #[serde(default)]
+    pub public_key: Option<String>,
+    /// The issuing CA's last answer for a CA-issued key (FTR-013); `None` when the server sends
+    /// none (a self-signed key, or a server without CA checks).
+    #[serde(default)]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub ca_checked_at: Option<OffsetDateTime>,
     /// The user_id the key is bound to.
     pub user_id: String,
     /// The identity the key is bound to.
@@ -87,6 +99,16 @@ pub struct KeyEntry {
     /// Whether the key is a primary key or a subkey (OpenPGP).
     #[serde(default)]
     pub matched_via: Option<MatchedVia>,
+    /// The public key itself; `None` from a server that does not send it.
+    #[serde(default)]
+    pub public_key: Option<String>,
+    /// The issuing CA's last answer for a CA-issued key (FTR-013); `None` when the server sends
+    /// none (a self-signed key, or a server without CA checks).
+    #[serde(default)]
+    pub ca_status: Option<CaStatus>,
+    /// When the CA's `good` answer was checked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub ca_checked_at: Option<OffsetDateTime>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -117,8 +139,8 @@ pub struct IdentityLookup {
 pub struct Identity {
     /// The user_id.
     pub user_id: String,
-    /// `person` or `organisation`.
-    pub kind: String,
+    /// A person or an organisation.
+    pub kind: IdentityKind,
     /// The pseudonym; `None` once blanked by a retire or disable.
     #[serde(default)]
     pub pseudonym: Option<String>,
@@ -129,6 +151,20 @@ pub struct Identity {
     /// A pending or recent recovery; `None` until recovery exists.
     #[serde(default)]
     pub pending_recovery: Option<serde_json::Value>,
+}
+
+/// Whether an identity is a person or an organisation.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityKind {
+    /// A person.
+    Person,
+    /// An organisation.
+    Organisation,
+    /// A kind this client does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// How a key was revoked.
@@ -179,12 +215,12 @@ pub struct Problem {
     /// The registry commit, when the index answered.
     #[serde(default)]
     pub registry_commit: Option<String>,
-    /// The origin of the instance that answered, when given.
+    /// How many seconds a not-found answer may be cached; `None` when the body gives none.
     #[serde(default)]
-    pub instance: Option<String>,
+    pub cache_max_age: Option<u32>,
 }
 
-/// The issuer of a key's certificate: `"self-signed"` or `{"dn": …, "serial": …}`.
+/// The issuer of a key's certificate: `"self-signed"` or `{"dn": …}`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issuer {
@@ -194,8 +230,6 @@ pub enum Issuer {
     Ca {
         /// The issuer distinguished name.
         dn: String,
-        /// The certificate's serial number.
-        serial: String,
     },
 }
 
@@ -205,10 +239,9 @@ impl Serialize for Issuer {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Issuer::SelfSigned => s.serialize_str(SELF_SIGNED),
-            Issuer::Ca { dn, serial } => {
-                let mut m = s.serialize_map(Some(2))?;
+            Issuer::Ca { dn } => {
+                let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("dn", dn)?;
-                m.serialize_entry("serial", serial)?;
                 m.end()
             }
         }
@@ -223,7 +256,7 @@ impl<'de> Deserialize<'de> for Issuer {
             type Value = Issuer;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("\"self-signed\" or an object with \"dn\" and \"serial\"")
+                f.write_str("\"self-signed\" or an object with \"dn\"")
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Issuer, E> {
@@ -236,11 +269,9 @@ impl<'de> Deserialize<'de> for Issuer {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Issuer, A::Error> {
                 let mut dn: Option<String> = None;
-                let mut serial: Option<String> = None;
                 while let Some(k) = map.next_key::<String>()? {
                     match k.as_str() {
                         "dn" => dn = Some(map.next_value()?),
-                        "serial" => serial = Some(map.next_value()?),
                         _ => {
                             map.next_value::<IgnoredAny>()?;
                         }
@@ -248,7 +279,6 @@ impl<'de> Deserialize<'de> for Issuer {
                 }
                 Ok(Issuer::Ca {
                     dn: dn.ok_or_else(|| de::Error::missing_field("dn"))?,
-                    serial: serial.ok_or_else(|| de::Error::missing_field("serial"))?,
                 })
             }
         }
@@ -302,7 +332,28 @@ pub enum KeyStatus {
     Revoked,
     /// The registry cannot tell (FEAT-017).
     Unknown,
+    /// The issuing CA has put the certificate on hold (FTR-013): not valid while it lasts.
+    Suspended,
     /// A status this client does not know: not valid.
+    #[serde(other)]
+    Other,
+}
+
+/// The issuing CA's answer for a CA-issued key (FTR-013). Only `Good` leaves the key usable;
+/// `Held`, `Revoked`, `Unknown` and any value this client does not know (`Other`) do not.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaStatus {
+    /// Not revoked, by an answer that is still fresh.
+    Good,
+    /// Revoked by the CA.
+    Revoked,
+    /// No fresh answer from the CA: not valid.
+    Unknown,
+    /// The CA has put the certificate on hold: not valid.
+    Held,
+    /// A value this client does not know: not valid.
     #[serde(other)]
     Other,
 }

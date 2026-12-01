@@ -1,0 +1,7 @@
+{% extends "layout.html" %}
+{% block title %}Log in to {{ client_name }}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Log in to {{ client_name }}</h1>
+<p class="mt-4" role="alert"><strong>{{ client_name }}</strong> (<code class="font-mono">{{ redirect_host }}</code>) requires a second factor, and you have none set up.</p>
+<p class="mt-4"><a href="/me/2fa" class="font-semibold text-seal underline">Set up a second factor</a>, then go back to {{ client_name }} and log in again.</p>
+{% endblock %}

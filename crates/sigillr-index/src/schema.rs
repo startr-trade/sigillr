@@ -1,0 +1,153 @@
+//! The schema: the embedded migrations, the full build into `sigillr_index_next`, and the swap.
+
+use std::time::Instant;
+
+use sigillr_model::CommitId;
+use sigillr_pg::{Pool, Row};
+use sigillr_store::Reader;
+use time::OffsetDateTime;
+
+use crate::{Index, IndexError, IndexState, RebuildReport, projections};
+
+/// The schema the service reads.
+pub(crate) const LIVE: &str = "sigillr_index";
+/// The schema a full build goes into before the swap.
+pub(crate) const NEXT: &str = "sigillr_index_next";
+/// The live schema's name during the swap.
+const OLD: &str = "sigillr_index_old";
+
+/// Identities per insert batch (a placeholder until `rebuild_at_size` is measured).
+const BATCH: usize = 1000;
+/// Progress is logged every this many identities.
+const PROGRESS_EVERY: u64 = 10_000;
+
+/// `migrations/*.sql` in file-name order: (file name, DDL).
+pub(crate) const MIGRATIONS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
+
+/// The schema hash recorded in `schema`'s `index_meta`, or `None` if nothing was built there.
+pub(crate) async fn schema_hash_of(
+    pool: &Pool,
+    schema: &str,
+) -> Result<Option<String>, IndexError> {
+    let sql = format!("SELECT schema_hash FROM {schema}.index_meta");
+    // With tokio-postgres a missing schema or table (42P01, 3F000) arrives at prepare time,
+    // under the same code, and maps to `Empty` the same way.
+    let read = async {
+        let c = pool.get().await?;
+        let row = c.query_opt(sql.as_str(), &[]).await?;
+        Ok::<_, IndexError>(row.map(|r| r.try_get::<_, String>(0)).transpose()?)
+    };
+    match read.await {
+        Ok(h) => Ok(h),
+        Err(IndexError::Empty) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
+/// The live `index_meta`: its schema hash and the state.
+pub(crate) async fn read_meta(pool: &Pool) -> Result<(String, IndexState), IndexError> {
+    let c = pool.get().await?;
+    let st = c
+        .prepare_cached(
+            "SELECT schema_hash, commit, built_from, built_at, build_seconds, applied_at \
+             FROM index_meta",
+        )
+        .await?;
+    let row = c.query_opt(&st, &[]).await?.ok_or(IndexError::Empty)?;
+    Ok((row.try_get("schema_hash")?, state_from_row(&row)?))
+}
+
+pub(crate) fn state_from_row(row: &Row) -> Result<IndexState, IndexError> {
+    Ok(IndexState {
+        commit: commit_id(row.try_get("commit")?)?,
+        built_from: commit_id(row.try_get("built_from")?)?,
+        built_at: row.try_get("built_at")?,
+        build_seconds: row.try_get("build_seconds")?,
+        applied_at: row.try_get("applied_at")?,
+    })
+}
+
+pub(crate) fn commit_id(s: String) -> Result<CommitId, IndexError> {
+    s.parse()
+        .map_err(|_| IndexError::Corrupt(format!("bad commit id `{s}`")))
+}
+
+/// A full build at `at` into `sigillr_index_next`, in one transaction: drop and recreate the
+/// schema, run the migrations, insert every identity in batches, record `index_meta`, analyse.
+pub(crate) async fn build(
+    pool: &Pool,
+    reader: &Reader,
+    at: CommitId,
+) -> Result<RebuildReport, IndexError> {
+    let started = Instant::now();
+    let snapshot = reader.snapshot(at)?;
+    let ids = snapshot.user_ids()?;
+    let mut conn = pool.get().await?;
+    let tx = conn.transaction().await?;
+    tx.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {NEXT} CASCADE; CREATE SCHEMA {NEXT}; \
+         SET LOCAL search_path = {NEXT}, pg_catalog"
+    ))
+    .await?;
+    for (name, ddl) in MIGRATIONS {
+        tx.batch_execute(ddl).await.map_err(|e| {
+            tracing::error!(migration = name, error = %e, "index migration failed");
+            IndexError::from(e)
+        })?;
+    }
+    let (mut identities, mut keys) = (0u64, 0u64);
+    for chunk in ids.chunks(BATCH) {
+        let mut dirs = Vec::with_capacity(chunk.len());
+        for id in chunk {
+            if let Some(d) = snapshot.identity(id)? {
+                dirs.push(d);
+            }
+        }
+        let before = identities / PROGRESS_EVERY;
+        identities += dirs.len() as u64;
+        keys += dirs.iter().map(|d| d.keys.len() as u64).sum::<u64>();
+        projections::insert(&tx, &dirs).await?;
+        if identities / PROGRESS_EVERY > before {
+            tracing::info!(identities, total = ids.len(), "index build progress");
+        }
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    let now = OffsetDateTime::now_utc();
+    let st = tx
+        .prepare_cached(
+            "INSERT INTO index_meta (schema_hash, commit, built_from, built_at, build_seconds, applied_at) \
+             VALUES ($1, $2, $2, $3, $4, $3)",
+        )
+        .await?;
+    tx.execute(&st, &[&Index::SCHEMA_HASH, &at.to_string(), &now, &seconds])
+        .await?;
+    tx.batch_execute("ANALYZE").await?;
+    tx.commit().await?;
+    tracing::info!(%at, identities, keys, seconds, "index built");
+    Ok(RebuildReport {
+        commit: at,
+        identities,
+        keys,
+        seconds,
+    })
+}
+
+/// Swaps `sigillr_index_next` in as `sigillr_index`, in one transaction, and drops the old.
+pub(crate) async fn swap(pool: &Pool) -> Result<(), IndexError> {
+    let mut conn = pool.get().await?;
+    let tx = conn.transaction().await?;
+    let st = tx
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
+        .await?;
+    let live_exists: bool = tx.query_one(&st, &[&LIVE]).await?.try_get(0)?;
+    let mut sql = String::new();
+    if live_exists {
+        sql.push_str(&format!("ALTER SCHEMA {LIVE} RENAME TO {OLD}; "));
+    }
+    sql.push_str(&format!(
+        "ALTER SCHEMA {NEXT} RENAME TO {LIVE}; DROP SCHEMA IF EXISTS {OLD} CASCADE"
+    ));
+    tx.batch_execute(&sql).await?;
+    tx.commit().await?;
+    Ok(())
+}

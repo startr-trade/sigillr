@@ -12,14 +12,84 @@ categories = ["command-line-utilities", "authentication", "cryptography"]
 publish = true
 
 [dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
 clap = { workspace = true }
-sigillr-client = { workspace = true }
+rustls = { workspace = true }
+secrecy = { workspace = true }
+sigillr-account = { workspace = true }
+sigillr-api = { workspace = true }
+sigillr-audit = { workspace = true }
+sigillr-index = { workspace = true }
+sigillr-pg = { workspace = true }
+sigillr-model = { workspace = true }
+sigillr-oidc = { workspace = true }
+sigillr-pki = { workspace = true }
+sigillr-private = { workspace = true }
+sigillr-store = { workspace = true }
+sigillr-telemetry = { workspace = true }
+sigillr-web = { workspace = true }
 time = { workspace = true }
-thiserror = { workspace = true }
-ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "ecdsa"] }
+tokio = { workspace = true, features = ["signal"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+utoipa = { version = "6", features = ["time", "uuid"] }
+http = { workspace = true }
+# FTR-008: the registry clone client (reqwest 0.12 over rustls with graviola) and its state file.
+reqwest = { workspace = true }
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[features]
+# DEF-008: lets a test stop `registry restore` after a given step (SIGILLR_TEST_RESTORE_STOP_AFTER).
+# Off by default; never in a release build.
+test-hooks = []
 
 [dev-dependencies]
+# FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
+axum = { workspace = true }
+base64 = { workspace = true }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+data-encoding = { workspace = true }
+# FTR-008: tests/support/forge.rs writes forged commits straight into a registry.
+gix = { workspace = true }
+hyper-util = { workspace = true }
+reqwest = { workspace = true, features = ["http2"] }
+rustls = { workspace = true }
+# FTR-007: the observability check reads the rules and known-gaps files and a remote Grafana over https.
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_json = { workspace = true }
+sigillr-pki = { workspace = true, features = ["test-support"] }
+sigillr-testkit = { workspace = true }
+tempfile = { workspace = true }
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+tokio-rustls = { workspace = true }
+url = { workspace = true }
+sigillr-telemetry = { workspace = true }
+tower = { workspace = true }
+utoipa = { version = "6", features = ["time", "uuid"] }
+# FEAT-041: tests/keys.rs signs challenges with a generated SSH key (pure Rust, already in the lock).
+ssh-key = { workspace = true }
+# FEAT-025: the local Sigstore test parses Fulcio's certificate (pure Rust, already in the lock).
+der = { workspace = true }
+x509-cert = { workspace = true }
+
+# FTR-008: sync_clone_throughput (loopback, loose objects); long, run outside the compile lock.
+[[bench]]
+name = "sync"
+harness = false
+
+[[bench]]
+name = "mirror"
+harness = false
 
 [lints]
 workspace = true

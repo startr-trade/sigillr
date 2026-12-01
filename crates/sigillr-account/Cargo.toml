@@ -1,0 +1,72 @@
+[package]
+name = "sigillr-account"
+description = "Internal crate of Sigillr: the identity rules behind the screens (login check, registration, key tickets). No stability promise."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[dependencies]
+argon2.workspace = true
+async-trait.workspace = true
+ciborium.workspace = true
+data-encoding.workspace = true
+futures.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+http.workspace = true
+qrcode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sigillr-index.workspace = true
+sigillr-model.workspace = true
+sigillr-pki.workspace = true
+sigillr-private.workspace = true
+sigillr-store.workspace = true
+sha1.workspace = true
+subtle.workspace = true
+sigillr-telemetry.workspace = true
+ssh-key = { workspace = true, features = ["p256", "p384", "p521", "rsa"] }
+thiserror.workspace = true
+time.workspace = true
+tokio-util.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+secrecy.workspace = true
+sigillr-testkit.workspace = true
+rustls.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[[bench]]
+name = "login"
+harness = false
+
+[[bench]]
+name = "recovery_hash"
+harness = false
+
+[[bench]]
+name = "totp"
+harness = false
+
+[[bench]]
+name = "second_factor"
+harness = false
+
+[[bench]]
+name = "passkey"
+harness = false
+
+[lints]
+workspace = true

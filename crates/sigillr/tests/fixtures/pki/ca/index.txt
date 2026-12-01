@@ -1,0 +1,4 @@
+V	360101000000Z		1000	unknown	/C=XX/O=Example Test Holding/CN=Erika Testperson Good
+R	360101000000Z	260601000000Z,keyCompromise	1001	unknown	/C=XX/O=Example Test Holding/CN=Erika Testperson Revoked
+V	360101000000Z		1003	unknown	/CN=sigillr.test
+V	360101000000Z		1004	unknown	/CN=login.sigillr.test

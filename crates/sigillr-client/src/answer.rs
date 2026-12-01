@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use time::OffsetDateTime;
 
-use crate::wire::{IdentityStatus, KeyEntry, KeyLookup, KeyStatus, Revoked};
+use crate::wire::{CaStatus, IdentityStatus, KeyEntry, KeyLookup, KeyStatus, KeyType, Revoked};
 
 /// A lookup's answer, with its provenance and cache state.
 #[non_exhaustive]
@@ -72,7 +72,8 @@ pub enum Source {
 }
 
 /// FEAT-021's precedence: revoked from `revoked.at` on, then expired from `not_after` on,
-/// then not yet valid before `not_before`. `Unknown` and `Other` are returned unchanged.
+/// then not yet valid before `not_before`. `Unknown`, `Suspended` and `Other` are returned
+/// unchanged.
 fn status_at(
     current: KeyStatus,
     not_before: OffsetDateTime,
@@ -81,7 +82,7 @@ fn status_at(
     t: OffsetDateTime,
 ) -> KeyStatus {
     match current {
-        KeyStatus::Unknown | KeyStatus::Other => return current,
+        KeyStatus::Unknown | KeyStatus::Suspended | KeyStatus::Other => return current,
         _ => {}
     }
     if revoked.is_some_and(|r| r.at <= t) {
@@ -95,11 +96,32 @@ fn status_at(
     }
 }
 
+/// Whether the CA status leaves the key usable: absent (a self-signed key, or a server that
+/// sends none) or `good`. `held`, `unknown`, `revoked` and a value this client does not know are
+/// not valid.
+fn ca_usable(ca_status: Option<CaStatus>) -> bool {
+    matches!(ca_status, None | Some(CaStatus::Good))
+}
+
+/// The validity rule both lookups share. A key type this client does not know (`Other`) is never
+/// valid: the client fails closed.
+fn valid(
+    key_type: KeyType,
+    status: KeyStatus,
+    identity: IdentityStatus,
+    ca_status: Option<CaStatus>,
+) -> bool {
+    key_type != KeyType::Other
+        && status == KeyStatus::Active
+        && matches!(identity, IdentityStatus::Active | IdentityStatus::Disabling)
+        && ca_usable(ca_status)
+}
+
 impl KeyLookup {
     /// The status at `t`, recomputed from `not_before`, `not_after` and `revoked` with
     /// FEAT-021's precedence (revoked from `revoked.at` on, then expired from `not_after` on,
     /// then not yet valid before `not_before`). Returns `self.status` unchanged when it is
-    /// `Unknown` or `Other`.
+    /// `Unknown`, `Suspended` or `Other`.
     pub fn status_at(&self, t: OffsetDateTime) -> KeyStatus {
         status_at(
             self.status,
@@ -110,17 +132,28 @@ impl KeyLookup {
         )
     }
 
-    /// `status` is `Active` and the identity is `Active` or `Disabling`.
+    /// `status` is `Active`, the identity is `Active` or `Disabling`, `ca_status` is absent
+    /// or `Good`, and the key type is one this client knows: a CA status of `Held`, `Unknown`,
+    /// `Revoked` or one this client does not know is not valid, and neither is a key of a type
+    /// this client does not know (`KeyType::Other`).
     pub fn is_valid(&self) -> bool {
-        self.status == KeyStatus::Active
-            && matches!(
-                self.identity.status,
-                IdentityStatus::Active | IdentityStatus::Disabling
-            )
+        valid(
+            self.key_type,
+            self.status,
+            self.identity.status,
+            self.ca_status,
+        )
     }
 }
 
 impl KeyEntry {
+    /// The rule of [`KeyLookup::is_valid`], with the identity's status from the enclosing
+    /// [`crate::IdentityLookup`]: `status` is `Active`, `identity` is `Active` or `Disabling`,
+    /// `ca_status` is absent or `Good`, and the key type is not `KeyType::Other`.
+    pub fn is_valid(&self, identity: IdentityStatus) -> bool {
+        valid(self.key_type, self.status, identity, self.ca_status)
+    }
+
     /// The status at `t`, by the same rule as [`KeyLookup::status_at`].
     pub fn status_at(&self, t: OffsetDateTime) -> KeyStatus {
         status_at(

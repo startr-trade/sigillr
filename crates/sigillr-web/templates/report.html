@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block title %}Report impersonation{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Report impersonation</h1>
+{% if done %}
+<p class="mt-4" role="status">Thank you. The report on <code class="font-mono">{{ target }}</code> is recorded, and the maintainers will review it. A report changes nothing public by itself.</p>
+{% else %}
+<p class="mt-4">Tell the maintainers that an identity pretends to be someone else. You need no account.</p>
+{% if let Some(e) = error %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+{% endif %}
+<form method="post" action="/report" class="mt-6 space-y-4">
+<div>
+<label for="target" class="block text-sm font-semibold">User ID</label>
+<input id="target" name="target" value="{{ target }}" required maxlength="32" autocomplete="off" spellcheck="false" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5 font-mono">
+</div>
+<div>
+<label for="note" class="block text-sm font-semibold">Note <span class="font-normal text-muted">(optional)</span></label>
+<textarea id="note" name="note" maxlength="500" class="mt-1 block w-full max-w-sm rounded-md border border-gray-300 px-3 py-1.5">{{ note }}</textarea>
+<p class="mt-1 text-sm text-muted">At most 500 characters. No email address or phone number.</p>
+</div>
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Report</button>
+</form>
+{% endif %}
+<p class="mt-6 text-sm text-muted" data-private-line>{{ private_line }}</p>
+{% endblock %}

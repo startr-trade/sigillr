@@ -1,0 +1,90 @@
+[
+  {
+    "code": "MS-001",
+    "name": "Open-source shape and CI",
+    "depends_on": [],
+    "releases": [
+      "v0.1.0 released",
+      "v0.1.1 released"
+    ]
+  },
+  {
+    "code": "MS-002",
+    "name": "Minimum working release",
+    "depends_on": [
+      "MS-001"
+    ],
+    "releases": [
+      "v0.2.0 released",
+      "v0.2.1 released",
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-003",
+    "name": "Authorisations and revocation",
+    "depends_on": [
+      "MS-002"
+    ],
+    "releases": [
+      "v0.2.0 released",
+      "v0.2.1 released",
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-004",
+    "name": "Second factor and recovery",
+    "depends_on": [
+      "MS-003"
+    ],
+    "releases": [
+      "v0.2.0 released",
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-005",
+    "name": "Disable, permanence and certificate education",
+    "depends_on": [
+      "MS-004"
+    ],
+    "releases": [
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-006",
+    "name": "Signing keys and interoperability",
+    "depends_on": [
+      "MS-005"
+    ],
+    "releases": [
+      "v0.2.0 released",
+      "v0.2.1 released",
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-007",
+    "name": "Organisations and the directory",
+    "depends_on": [
+      "MS-006"
+    ],
+    "releases": [
+      "v0.2.1 released",
+      "v0.2.2 planned"
+    ]
+  },
+  {
+    "code": "MS-008",
+    "name": "Operating the public instance",
+    "depends_on": [
+      "MS-002"
+    ],
+    "releases": [
+      "v0.2.1 released",
+      "v0.2.2 planned"
+    ]
+  }
+]

@@ -1,0 +1,158 @@
+{
+  "tool": "sigillr-screenshots",
+  "version": 1,
+  "instance": "quickstart",
+  "pages_sha256": "5d2ef66d2f0867ef1f292c0534fba5170caf57f8aafe1e0190ab5c5b10fb0a89",
+  "images": [
+    {
+      "file": "account-1280.png",
+      "page": "the account page",
+      "route": "/me",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 77577,
+      "sha256": "d6343a067e8145fb8c9cf6d0aeb8f244f9223ffc02b045680853a5876c6ec91e"
+    },
+    {
+      "file": "account-390.png",
+      "page": "the account page",
+      "route": "/me",
+      "persona": "registered",
+      "width": 390,
+      "height": 844,
+      "bytes": 63689,
+      "sha256": "bb6bf32060125d00b3356d8fdbe10c7c08e06db0561dba3f89fb722634098c6e"
+    },
+    {
+      "file": "add-key-ticket-1280.png",
+      "page": "a key ticket opened",
+      "route": "/me",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 70917,
+      "sha256": "a608f5ff8bd0acccd9ec9899e6882a36cd7e136fc47d8e4f6bb825e2725415bb"
+    },
+    {
+      "file": "claim-a-key-1280.png",
+      "page": "claiming a ticket",
+      "route": "/keys/claim",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 800,
+      "bytes": 34001,
+      "sha256": "8f5d086976815b3d9c8c50a9f76aa0bab883052a6c83b6ecb4e0b4bdc477ba81"
+    },
+    {
+      "file": "no-certificate-1280.png",
+      "page": "no certificate presented",
+      "route": "/me",
+      "persona": "none",
+      "width": 1280,
+      "height": 800,
+      "bytes": 34560,
+      "sha256": "d802c05a1811cce3e54a0c14672825193ed374105762db19dd4b6a896760e478"
+    },
+    {
+      "file": "not-registered-1280.png",
+      "page": "a certificate that is not registered",
+      "route": "/me",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 800,
+      "bytes": 35470,
+      "sha256": "6a69680777d4414ac9dbb42fd7243dd5aec223b8ccda0f0e0497e6c1929f2801"
+    },
+    {
+      "file": "not-registered-390.png",
+      "page": "a certificate that is not registered",
+      "route": "/me",
+      "persona": "newcomer",
+      "width": 390,
+      "height": 844,
+      "bytes": 33242,
+      "sha256": "356162f59c24396aa5a31098d05c2efbad6aed066c63cb6f0b30b40d9a23caab"
+    },
+    {
+      "file": "passkeys-1280.png",
+      "page": "passkeys",
+      "route": "/me/passkeys",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 60912,
+      "sha256": "a5487180484363f707fad6fb14e8bcf51aaa8ee2878adbb5f02f9bc392783b46"
+    },
+    {
+      "file": "permanence-notice-1280.png",
+      "page": "the permanence notice in the sign-up form",
+      "route": "/signup",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 314,
+      "bytes": 65871,
+      "sha256": "011346a47d13c4cfeae81250a67d5903e001df8f2d8c0727415799264072598c"
+    },
+    {
+      "file": "recovery-1280.png",
+      "page": "recover an identity",
+      "route": "/recover",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 800,
+      "bytes": 72828,
+      "sha256": "9a24c6f22b87493923f9d46f269ff60f9cd2d5562cae18fb069d1ca307dd31d2"
+    },
+    {
+      "file": "sign-up-1280.png",
+      "page": "sign up",
+      "route": "/signup",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 800,
+      "bytes": 97332,
+      "sha256": "bb9d2c1ad34e63b2643ac2ee152823e85d82752fe4da36e0b569720332e8a1c4"
+    },
+    {
+      "file": "sign-up-390.png",
+      "page": "sign up",
+      "route": "/signup",
+      "persona": "newcomer",
+      "width": 390,
+      "height": 844,
+      "bytes": 77204,
+      "sha256": "9cde56fe010b674c858858def6c35f294cb1beec86a02458413eff0887abbcca"
+    },
+    {
+      "file": "sign-up-refused-1280.png",
+      "page": "a refusal",
+      "route": "/signup",
+      "persona": "newcomer",
+      "width": 1280,
+      "height": 800,
+      "bytes": 104566,
+      "sha256": "b0660e37017d6b417e95ac5ec86f9042ab927af34e97b7c34fbd42167d5aeb54"
+    },
+    {
+      "file": "signing-keys-1280.png",
+      "page": "signing keys",
+      "route": "/me/signing-keys",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 66922,
+      "sha256": "929e9a815948b32a86c426b8b3907ac38029a8f42837b4f63c8a19de381707e9"
+    },
+    {
+      "file": "two-factor-1280.png",
+      "page": "two-factor, not set up",
+      "route": "/me/2fa",
+      "persona": "registered",
+      "width": 1280,
+      "height": 800,
+      "bytes": 28675,
+      "sha256": "7da05f0f2a45e60c1f759925ff5051d518e63e26d7182eaec04e4a67f178675a"
+    }
+  ]
+}

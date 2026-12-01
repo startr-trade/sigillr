@@ -1,0 +1,102 @@
+# FTR-026: the audit store, an S3-compatible server with object lock (versitygw, Apache-2.0),
+# pinned by digest to the version the audit tests use (crates/sigillr-audit/tests/support/
+# versitygw.rs). One replica with Recreate: one writer on a ReadWriteOnce volume. Its root
+# credential comes from Secret sigillr-audit-store, which only this Deployment and the set-up Job
+# read; the server never mounts it. The S3 API is on 7070, the admin API on 7080; the
+# NetworkPolicy beside this file limits who connects.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sigillr-audit-store
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: audit-store
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sigillr
+      app.kubernetes.io/component: audit-store
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: audit-store
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The three folders versitygw expects, made as 65532 on the claim.
+        - name: dirs
+          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          command: ["/bin/mkdir", "-p", "/vgw/data", "/vgw/versions", "/vgw/iam"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - { name: store, mountPath: /vgw }
+      containers:
+        - name: versitygw
+          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          command: ["/usr/local/bin/versitygw"]
+          args: ["--port", ":7070", "--admin-port", ":7080", "--iam-dir", "/vgw/iam", "--health", "/health", "--quiet", "posix", "--versioning-dir", "/vgw/versions", "/vgw/data"]
+          # versitygw reads its root credential only from flags or the environment.
+          env:
+            - name: ROOT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: root-access-key-id }
+            - name: ROOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit-store, key: root-secret-access-key }
+          ports:
+            - { name: s3, containerPort: 7070 }
+            - { name: admin, containerPort: 7080 }
+          readinessProbe:
+            httpGet: { path: /health, port: s3 }
+            periodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # 11 MiB resident when idle; uploads are at most one 1 MiB object per batch
+          # (docs/guide/sizing.md). The OpenTofu module replaces this block with
+          # `audit_store_resources`.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - { name: store, mountPath: /vgw }
+      volumes:
+        - name: store
+          persistentVolumeClaim:
+            claimName: sigillr-audit-store

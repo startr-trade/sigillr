@@ -1,0 +1,184 @@
+# sigillr's Prometheus alerting rules (B-077: every alert names its runbook step).
+groups:
+  - name: sigillr-second-factor # FEAT-032
+    rules:
+      - alert: KmsErrors
+        # Calls to the Transit KMS that seals TOTP secrets are failing.
+        expr: rate(sigillr_kms_errors_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to the TOTP key service (KMS) are failing"
+          runbook: >-
+            The KMS is unreachable: two-factor and recovery stop, certificate login continues.
+            Check SIGILLR_TRANSIT_ADDR is reachable from the pod, that the token file named by
+            SIGILLR_TRANSIT_TOKEN_FILE is fresh (the platform's agent writes it), and that the
+            Transit key exists.
+  - name: sigillr-revocation # FEAT-017
+    rules:
+      - alert: CaStatusUnknown
+        # Keys whose issuing CA gave no fresh OCSP or CRL answer; their holders cannot log in.
+        expr: sigillr_ca_status_unknown_keys > 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} CA-issued keys have had an unknown revocation status for 2 hours"
+          runbook: >-
+            A CA responder is unreachable: check the responder host from the pod; users of that
+            CA cannot log in until it answers. `sigillr jobs run ca-revocation-sweep` re-checks
+            every key once the responder answers.
+      - alert: CaHoldsSurge # FTR-013
+        # A CA put many bound keys' certificates on hold within an hour. One hold does not
+        # alert: it is the CA's decision about one person, and the operator has nothing to do.
+        expr: increase(sigillr_ca_hold_events_total{event="held"}[1h]) > 20
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} certificates were put on hold by their CA within an hour"
+          runbook: >-
+            A CA put many certificates on hold within an hour (a CA incident or a mass
+            suspension). Nothing is published; holders cannot log in. Check the CA's status
+            page and tell affected users. The holds lift by themselves at the next check after
+            the CA's answers change. `sigillr jobs run ca-revocation-sweep` re-checks at once.
+  - name: sigillr-audit # FTR-001
+    rules:
+      - alert: SigillrAuditBacklog
+        # Audit events have waited in the local spool for 15 minutes (placeholder): the object
+        # store is unreachable or refusing uploads.
+        expr: sigillr_audit_oldest_unuploaded_age_seconds > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "The oldest audit event not yet uploaded is {{ $value | humanizeDuration }} old"
+          runbook: >-
+            docs/guide/auditing.md, "Audit sink backlog": check the object store is reachable
+            from the pod and the writer credential is valid, read `sigillr audit status` and the
+            `audit` part of /readyz. Nothing is lost while the spool has room; when it runs
+            short, audited actions answer 503 audit_unavailable until it drains.
+  - name: sigillr-capacity # MNT-008: thresholds as the guide's sizing page states them
+    rules:
+      - alert: SigillrLookupSlow
+        # Lookups (key and user_id) are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route=~"lookup_key|lookup_identity"}[10m]))) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lookups are slow (p95 over 100 ms)"
+          runbook: >-
+            The 95th percentile of lookups is above the threshold. Check the PostgreSQL pod's CPU (throttling if it has a CPU limit), the index pool's waiters (sigillr_db_pool_waiting) and the request rate by route. See docs/guide/sizing.md#alerts.
+      - alert: SigillrTokenSlow
+        # Token requests are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_http_server_duration_seconds_bucket{route="oidc_token"}[10m]))) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Token requests are slow (p95 over 250 ms)"
+          runbook: >-
+            The 95th percentile of /oauth2/token is above the threshold. Check the private store pool's waiters and PostgreSQL's CPU. See docs/guide/sizing.md#alerts.
+      - alert: SigillrServerErrors
+        # More than 1 % of requests answer 5xx; the traffic floor comes first, so the ratio's threshold
+        # is the last number, as the guide's table states it.
+        expr: sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.1 and sum(rate(sigillr_http_server_duration_seconds_count{status="5xx"}[10m])) / sum(rate(sigillr_http_server_duration_seconds_count[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1 % of requests fail with a server error"
+          runbook: >-
+            Read the service's error log lines and the requests by route and status to find the failing route group. See docs/guide/sizing.md#alerts.
+      - alert: SigillrRegistryCommitSlow
+        # Registry commits are slow at the 95th percentile.
+        expr: histogram_quantile(0.95, sum by (le) (rate(sigillr_registry_commit_duration_seconds_bucket[10m]))) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry commits are slow (p95 over 250 ms)"
+          runbook: >-
+            Registry commits hold the writer too long. Check the registry volume (its performance class, inode use with df -i) and whether the registry is packed. See docs/guide/sizing.md#alerts.
+      - alert: SigillrRegistryWriterBusy
+        # The registry writer is held more than half the time: writers queue.
+        expr: sum(rate(sigillr_registry_commit_duration_seconds_sum[5m])) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The registry writer is busy more than half the time"
+          runbook: >-
+            Writes queue behind the single registry writer. Check the registration rate and the commit duration; a faster volume class or fewer syncs per commit is the remedy. See docs/guide/sizing.md#alerts.
+      - alert: SigillrDbPoolWaiting
+        # Callers wait for a database connection.
+        expr: max by (database) (avg_over_time(sigillr_db_pool_waiting[10m])) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Callers wait for a database pool connection"
+          runbook: >-
+            A database pool is exhausted. Check PostgreSQL's CPU and slow queries before raising SIGILLR_INDEX_MAX_CONNECTIONS or SIGILLR_PRIVATE_MAX_CONNECTIONS. See docs/guide/sizing.md#alerts.
+      - alert: SigillrSlowHashSaturated
+        # The slow-hash permits are nearly always all in use.
+        expr: avg_over_time(sigillr_slow_hash_in_use[10m]) / sigillr_slow_hash_limit > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow hashes are saturated"
+          runbook: >-
+            Second-factor confirmations and recoveries queue for a slow-hash permit. Check for a burst of attempts (rate limits) before raising SIGILLR_SLOW_HASH_CONCURRENCY, which costs memory. See docs/guide/sizing.md#alerts.
+  - name: sigillr-registry # DEF-007
+    rules:
+      - alert: RegistryNotVerified
+        # A registry object read by the server does not hash to its id, its head went back, or no
+        # verified head is recorded (DEF-007, DEF-008): the volume was altered.
+        expr: min(sigillr_registry_verified) == 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The registry failed its integrity check; lookups and writes are stopped"
+          runbook: >-
+            docs/guide/verifying-the-registry.md, "If the server finds an altered object":
+            1. the log line `registry object does not match its content` names the object;
+            2. stop the service; 3. restore the registry volume from the last backup (see the
+            backup guide), or replace it with a mirror's copy that passes
+            `sigillr registry verify --path <copy>`; 4. run `sigillr registry verify` on the
+            restored volume, then start the service; 5. never edit the repository with git;
+            6. treat the volume as compromised until you know how it was altered.
+            If the message says `does not descend from the last verified head`: 1. stop the
+            service; 2. find a backup or mirror copy for which `sigillr registry verify --path
+            <copy>` prints `head descends from the recorded head`, and put it on the volume;
+            3. only if none exists, run `sigillr registry restore` (docs/guide/backup-and-restore.md),
+            then re-record, from the audit log, the revocations lost after the backup's time;
+            4. treat the volume as compromised until you know how the ref was moved.
+            If it says `no verified registry head is recorded`: if the private store was
+            restored empty, or this is an instance to adopt, run
+            `sigillr registry adopt --head <head>` after checking the head against a mirror;
+            never run `init` on a non-empty volume.
+      - alert: RegistryRehashStale
+        # The daily full rehash of the registry has not passed for two days.
+        expr: time() - sigillr_registry_rehash_last_success_timestamp_seconds > 2 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The daily registry rehash has not passed for two days"
+          runbook: >-
+            The daily registry rehash has not passed for two days. Look for its warn log lines
+            (missing object, read error), then run `sigillr registry verify` against the volume.
+      - alert: RegistryPackStale
+        # No registry packing pass has succeeded for two hours (passes run every 10 minutes).
+        expr: time() - sigillr_registry_pack_last_success_timestamp_seconds > 2 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry packing has not succeeded for two hours"
+          runbook: >-
+            Registry packing has not succeeded for two hours, so loose objects are piling up. Look for
+            the warn lines of the registry-pack job (sync failure, disk full, a skipped object). A
+            sync failure has also stopped registry writes: check the disk, then restart the service.

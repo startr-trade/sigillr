@@ -1,0 +1,64 @@
+[package]
+name = "sigillr-oidc"
+description = "Internal crate of Sigillr: the OpenID Connect provider (discovery, JWKS, signing keys, client registry). No stability promise."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+data-encoding.workspace = true
+futures.workspace = true
+http.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+sigillr-account.workspace = true
+sigillr-model.workspace = true
+sigillr-pki.workspace = true
+sigillr-private.workspace = true
+sigillr-telemetry.workspace = true
+sigillr-web.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+utoipa = { version = "6", features = ["time", "uuid"] }
+
+[dev-dependencies]
+criterion.workspace = true
+secrecy.workspace = true
+sigillr-testkit.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[bench]]
+name = "sign"
+harness = false
+
+[[bench]]
+name = "token"
+harness = false
+
+[[bench]]
+name = "logout_dispatch"
+harness = false
+
+[[bench]]
+name = "par"
+harness = false
+
+[[bench]]
+name = "introspection"
+harness = false
+
+[lints]
+workspace = true

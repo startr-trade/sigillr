@@ -1,0 +1,47 @@
+# Non-secret settings (FEAT-022 names). Secrets are in Secret sigillr (secrets.example.yaml).
+# The OpenTofu module writes SIGILLR_PUBLIC_ORIGIN and SIGILLR_CERT_ORIGIN from its inputs; applying this
+# file by hand, add both rows (https://host[:port]).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sigillr
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+data:
+  SIGILLR_LISTEN: "0.0.0.0:8443"
+  SIGILLR_LOG: "info"
+  SIGILLR_LOG_FORMAT: "json"
+  SIGILLR_REGISTRY_PATH: "/var/lib/sigillr/registry"
+  SIGILLR_REGISTRY_SIGNING_KEY_FILE: "/run/secrets/sigillr/registry-signing-key"
+  # FEAT-023 T17: the secrets of Secret sigillr, mounted as files by the Deployment (`_FILE`), so no
+  # secret is in the container's environment.
+  SIGILLR_INDEX_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_INDEX_DATABASE_URL"
+  SIGILLR_PRIVATE_DATABASE_URL_FILE: "/run/secrets/sigillr/SIGILLR_PRIVATE_DATABASE_URL"
+  # MNT-004: PostgreSQL is reached without TLS by default (SIGILLR_*_DATABASE_TLS=off), which is
+  # for a database on the same node or a network you alone control. For a managed or remote
+  # database, turn verified TLS on: put its CA certificate in ConfigMap sigillr-db-ca (key ca.crt,
+  # shape in secrets.example.yaml; the Deployment and the Jobs mount it) and add, per database:
+  #   SIGILLR_INDEX_DATABASE_TLS: "verify-full"
+  #   SIGILLR_INDEX_DATABASE_CA_FILE: "/run/sigillr-db-ca/ca.crt"
+  #   SIGILLR_PRIVATE_DATABASE_TLS: "verify-full"
+  #   SIGILLR_PRIVATE_DATABASE_CA_FILE: "/run/sigillr-db-ca/ca.crt"
+  # (the OpenTofu module does this with database_tls = "verify-full").
+  SIGILLR_CSRF_KEY_FILE: "/run/secrets/sigillr/SIGILLR_CSRF_KEY"
+  SIGILLR_SEAL_KEY_FILE: "/run/secrets/sigillr/SIGILLR_SEAL_KEY"
+  # DEF-027: two-factor, recovery codes and passkeys need a Transit engine (docs/guide/running.md,
+  # "The Transit engine"). The OpenTofu module does this with transit_addr; applying this file by
+  # hand, add these rows (the CA row only when the engine's certificate is not from a public CA):
+  #   SIGILLR_TRANSIT_ADDR: "https://openbao.example.org:8200"
+  #   SIGILLR_TRANSIT_TOKEN_FILE: "/run/secrets/sigillr-transit/token"
+  #   SIGILLR_TRANSIT_CA_FILE: "/run/sigillr-transit-ca/ca.crt"
+  SIGILLR_TLS_CERT_FILE: "/run/secrets/sigillr-tls/tls.crt"
+  SIGILLR_TLS_KEY_FILE: "/run/secrets/sigillr-tls/tls.key"
+  SIGILLR_CERT_ORIGIN_TLS_CERT_FILE: "/run/secrets/sigillr-login-tls/tls.crt"
+  SIGILLR_CERT_ORIGIN_TLS_KEY_FILE: "/run/secrets/sigillr-login-tls/tls.key"
+  # FTR-001: the audit spool lives on the registry volume (the writer's volume), so events not yet
+  # uploaded survive a restart. Endpoint, bucket and the writer credential are in Secret sigillr-audit.
+  SIGILLR_AUDIT_SPOOL_DIR: "/var/lib/sigillr/audit-spool"
+  OTEL_SERVICE_NAME: "sigillr"
+  # B-076: the operator's OTLP collector (gRPC); unset, metrics are off (FEAT-024).
+  # OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc:4317"

@@ -1,0 +1,44 @@
+# MNT-008: the measurement load pod (scripts/measure-cluster.sh deploy). Alpine with the pinned
+# client tools of the first cluster run, installed at start; the client is limited on purpose.
+# SIGILLR_MEASURE_NAMESPACE is replaced by the script. Removed by `measure-cluster.sh clean`.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: load
+  namespace: SIGILLR_MEASURE_NAMESPACE
+  labels:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: load
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  containers:
+    - name: load
+      image: docker.io/library/alpine:3.22@sha256:e233f2058b0628266762f745a2c17e623b418e0090f47d223909d1f9a7d4367e
+      command:
+        - sh
+        - -c
+        - >-
+          apk add --no-cache -q 'curl~8.14.1' 'openssl~3.5.9' 'hey=0.1.4-r36' 'oath-toolkit-oathtool~2.6.12'
+          coreutils >/tmp/apk.log 2>&1 && echo installed >/tmp/ready; sleep infinity
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+          add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 200m
+          memory: 128Mi
+        limits:
+          cpu: 1500m
+          memory: 1Gi
+      volumeMounts:
+        - { name: work, mountPath: /work }
+  volumes:
+    - name: work
+      emptyDir:
+        sizeLimit: 1Gi

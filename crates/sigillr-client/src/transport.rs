@@ -6,6 +6,11 @@ use std::time::Duration;
 
 use rustls_pki_types::CertificateDer;
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, TcpConnector};
+
+use crate::builder::ConfigError;
+use crate::pin::{Pin, PinnedTlsConnector, is_not_pinned, pinned_client_config};
 
 /// Something that can make one GET request. Tests inject a fake one with
 /// [`crate::ClientBuilder::transport`].
@@ -97,6 +102,9 @@ pub enum TransportErrorKind {
     Io,
     /// The body is longer than the limit.
     TooLarge,
+    /// Server keys are pinned and the server's TLS key is not one of them (R-5). The
+    /// handshake was refused, so no request was sent.
+    ServerKeyNotPinned,
     /// The server answered with a redirect that would have to be followed.
     Redirect,
 }
@@ -109,6 +117,7 @@ impl fmt::Display for TransportErrorKind {
             TransportErrorKind::Tls => "tls",
             TransportErrorKind::Io => "io",
             TransportErrorKind::TooLarge => "too large",
+            TransportErrorKind::ServerKeyNotPinned => "server key not pinned",
             TransportErrorKind::Redirect => "redirect",
         })
     }
@@ -130,21 +139,31 @@ impl fmt::Debug for HttpTransport {
 }
 
 impl HttpTransport {
-    /// An agent with this connect timeout, trusting the OS store plus `extra_roots`.
-    pub(crate) fn new(connect_timeout: Duration, extra_roots: &[CertificateDer<'static>]) -> Self {
+    /// An agent with this connect timeout, trusting the OS store plus `extra_roots`. With
+    /// `pins` set, a server whose TLS key is not one of them is refused at the handshake.
+    pub(crate) fn new(
+        connect_timeout: Duration,
+        extra_roots: &[CertificateDer<'static>],
+        pins: &[Pin],
+    ) -> Result<Self, ConfigError> {
         // Certificates the OS store cannot load are skipped; a store that yields none leaves
         // only the caller's roots, and TLS then fails at connect time, closed.
         let native = rustls_native_certs::load_native_certs();
-        let roots: Vec<Certificate<'static>> = native
+        let roots: Vec<CertificateDer<'static>> = native
             .certs
-            .iter()
-            .chain(extra_roots.iter())
-            .map(|der| Certificate::from_der(der.as_ref()).to_owned())
+            .into_iter()
+            .chain(extra_roots.iter().cloned())
             .collect();
+        let provider = Arc::new(rustls_graviola::default_provider());
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls_graviola::default_provider()))
-            .root_certs(RootCerts::Specific(Arc::new(roots)))
+            .unversioned_rustls_crypto_provider(Arc::clone(&provider))
+            .root_certs(RootCerts::Specific(Arc::new(
+                roots
+                    .iter()
+                    .map(|der| Certificate::from_der(der.as_ref()).to_owned())
+                    .collect(),
+            )))
             .build();
         let config = ureq::Agent::config_builder()
             .tls_config(tls)
@@ -155,14 +174,24 @@ impl HttpTransport {
             .accept("application/json")
             .timeout_connect(Some(connect_timeout))
             .build();
-        HttpTransport {
-            agent: ureq::Agent::new_with_config(config),
-        }
+        let agent = if pins.is_empty() {
+            ureq::Agent::new_with_config(config)
+        } else {
+            // ureq takes no custom certificate verifier, so a pinned client has its own TLS
+            // step in the connector chain, with the pinning verifier (crate::pin).
+            let tls = pinned_client_config(provider, &roots, pins.to_vec())?;
+            let connector = ().chain(TcpConnector::default()).chain(PinnedTlsConnector::new(tls));
+            ureq::Agent::with_parts(config, connector, DefaultResolver::default())
+        };
+        Ok(HttpTransport { agent })
     }
 }
 
 fn map_error(e: ureq::Error) -> TransportError {
     use TransportErrorKind as K;
+    if is_not_pinned(&e) {
+        return TransportError::new(K::ServerKeyNotPinned, e.to_string());
+    }
     let kind = match &e {
         ureq::Error::Timeout(_) => K::Timeout,
         ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => K::Timeout,

@@ -27,6 +27,7 @@ os=$(uname -s)
 arch=$(uname -m)
 case "$os/$arch" in
   Linux/x86_64|Linux/amd64) TARGET=x86_64-unknown-linux-gnu ;;
+  Linux/aarch64|Linux/arm64) TARGET=aarch64-unknown-linux-gnu ;;
   Darwin/x86_64) TARGET=x86_64-apple-darwin ;;
   Darwin/arm64) TARGET=aarch64-apple-darwin ;;
   *) die 2 "unsupported platform: $os $arch" ;;

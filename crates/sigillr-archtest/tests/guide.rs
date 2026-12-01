@@ -73,13 +73,14 @@ fn mdbook_builds_without_broken_links() {
 
     // The book builds, when mdbook is available (required in CI).
     let dest = std::env::temp_dir().join(format!("sigillr-guide-{}", std::process::id()));
-    match Command::new("mdbook")
-        .arg("build")
-        .arg(&guide)
-        .arg("--dest-dir")
-        .arg(&dest)
-        .output()
-    {
+    match sigillr_testkit::tool::run_tool(
+        Command::new("mdbook")
+            .arg("build")
+            .arg(&guide)
+            .arg("--dest-dir")
+            .arg(&dest),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
         Ok(out) => {
             let _ = std::fs::remove_dir_all(&dest);
             assert!(
@@ -134,5 +135,149 @@ fn release_index_has_no_stale_text() {
     assert!(
         !index.contains("no release yet"),
         "releases/README.md still says there is no release yet"
+    );
+}
+
+/// FEAT-048 R-3: the guide's "Use" part links the page on reporting and appeals.
+#[test]
+fn guide_lists_reporting_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    assert!(
+        link_targets(use_part).iter().any(|t| t == "reporting.md"),
+        "the \"Use\" part of SUMMARY.md does not link reporting.md"
+    );
+    let page = read("docs/guide/reporting.md");
+    assert!(page.starts_with("# Reporting and appeals"));
+    for must in ["/report", "/appeal", "token", "sigillr moderation"] {
+        assert!(page.contains(must), "reporting.md does not mention {must}");
+    }
+}
+
+/// FEAT-042 R-1. The guide page Interoperability has a section `did:web` and `SUMMARY.md` links
+/// the page once.
+#[test]
+fn guide_has_did_web_section() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let links = link_targets(&summary)
+        .into_iter()
+        .filter(|t| t == "interoperability.md")
+        .count();
+    assert_eq!(
+        links, 1,
+        "SUMMARY.md links interoperability.md {links} times"
+    );
+    let page = read("docs/guide/interoperability.md");
+    assert!(
+        page.lines().any(|l| l.trim() == "## did:web"),
+        "interoperability.md has no heading did:web"
+    );
+    for must in ["did:web:", "/did.json", "JsonWebKey2020", "assertionMethod"] {
+        assert!(
+            page.contains(must),
+            "interoperability.md does not mention {must}"
+        );
+    }
+}
+
+/// DEF-027 R-9. The running page says what a deployment on Kubernetes must provide (a table that
+/// names PostgreSQL, the registry volume, the TLS certificates, the load balancer, the Transit
+/// engine, the audit bucket and the OTLP collector), what the Transit engine needs (a derived
+/// key, given to the module as `transit_addr`), and the index build's duration at 100,000 and
+/// 1,000,000 identities.
+#[test]
+fn guide_running_page_names_what_kubernetes_must_provide() {
+    let page = read("docs/guide/running.md");
+    let section = |heading: &str| -> String {
+        let start = page
+            .find(&format!("\n### {heading}\n"))
+            .unwrap_or_else(|| panic!("running.md lacks the heading \"{heading}\""));
+        let body = &page[start + heading.len() + 6..];
+        body[..body.find("\n#").unwrap_or(body.len())].to_string()
+    };
+    let provide = section("What the cluster must provide");
+    for what in [
+        "PostgreSQL",
+        "registry",
+        "TLS certificates",
+        "load balancer",
+        "Transit engine",
+        "bucket",
+        "OTLP collector",
+    ] {
+        assert!(
+            provide
+                .lines()
+                .any(|l| l.starts_with('|') && l.contains(what)),
+            "the requirements table does not name {what}"
+        );
+    }
+    let transit = section("The Transit engine");
+    for needle in ["derived=true", "transit_addr"] {
+        assert!(
+            transit.contains(needle),
+            "The Transit engine lacks `{needle}`"
+        );
+    }
+    for figure in ["100,000 identities", "1,000,000"] {
+        assert!(
+            page.contains(figure),
+            "running.md does not state the index build at {figure}"
+        );
+    }
+}
+
+/// FTR-026 R-5. The running page's "The audit store in the namespace" says what the store
+/// protects against and what it does not (it is as safe as the cluster's disks and
+/// administrators), how to turn it on and make its Secret, `init-bucket`, the reclaim policy,
+/// backups and `df -i`, and links the auditing page; the auditing page's "The bucket" names
+/// `init-bucket` and no longer says the platform provisions the bucket alone.
+#[test]
+fn guide_audit_store_says_what_it_protects() {
+    let page = read("docs/guide/running.md");
+    let heading = "\n### The audit store in the namespace\n";
+    let start = page
+        .find(heading)
+        .expect("running.md lacks \"The audit store in the namespace\"");
+    let body = &page[start + heading.len()..];
+    let section = &body[..body
+        .find("\n### ")
+        .or_else(|| body.find("\n## "))
+        .unwrap_or(body.len())];
+    for needle in [
+        "protects against",
+        "does not protect against",
+        "as safe as the cluster's disks and\nadministrators",
+        "audit_store = true",
+        "sigillr-audit-store",
+        "init-bucket",
+        "Retain",
+        "df -i",
+        "backup",
+        "(auditing.md)",
+    ] {
+        let flat = section.replace('\n', " ");
+        assert!(
+            section.contains(needle) || flat.contains(&needle.replace('\n', " ")),
+            "the audit store section lacks `{needle}`"
+        );
+    }
+
+    let auditing = read("docs/guide/auditing.md");
+    let start = auditing
+        .find("\n### The bucket\n")
+        .expect("auditing.md has \"The bucket\"");
+    let rest = &auditing[start + 1..];
+    let bucket = &rest[..rest[4..].find("\n### ").map_or(rest.len(), |i| i + 4)];
+    assert!(
+        bucket.contains("init-bucket"),
+        "The bucket names init-bucket"
+    );
+    assert!(
+        !bucket.contains("Provr's platform provisions the bucket."),
+        "The bucket no longer says the platform provisions it alone"
     );
 }

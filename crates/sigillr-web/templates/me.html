@@ -1,0 +1,63 @@
+{% extends "layout.html" %}
+{% block title %}{{ user_id }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">{{ user_id }}</h1>
+<p class="mt-4" data-purpose>This is your identity. Others use it to check that a key is yours. It holds no name or email address.</p>
+<p class="mt-2"><a class="text-seal underline" href="{{ public_page }}">How others see you</a></p>
+{% if let Some(r) = renewal %}
+<div class="mt-4 rounded-md border border-gray-300 px-4 py-3">
+<p>Your certificate was renewed; record its new validity (until {{ r }}).</p>
+<p class="mt-1"><a class="text-seal underline" href="/keys/renew">Record the new validity</a></p>
+</div>
+{% endif %}
+{% if second_factor_missing %}
+<div class="mt-4 rounded-md border border-gray-300 px-4 py-3">
+<p>Two-factor is not set up for this identity.</p>
+<p class="mt-1"><a class="text-seal underline" href="/me/2fa">Set up two-factor</a></p>
+</div>
+{% endif %}
+<dl class="mt-4 space-y-1">
+{% if let Some(p) = pseudonym %}<div><dt class="inline font-semibold">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div>{% endif %}
+</dl>
+<h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">Keys</h2>
+<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+{% for k in keys %}
+<li class="px-4 py-3">
+<code class="font-mono">{{ k.fingerprint }}</code>{% if k.this_one %} <span class="text-sm text-muted">(this certificate)</span>{% endif %}
+<span class="ml-2 rounded-full border border-gray-300 px-2 text-sm">{{ k.status }}</span>
+<p class="mt-1 text-sm text-muted">{{ k.kind }} · valid {{ k.not_before }} to {{ k.not_after }}</p>
+<details class="mt-1"><summary class="cursor-pointer text-sm text-seal underline">Show the full fingerprint</summary><code class="mt-1 block break-all select-all font-mono text-sm">{{ k.full }}</code><button type="button" data-copy="{{ k.full }}" class="hidden mt-1 rounded-md border border-field px-2 py-0.5 text-sm font-semibold">Copy</button></details>
+</li>
+{% endfor %}
+</ul>
+{% if !claims.is_empty() %}
+<h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">Keys waiting for confirmation</h2>
+<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+{% for c in claims %}
+<li class="flex flex-wrap items-center gap-2 px-4 py-3">
+<code class="font-mono">{{ c.fingerprint }}</code>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/confirm" class="ml-auto inline" data-publishes><input type="hidden" name="csrf" value="{{ confirm_csrf }}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="rounded-md bg-seal px-3 py-1 text-sm font-semibold text-white">Confirm</button></form>
+<form method="post" action="/me/keys/tickets/{{ c.ticket }}/reject" class="inline"><input type="hidden" name="csrf" value="{{ confirm_csrf }}"><button type="submit" class="rounded-md border border-field px-3 py-1 text-sm">Reject</button></form>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<h2 class="mt-8 border-b border-gray-200 pb-2 text-xl font-semibold">What next</h2>
+<ul class="mt-4 space-y-3">
+<li><a class="font-semibold text-seal underline" href="/me/2fa">Two-factor</a><p class="mt-1 text-sm">A one-time code from an authenticator app, with recovery codes, to recover your identity if you lose your certificate.</p></li>
+<li><a class="font-semibold text-seal underline" href="/me/passkeys">Passkeys</a><p class="mt-1 text-sm">A passkey can recover your identity instead of a code. It stays in this instance's private store, not in the public registry.</p></li>
+<li><a class="font-semibold text-seal underline" href="/me/signing-keys">Signing keys</a><p class="mt-1 text-sm">SSH keys that sign your commits and files, so that verifiers can find your identity from a signature.</p></li>
+<li><a class="font-semibold text-seal underline" href="/me/authorisations">Authorised services</a><p class="mt-1 text-sm">The services you let log you in with your identity. You can see and revoke them here; they stay in this instance's private store, not in the public registry.</p></li>
+</ul>
+<form method="post" action="/me/keys/tickets" class="mt-6">
+<input type="hidden" name="csrf" value="{{ open_csrf }}">
+<button type="submit" class="rounded-md border border-field px-4 py-1.5 font-semibold">Add a key</button>
+<span class="ml-2 text-sm text-muted">Opens a ticket that a new certificate claims.</span>
+</form>
+{% endblock %}
+{% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

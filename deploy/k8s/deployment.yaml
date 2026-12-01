@@ -1,0 +1,158 @@
+# The sigillr service. One replica and Recreate: only one process may write the registry repository
+# (ADR-0001). One port serves both host names; the service picks the certificate by SNI (B-037).
+# IMAGE_TAG is replaced by OpenTofu with the release version (B-072); never apply it with the sentinel.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sigillr
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+    app.kubernetes.io/component: server
+    app.kubernetes.io/version: IMAGE_TAG
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sigillr
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr
+        app.kubernetes.io/component: server
+        app.kubernetes.io/version: IMAGE_TAG
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sigillr
+          image: ghcr.io/startr-trade/sigillr:IMAGE_TAG
+          args: ["serve"]
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sigillr
+          # The secrets of Secret sigillr are files under /run/secrets/sigillr, named by the
+          # ConfigMap's `_FILE` entries (FEAT-023 T17).
+          env:
+            # FTR-001: the audit sink. Optional only so that an instance without object storage
+            # (kind, development) starts with the tracing sink; production must create the Secret.
+            - name: SIGILLR_AUDIT_S3_ENDPOINT
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ENDPOINT, optional: true }
+            - name: SIGILLR_AUDIT_S3_BUCKET
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_BUCKET, optional: true }
+            - name: SIGILLR_AUDIT_S3_REGION
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_REGION, optional: true }
+            - name: SIGILLR_AUDIT_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_ACCESS_KEY_ID, optional: true }
+            - name: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE
+              valueFrom:
+                secretKeyRef: { name: sigillr-audit, key: SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY_FILE, optional: true }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # Placeholders until FEAT-021's load benchmark measures steady-state use.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+          startupProbe:
+            exec:
+              command: ["/sigillr", "healthcheck"]
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - { name: registry, mountPath: /var/lib/sigillr }
+            - { name: secrets, mountPath: /run/secrets/sigillr, readOnly: true }
+            - { name: tls, mountPath: /run/secrets/sigillr-tls, readOnly: true }
+            - { name: login-tls, mountPath: /run/secrets/sigillr-login-tls, readOnly: true }
+            - { name: audit, mountPath: /run/secrets/sigillr-audit, readOnly: true }
+            - { name: db-ca, mountPath: /run/sigillr-db-ca, readOnly: true }
+            - { name: transit, mountPath: /run/secrets/sigillr-transit, readOnly: true }
+            - { name: transit-ca, mountPath: /run/sigillr-transit-ca, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: registry
+          persistentVolumeClaim:
+            claimName: sigillr-registry
+        - name: secrets
+          secret:
+            secretName: sigillr
+            items:
+              - { key: registry-signing-key, path: registry-signing-key }
+              - { key: SIGILLR_INDEX_DATABASE_URL, path: SIGILLR_INDEX_DATABASE_URL }
+              - { key: SIGILLR_PRIVATE_DATABASE_URL, path: SIGILLR_PRIVATE_DATABASE_URL }
+              - { key: SIGILLR_CSRF_KEY, path: SIGILLR_CSRF_KEY }
+              - { key: SIGILLR_SEAL_KEY, path: SIGILLR_SEAL_KEY }
+        - name: tls
+          secret:
+            secretName: sigillr-tls
+        - name: login-tls
+          secret:
+            secretName: sigillr-login-tls
+        - name: audit
+          secret:
+            secretName: sigillr-audit
+            optional: true
+            items:
+              - { key: secret-access-key, path: secret-access-key }
+        # MNT-004: the database's CA certificate (public), read when SIGILLR_*_DATABASE_TLS is
+        # verify-full. Optional: while TLS is on and it is absent, start-up fails naming the CA
+        # file setting.
+        - name: db-ca
+          configMap:
+            name: sigillr-db-ca
+            optional: true
+        # DEF-027: the Transit engine's token (kept fresh by the operator; the service re-reads it)
+        # and its CA certificate (public). Both optional: without them two-factor, recovery codes
+        # and passkeys answer "not available", and the start says so.
+        - name: transit
+          secret:
+            secretName: sigillr-transit
+            optional: true
+            items:
+              - { key: token, path: token }
+        - name: transit-ca
+          configMap:
+            name: sigillr-transit-ca
+            optional: true
+            items:
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: {}

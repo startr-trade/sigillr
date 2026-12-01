@@ -9,7 +9,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+sha2.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+sigillr-testkit.workspace = true
 
 [lints]
 workspace = true

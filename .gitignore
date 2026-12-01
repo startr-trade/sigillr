@@ -2,3 +2,15 @@
 .claude/settings.local.json
 .claude/worktrees/
 /target
+# OpenTofu state of the local kind env (B-070) and provider caches
+deploy/tofu/envs/kind/*.tfstate*
+deploy/tofu/**/.terraform/
+# The quickstart's local state (FTR-003): certificates, keys and secrets
+deploy/quickstart/state/
+# The local Sigstore test's state, logs and pinned tools (FEAT-025)
+.sigstore/
+# The screenshot tool's build output and its quickstart state (FTR-021)
+/tools/screenshots/target
+/tools/screenshots/state
+# Per-platform binaries for a local multi-platform image build (FTR-023)
+/prebuilt/

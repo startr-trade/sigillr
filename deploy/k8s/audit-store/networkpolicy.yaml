@@ -1,0 +1,41 @@
+# FTR-026: the audit store admits the S3 API (7070) only from Sigillr's server pods and its
+# set-up and verification Jobs, and the admin API (7080) only from the set-up Job. Kubelet
+# readiness probes come from the node. A cluster whose network plugin does not enforce
+# NetworkPolicy makes this a no-op; the store still requires a signed request for everything
+# but /health (docs/guide/running.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sigillr-audit-store
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sigillr
+      app.kubernetes.io/component: audit-store
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: server
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: audit-store-init
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: audit-verify
+      ports:
+        - { protocol: TCP, port: 7070 }
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sigillr
+              app.kubernetes.io/component: audit-store-init
+      ports:
+        - { protocol: TCP, port: 7080 }

@@ -1,0 +1,9 @@
+# The build context is source only, so the COPY . . layer is stable and no secret can reach a layer.
+target/
+.git/
+docs/
+.github/
+deploy/
+tools/
+.claude/
+# assets/ stays in the context: sigillr-web embeds the brand files from assets/brand/.

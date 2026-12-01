@@ -1,0 +1,2 @@
+state: pending
+The public instance, sigillr.provr.dev, is run by provr and is being deployed; the addresses in this guide's examples answer once it runs.

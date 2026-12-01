@@ -29,3 +29,52 @@ html.ayu .brand-lockup .on-dark { display: inline; }
 main h1:first-child:has(+ .brand-lockup) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
+
+/* Layout (DEF-016): mdBook caps the content at 750px and lets wide tables scroll the page.
+   The column grows with the screen; prose keeps a readable measure; tables, code and diagrams
+   use the full width, wrap their cells, and scroll inside their own box only if still too wide. */
+:root { --content-max-width: min(1200px, 100%); }
+.content main > p,
+.content main > ul,
+.content main > ol,
+.content main > blockquote,
+.content main > h1,
+.content main > h2,
+.content main > h3,
+.content main > h4 { max-width: 100ch; }
+.content .table-wrapper { overflow-x: auto; max-width: 100%; }
+.content table { font-size: 0.9em; margin: 1em 0; }
+.content table th,
+.content table td { padding: 6px 10px; vertical-align: top; overflow-wrap: break-word; word-break: normal; }
+.content table td a,
+.content table td code { overflow-wrap: anywhere; }
+
+/* Diagrams (DOC-004): hand-written SVG files pulled into the page, coloured by the theme.
+   No colour literal sits in an SVG file; every colour is a variable below. */
+:root, html.light, html.rust {
+  --d-box-fill: #EEF0FB;
+  --d-box-stroke: #26317E;
+  --d-text: #0F1117;
+  --d-public-fill: #FFF3DC;
+  --d-public-stroke: #E8871E;
+  --d-arrow: #26317E;
+}
+html.coal, html.navy, html.ayu {
+  --d-box-fill: #1A1F33;
+  --d-box-stroke: #AEB6E8;
+  --d-text: #EDEFF9;
+  --d-public-fill: #3A2A0D;
+  --d-public-stroke: #F49D1A;
+  --d-arrow: #AEB6E8;
+}
+.diagram-svg { display: block; width: 100%; height: auto; max-width: 960px; margin: 1em auto; }
+.diagram { margin: 1em 0; }
+.diagram figcaption { text-align: center; font-size: 0.9em; }
+.d-box { fill: var(--d-box-fill); stroke: var(--d-box-stroke); stroke-width: 2; }
+.d-public { fill: var(--d-public-fill); stroke: var(--d-public-stroke); stroke-width: 2; }
+.d-private { fill: var(--d-box-fill); stroke: var(--d-box-stroke); stroke-width: 2; stroke-dasharray: 8 5; }
+.d-never { fill: none; stroke: var(--d-text); stroke-width: 2; stroke-dasharray: 2 4; }
+.d-arrow { stroke: var(--d-arrow); stroke-width: 2; fill: none; marker-end: url(#head); }
+.d-arrowhead { fill: var(--d-arrow); }
+.d-text, .d-label { fill: var(--d-text); font: 16px system-ui, sans-serif; }
+.d-label { font-weight: 600; }

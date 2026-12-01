@@ -1,0 +1,10 @@
+# The client generator and the toolchains that check its output builds (FTR-017), each pinned
+# by version and digest. scripts/clients/generate.sh, scripts/clients/check-build.sh and the
+# release's clients job read only this file. Refresh a digest with
+# `docker buildx imagetools inspect <image>:<tag>` and keep the tag in the reference.
+version=7.28.0
+image=docker.io/openapitools/openapi-generator-cli:v7.28.0@sha256:249e571fca62e542534772bbc20a9f9f76bccedd3632c865a9c12a0450cbfb30
+go=docker.io/library/golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804
+node=docker.io/library/node:22@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e
+python=docker.io/library/python:3.13@sha256:f25cbd3f7c73c28bdcab476c93c93a2ec90970a8f5b8a7810533654207822390
+typescript=5.9.3

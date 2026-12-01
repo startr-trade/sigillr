@@ -10,7 +10,11 @@ mod unix {
 
     fn host_target() -> &'static str {
         let uname = |flag: &str| {
-            let out = Command::new("uname").arg(flag).output().expect("uname");
+            let out = sigillr_testkit::tool::run_tool(
+                Command::new("uname").arg(flag),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            )
+            .expect("uname");
             String::from_utf8(out.stdout)
                 .expect("utf8")
                 .trim()
@@ -18,6 +22,7 @@ mod unix {
         };
         match (uname("-s").as_str(), uname("-m").as_str()) {
             ("Linux", "x86_64" | "amd64") => "x86_64-unknown-linux-gnu",
+            ("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-gnu",
             ("Darwin", "x86_64") => "x86_64-apple-darwin",
             ("Darwin", "arm64") => "aarch64-apple-darwin",
             other => panic!("unsupported host for the install test: {other:?}"),
@@ -32,11 +37,11 @@ mod unix {
         dir
     }
 
-    fn run_ok(cmd: &mut Command) {
-        let out = cmd.output().expect("spawn");
+    fn run_ok(what: &str, out: std::io::Result<Output>) {
+        let out = out.expect("spawn");
         assert!(
             out.status.success(),
-            "{cmd:?} failed: {}",
+            "{what} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
@@ -49,11 +54,17 @@ mod unix {
         std::fs::write(src.join("sigillr"), "#!/bin/sh\necho sigillr fixture\n").expect("bin");
         let archive = format!("{name}.tar.gz");
         run_ok(
-            Command::new("tar")
-                .args(["-czf", &archive, "-C", "src", &name])
-                .current_dir(base),
+            "tar",
+            sigillr_testkit::tool::run_tool(
+                Command::new("tar")
+                    .args(["-czf", &archive, "-C", "src", &name])
+                    .current_dir(base),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            ),
         );
         run_ok(
+            "sh",
+            sigillr_testkit::tool::run_tool(
             Command::new("sh")
                 .args([
                     "-c",
@@ -62,18 +73,22 @@ mod unix {
                     ),
                 ])
                 .current_dir(base),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            ),
         );
         archive
     }
 
     pub fn install(base: &Path, dir: &Path) -> Output {
-        Command::new("sh")
-            .arg(repo_root().join("scripts/install.sh"))
-            .env("SIGILLR_RELEASE_BASE", format!("file://{}", base.display()))
-            .env("SIGILLR_VERSION", "v9.9.9")
-            .env("SIGILLR_INSTALL_DIR", dir)
-            .output()
-            .expect("run install.sh")
+        sigillr_testkit::tool::run_tool(
+            Command::new("sh")
+                .arg(repo_root().join("scripts/install.sh"))
+                .env("SIGILLR_RELEASE_BASE", format!("file://{}", base.display()))
+                .env("SIGILLR_VERSION", "v9.9.9")
+                .env("SIGILLR_INSTALL_DIR", dir),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .expect("run install.sh")
     }
 }
 
@@ -124,5 +139,23 @@ fn install_scripts_verify_checksum() {
     assert!(
         refusal.contains("checksum mismatch") && refusal.contains("exit 1"),
         "install.ps1 does not refuse (exit 1) before extracting"
+    );
+}
+
+/// FTR-023 R-3. `install.sh` installs the Linux arm64 archive on a Linux aarch64 (or arm64)
+/// machine, and the install test knows that host, so it runs on the arm64 runner too.
+#[test]
+fn install_sh_picks_the_linux_arm64_archive() {
+    let script = read("scripts/install.sh");
+    assert!(
+        script
+            .lines()
+            .any(|l| l.trim() == "Linux/aarch64|Linux/arm64) TARGET=aarch64-unknown-linux-gnu ;;"),
+        "install.sh maps Linux/aarch64 and Linux/arm64 to aarch64-unknown-linux-gnu"
+    );
+    let this = read("crates/sigillr-archtest/tests/install_scripts.rs");
+    assert!(
+        this.contains(r#"("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-gnu","#),
+        "host_target() knows Linux aarch64"
     );
 }

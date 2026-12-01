@@ -1,0 +1,6 @@
+# OpenAPI Generator settings for the TypeScript transport client (generator `typescript-fetch`).
+# @VERSION@ is the workspace version, substituted by scripts/clients/generate.sh. The TypeScript
+# compiler that checks the output is pinned in clients/generator.lock (`typescript=`).
+npmName: sigillr-client
+npmVersion: "@VERSION@"
+supportsES6: true

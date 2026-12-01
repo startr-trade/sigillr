@@ -15,6 +15,7 @@ problem and your approach first so a maintainer can say early whether it fits.
   photos or local absolute paths to code, fixtures, docs or commit messages. Test fixtures are
   synthetic.
 - Dependencies are permissively licensed and pinned.
+- Screenshots in the guide are made by `make screenshots`; do not add a hand-made image.
 
 ## Building and checking
 
@@ -50,5 +51,7 @@ Work on a branch per item. Commits are small, say what changed and why, and carr
 sigillr is licensed under MIT OR Apache-2.0. Unless you explicitly state otherwise, any
 contribution intentionally submitted for inclusion in sigillr by you, as defined in the Apache-2.0
 licence, is dual licensed as above, without any additional terms or conditions.
+
+Contributions are licensed MIT OR Apache-2.0.
 
 The maintainers in [CONTRIBUTORS](CONTRIBUTORS) review every pull request.

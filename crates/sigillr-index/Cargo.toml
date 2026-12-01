@@ -1,12 +1,39 @@
 [package]
 name = "sigillr-index"
-description = "sigillr: the disposable relational index"
+description = "Internal crate of Sigillr: the disposable relational index, rebuilt from the registry. No stability promise."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
+
+[dependencies]
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sigillr-model.workspace = true
+sigillr-store.workspace = true
+sigillr-pg.workspace = true
+sigillr-telemetry.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+sigillr-testkit.workspace = true
+
+[[bench]]
+name = "rebuild"
+harness = false
 
 [lints]
 workspace = true

@@ -1,0 +1,42 @@
+# Copy to terraform.tfvars and set your own values. example.org names are placeholders only.
+image_tag             = "0.2.0"
+public_origin         = "https://sigillr.example.org"
+login_origin          = "https://login.sigillr.example.org"
+database_url_secret   = "sigillr"
+tls_secret_name       = "sigillr-tls"
+login_tls_secret_name = "sigillr-login-tls"
+kubeconfig_path       = "~/.kube/config"
+# DEF-027: the Transit engine (README, "What you provide"); empty, two-factor is unavailable.
+transit_addr = "https://openbao.example.org:8200"
+# The registry signing key's public line (placeholder key, not a real one).
+registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLACEHOLDER"
+
+# FTR-016: let the module make secrets (all false by default: you create them in Secret
+# database_url_secret). The sealing key and the registry signing key also need the state
+# encryption block of main.tf uncommented, and state_encryption_configured = true.
+generate_secrets              = false
+generate_seal_key             = false
+generate_registry_signing_key = false
+state_encryption_configured   = false
+
+# MNT-008: Measured sizing for one arm64 node (see the guide's sizing page). Requests only, no
+# CPU limit; the module's defaults are the shipped manifests' values.
+# server_resources = {
+#   requests = { cpu = "500m", memory = "256Mi" }
+#   limits   = { memory = "768Mi" }
+# }
+# migrate_resources = {
+#   requests = { cpu = "100m", memory = "128Mi" }
+#   limits   = { memory = "512Mi" }
+# }
+# registry_volume_size   = "50Gi"
+# registry_storage_class = "oci-bv"
+
+# Place Sigillr's pods on nodes with these labels; empty (the default) means any node.
+# node_selector = { "kubernetes.io/arch" = "arm64" }
+
+# FTR-026: run the audit store (versitygw with object lock) in the namespace; create Secret
+# sigillr-audit-store first and put the audit_store_endpoint output in Secret sigillr-audit
+# (docs/guide/running.md, "The audit store in the namespace").
+# audit_store               = true
+# audit_store_storage_class = "oci-bv"

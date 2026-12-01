@@ -1,0 +1,14 @@
+# The registry repository (FEAT-011). 1Gi is a placeholder: size it per instance.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sigillr-registry
+  namespace: sigillr
+  labels:
+    app.kubernetes.io/name: sigillr
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

@@ -1,0 +1,166 @@
+{
+  "format": 1,
+  "id": "R8-query-precheck",
+  "rule": "R8-query-precheck",
+  "title": "A malformed query is refused before any request",
+  "client": {
+    "instance": "https://sigillr.provr.dev",
+    "max_lifetime_s": 60
+  },
+  "start": "2026-12-01T10:00:00Z",
+  "steps": [
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": ""
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "   "
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "sha256:ab/cd"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "ssh:ab?cd"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "ssh:ab#cd"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "ssh:ab%20cd"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "ssh:é"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_fingerprint"
+      }
+    },
+    {
+      "at_s": 0,
+      "call": {
+        "op": "identity",
+        "query": "al/ice"
+      },
+      "network": {
+        "none": true
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 0,
+        "code": "invalid_user_id"
+      }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "id": "R7-400-invalid-query",
+  "rule": "R7-errors",
+  "title": "A 400 is invalid_query with the problem's code",
+  "client": {
+    "instance": "https://sigillr.provr.dev",
+    "max_lifetime_s": 60
+  },
+  "start": "2026-12-01T10:00:00Z",
+  "steps": [
+    {
+      "at_s": 0,
+      "call": {
+        "op": "key",
+        "query": "sha256:notahexfingerprint"
+      },
+      "network": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "code": "invalid_fingerprint",
+          "detail": "The fingerprint is not well formed."
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": "invalid_query",
+        "from_cache": false,
+        "requests_total": 1,
+        "code": "invalid_fingerprint"
+      }
+    }
+  ]
+}

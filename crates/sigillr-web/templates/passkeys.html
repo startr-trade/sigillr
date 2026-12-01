@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% block title %}Passkeys{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Passkeys</h1>
+<p class="mt-4">A passkey is kept only in this instance's private store, never in the public registry. It is not public and not permanent: removing it here, or disabling your identity, deletes it. If you recover your identity with a passkey, the public record of that recovery says the factor was 'passkey', and never names the passkey itself.</p>
+{% if let Some(e) = error %}
+<p class="mt-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">{{ e }}</p>
+{% endif %}
+{% if let Some(options) = options %}
+{% if !passkeys.is_empty() %}
+<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+{% for p in passkeys %}
+<li class="flex flex-wrap items-center gap-2 px-4 py-3">
+<code class="font-mono">{{ p.short_id }}</code>
+<span class="text-sm text-muted">added {{ p.added }}</span>
+<form method="post" action="/me/passkeys/{{ p.id }}/remove" class="ml-auto inline"><input type="hidden" name="csrf" value="{{ remove_csrf }}"><button type="submit" class="rounded-md border border-field px-3 py-1 text-sm">Remove</button></form>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<form method="post" action="/me/passkeys" class="mt-6" data-passkey="create" data-passkey-options="{{ options }}">
+<input type="hidden" name="csrf" value="{{ add_csrf }}">
+<input type="hidden" name="passkey" value="">
+<p class="text-sm text-red-800" data-passkey-error hidden></p>
+<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white" data-passkey-only hidden>Add a passkey</button>
+</form>
+<noscript><p class="mt-2 text-sm text-muted">Adding a passkey needs JavaScript. An authenticator app works without it.</p></noscript>
+<script src="/assets/passkey.js" defer></script>
+{% else %}
+<p class="mt-4">Set up an authenticator app first; a passkey is added beside it.</p>
+<p class="mt-1"><a class="text-seal underline" href="/me/2fa">Set up two-factor</a></p>
+{% endif %}
+<p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
+{% endblock %}

@@ -1,0 +1,18 @@
+//! sigillr: a public identity registry with nothing personal behind it.
+//!
+//! The binary is a thin `main.rs` that calls [`cli::run`]; the modules live in this
+//! library so that tests can reach them.
+
+pub mod cli;
+pub mod cmd;
+pub mod config;
+pub mod contract;
+#[cfg(test)]
+mod guide_commands;
+pub mod instance;
+pub mod mirror;
+pub mod oidc_cmd;
+mod readiness;
+pub mod serve;
+pub mod service;
+pub mod sync;
