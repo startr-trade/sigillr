@@ -8,7 +8,7 @@
 # Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
 #   https://creativecommons.org/licenses/by/4.0/ ; attribution in PLACES-NOTICE.txt.
 # Changed from the source: only the two name columns kept, each folded (NFKC, whitespace
-#   collapsed, lowercase), then sorted by byte order and de-duplicated.
+#   collapsed, lowercase, repeated until stable), then sorted by byte order and de-duplicated.
 'abasan al kabirah
 'afak
 'ain abid
@@ -11855,7 +11855,7 @@ giurgiu
 giussano
 giv'at shmuel
 giv`at hananya
-giv`at ẖananya
+giv`at ẖananya
 givatayim
 givors
 giyani
@@ -14071,8 +14071,6 @@ hưng mỹ
 hưng yên
 hương thủy
 hương trà
-ẖolon
-ẖura
 hạ long
 hải châu
 hải dương
@@ -25874,7 +25872,7 @@ pardes hanna karkur
 pardi
 pardis
 pardubice
-pardés ẖanna karkur
+pardés ẖanna karkur
 pardīs
 pare
 parede
@@ -39138,6 +39136,8 @@ złotów
 ṣāleḥīeh
 ṭikāpur
 ṭinṭâne
+ẖolon
+ẖura
 ấp bình châu
 ấp hô phòng
 ấp long thạnh
