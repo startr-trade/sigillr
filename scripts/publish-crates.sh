@@ -28,7 +28,7 @@ UNINDEXED_WAIT_MAX="${UNINDEXED_WAIT_MAX:-10}"
 VERIFY_WAIT_SECONDS="${VERIFY_WAIT_SECONDS:-30}"
 VERIFY_WAIT_MAX="${VERIFY_WAIT_MAX:-20}"
 # MNT-007: with SKIP_VERIFY=1 `publish` passes --no-verify, because the dry run of this commit has
-# already built every package; `dry-run` ignores it.
+# already packaged and checked every crate; `dry-run` ignores it.
 SKIP_VERIFY="${SKIP_VERIFY:-}"
 
 tmp="$(mktemp -d)"
@@ -144,11 +144,23 @@ case "$mode" in
       echo "nothing to publish: every crate is already on crates.io"
       exit 0
     fi
-    "$CARGO" publish --dry-run --locked "${args[@]}"
+    # Package and dry-upload without building the packages, then check each crate's library and
+    # binaries alone in one target directory (MNT-010).
+    "$CARGO" publish --dry-run --no-verify --locked "${args[@]}"
+    for crate in $PUBLISH_ORDER; do
+      for ((i = 1; i < ${#args[@]}; i += 2)); do
+        if [ "${args[i]}" = "$crate" ]; then
+          if ! "$CARGO" check --lib --bins --locked -p "$crate"; then
+            echo "$crate: the check of its library and binaries failed"
+            exit 1
+          fi
+        fi
+      done
+    done
     ;;
   publish)
     if [ "${#no_verify[@]}" -gt 0 ]; then
-      echo "verification skipped: the dry run of this commit verified the packages"
+      echo "verification skipped: the dry run of this commit packaged the crates and checked each one's library and binaries"
     fi
     for crate in $PUBLISH_ORDER; do
       version="$(version_of "$crate")"

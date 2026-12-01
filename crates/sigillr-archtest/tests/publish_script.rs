@@ -35,6 +35,15 @@ case "$*" in *--dry-run*) exit 0 ;; esac
 crate=""
 prev=""
 for a in "$@"; do [ "$prev" = -p ] && crate="$a"; prev="$a"; done
+if [ "$1" = check ]; then
+  f="$D/scn/check.$crate"
+  if [ -f "$f" ]; then
+    rc="$(head -n 1 "$f")"
+    tail -n +2 "$f"
+    exit "$rc"
+  fi
+  exit 0
+fi
 n=$(($(cat "$D/count.$crate" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$D/count.$crate"
 f="$D/scn/$crate.$n"
@@ -342,20 +351,64 @@ fi
         assert!(r.out.status.success(), "{}", r.stdout());
         assert_eq!(
             r.calls(),
-            vec!["publish --dry-run --locked -p sigillr-client"]
+            vec![
+                "publish --dry-run --no-verify --locked -p sigillr-client",
+                "check --lib --bins --locked -p sigillr-client"
+            ]
         );
+    }
+
+    /// The dry run packages every pending crate once without building, then checks each crate's
+    /// library and binaries alone, in order; no call publishes for real.
+    #[test]
+    fn publish_script_dry_run_packages_then_checks_each_crate_alone() {
         let r = run("dry-all", "dry-run", &[], &[], &[], &[]);
         assert!(r.out.status.success(), "{}", r.stdout());
         assert_eq!(
             r.calls(),
             vec![
-                "publish --dry-run --locked -p sigillr-model -p sigillr-telemetry -p sigillr-client"
+                "publish --dry-run --no-verify --locked -p sigillr-model -p sigillr-telemetry -p sigillr-client",
+                "check --lib --bins --locked -p sigillr-model",
+                "check --lib --bins --locked -p sigillr-telemetry",
+                "check --lib --bins --locked -p sigillr-client",
             ]
+        );
+        assert!(
+            !r.calls()
+                .iter()
+                .any(|c| c.starts_with("publish ") && !c.contains("--dry-run"))
+        );
+    }
+
+    /// A failing check stops the run at that crate and names it.
+    #[test]
+    fn publish_script_dry_run_stops_on_a_failing_crate() {
+        let r = run(
+            "dry-fail",
+            "dry-run",
+            &[],
+            &[("check.sigillr-telemetry", 101, "error: could not compile")],
+            &[],
+            &[],
+        );
+        assert!(!r.out.status.success());
+        let text = format!("{}{}", r.stdout(), String::from_utf8_lossy(&r.out.stderr));
+        assert!(text.contains("sigillr-telemetry"), "{text}");
+        let calls = r.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c == "check --lib --bins --locked -p sigillr-telemetry")
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|c| c == "check --lib --bins --locked -p sigillr-client")
         );
     }
 
     /// MNT-007 R-5. With SKIP_VERIFY=1 every publish call carries `--no-verify` and the dry run's
-    /// call does not; without it, no call does.
+    /// call is the packaging call and carries it too; without it, no call does.
     #[test]
     fn publish_script_skips_verification_when_asked() {
         let r = run(
@@ -377,7 +430,7 @@ fi
         );
         assert_eq!(
             r.stdout()
-                .matches("verification skipped: the dry run of this commit verified the packages")
+                .matches("verification skipped: the dry run of this commit packaged the crates and checked each one's library and binaries")
                 .count(),
             1
         );
@@ -396,7 +449,13 @@ fi
             &[],
         );
         assert!(r.out.status.success(), "{}", r.stdout());
-        assert!(!r.calls().iter().any(|c| c.contains("--no-verify")));
+        assert!(
+            !r.calls()
+                .iter()
+                .any(|c| !c.contains("--dry-run") && c.contains("--no-verify")),
+            "{:?}",
+            r.calls()
+        );
         assert!(!r.stdout().contains("verification skipped"));
     }
 

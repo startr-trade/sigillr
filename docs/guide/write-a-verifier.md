@@ -38,6 +38,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `checked_at` | RFC 3339 time | When the status was computed. |
 | `cache_max_age` | integer | How many seconds the answer may be cached (R2). |
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
+| `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
 
 The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`) and `pending_recovery` (null, or the recovery waiting for its deadline).
 
@@ -53,6 +54,7 @@ A 200 to `GET /v1/identities/{user_id}` is an `IdentityLookup`:
 | `checked_at` | RFC 3339 time | When the statuses were computed. |
 | `cache_max_age` | integer | How many seconds the answer may be cached. |
 | `instance` | string | The origin of the instance that answered. |
+| `mirror` | object, absent | As in the key answer. |
 
 Apply the rules R5 and R6 to each key of an identity answer, with the identity's `status`.
 
@@ -60,7 +62,7 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 Every other answer is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)): `type` (always `about:blank`), `title`, `status`, `detail` and a stable `code`: `invalid_fingerprint` or `invalid_user_id` (400), `key_not_found` or `identity_not_found` (404, with `registry_commit` and `cache_max_age`), `index_behind`, `index_unavailable` or `registry_not_verified` (503).
 
-Every 200 and 404 carries `Cache-Control: public, max-age=<cache_max_age>` and the `Sigillr-Registry-Commit` header; a 503 carries `Cache-Control: no-store` and may carry `Retry-After`.
+Every 200 and 404 carries `Cache-Control: public, max-age=<cache_max_age>` and the `Sigillr-Registry-Commit` header; a 503 carries `Cache-Control: no-store` and may carry `Retry-After`. A stale mirror answer carries `Warning: 110 - "Response is stale"` and is cached at most 60 seconds.
 
 ## The rules
 

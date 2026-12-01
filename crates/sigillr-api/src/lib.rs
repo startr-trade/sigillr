@@ -38,7 +38,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
-pub use source::{IndexSource, LookupSource};
+pub use source::{IndexSource, LookupSource, MirrorServed, SnapshotSource};
 
 /// What the handlers share. Cheap to clone.
 ///

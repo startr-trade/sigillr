@@ -1,5 +1,5 @@
 //! Where lookups read from (FTR-002): the relational index online ([`IndexSource`]), or a
-//! verified clone of the registry on a mirror. The handlers read only through
+//! verified clone of the registry on a mirror ([`SnapshotSource`]). The handlers read only through
 //! [`ApiState::source`](crate::ApiState::source), so both give the same answer for the same
 //! commit.
 
@@ -8,13 +8,16 @@
     reason = "Problem is the error the Design names; an error answer is rare and leaves at once"
 )]
 
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use sigillr_index::{IdentityAnswer, Index, KeyAnswer, KeyMatch};
-use sigillr_model::{CommitId, Fingerprint, UserId};
-use sigillr_store::Reader;
+use sigillr_index::recovery::pending_of;
+use sigillr_index::{IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch};
+use sigillr_model::{Clock, CommitId, Fingerprint, UserId};
+use sigillr_store::{IdentityDir, Reader, Snapshot, StoreError};
+use time::OffsetDateTime;
 
-use crate::answer::Problem;
+use crate::answer::{MirrorFreshness, Problem};
 use crate::fresh::{index_problem, verified_head};
 
 /// What a lookup reads: implemented by the index (online) and by a registry snapshot (mirror).
@@ -30,6 +33,8 @@ pub trait LookupSource: Send + Sync {
     ) -> Result<(Option<(KeyAnswer, KeyMatch)>, CommitId), Problem>;
     /// The identity and its keys sorted by fingerprint; the commit read at.
     async fn identity(&self, id: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem>;
+    /// The mirror block of every answer; `None` online.
+    fn mirror(&self) -> Option<MirrorFreshness>;
 }
 
 /// The online source: the relational index, caught up to the registry head before each answer.
@@ -84,5 +89,179 @@ impl LookupSource for IndexSource {
 
     async fn identity(&self, id: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem> {
         self.index.identity(id).await.map_err(|e| index_problem(&e))
+    }
+
+    fn mirror(&self) -> Option<MirrorFreshness> {
+        None
+    }
+}
+
+/// What a mirror serves besides the registry: where it syncs from and when it last did
+/// (`sigillr-mirror.json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorServed {
+    /// The upstream registry address.
+    pub upstream: String,
+    /// When the last sync moved the copy.
+    pub synced_at: OffsetDateTime,
+}
+
+/// A mirror's source: the verified clone of the registry, read by path at its verified head.
+pub struct SnapshotSource {
+    reader: Reader,
+    clock: Arc<dyn Clock>,
+    served: RwLock<MirrorServed>,
+    stale_after: Duration,
+}
+
+impl SnapshotSource {
+    /// A source over `reader`, answering as a mirror of `served`, stale once the last sync is
+    /// older than `stale_after` by `clock`.
+    pub fn new(
+        reader: Reader,
+        clock: Arc<dyn Clock>,
+        served: MirrorServed,
+        stale_after: Duration,
+    ) -> SnapshotSource {
+        SnapshotSource {
+            reader,
+            clock,
+            served: RwLock::new(served),
+            stale_after,
+        }
+    }
+
+    /// For tests of other items (the fixture of FTR-005's R-5): a source over `reader`,
+    /// answering as a mirror that last synced `synced_at` from `upstream`, stale after 24 h by
+    /// `clock`. Same as [`SnapshotSource::new`] with `stale_after` 24 h.
+    pub fn for_tests(
+        reader: Reader,
+        clock: Arc<dyn Clock>,
+        upstream: &str,
+        synced_at: OffsetDateTime,
+    ) -> SnapshotSource {
+        SnapshotSource::new(
+            reader,
+            clock,
+            MirrorServed {
+                upstream: upstream.to_owned(),
+                synced_at,
+            },
+            Duration::from_secs(24 * 60 * 60),
+        )
+    }
+
+    /// Replaces the upstream and the sync time; the next answer carries them.
+    pub fn set_served(&self, served: MirrorServed) {
+        *self.served.write().unwrap_or_else(PoisonError::into_inner) = served;
+    }
+
+    /// Runs `f` on a snapshot at the verified head, off the async threads (a `Snapshot` is made
+    /// per call: it is not `Sync`).
+    async fn at_head<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Snapshot, CommitId) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<(T, CommitId), Problem> {
+        let head = verified_head(&self.reader)?;
+        let reader = self.reader.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let snap = reader.snapshot(head)?;
+            f(&snap, head)
+        })
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "registry read task failed");
+            Problem::index_unavailable()
+        })?
+        .map_err(|e| store_problem(&e))?;
+        Ok((found, head))
+    }
+}
+
+/// The problem a registry read failure answers with, as the index path maps the same errors.
+fn store_problem(e: &StoreError) -> Problem {
+    match e {
+        StoreError::NotVerified { .. }
+        | StoreError::ObjectMismatch { .. }
+        | StoreError::RolledBack { .. } => Problem::registry_not_verified(),
+        e => {
+            tracing::error!(error = %e, "registry cannot answer");
+            Problem::index_unavailable()
+        }
+    }
+}
+
+/// The identity as the index projects it: the record and its pending recovery.
+fn view(dir: &IdentityDir) -> IdentityView {
+    IdentityView {
+        record: dir.identity.clone(),
+        pending_recovery: pending_of(&dir.ops),
+    }
+}
+
+#[tonic::async_trait]
+impl LookupSource for SnapshotSource {
+    /// The clone's head is verified: a sync moves the copy only after verifying the chain.
+    async fn fresh(&self) -> Result<(), Problem> {
+        verified_head(&self.reader).map(|_| ())
+    }
+
+    /// A key's own fingerprint only: no registry record carries a subkey.
+    async fn key_by_any(
+        &self,
+        candidates: &[Fingerprint],
+    ) -> Result<(Option<(KeyAnswer, KeyMatch)>, CommitId), Problem> {
+        let candidates = candidates.to_vec();
+        self.at_head(move |snap, head| {
+            for fp in &candidates {
+                let Some(owner) = snap.owner_of(fp)? else {
+                    continue;
+                };
+                let Some(dir) = snap.identity(&owner)? else {
+                    continue;
+                };
+                if let Some(key) = dir.keys.iter().find(|k| &k.fingerprint == fp) {
+                    let answer = KeyAnswer {
+                        key: key.clone(),
+                        identity: view(&dir),
+                        commit: head,
+                    };
+                    return Ok(Some((answer, KeyMatch::Primary)));
+                }
+            }
+            Ok(None)
+        })
+        .await
+    }
+
+    async fn identity(&self, id: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem> {
+        let id = id.clone();
+        self.at_head(move |snap, head| {
+            Ok(snap.identity(&id)?.map(|dir| {
+                let mut keys = dir.keys.clone();
+                keys.sort_by_key(|k| k.fingerprint.to_string());
+                IdentityAnswer {
+                    identity: view(&dir),
+                    keys,
+                    commit: head,
+                }
+            }))
+        })
+        .await
+    }
+
+    fn mirror(&self) -> Option<MirrorFreshness> {
+        let served = self
+            .served
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let age = self.clock.now() - served.synced_at;
+        Some(MirrorFreshness {
+            upstream: served.upstream,
+            synced_at: served.synced_at,
+            stale: age > self.stale_after,
+            stale_after_seconds: self.stale_after.as_secs(),
+        })
     }
 }

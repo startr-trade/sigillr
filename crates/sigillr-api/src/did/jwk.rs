@@ -8,7 +8,11 @@ use utoipa::ToSchema;
 use super::material::{EcCurve, PublicMaterial};
 
 /// A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding.
+///
+/// Named `DidJwk` in the contract: the merged contract already has a `Jwk` (the OpenID
+/// provider's signing keys), of another shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = DidJwk)]
 #[serde(untagged)]
 pub enum Jwk {
     /// An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.

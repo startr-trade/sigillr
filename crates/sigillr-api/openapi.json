@@ -10,89 +10,6 @@
     "version": "1"
   },
   "paths": {
-    "/.well-known/nostr.json": {
-      "get": {
-        "tags": [
-          "interop"
-        ],
-        "summary": "The NIP-05 name of a user (Nostr).",
-        "description": "Answers `{\"names\":{\"<name>\":\"<64 hex>\"}}` while the user has turned their name on, and\n`{\"names\":{}}` for every other name, a missing one, or a query that cannot be read. The name\nshows only that this user pointed it at that key: identification, not verification.",
-        "operationId": "get_nostr_json",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "description": "The local part of the NIP-05 name: a user_id, any case, at most 64 characters",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The name's key, or an empty `names` object",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at, when the index was read"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NostrNames"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`not_served_by_a_mirror`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/.well-known/openid-configuration": {
       "get": {
         "tags": [
@@ -1159,6 +1076,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -1266,6 +1189,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -1920,6 +1849,85 @@
           }
         }
       },
+      "DidJwk": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.",
+            "required": [
+              "kty",
+              "crv",
+              "x"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "`Ed25519`"
+              },
+              "kty": {
+                "type": "string",
+                "description": "`OKP`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The public key."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An EC key (RFC 7518 section 6.2): `kty` `EC`, `crv` `P-256`, `P-384` or `P-521`.",
+            "required": [
+              "kty",
+              "crv",
+              "x",
+              "y"
+            ],
+            "properties": {
+              "crv": {
+                "type": "string",
+                "description": "The curve."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`EC`"
+              },
+              "x": {
+                "type": "string",
+                "description": "The x coordinate, of the curve's size."
+              },
+              "y": {
+                "type": "string",
+                "description": "The y coordinate, of the curve's size."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An RSA key (RFC 7518 section 6.3): `kty` `RSA`.",
+            "required": [
+              "kty",
+              "n",
+              "e"
+            ],
+            "properties": {
+              "e": {
+                "type": "string",
+                "description": "The public exponent, with no leading zero."
+              },
+              "kty": {
+                "type": "string",
+                "description": "`RSA`"
+              },
+              "n": {
+                "type": "string",
+                "description": "The modulus, with no leading zero."
+              }
+            }
+          }
+        ],
+        "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding.\n\nNamed `DidJwk` in the contract: the merged contract already has a `Jwk` (the OpenID\nprovider's signing keys), of another shape."
+      },
       "Discovery": {
         "type": "object",
         "description": "`/.well-known/openid-configuration`.",
@@ -2259,6 +2267,17 @@
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
           },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
@@ -2386,83 +2405,39 @@
         "description": "The issuer of the key's certificate: `\"self-signed\"`, or the CA."
       },
       "Jwk": {
-        "oneOf": [
+        "allOf": [
           {
-            "type": "object",
-            "description": "An octet key pair (RFC 8037): `kty` `OKP`, `crv` `Ed25519`.",
-            "required": [
-              "kty",
-              "crv",
-              "x"
-            ],
-            "properties": {
-              "crv": {
-                "type": "string",
-                "description": "`Ed25519`"
-              },
-              "kty": {
-                "type": "string",
-                "description": "`OKP`"
-              },
-              "x": {
-                "type": "string",
-                "description": "The public key."
-              }
-            }
+            "$ref": "#/components/schemas/JwkParams",
+            "description": "The key type and its public parameters."
           },
           {
             "type": "object",
-            "description": "An EC key (RFC 7518 section 6.2): `kty` `EC`, `crv` `P-256`, `P-384` or `P-521`.",
-            "required": [
-              "kty",
-              "crv",
-              "x",
-              "y"
-            ],
             "properties": {
-              "crv": {
-                "type": "string",
-                "description": "The curve."
+              "alg": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The algorithm the key is for."
               },
-              "kty": {
-                "type": "string",
-                "description": "`EC`"
+              "kid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key id; sigillr's own keys use the RFC 7638 thumbprint."
               },
-              "x": {
-                "type": "string",
-                "description": "The x coordinate, of the curve's size."
-              },
-              "y": {
-                "type": "string",
-                "description": "The y coordinate, of the curve's size."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "An RSA key (RFC 7518 section 6.3): `kty` `RSA`.",
-            "required": [
-              "kty",
-              "n",
-              "e"
-            ],
-            "properties": {
-              "e": {
-                "type": "string",
-                "description": "The public exponent, with no leading zero."
-              },
-              "kty": {
-                "type": "string",
-                "description": "`RSA`"
-              },
-              "n": {
-                "type": "string",
-                "description": "The modulus, with no leading zero."
+              "use": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The intended use (`sig`)."
               }
             }
           }
         ],
-        "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding."
+        "description": "A public JSON Web Key."
       },
       "JwkParams": {
         "oneOf": [
@@ -2699,6 +2674,17 @@
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "not_after": {
             "type": [
               "string",
@@ -2802,6 +2788,37 @@
           "subkey"
         ]
       },
+      "MirrorFreshness": {
+        "type": "object",
+        "description": "How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a\nmirror. A stale answer is still served, with `Warning: 110` and a cache lifetime of at most\n60 s.",
+        "required": [
+          "upstream",
+          "synced_at",
+          "stale",
+          "stale_after_seconds"
+        ],
+        "properties": {
+          "stale": {
+            "type": "boolean",
+            "description": "True when the last sync is older than `stale_after_seconds`."
+          },
+          "stale_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The mirror's staleness limit, in seconds.",
+            "minimum": 0
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the mirror last synced."
+          },
+          "upstream": {
+            "type": "string",
+            "description": "The upstream registry address the mirror syncs from."
+          }
+        }
+      },
       "MtlsAliases": {
         "type": "object",
         "description": "The mTLS endpoint aliases (RFC 8705 §5), on the certificate host.",
@@ -2901,25 +2918,6 @@
           "status": {
             "type": "string",
             "description": "`open`, `upheld` or `rejected`."
-          }
-        }
-      },
-      "NostrNames": {
-        "type": "object",
-        "description": "The answer: a map of the name asked about to its 64-hex public key, or empty.",
-        "required": [
-          "names"
-        ],
-        "properties": {
-          "names": {
-            "type": "object",
-            "description": "The name (lower case) and its Nostr public key (64 lower-case hex), or nothing.",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
           }
         }
       },
@@ -3687,7 +3685,7 @@
             "description": "`<DID>#<fingerprint file name>`."
           },
           "publicKeyJwk": {
-            "$ref": "#/components/schemas/Jwk",
+            "$ref": "#/components/schemas/DidJwk",
             "description": "The public key."
           },
           "type": {

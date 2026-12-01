@@ -1113,3 +1113,41 @@ fn time_macros_check_skips_test_modules() {
         "fn f() {}\n#[cfg(test)]\nmod tests {\n    use time::macros::datetime;\n}\n"
     ));
 }
+
+/// MNT-010 R-1. The dry run packages the crates without building them (each crate's library and
+/// binaries are checked alone instead), and the workflow step that runs it keeps its name, has no
+/// condition and calls the script in `dry-run` mode.
+#[test]
+fn release_dry_run_does_not_build_the_packages() {
+    let script = read("scripts/publish-crates.sh");
+    let branch = script
+        .split("\n  dry-run)\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  publish)\n").next())
+        .expect("the script has a dry-run branch");
+    let calls: Vec<&str> = branch
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("publish --dry-run"))
+        .collect();
+    assert!(!calls.is_empty(), "the dry-run branch makes no dry publish call");
+    for call in calls {
+        assert!(
+            call.contains("--no-verify"),
+            "the dry-run branch builds the packages: {call}"
+        );
+    }
+
+    let text = read(".github/workflows/release.yml");
+    let jobs = jobs(&text);
+    let body = &jobs["publish"].body;
+    let steps = steps(body);
+    let step = steps[find_step(&steps, DRY_RUN)];
+    assert!(
+        step.trim_start().starts_with("name: cargo publish --dry-run"),
+        "the dry-run step keeps its name:\n{step}"
+    );
+    assert!(
+        !step.lines().any(|l| l.trim_start().starts_with("if:")),
+        "the dry-run step has no condition:\n{step}"
+    );
+}

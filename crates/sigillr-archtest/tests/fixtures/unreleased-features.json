@@ -4,9 +4,7 @@
     "organisations",
     "sigstore",
     "directory",
-    "gpg",
-    "mirror",
-    "mirrors"
+    "gpg"
   ],
   "phrases": [
     "provisional identit",
