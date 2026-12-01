@@ -20,6 +20,7 @@ pub mod disable;
 pub mod factor_policy;
 pub mod guard;
 pub mod jobs;
+pub mod key_revocation;
 pub mod key_ticket;
 pub mod login;
 pub mod moderation;

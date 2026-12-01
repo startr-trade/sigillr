@@ -93,6 +93,31 @@ pub enum Action {
     },
     /// Click the element and wait for the page to change.
     Click(&'static str),
+    /// A screen shown once: the page is reached by the two-factor flow, taken once for both
+    /// themes (the theme switch changes the theme without reloading, as a reload would lose it).
+    Flow(Step),
+}
+
+/// The steps of the two-factor flow, in the order the tool runs them, after every other screen
+/// of the identity (they change its state: set up, then replaced).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Step {
+    /// The set-up screen: QR code and secret key.
+    Setup,
+    /// The recovery codes, after confirming the set-up with a code made from the secret.
+    Codes,
+    /// The renewal screen of a set-up identity.
+    Renew,
+}
+
+impl Action {
+    /// The step of a flow screen.
+    pub fn step(self) -> Option<Step> {
+        match self {
+            Action::Flow(step) => Some(step),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -312,8 +337,38 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             )
         });
     }
-    v.sort_by(|a, b| (a.persona, a.file).cmp(&(b.persona, b.file)));
+    v.extend([
+        flow(
+            "two-factor-setup-1280.png",
+            "two-factor set-up, with its QR code and secret key",
+            Step::Setup,
+            "Set up two-factor",
+        ),
+        flow(
+            "two-factor-codes-1280.png",
+            "the recovery codes, shown once",
+            Step::Codes,
+            "Recovery codes",
+        ),
+        flow(
+            "two-factor-renewal-1280.png",
+            "replacing the second factor",
+            Step::Renew,
+            "Replace your second factor",
+        ),
+    ]);
+    v.sort_by(|a, b| {
+        (a.persona, a.action.step(), a.file).cmp(&(b.persona, b.action.step(), b.file))
+    });
     v
+}
+
+/// A screen of the two-factor flow: from the two-factor page of the registered identity.
+fn flow(file: &'static str, page: &'static str, step: Step, title: &'static str) -> Screen {
+    Screen {
+        action: Action::Flow(step),
+        ..load(file, page, "/me/2fa", Persona::Registered, 1280, title)
+    }
 }
 
 /// The title a screen expects, with the user id filled in.
@@ -388,13 +443,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 15);
-        assert_eq!(screens(true).len(), 17);
+        assert_eq!(screens(false).len(), 18);
+        assert_eq!(screens(true).len(), 20);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 17, "file names are unique");
+        assert_eq!(files.len(), 20, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
@@ -418,6 +473,37 @@ mod tests {
             .map(|s| s.file)
             .collect();
         assert_eq!(cropped, ["permanence-notice-1280.png"]);
+    }
+
+    /// R-12 (FTR-027): the screens shown once are captured, each in both themes, last for the
+    /// identity, in the order the flow runs.
+    #[test]
+    fn screens_shown_once_are_captured() {
+        let all = screens(true);
+        let flows: Vec<(&str, Step)> = all
+            .iter()
+            .filter_map(|s| s.action.step().map(|st| (s.file, st)))
+            .collect();
+        assert_eq!(
+            flows,
+            [
+                ("two-factor-setup-1280.png", Step::Setup),
+                ("two-factor-codes-1280.png", Step::Codes),
+                ("two-factor-renewal-1280.png", Step::Renew),
+            ]
+        );
+        let registered: Vec<&Screen> = all
+            .iter()
+            .filter(|s| s.persona == Persona::Registered)
+            .collect();
+        let first = registered.iter().position(|s| s.action.step().is_some());
+        assert_eq!(first, Some(registered.len() - 3), "the flow screens come last");
+        let files: Vec<String> = flows
+            .iter()
+            .flat_map(|(f, _)| Theme::ALL.map(|t| t.file(f)))
+            .collect();
+        assert_eq!(files.len(), 6);
+        assert!(files.contains(&"two-factor-codes-1280-dark.png".to_string()));
     }
 
     #[test]
@@ -461,7 +547,7 @@ mod tests {
             assert_eq!(s.title, "Look up a key or an identity");
         }
         // every other screen is on the login host
-        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 15);
+        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 18);
     }
 
     #[test]
@@ -480,7 +566,7 @@ mod tests {
         files.sort();
         files.dedup();
         assert_eq!(files.len(), n, "every file name once");
-        assert_eq!(n, 34);
+        assert_eq!(n, 40);
         assert_eq!(THEME_KEY, "sigillr-theme");
     }
 

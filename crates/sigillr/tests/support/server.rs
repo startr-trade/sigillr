@@ -452,6 +452,19 @@ impl TestServer {
         jobs.run_once(sigillr_account::disable::DISABLE_JOB).await
     }
 
+    /// Runs the key-revocation resume job once, as its scheduler tick does (FEAT-030).
+    pub async fn run_key_revocation_resume(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::key_revocation::resume_job(Arc::clone(
+            &self.service.account,
+        )));
+        jobs.run_once(sigillr_account::key_revocation::RESUME_JOB)
+            .await
+    }
+
     /// The registry's head commit.
     pub fn head(&self) -> CommitId {
         self.service.registry.head()

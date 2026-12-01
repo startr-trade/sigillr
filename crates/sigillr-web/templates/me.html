@@ -32,6 +32,7 @@
 </div>
 <p class="ui-hint mt-1">{{ k.kind }} · valid {{ k.not_before }} to {{ k.not_after }}</p>
 <details class="mt-1"><summary class="ui-link cursor-pointer text-sm">Show the full fingerprint</summary><code class="mt-1 block break-all select-all font-mono text-sm">{{ k.full }}</code><button type="button" data-copy="{{ k.full }}" hidden class="ui-btn-secondary ui-btn-sm mt-1">Copy</button></details>
+{% include "partials/key_actions.html" %}
 </li>
 {% endfor %}
 </ul>

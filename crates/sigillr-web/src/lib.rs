@@ -231,6 +231,23 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/me/org-codes",
             get(pages::orgs::codes).post(pages::orgs::issue_code),
         )
+        .route("/v1/me/keys", get(api::key_revocation::list))
+        .route(
+            "/v1/me/keys/{fingerprint}/revoke",
+            post(api::key_revocation::revoke),
+        )
+        .route(
+            "/v1/me/keys/{fingerprint}/compromised",
+            post(api::key_revocation::mark),
+        )
+        .route(
+            "/me/keys/{fingerprint}/revoke",
+            get(pages::keys::revoke_confirm).post(pages::keys::revoke_submit),
+        )
+        .route(
+            "/me/keys/{fingerprint}/compromised",
+            get(pages::keys::mark_confirm).post(pages::keys::mark_submit),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
@@ -261,6 +278,17 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "sigillr-lockup-compact.svg",
         "image/svg+xml",
         include_bytes!("../assets/brand/sigillr-lockup-compact.svg"),
+    ),
+    // FTR-027: the dark forms of both lockups, shown by the theme's CSS hook.
+    (
+        "sigillr-lockup-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-dark.svg"),
+    ),
+    (
+        "sigillr-lockup-compact-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/brand/sigillr-lockup-compact-dark.svg"),
     ),
     (
         "sigillr-favicon.svg",

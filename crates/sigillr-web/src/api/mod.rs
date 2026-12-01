@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use crate::AppState;
 use crate::pages::{keys, notice, signup};
 
+pub mod key_revocation;
 pub mod moderation;
 pub mod orgs;
 pub mod second_factor;
@@ -41,6 +42,9 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(orgs::role)),
         OpenApiRouter::new().routes(routes!(orgs::issue_code)),
         OpenApiRouter::new().routes(routes!(orgs::codes)),
+        OpenApiRouter::new().routes(routes!(key_revocation::list)),
+        OpenApiRouter::new().routes(routes!(key_revocation::revoke)),
+        OpenApiRouter::new().routes(routes!(key_revocation::mark)),
     ]
 }
 

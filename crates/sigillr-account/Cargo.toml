@@ -72,5 +72,9 @@ harness = false
 name = "org_members_scale"
 harness = false
 
+[[bench]]
+name = "key_revoke"
+harness = false
+
 [lints]
 workspace = true

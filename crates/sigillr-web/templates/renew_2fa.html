@@ -12,8 +12,8 @@
 <p class="font-semibold text-heading">Add the new entry to your authenticator app</p>
 <p class="mt-1 text-sm">Scan this code. It is shown only on this page.</p>
 <div class="mt-4 flex flex-wrap gap-6">
-<div class="rounded-xl border border-line bg-plate p-3">{{ s.qr_svg|safe }}</div>
-<div class="ui-field min-w-0 flex-1">
+<div class="ui-qr min-w-0 max-w-full rounded-xl border border-line bg-plate p-3">{{ s.qr_svg|safe }}</div>
+<div class="ui-field min-w-0 grow basis-48">
 <label for="totp_uri" class="ui-label">Or add it by hand</label>
 <textarea id="totp_uri" readonly rows="3" class="ui-control py-2 font-mono text-sm">{{ s.totp_uri }}</textarea>
 </div>
@@ -22,7 +22,7 @@
 <li>
 <p class="font-semibold text-heading">Keep your new recovery codes</p>
 <p class="mt-1 text-sm">They are shown only now. Print them or write them down, apart from your authenticator app. Each code works once.</p>
-<ul class="ui-card mt-4 grid max-w-md grid-cols-2 gap-2">
+<ul class="ui-card mt-4 grid max-w-md grid-cols-1 gap-2 sm:grid-cols-2">
 {% for c in s.codes %}
 <li><code class="font-mono">{{ c }}</code></li>
 {% endfor %}

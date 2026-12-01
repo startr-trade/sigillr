@@ -150,7 +150,31 @@
 
 /* What every button, badge and alert of a kind shares, written once; each `ui-btn-*`,
    `ui-badge-*` and `ui-alert-*` utility below adds its colours. */
+/* FTR-027: both lockups are in the page and the theme shows one: the same two conditions as the
+   tokens above (the system preference unless the switch says light, and the switch's dark). */
 @layer components {
+  .logo-on-dark {
+    display: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme=light]) .logo-on-light {
+      display: none;
+    }
+    :root:not([data-theme=light]) .logo-on-dark {
+      display: inline;
+    }
+  }
+  :root[data-theme=dark] .logo-on-light {
+    display: none;
+  }
+  :root[data-theme=dark] .logo-on-dark {
+    display: inline;
+  }
+  /* The QR code's plate: the code scales down on a window narrower than the code (FTR-027). */
+  .ui-qr svg {
+    max-width: 100%;
+    height: auto;
+  }
   [class*="ui-btn-"] {
     @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
     @apply motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-60;

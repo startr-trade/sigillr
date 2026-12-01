@@ -17,7 +17,7 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use sigillr_model::names;
 use sigillr_model::{
     Bound, By, CommitId, Fingerprint, IdentityRecord, Issuer, KeyRecord, KeyStatus, KeyType,
-    KeyUsage, Kind, Mapping, OpKind, Pseudonym, RestoreNotice, Revocation, UserId, to_yaml,
+    KeyUsage, Kind, Mapping, OpKind, OpSeq, Pseudonym, RestoreNotice, Revocation, UserId, to_yaml,
 };
 use time::OffsetDateTime;
 
@@ -655,29 +655,7 @@ impl Registry {
             if e.identity().is_none() {
                 return Err(StoreError::UnknownIdentity(user_id.clone()));
             }
-            let mut key = e.key(fp).cloned().ok_or(StoreError::UnknownKey(*fp))?;
-            if key.status == KeyStatus::Revoked {
-                return Err(StoreError::KeyAlreadyRevoked);
-            }
-            let mut detail = Mapping::new();
-            detail.insert("reason", reason);
-            if let Some(a) = authorised_by {
-                detail.insert("authorised_by", a.to_string());
-            }
-            if by == By::Ca
-                && let Issuer::Ca { dn } = &key.issuer
-            {
-                detail.insert("issuer", dn.as_str());
-            }
-            let seq = e.push_op(OpKind::REVOKE, by, Some(*fp), detail)?;
-            key.status = KeyStatus::Revoked;
-            key.revoked = Some(Revocation {
-                at: now,
-                by,
-                reason: reason.to_owned(),
-                op: seq,
-            });
-            e.put_key(key)
+            revoke_in(e, fp, by, reason, authorised_by).map(|_| ())
         })?;
         match by {
             By::User => self.metrics.revocation(sigillr_telemetry::RevokedBy::User),
@@ -995,6 +973,43 @@ fn sync_ref(sync: &dyn Fn(&Path) -> io::Result<()>, path: &Path) -> io::Result<(
         }
     }
     sync_at(sync, &path.join("refs/heads"))
+}
+
+/// The body of [`Registry::revoke_key`], for a caller that commits through its own gate:
+/// `UnknownKey` if the key is not the identity's, `KeyAlreadyRevoked` if it is revoked; pushes a
+/// `revoke` op (`detail.reason`, `detail.authorised_by` when given, `detail.issuer` for a CA),
+/// sets `status: revoked` and `revoked` at the edit's time, and puts the key. Records no metric.
+pub fn revoke_in(
+    e: &mut Edit<'_>,
+    fp: &Fingerprint,
+    by: By,
+    reason: &str,
+    authorised_by: Option<&Fingerprint>,
+) -> Result<OpSeq, StoreError> {
+    let mut key = e.key(fp).cloned().ok_or(StoreError::UnknownKey(*fp))?;
+    if key.status == KeyStatus::Revoked {
+        return Err(StoreError::KeyAlreadyRevoked);
+    }
+    let mut detail = Mapping::new();
+    detail.insert("reason", reason);
+    if let Some(a) = authorised_by {
+        detail.insert("authorised_by", a.to_string());
+    }
+    if by == By::Ca
+        && let Issuer::Ca { dn } = &key.issuer
+    {
+        detail.insert("issuer", dn.as_str());
+    }
+    let seq = e.push_op(OpKind::REVOKE, by, Some(*fp), detail)?;
+    key.status = KeyStatus::Revoked;
+    key.revoked = Some(Revocation {
+        at: e.now(),
+        by,
+        reason: reason.to_owned(),
+        op: seq,
+    });
+    e.put_key(key)?;
+    Ok(seq)
 }
 
 #[cfg(test)]

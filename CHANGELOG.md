@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A person can disable their identity for good from the account page. The disable is published with its deadline 48 hours later, shown at every login and in lookups as `pending_disable`, and any bound key, the TOTP code or a recovery code cancels it until then; at the deadline every key is revoked, the identity becomes `disabled`, its user_id is never reused, services get a back-channel logout and all private data of the person is deleted. New settings `SIGILLR_DISABLE_FINALISER_INTERVAL`, `SIGILLR_DISABLE_LOGOUT_WAIT` and `SIGILLR_DISABLE_COOLDOWN` (FEAT-036).
 - A person can edit their pseudonym and tags on the account page and retire their profile for good: tags are interests, languages and countries from closed lists, an interest that names a place is kept only after a warning, and the lookup answer reports `profile_state` (FEAT-039).
+- A logged-in person can revoke one of their keys as no longer used or as compromised, on the account page or with `POST /v1/me/keys/{fingerprint}/revoke`, and later mark a key revoked as no longer used as compromised; lookups report the revocation and its reason at once, and every authorisation made with the key ends. `GET /v1/me/keys` lists the person's keys with their status (FEAT-030).
 - Registry packs carry git offset deltas, planned in the process and installed through a staging folder, so the registry takes a fraction of the space (22.5 % of the bytes without deltas at 2,000 identities on a development machine); a counter `sigillr_registry_pack_objects_total` counts objects stored as deltas or in full (FTR-025).
 - A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
 - Lookup answers from a mirror carry a `mirror` block (upstream, sync time, staleness) over REST and gRPC; a stale one carries `Warning: 110` and is cached at most 60 seconds (FTR-002).
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
+- The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
 
 ### Fixed
 
