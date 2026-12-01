@@ -125,8 +125,10 @@ pub(crate) async fn publish_now(
 }
 
 /// [`publish`], with `after_registry` run between the registry commit and the private commit (a
-/// test fails it to leave the row behind a published identity).
-pub(crate) async fn publish_with(
+/// test fails it to leave the row behind a published identity); `confirmable_only` false
+/// publishes whatever the confirmable time (a second key). A test seam.
+#[doc(hidden)]
+pub async fn publish_with(
     d: &AccountDeps,
     fp: &Fingerprint,
     confirmable_only: bool,
