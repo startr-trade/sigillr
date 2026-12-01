@@ -25,6 +25,7 @@ fn key(not_before: OffsetDateTime, not_after: Option<OffsetDateTime>) -> KeyReco
             at: not_before,
             op: OpSeq::FIRST,
         },
+        binding_until: None,
         revoked: None,
         subkeys: Vec::new(),
     }

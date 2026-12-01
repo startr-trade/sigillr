@@ -11,13 +11,13 @@ mod progress;
 pub use labels::CommitResult;
 pub use labels::ResolveOutcome;
 pub use labels::{
-    CheckResult, CheckSource, DidKeyKind, DidOutcome, HoldEvent, KeyBindOutcome, KmsOperation,
-    LogoutResult, LookupKey, LookupResult, RateClass, RecoveryResult, RegistrationOutcome,
-    RevokedBy, SigningKeyKind, TokenKind,
+    CheckResult, CheckSource, DidKeyKind, DidOutcome, DisableEvent, HoldEvent, KeyBindOutcome,
+    KmsOperation, LogoutResult, LookupKey, LookupResult, RateClass, RecoveryResult,
+    RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
-pub use metrics::SIGSTORE_RESOLVE;
 pub use metrics::REGISTRY_PACK_OBJECTS;
+pub use metrics::SIGSTORE_RESOLVE;
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
@@ -31,8 +31,12 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
-pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
 pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS};
+pub use metrics::{DISABLE_EVENTS, DISABLE_OVERDUE, DISABLE_PENDING, DISABLE_PURGE_FAILURES};
+pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
+pub use metrics::{
+    LIFECYCLE_PARK_BACKLOG, LIFECYCLE_PARKED, PROVISIONAL_HELD, PROVISIONAL_RESERVED_NAMES,
+};
 pub use metrics::{
     MIRROR_SYNC_FAILURES, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION,
     REGISTRY_COMMIT_SYNC_BOUNDARIES, REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES,

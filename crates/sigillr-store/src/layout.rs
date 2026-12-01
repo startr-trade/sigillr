@@ -32,6 +32,10 @@ pub const FORMAT: &str = ".sigillr/format";
 pub const ALLOWED_SIGNERS: &str = ".sigillr/allowed_signers";
 /// The directory of the restore notices (DEF-008).
 pub const RESTORES: &str = ".sigillr/restores";
+/// The registry's lifecycle policy (FTR-022), committed once by the service.
+pub const LIFECYCLE: &str = ".sigillr/lifecycle.yaml";
+/// Its signature (`Signer::op` over the file's bytes).
+pub const LIFECYCLE_SIG: &str = ".sigillr/lifecycle.yaml.sig";
 /// The directory of every identity.
 pub const IDENTITIES: &str = "identities";
 /// The directory of every fingerprint file.
@@ -52,6 +56,11 @@ pub fn identity_dir(id: &UserId) -> String {
 /// `identities/<h0h1>/<h2h3>/<user_id>/identity.yaml`
 pub fn identity_file(id: &UserId) -> String {
     format!("{}/identity.yaml", identity_dir(id))
+}
+
+/// `identities/<h0h1>/<h2h3>/<user_id>/parked.yaml`: a parked identity's tombstone (FTR-022).
+pub fn parked_file(id: &UserId) -> String {
+    format!("{}/parked.yaml", identity_dir(id))
 }
 
 /// `identities/<h0h1>/<h2h3>/<user_id>/keys`

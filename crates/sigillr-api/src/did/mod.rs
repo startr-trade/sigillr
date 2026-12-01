@@ -102,7 +102,7 @@ pub fn did_for(host: &DidHost, user: &UserId) -> String {
 /// `not_after` absent or in the future) and, for a CA-issued key (`ca` is `Some`), a good,
 /// unsuspended answer from its CA. The rule the lookups' wire statuses give.
 pub fn listed(k: &KeyRecord, ca: Option<&CaState>, now: OffsetDateTime) -> bool {
-    if k.effective_status(now) != EffectiveKeyStatus::Active {
+    if k.effective_status(now, None) != EffectiveKeyStatus::Active {
         return false;
     }
     match ca {
@@ -452,6 +452,7 @@ mod tests {
                 at: now() - Duration::days(1),
                 op: OpSeq::FIRST,
             },
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         }

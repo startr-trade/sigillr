@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use http::StatusCode;
 use sigillr_index::{Index, IndexError, KeyAnswer};
 use sigillr_model::{
-    Clock, Fingerprint, IdentityStatus, Issuer, KeyStatus as RecordStatus, KeyType, Proofing,
-    UserId,
+    Clock, EffectiveKeyStatus, Fingerprint, IdentityStatus, Issuer, KeyStatus as RecordStatus,
+    KeyType, LifecyclePolicy, Proofing, UserId,
 };
 use sigillr_pki::revocation::CaStatus;
 use sigillr_pki::{
@@ -19,6 +19,8 @@ use sigillr_pki::{
     parse_client_cert,
 };
 use time::OffsetDateTime;
+
+use crate::binding::{BindingLife, NoLife};
 
 /// Why a certificate login was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +75,18 @@ pub enum Refusal {
     },
     /// The presented certificate does not extend its key's recorded validity (FTR-011).
     NotRenewable,
+    /// The key's binding has lapsed and a refresh cannot confirm it (FTR-022).
+    KeyLapsed {
+        /// The binding's end.
+        since: OffsetDateTime,
+    },
+    /// The key belongs to a parked identity (FTR-022).
+    IdentityParked {
+        /// When the identity was parked.
+        since: OffsetDateTime,
+        /// The key's last status: lapsed, expired or revoked.
+        last_status: EffectiveKeyStatus,
+    },
 }
 
 /// The key status a refusal reports (`key_status` in the JSON body).
@@ -86,6 +100,8 @@ pub enum KeyStatus {
     Unknown,
     /// The key is suspended by its CA's hold (FTR-013).
     Suspended,
+    /// The key's binding has lapsed (FTR-022).
+    Lapsed,
 }
 
 impl KeyStatus {
@@ -96,6 +112,7 @@ impl KeyStatus {
             KeyStatus::Revoked => "revoked",
             KeyStatus::Unknown => "unknown",
             KeyStatus::Suspended => "suspended",
+            KeyStatus::Lapsed => "lapsed",
         }
     }
 }
@@ -118,6 +135,8 @@ impl Refusal {
             Refusal::Unavailable => "service_unavailable",
             Refusal::RenewalNeeded { .. } => "renewal_required",
             Refusal::NotRenewable => "not_renewable",
+            Refusal::KeyLapsed { .. } => "key_lapsed",
+            Refusal::IdentityParked { .. } => "identity_parked",
         }
     }
 
@@ -130,6 +149,13 @@ impl Refusal {
             Refusal::KeyRevoked | Refusal::RevokedByCa => Some(KeyStatus::Revoked),
             Refusal::RevocationUnknown => Some(KeyStatus::Unknown),
             Refusal::HeldByCa => Some(KeyStatus::Suspended),
+            Refusal::KeyLapsed { .. } => Some(KeyStatus::Lapsed),
+            Refusal::IdentityParked { last_status, .. } => match last_status {
+                EffectiveKeyStatus::Lapsed => Some(KeyStatus::Lapsed),
+                EffectiveKeyStatus::Expired => Some(KeyStatus::Expired),
+                EffectiveKeyStatus::Revoked => Some(KeyStatus::Revoked),
+                EffectiveKeyStatus::Active | EffectiveKeyStatus::NotYetValid => None,
+            },
             _ => None,
         }
     }
@@ -163,6 +189,23 @@ pub enum LoginNotice {
     /// The presented certificate renews its key's recorded validity: `/me` offers
     /// `/keys/renew` (FTR-011). Nothing is published until the person confirms it there.
     RenewalAvailable(RenewalOffer),
+    /// A disable waits for its deadline: `/me` shows it with a Cancel button (FEAT-036).
+    PendingDisable {
+        /// When the disable takes effect.
+        effective_at: OffsetDateTime,
+    },
+    /// This login confirmed the key's binding until `until` (FTR-022).
+    BindingConfirmed {
+        /// The new binding end.
+        until: OffsetDateTime,
+    },
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    Provisional {
+        /// From when a login publishes it.
+        confirmable_at: OffsetDateTime,
+        /// When it is deleted unless published.
+        expires_at: OffsetDateTime,
+    },
 }
 
 /// A presented certificate over a bound key that would extend the key record's validity
@@ -288,6 +331,7 @@ pub struct LoginCheck {
     trust: Arc<TrustAnchors>,
     revocation: Arc<dyn RevocationCheck>,
     clock: Arc<dyn Clock>,
+    life: Arc<dyn BindingLife>,
 }
 
 impl std::fmt::Debug for LoginCheck {
@@ -318,7 +362,27 @@ impl LoginCheck {
             trust,
             revocation,
             clock,
+            life: Arc::new(NoLife),
         }
+    }
+
+    /// The same check with binding life (FTR-022): confirmation at login, parked keys and
+    /// provisional registrations.
+    #[must_use]
+    pub fn with_life(mut self, life: Arc<dyn BindingLife>) -> LoginCheck {
+        self.life = life;
+        self
+    }
+
+    /// The registry's lifecycle policy, as the binding life read it at start (FTR-022); the
+    /// account page and the dashboard read it here.
+    pub fn lifecycle_policy(&self) -> Option<LifecyclePolicy> {
+        self.life.policy()
+    }
+
+    /// Marks `user`'s provisional registration used (after an OpenID Connect sign-in, FTR-022).
+    pub async fn mark_used(&self, user: &UserId) {
+        self.life.mark_used(user).await;
     }
 
     /// Checks a presented certificate on its own: present, parseable, valid now, and for a
@@ -372,8 +436,15 @@ impl LoginCheck {
     ) -> Result<LoggedIn, Refusal> {
         let checked = self.certificate(chain, staple).await?;
         let fp = checked.cert.fingerprint;
-        let answer = self.bound(&fp).await?;
         let now = self.clock.now();
+        // FTR-022 step 1: a key the index does not know may be parked or provisional.
+        let answer = match self.bound(&fp).await {
+            Err(Refusal::NotBound) => match self.unbound(&checked, now).await? {
+                Unbound::Answer(a) => *a,
+                Unbound::Provisional(who) => return Ok(*who),
+            },
+            other => other?,
+        };
         let offer = renewable(&checked, &answer);
         match key_and_identity_usable(&answer, now) {
             Ok(()) => {}
@@ -399,8 +470,42 @@ impl LoginCheck {
             .map(LoginNotice::PendingRecovery)
             .into_iter()
             .collect();
+        // FEAT-036: every login sees a pending disable and its deadline.
+        if let Some(effective_at) = answer
+            .identity
+            .pending_disable
+            .as_ref()
+            .and_then(|v| v.get("effective_at"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| sigillr_model::format::parse_rfc3339(s).ok())
+        {
+            notices.push(LoginNotice::PendingDisable { effective_at });
+        }
         if let Some(offer) = offer {
             notices.push(LoginNotice::RenewalAvailable(offer));
+        }
+        // FTR-022 step 5: a login in the confirmation window confirms the key; a failure lets a
+        // due key's login go on, and refuses a lapsed one (it is not valid until confirmed).
+        let user = answer.identity.record.user_id.clone();
+        match crate::binding::due(
+            &answer.key,
+            self.life.policy().as_ref(),
+            now,
+            self.life.window(),
+        ) {
+            crate::binding::Due::NotDue => {}
+            crate::binding::Due::Due { .. } => match self.life.confirm(&user, &fp).await {
+                Ok(Some(until)) => notices.push(LoginNotice::BindingConfirmed { until }),
+                Ok(None) => {}
+                Err(()) => {
+                    tracing::warn!("a due binding was not confirmed; the login goes on");
+                }
+            },
+            crate::binding::Due::Lapsed { .. } => match self.life.confirm(&user, &fp).await {
+                Ok(Some(until)) => notices.push(LoginNotice::BindingConfirmed { until }),
+                Ok(None) => {}
+                Err(()) => return Err(Refusal::Unavailable),
+            },
         }
         Ok(LoggedIn {
             user_id: answer.identity.record.user_id.clone(),
@@ -449,11 +554,65 @@ impl LoginCheck {
         if &answer.identity.record.user_id != user {
             return Err(Refusal::NotBound);
         }
-        key_and_identity_usable(&answer, self.clock.now())?;
+        let now = self.clock.now();
+        key_and_identity_usable(&answer, now)?;
+        // FTR-022: a refresh presents no certificate, so it never confirms; a lapsed key is
+        // refused until its owner logs in with it.
+        if let Some(since) = answer.key.binding_end(self.life.policy().as_ref())
+            && since <= now
+        {
+            return Err(Refusal::KeyLapsed { since });
+        }
         if matches!(answer.key.issuer, Issuer::Ca { .. }) {
             ca_status(self.revocation.check_bound(fp).await)?;
         }
         self.not_suspended(&answer).await
+    }
+
+    /// A key the index does not know (FTR-022): a parked identity's key refuses with
+    /// `IdentityParked`; a provisional registration's key logs in as provisional, or, once it
+    /// is confirmable, is published and then logs in as bound; else `NotBound`. Either read
+    /// failing refuses `Unavailable`.
+    async fn unbound(
+        &self,
+        checked: &CheckedCert,
+        now: OffsetDateTime,
+    ) -> Result<Unbound, Refusal> {
+        let fp = checked.cert.fingerprint;
+        match self.life.parked(&fp).await {
+            Ok(Some(p)) => {
+                return Err(Refusal::IdentityParked {
+                    since: p.parked_at,
+                    last_status: p.status,
+                });
+            }
+            Ok(None) => {}
+            Err(()) => return Err(Refusal::Unavailable),
+        }
+        let k = match self.life.provisional(&fp).await {
+            Ok(Some(k)) => k,
+            Ok(None) => return Err(Refusal::NotBound),
+            Err(()) => return Err(Refusal::Unavailable),
+        };
+        if now < k.confirmable_at {
+            return Ok(Unbound::Provisional(Box::new(LoggedIn {
+                user_id: k.user_id,
+                key_fingerprint: fp,
+                cert_der_sha256: checked.cert.cert_sha256,
+                cert_not_after: checked.cert.not_after,
+                proofing: Proofing::SelfAsserted,
+                auth_time: now,
+                notices: vec![LoginNotice::Provisional {
+                    confirmable_at: k.confirmable_at,
+                    expires_at: k.expires_at,
+                }],
+            })));
+        }
+        self.life
+            .publish_provisional(&fp)
+            .await
+            .map_err(|()| Refusal::Unavailable)?;
+        self.bound(&fp).await.map(|a| Unbound::Answer(Box::new(a)))
     }
 
     /// `HeldByCa` if the bound CA-issued key is suspended by a hold; `Unavailable` if that
@@ -479,6 +638,14 @@ impl LoginCheck {
             }
         }
     }
+}
+
+/// What a key the index does not know turned out to be.
+enum Unbound {
+    /// A provisional registration published by this login: bound now.
+    Answer(Box<KeyAnswer>),
+    /// A provisional registration not confirmable yet.
+    Provisional(Box<LoggedIn>),
 }
 
 /// The renewal rule (FTR-011): `checked` passed [`LoginCheck::certificate`]; its key is the one
@@ -533,10 +700,10 @@ fn key_and_identity_usable(answer: &KeyAnswer, now: OffsetDateTime) -> Result<()
     {
         return Err(Refusal::KeyExpired { not_after });
     }
-    // Usable: Active, or Disabling (the identity keeps working during FEAT-036's window).
-    match answer.identity.record.status {
-        IdentityStatus::Active | IdentityStatus::Disabling => Ok(()),
-        _ => Err(Refusal::IdentityNotActive),
+    if crate::guard::identity_usable(answer.identity.record.status) {
+        Ok(())
+    } else {
+        Err(Refusal::IdentityNotActive)
     }
 }
 
@@ -603,6 +770,7 @@ mod tests {
                     at: now,
                     op: OpSeq::FIRST,
                 },
+                binding_until: None,
                 revoked: None,
                 subkeys: vec![],
             },
@@ -615,6 +783,8 @@ mod tests {
                     now,
                 ),
                 pending_recovery: None,
+                pending_disable: None,
+                profile_retired_at: None,
             },
             commit: "0000000000000000000000000000000000000001"
                 .parse::<CommitId>()
@@ -1018,6 +1188,47 @@ mod tests {
         );
     }
 
+    /// FEAT-036 R-4: a disabled identity cannot log in; while disabling it can, and every
+    /// login carries the pending disable's deadline.
+    #[tokio::test]
+    async fn login_refused_for_disabled_identity() {
+        let mut a = answer("s1");
+        a.identity.record.status = IdentityStatus::Disabling;
+        a.identity.pending_disable = Some(serde_json::json!({
+            "requested_at": "2026-03-01T00:00:00Z",
+            "effective_at": "2026-03-03T00:00:00Z",
+        }));
+        let who = check(FakeIndex::Has(Box::new(a.clone())), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await
+            .expect("usable while disabling");
+        assert!(who.notices.contains(&LoginNotice::PendingDisable {
+            effective_at: datetime!(2026-03-03 00:00 UTC)
+        }));
+        a.identity.record.status = IdentityStatus::Disabled;
+        a.identity.pending_disable = None;
+        let r = check(FakeIndex::Has(Box::new(a)), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::IdentityNotActive));
+    }
+
+    /// FEAT-036 R-4: a refresh re-checks the identity, so a disabled one gets no new token.
+    #[tokio::test]
+    async fn refresh_refused_for_disabled_identity() {
+        let user = UserId::from_registry("alice").unwrap();
+        let mut a = answer("s1");
+        a.identity.record.status = IdentityStatus::Disabling;
+        let c = check(FakeIndex::Has(Box::new(a.clone())), INSIDE);
+        assert_eq!(c.recheck_key(&user, &fp("s1")).await, Ok(()));
+        a.identity.record.status = IdentityStatus::Disabled;
+        let c = check(FakeIndex::Has(Box::new(a)), INSIDE);
+        assert_eq!(
+            c.recheck_key(&user, &fp("s1")).await,
+            Err(Refusal::IdentityNotActive)
+        );
+    }
+
     #[tokio::test]
     async fn recheck_key_needs_the_same_user() {
         let c = check(FakeIndex::Has(Box::new(answer("s1"))), INSIDE);
@@ -1167,5 +1378,229 @@ mod tests {
             c.renewal(Some(&chain("s1")), None).await,
             Err(Refusal::KeyRevoked)
         ));
+    }
+
+    /// A stub binding life (FTR-022): a fixed policy and window, a `confirm` that answers
+    /// `confirm`, and a parked or provisional key.
+    struct StubLife {
+        confirm: Result<Option<OffsetDateTime>, ()>,
+        parked: Option<sigillr_index::ParkedKeyAnswer>,
+        provisional: Option<crate::binding::ProvisionalKey>,
+        confirms: std::sync::atomic::AtomicUsize,
+    }
+
+    impl StubLife {
+        fn new(confirm: Result<Option<OffsetDateTime>, ()>) -> StubLife {
+            StubLife {
+                confirm,
+                parked: None,
+                provisional: None,
+                confirms: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    fn lifecycle() -> LifecyclePolicy {
+        LifecyclePolicy {
+            legacy_binding_until: datetime!(2026-07-01 00:00 UTC),
+            binding_life_days: 395,
+            confirm_window_days: 60,
+            park_after_days: 365,
+            written: datetime!(2025-06-01 00:00 UTC),
+        }
+    }
+
+    #[async_trait]
+    impl BindingLife for StubLife {
+        fn policy(&self) -> Option<LifecyclePolicy> {
+            Some(lifecycle())
+        }
+        fn window(&self) -> time::Duration {
+            time::Duration::days(60)
+        }
+        async fn confirm(&self, _: &UserId, _: &Fingerprint) -> Result<Option<OffsetDateTime>, ()> {
+            self.confirms
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.confirm
+        }
+        async fn parked(
+            &self,
+            _: &Fingerprint,
+        ) -> Result<Option<sigillr_index::ParkedKeyAnswer>, ()> {
+            Ok(self.parked.clone())
+        }
+        async fn provisional(
+            &self,
+            _: &Fingerprint,
+        ) -> Result<Option<crate::binding::ProvisionalKey>, ()> {
+            Ok(self.provisional.clone())
+        }
+        async fn publish_provisional(&self, _: &Fingerprint) -> Result<(), ()> {
+            Err(())
+        }
+        async fn mark_used(&self, _: &UserId) {}
+    }
+
+    fn with_life(index: FakeIndex, now: OffsetDateTime, life: Arc<StubLife>) -> LoginCheck {
+        check(index, now).with_life(life)
+    }
+
+    /// FTR-022: a lapsed key whose record has expired, and whose presented certificate renews
+    /// it, answers `RenewalNeeded`, not a confirmation.
+    #[tokio::test]
+    async fn lapsed_and_expired_key_offers_renewal() {
+        let mut a = bound_answer("s1");
+        a.key.not_after = Some(datetime!(2026-02-01 00:00 UTC));
+        a.key.binding_until = Some(datetime!(2026-01-15 00:00 UTC));
+        let life = Arc::new(StubLife::new(Ok(Some(datetime!(2027-07-01 00:00 UTC)))));
+        let c = with_life(FakeIndex::Has(Box::new(a)), INSIDE, Arc::clone(&life));
+        let r = c.login(Some(&chain("s1")), None).await.unwrap_err();
+        assert!(matches!(r, Refusal::RenewalNeeded { .. }), "{r:?}");
+        assert_eq!(life.confirms.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// FTR-022: a due key whose confirmation fails still logs in (the next request tries again).
+    #[tokio::test]
+    async fn due_confirm_failure_lets_login_go_on() {
+        let mut a = answer("s1");
+        a.key.binding_until = Some(INSIDE + time::Duration::days(30));
+        let life = Arc::new(StubLife::new(Err(())));
+        let c = with_life(FakeIndex::Has(Box::new(a)), INSIDE, Arc::clone(&life));
+        let who = c.login(Some(&chain("s1")), None).await.expect("logs in");
+        assert!(
+            !who.notices
+                .iter()
+                .any(|n| matches!(n, LoginNotice::BindingConfirmed { .. }))
+        );
+        assert_eq!(life.confirms.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // A confirmation that writes adds its notice.
+        let mut a = answer("s1");
+        a.key.binding_until = Some(INSIDE + time::Duration::days(30));
+        let until = INSIDE + time::Duration::days(395);
+        let c = with_life(
+            FakeIndex::Has(Box::new(a)),
+            INSIDE,
+            Arc::new(StubLife::new(Ok(Some(until)))),
+        );
+        let who = c.login(Some(&chain("s1")), None).await.expect("logs in");
+        assert!(
+            who.notices
+                .contains(&LoginNotice::BindingConfirmed { until })
+        );
+        // Outside the window nothing is asked.
+        let mut a = answer("s1");
+        a.key.binding_until = Some(INSIDE + time::Duration::days(61));
+        let life = Arc::new(StubLife::new(Err(())));
+        let c = with_life(FakeIndex::Has(Box::new(a)), INSIDE, Arc::clone(&life));
+        assert!(c.login(Some(&chain("s1")), None).await.is_ok());
+        assert_eq!(life.confirms.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// FTR-022: a lapsed key whose confirmation fails is refused `Unavailable`; a refresh of a
+    /// lapsed key is refused `KeyLapsed` and never confirms.
+    #[tokio::test]
+    async fn lapsed_confirm_failure_refuses_unavailable() {
+        let since = INSIDE - time::Duration::days(1);
+        let mut a = answer("s1");
+        a.key.binding_until = Some(since);
+        let user = a.identity.record.user_id.clone();
+        let life = Arc::new(StubLife::new(Err(())));
+        let c = with_life(FakeIndex::Has(Box::new(a)), INSIDE, Arc::clone(&life));
+        assert_eq!(
+            c.login(Some(&chain("s1")), None).await,
+            Err(Refusal::Unavailable)
+        );
+        let r = c.recheck_key(&user, &fp("s1")).await.unwrap_err();
+        assert_eq!(r, Refusal::KeyLapsed { since });
+        assert_eq!(r.code(), "key_lapsed");
+        assert_eq!(r.key_status(), Some(KeyStatus::Lapsed));
+        assert_eq!(r.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(life.confirms.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// FTR-022: a key the index does not know answers `IdentityParked` or the provisional
+    /// `LoggedIn`, and `NotBound` when the binding life knows neither.
+    #[tokio::test]
+    async fn parked_and_provisional_keys_are_recognised_after_not_bound() {
+        let alice = UserId::from_registry("alice").unwrap();
+        let parked_at = datetime!(2026-05-01 00:00 UTC);
+        let a = answer("s1");
+        let mut parked = StubLife::new(Ok(None));
+        parked.parked = Some(sigillr_index::ParkedKeyAnswer {
+            key: sigillr_model::ParkedKey {
+                fingerprint: fp("s1"),
+                key_type: KeyType::X509,
+                usage: KeyUsage::Login,
+                algorithm: "ecdsa-p256".into(),
+                public_key: a.key.public_key.clone(),
+                not_before: a.key.not_before,
+                not_after: a.key.not_after,
+                binding_until: Some(parked_at),
+                issuer: Issuer::SelfSigned,
+                status: EffectiveKeyStatus::Lapsed,
+                revoked: None,
+            },
+            user_id: alice.clone(),
+            kind: Kind::Person,
+            proofing: Proofing::SelfAsserted,
+            parked_at,
+            status: EffectiveKeyStatus::Lapsed,
+            commit: a.commit,
+        });
+        let c = with_life(FakeIndex::Empty, INSIDE, Arc::new(parked));
+        let r = c.login(Some(&chain("s1")), None).await.unwrap_err();
+        assert_eq!(
+            r,
+            Refusal::IdentityParked {
+                since: parked_at,
+                last_status: EffectiveKeyStatus::Lapsed
+            }
+        );
+        assert_eq!(r.code(), "identity_parked");
+        assert_eq!(r.key_status(), Some(KeyStatus::Lapsed));
+
+        let mut prov = StubLife::new(Ok(None));
+        let (confirmable_at, expires_at) = (
+            INSIDE + time::Duration::hours(1),
+            INSIDE + time::Duration::days(7),
+        );
+        prov.provisional = Some(crate::binding::ProvisionalKey {
+            user_id: alice.clone(),
+            confirmable_at,
+            expires_at,
+            used: false,
+        });
+        let c = with_life(FakeIndex::Empty, INSIDE, Arc::new(prov));
+        let who = c
+            .login(Some(&chain("s1")), None)
+            .await
+            .expect("provisional");
+        assert_eq!(who.user_id, alice);
+        assert_eq!(
+            who.notices,
+            vec![LoginNotice::Provisional {
+                confirmable_at,
+                expires_at
+            }]
+        );
+        // Confirmable, but the publication fails: refused Unavailable.
+        let mut due = StubLife::new(Ok(None));
+        due.provisional = Some(crate::binding::ProvisionalKey {
+            user_id: alice,
+            confirmable_at: INSIDE,
+            expires_at,
+            used: false,
+        });
+        let c = with_life(FakeIndex::Empty, INSIDE, Arc::new(due));
+        assert_eq!(
+            c.login(Some(&chain("s1")), None).await,
+            Err(Refusal::Unavailable)
+        );
+
+        let c = with_life(FakeIndex::Empty, INSIDE, Arc::new(StubLife::new(Ok(None))));
+        assert_eq!(
+            c.login(Some(&chain("s1")), None).await,
+            Err(Refusal::NotBound)
+        );
     }
 }

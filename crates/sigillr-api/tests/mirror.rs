@@ -11,7 +11,7 @@ use http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde_json::Value;
-use sigillr_api::{ApiState, IndexSource, SnapshotSource, router};
+use sigillr_api::{ApiState, IndexSource, LookupSource, SnapshotSource, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{
     Bound, By, Fingerprint, FixedClock, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind,
@@ -77,6 +77,7 @@ fn register(reg: &Registry, id: &str, key: NewKey) -> Fingerprint {
             tags: Vec::new(),
             key,
             notice_version: None,
+            binding_until: None,
         },
         now(),
     )
@@ -117,6 +118,7 @@ fn ssh_key(t: OffsetDateTime) -> KeyRecord {
             at: t,
             op: sigillr_model::OpSeq::FIRST,
         },
+        binding_until: None,
         revoked: None,
         subkeys: Vec::new(),
     }
@@ -156,14 +158,26 @@ fn comparable(mut v: Value) -> Value {
 }
 
 /// R-2: the same registry commit served by the index and by the mirror's snapshot gives equal
-/// JSON for a key, an identity with a revoked key and a pending recovery, an SSH key and two
-/// not-found answers, except the mirror block. No key here is CA-issued, the one stated
+/// JSON for a key, an identity with a revoked key and a pending recovery, an identity with a
+/// pending disable and a retired profile, an SSH key and two not-found answers, except the mirror block. No key here is CA-issued, the one stated
 /// difference (a mirror answers its `ca_status` as `unknown`).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn mirror_answers_match_online_for_same_commit() {
     let tr = TempRegistry::new();
     let reg = tr.registry();
+    // FTR-022: the lifecycle policy gives every key without its own end the legacy one.
+    reg.write_lifecycle_policy(
+        &sigillr_model::LifecyclePolicy {
+            legacy_binding_until: now() + time::Duration::days(395),
+            binding_life_days: 395,
+            confirm_window_days: 60,
+            park_after_days: 365,
+            written: now(),
+        },
+        now(),
+    )
+    .expect("policy");
     let login = register(reg, "alice", new_key(Alg::P256, now()));
     let ssh = ssh_key(now());
     let ssh_fp = ssh.fingerprint;
@@ -189,7 +203,26 @@ async fn mirror_answers_match_online_for_same_commit() {
     reg.revoke_key(&uid("alice"), &second_fp, By::User, "user", None, now())
         .expect("revoke");
     pending_recovery(reg, "alice", new_key(Alg::P256, now()).fingerprint);
-    register(reg, "bob", new_key(Alg::P256, now()));
+    let bob_key = register(reg, "bob", new_key(Alg::P256, now()));
+    disabling_and_retired(reg, "bob", bob_key);
+    // FTR-022: a key with its own binding end, and a parked identity.
+    let carol_key = new_key(Alg::P256, now());
+    let carol = carol_key.fingerprint;
+    reg.register(
+        Register {
+            user_id: uid("carol"),
+            kind: Kind::Person,
+            pseudonym: None,
+            tags: Vec::new(),
+            key: carol_key,
+            notice_version: None,
+            binding_until: Some(now() + time::Duration::days(30)),
+        },
+        now(),
+    )
+    .expect("register carol");
+    let dave = register(reg, "dave", new_key(Alg::P256, now()));
+    park(reg, "dave");
 
     let db = TestDb::new();
     let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
@@ -214,6 +247,9 @@ async fn mirror_answers_match_online_for_same_commit() {
         format!("/v1/keys/ssh:{}", ssh_fp.hex()),
         "/v1/identities/alice".to_owned(),
         "/v1/identities/bob".to_owned(),
+        format!("/v1/keys/{carol}"),
+        format!("/v1/keys/{dave}"),
+        "/v1/identities/dave".to_owned(),
         format!("/v1/keys/{unknown}"),
         "/v1/identities/nobody".to_owned(),
     ] {
@@ -230,6 +266,98 @@ async fn mirror_answers_match_online_for_same_commit() {
     let (_, _, alice) = get(&mirror, "/v1/identities/alice").await;
     assert!(alice["identity"]["pending_recovery"].is_object(), "{alice}");
     assert_eq!(alice["keys"].as_array().map(Vec::len), Some(3), "{alice}");
+    let (_, _, c) = get(&mirror, &format!("/v1/keys/{carol}")).await;
+    assert!(c["binding_until"].is_string(), "{c}");
+    let (_, _, d) = get(&mirror, "/v1/identities/dave").await;
+    assert_eq!(d["identity"]["status"], "parked", "{d}");
+    let (_, _, bob) = get(&mirror, "/v1/identities/bob").await;
+    assert!(bob["identity"]["pending_disable"].is_object(), "{bob}");
+    assert_eq!(
+        bob["identity"]["profile_state"]["state"], "retired",
+        "{bob}"
+    );
+}
+
+/// FTR-022 T17 (supporting R-6): a parked identity's key keeps its public key and its end date,
+/// online and on a mirror, so a commit signed while the key was valid still verifies.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn parked_key_lookup_keeps_public_key() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let key = new_key(Alg::P256, now());
+    let (text, not_after) = (key.public_key.clone(), key.not_after);
+    assert!(!text.is_empty());
+    let fp = register(reg, "dave", key);
+    park(reg, "dave");
+
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let online = IndexSource::new(ix, reg.reader().clone(), Duration::from_secs(2));
+    let mirror = SnapshotSource::for_tests(
+        reg.reader().clone(),
+        FixedClock::new(now()),
+        UPSTREAM,
+        now(),
+    );
+    for (what, src) in [
+        ("online", &online as &dyn LookupSource),
+        ("mirror", &mirror as &dyn LookupSource),
+    ] {
+        let (answer, _) = src.parked_key(&fp).await.expect("parked key");
+        let k = answer.expect("the parked key is found").key;
+        assert_eq!(k.public_key, text, "{what}");
+        assert_eq!(k.not_after, not_after, "{what}");
+        assert_eq!(
+            k.status,
+            sigillr_model::EffectiveKeyStatus::Lapsed,
+            "{what}"
+        );
+    }
+    let (on, _) = online.parked_key(&fp).await.expect("online");
+    let (mi, _) = mirror.parked_key(&fp).await.expect("mirror");
+    assert_eq!(on.expect("online").key, mi.expect("mirror").key);
+}
+
+/// FEAT-036 and FEAT-039 on `id`: its profile retired (pseudonym and tags blanked, a `retire`
+/// op), then a disable requested (status `disabling`, a `disable_requested` op).
+fn disabling_and_retired(reg: &Registry, id: &str, key: Fingerprint) {
+    let t = now();
+    reg.commit(&uid(id), t, move |ed| {
+        let mut r = ed.identity().cloned().expect("identity");
+        r.pseudonym = None;
+        r.tags.clear();
+        ed.put_identity(r)?;
+        ed.push_op(
+            sigillr_index::profile::RETIRE,
+            By::User,
+            Some(key),
+            Mapping::new(),
+        )?;
+        Ok(())
+    })
+    .expect("retire");
+    reg.commit(&uid(id), t, move |ed| {
+        let mut r = ed.identity().cloned().expect("identity");
+        r.status = sigillr_model::IdentityStatus::Disabling;
+        ed.put_identity(r)?;
+        let detail = sigillr_index::disable::DisableRequested {
+            effective_at: t + time::Duration::hours(48),
+            notice: 1,
+        }
+        .to_detail();
+        ed.push_op(
+            sigillr_index::disable::DISABLE_REQUESTED,
+            By::User,
+            Some(key),
+            detail,
+        )?;
+        Ok(())
+    })
+    .expect("disable requested");
 }
 
 /// R-3: a mirror answer carries the commit, the sync time and its staleness: within 24 h of
@@ -302,4 +430,135 @@ async fn mirror_answer_names_its_instance() {
         assert_eq!(st, StatusCode::OK, "{path}: {body}");
         assert_eq!(body["instance"], TEST_ORIGIN, "{path}");
     }
+}
+
+/// FEAT-046 R-2: the same registry served by the index and by a mirror's snapshot gives the
+/// same memberships in the lookups, active organisations only, at the same commit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn mirror_memberships_match_online() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let alice = register(reg, "alice", new_key(Alg::P256, now()));
+    register(reg, "bob", new_key(Alg::P256, now()));
+    for org in ["acme", "gone"] {
+        reg.register(
+            Register {
+                user_id: uid(org),
+                kind: Kind::Organisation,
+                pseudonym: if org == "acme" {
+                    Some(Pseudonym::from_registry("Acme").expect("pseudonym"))
+                } else {
+                    None
+                },
+                tags: Vec::new(),
+                key: new_key(Alg::P256, now()),
+                notice_version: None,
+                binding_until: None,
+            },
+            now(),
+        )
+        .expect("register organisation");
+        let at = now();
+        reg.commit(&uid(org), at, move |e| {
+            let mut r = e.identity().expect("organisation").clone();
+            r.members = vec![uid("alice"), uid("bob")];
+            r.admins = vec![uid("bob")];
+            e.put_identity(r)?;
+            for m in ["alice", "bob"] {
+                let mut d = Mapping::new();
+                d.insert("member", m);
+                e.push_op(OpKind::new_static("member-add"), By::User, None, d)?;
+            }
+            Ok(())
+        })
+        .expect("members");
+    }
+    // One organisation is disabled: it reports nothing, online or on a mirror.
+    reg.commit(&uid("gone"), now(), |e| {
+        let mut r = e.identity().expect("gone").clone();
+        r.status = sigillr_model::IdentityStatus::Disabled;
+        e.put_identity(r)
+    })
+    .expect("disable");
+
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let online = router(ApiState::new(
+        Arc::new(IndexSource::new(
+            ix,
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let mirror = mirror_app(reg.reader(), FixedClock::new(now()), now());
+
+    for path in [
+        format!("/v1/keys/{alice}"),
+        "/v1/identities/alice".to_owned(),
+        "/v1/identities/bob".to_owned(),
+        "/v1/identities/acme".to_owned(),
+    ] {
+        let (st_on, _, on) = get(&online, &path).await;
+        let (st_mi, _, mi) = get(&mirror, &path).await;
+        assert_eq!((st_on, st_mi), (StatusCode::OK, StatusCode::OK), "{path}");
+        assert_eq!(on["memberships"], mi["memberships"], "{path}");
+        assert_eq!(on["registry_commit"], mi["registry_commit"], "{path}");
+    }
+    let (_, _, bob) = get(&mirror, "/v1/identities/bob").await;
+    let m = bob["memberships"].as_array().expect("memberships");
+    assert_eq!(m.len(), 1, "{bob}");
+    assert_eq!(m[0]["org_user_id"], "acme");
+    assert_eq!(m[0]["org_pseudonym"], "Acme");
+    assert_eq!(m[0]["admin"], true);
+    let (_, _, alice_id) = get(&online, "/v1/identities/alice").await;
+    assert_eq!(alice_id["memberships"][0]["admin"], false);
+    // The organisation routes are not lookups: a mirror does not serve them.
+    let (st, _, body) = get(&mirror, "/v1/identities/bob/memberships").await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "not_served_by_a_mirror");
+    let (st, _, body) = get(&mirror, "/v1/orgs/acme/members").await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "not_served_by_a_mirror");
+}
+
+/// FTR-022: parks `id` as the park job does, with its keys `lapsed`.
+fn park(reg: &Registry, id: &str) {
+    let t = now();
+    reg.commit(&uid(id), t, move |ed| {
+        let r = ed.identity().cloned().expect("identity");
+        let keys = ed
+            .keys()
+            .map(|k| sigillr_model::ParkedKey {
+                fingerprint: k.fingerprint,
+                key_type: k.key_type,
+                usage: k.usage,
+                algorithm: k.algorithm.clone(),
+                public_key: k.public_key.clone(),
+                not_before: k.not_before,
+                not_after: k.not_after,
+                binding_until: k.binding_until,
+                issuer: k.issuer.clone(),
+                status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                revoked: None,
+            })
+            .collect();
+        ed.park(sigillr_model::ParkedRecord {
+            user_id: r.user_id,
+            kind: r.kind,
+            proofing: r.proofing,
+            parked_at: t,
+            no_valid_key_since: t,
+            parked_from: ed.snapshot().commit,
+            last_op: sigillr_model::OpSeq::FIRST,
+            keys,
+        })
+        .map(|_| ())
+    })
+    .expect("park");
 }

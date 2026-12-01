@@ -21,14 +21,20 @@ async fn register_with_self_signed_cert_binds_key() {
     let server = TestServer::start().await;
     let s1 = server.client(Some("s1"));
 
+    let before = server.head();
     let res = s1
-        .post_json(
+        .post_json_raw(
             "/signup",
             support::with_ack(json!({"user_id": "alice-1", "pseudonym": "Alice"})),
         )
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
-    assert_eq!(res.json()["commit"], server.head().to_string());
+    // FTR-022: held provisional, nothing committed; the next login publishes it.
+    assert_eq!(res.json()["status"], "provisional");
+    assert!(res.json().get("commit").is_none());
+    assert_eq!(server.head(), before);
+    assert_eq!(s1.get("/me").await.status, 200);
+    assert_ne!(server.head(), before);
 
     // The head commit: identity.yaml, s1's key file and a bind operation.
     let user = UserId::from_registry("alice-1").expect("user id");

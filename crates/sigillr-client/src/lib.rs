@@ -91,7 +91,8 @@ pub use error::Error;
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
     CaStatus, Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus,
-    KeyType, KeyUsage, MatchedVia, MirrorFreshness, Problem, Proofing, Revoked, RevokedBy,
+    KeyType, KeyUsage, MatchedVia, Membership, MirrorFreshness, Problem, Proofing, Revoked,
+    RevokedBy,
 };
 
 /// A lookup client pinned to one instance. Cheap to clone; clones share one cache.

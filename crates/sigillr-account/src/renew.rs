@@ -52,6 +52,9 @@ pub enum RenewError {
     /// The registry could not be written.
     #[error("the registry failed: {0}")]
     Store(StoreError),
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    #[error("the identity is not published yet")]
+    NotPublished,
 }
 
 /// The published spelling of an issuer in the op detail: the CA's DN, or `self-signed`.
@@ -88,6 +91,7 @@ pub(crate) fn apply_renew(
     e: &mut Edit<'_>,
     offer: &RenewalOffer,
     detail: Mapping,
+    binding_life: time::Duration,
 ) -> Result<OpSeq, StoreError> {
     let fp = offer.fingerprint;
     let mut key = e.key(&fp).cloned().ok_or(StoreError::UnknownKey(fp))?;
@@ -103,6 +107,8 @@ pub(crate) fn apply_renew(
     let seq = e.push_op(OpKind::RENEW, By::User, Some(fp), detail)?;
     key.not_after = Some(offer.presented_not_after);
     key.issuer = offer.presented_issuer.clone();
+    // FTR-022: a renewal also renews the binding.
+    key.binding_until = Some(e.now() + binding_life);
     e.put_key(key)?;
     Ok(seq)
 }
@@ -200,8 +206,9 @@ async fn renew_locked(
     // 2. One commit through the publishing gate.
     let detail = renew_detail(&cand.offer, cand.checked.cert.not_before);
     let offer = cand.offer.clone();
+    let life = deps.cfg.lifecycle.binding_life;
     let committed = publish::publish(deps, PublishTarget::Existing(user.clone()), ack, move |e| {
-        apply_renew(e, &offer, detail).map(|_| ())
+        apply_renew(e, &offer, detail, life).map(|_| ())
     })
     .await;
     // 3. A concurrent renewal already did it; a revocation got there first.
@@ -218,6 +225,7 @@ async fn renew_locked(
         }
         Err(PublishError::Store(e)) => return Err(RenewError::Store(e)),
         Err(PublishError::NoticeRequired(n)) => return Err(RenewError::NoticeRequired(n)),
+        Err(PublishError::NotPublished) => return Err(RenewError::NotPublished),
     };
 
     // 4. Audit, once per committed renewal.
@@ -307,7 +315,7 @@ mod tests {
         // The edit: the renew op, then the record with the new end and issuer.
         reg.registry()
             .commit(&user, NOW, |e| {
-                let seq = apply_renew(e, &changed, d2.clone())?;
+                let seq = apply_renew(e, &changed, d2.clone(), time::Duration::days(395))?;
                 let op = e.ops().last().expect("op");
                 assert_eq!(op.seq, seq);
                 assert_eq!(op.op, OpKind::RENEW);
@@ -318,6 +326,7 @@ mod tests {
                 assert_eq!(key.not_after, Some(changed.presented_not_after));
                 assert_eq!(key.issuer, ca);
                 assert_eq!(key.not_before, not_before, "not_before is kept");
+                assert_eq!(key.binding_until, Some(NOW + time::Duration::days(395)));
                 Ok(())
             })
             .expect("renew commit");
@@ -325,7 +334,7 @@ mod tests {
         // Again at head: the record is current, NotLater, nothing written.
         let head = reg.registry().head();
         let again = reg.registry().commit(&user, NOW, |e| {
-            apply_renew(e, &changed, d2.clone()).map(|_| ())
+            apply_renew(e, &changed, d2.clone(), time::Duration::days(395)).map(|_| ())
         });
         assert!(matches!(again, Err(StoreError::NotLater)));
         assert_eq!(reg.registry().head(), head);

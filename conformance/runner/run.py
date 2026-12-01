@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 
 MAX_QUERY, MAX_BODY, MAX_RETRY_AFTER, DEFAULT_CAP = 200, 1024 * 1024, 2, 60
 COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-KNOWN = {"active", "not_yet_valid", "expired", "revoked", "unknown", "suspended"}
+KNOWN = {"active", "not_yet_valid", "expired", "revoked", "unknown", "suspended", "lapsed", "provisional"}
 KEY_TYPES = {"x509", "ssh", "openpgp"}
 
 
@@ -132,13 +132,16 @@ def status_at(key, t):
     s = key["status"]
     if s not in KNOWN:
         return "other"
-    if s in ("unknown", "suspended"):
+    if s in ("unknown", "suspended", "provisional"):
         return s
     revoked, not_after = key.get("revoked"), key.get("not_after")
     if revoked and when(revoked["at"]) <= t:
         return "revoked"
     if not_after and when(not_after) <= t:
         return "expired"
+    binding_until = key.get("binding_until")
+    if binding_until and when(binding_until) <= t:
+        return "lapsed"
     if t < when(key["not_before"]):
         return "not_yet_valid"
     return "active"

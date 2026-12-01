@@ -7,9 +7,13 @@ use tonic::{Request, Response, Status};
 
 use crate::ApiState;
 use crate::answer::{
-    Identity, IdentityLookup, Issuer, Key, KeyLookup, MirrorFreshness, Problem, Revocation,
+    Identity, IdentityLookup, Issuer, Key, KeyLookup, Member, MembersPage, Membership, Memberships,
+    MirrorFreshness, Problem, Revocation,
 };
+use crate::directory::{self, EntryPage, TagCounts};
 use crate::lookup::{lookup_identity, lookup_key};
+use crate::orgs;
+use crate::ratelimit::{Class, ClientAddr, Key as LimitKey, Verdict};
 
 /// The messages and service generated from `proto/sigillr/lookup/v1/lookup.proto`.
 #[allow(
@@ -52,6 +56,59 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         Ok(Response::new(identity_lookup(i)))
     }
 
+    async fn list_members(
+        &self,
+        req: Request<pb::ListMembersRequest>,
+    ) -> Result<Response<pb::MembersPage>, Status> {
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (page, _) = orgs::members(&self.state, &r.org, r.after.as_deref(), limit.as_deref())
+            .await
+            .map_err(status)?;
+        Ok(Response::new(members_page(page)))
+    }
+
+    async fn get_memberships(
+        &self,
+        req: Request<pb::GetMembershipsRequest>,
+    ) -> Result<Response<pb::Memberships>, Status> {
+        let (m, _) = orgs::memberships(&self.state, &req.get_ref().user_id)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(memberships(m)))
+    }
+
+    async fn list_tags(
+        &self,
+        req: Request<pb::ListTagsRequest>,
+    ) -> Result<Response<pb::TagCounts>, Status> {
+        self.directory_limit(&req)?;
+        let limit = req.get_ref().limit.map(|n| n.to_string());
+        let (t, _) = directory::tags(&self.state, limit.as_deref())
+            .await
+            .map_err(status)?;
+        Ok(Response::new(tag_counts(t)))
+    }
+
+    async fn list_by_tag(
+        &self,
+        req: Request<pb::ListByTagRequest>,
+    ) -> Result<Response<pb::EntryPage>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (p, _) = directory::by_tag(
+            &self.state,
+            &r.tag,
+            r.kind.as_deref(),
+            r.after.as_deref(),
+            limit.as_deref(),
+        )
+        .await
+        .map_err(status)?;
+        Ok(Response::new(entry_page(p)))
+    }
+
     async fn resolve_sigstore(
         &self,
         req: Request<pb::ResolveSigstoreRequest>,
@@ -69,6 +126,51 @@ impl pb::lookup_server::Lookup for GrpcLookup {
             registry_commit: r.registry_commit,
         }))
     }
+
+    async fn search(
+        &self,
+        req: Request<pb::SearchRequest>,
+    ) -> Result<Response<pb::EntryPage>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (p, _) = directory::search(
+            &self.state,
+            Some(&r.q),
+            r.kind.as_deref(),
+            r.after.as_deref(),
+            limit.as_deref(),
+        )
+        .await
+        .map_err(status)?;
+        Ok(Response::new(entry_page(p)))
+    }
+}
+
+impl GrpcLookup {
+    /// Counts the call under the directory's rate limit, keyed on the client address the
+    /// listener put in the request (`0.0.0.0` without one), as the HTTP layer does; a refusal
+    /// is `RESOURCE_EXHAUSTED` with the `rate_limited` code.
+    fn directory_limit<T>(&self, req: &Request<T>) -> Result<(), Status> {
+        let ip = req
+            .extensions()
+            .get::<ClientAddr>()
+            .map_or(std::net::IpAddr::from([0, 0, 0, 0]), |c| c.0);
+        match self
+            .state
+            .limiter
+            .check(Class::Directory, &LimitKey::Client(ip))
+        {
+            Verdict::Allow => Ok(()),
+            Verdict::Refuse { retry_after } => {
+                let secs = retry_after
+                    .as_secs()
+                    .saturating_add(u64::from(retry_after.subsec_nanos() > 0))
+                    .max(1);
+                Err(status(Problem::rate_limited(secs)))
+            }
+        }
+    }
 }
 
 /// The gRPC routes, for [`crate::router`] to merge.
@@ -82,6 +184,8 @@ fn status(p: Problem) -> Status {
     let code = match p.status {
         400 => tonic::Code::InvalidArgument,
         404 => tonic::Code::NotFound,
+        409 => tonic::Code::FailedPrecondition,
+        429 => tonic::Code::ResourceExhausted,
         413 => tonic::Code::ResourceExhausted,
         422 => tonic::Code::InvalidArgument,
         501 => tonic::Code::Unimplemented,
@@ -124,6 +228,15 @@ fn identity(i: Identity) -> pb::Identity {
             requested_at: Some(ts(p.requested_at)),
             effective_after: Some(ts(p.effective_after)),
         }),
+        pending_disable: i.pending_disable.map(|p| pb::PendingDisable {
+            requested_at: Some(ts(p.requested_at)),
+            effective_at: Some(ts(p.effective_at)),
+        }),
+        profile_state: Some(pb::ProfileState {
+            state: word(&i.profile_state.state),
+            retired_at: i.profile_state.retired_at.map(ts),
+        }),
+        parked_since: i.parked_since.map(ts),
     }
 }
 
@@ -156,6 +269,7 @@ fn key(k: Key) -> pb::Key {
         issuer: Some(issuer(k.issuer)),
         ca_status: k.ca_status.map(|c| word(&c)),
         ca_checked_at: k.ca_checked_at.map(ts),
+        binding_until: k.binding_until.map(ts),
     }
 }
 
@@ -180,6 +294,8 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         cache_max_age_seconds: k.cache_max_age,
         instance: k.instance,
         mirror: k.mirror.map(mirror),
+        memberships: k.memberships.into_iter().map(membership).collect(),
+        binding_until: k.binding_until.map(ts),
     }
 }
 
@@ -192,6 +308,39 @@ fn identity_lookup(i: IdentityLookup) -> pb::IdentityLookup {
         cache_max_age_seconds: i.cache_max_age,
         instance: i.instance,
         mirror: i.mirror.map(mirror),
+        memberships: i.memberships.into_iter().map(membership).collect(),
+    }
+}
+
+fn membership(m: Membership) -> pb::Membership {
+    pb::Membership {
+        org_user_id: m.org_user_id,
+        org_pseudonym: m.org_pseudonym,
+        since: Some(ts(m.since)),
+        admin: m.admin,
+    }
+}
+
+fn member(m: Member) -> pb::Member {
+    pb::Member {
+        user_id: m.user_id,
+        since: Some(ts(m.since)),
+        admin: m.admin,
+    }
+}
+
+fn members_page(p: MembersPage) -> pb::MembersPage {
+    pb::MembersPage {
+        members: p.members.into_iter().map(member).collect(),
+        next: p.next,
+        registry_commit: p.registry_commit,
+    }
+}
+
+fn memberships(m: Memberships) -> pb::Memberships {
+    pb::Memberships {
+        memberships: m.memberships.into_iter().map(membership).collect(),
+        registry_commit: m.registry_commit,
     }
 }
 
@@ -201,5 +350,38 @@ fn mirror(m: MirrorFreshness) -> pb::MirrorFreshness {
         synced_at: Some(ts(m.synced_at)),
         stale: m.stale,
         stale_after_seconds: m.stale_after_seconds,
+    }
+}
+
+fn tag_counts(t: TagCounts) -> pb::TagCounts {
+    pb::TagCounts {
+        tags: t
+            .tags
+            .into_iter()
+            .map(|c| pb::TagCount {
+                tag: c.tag,
+                count: c.count,
+            })
+            .collect(),
+        registry_commit: t.registry_commit,
+    }
+}
+
+fn entry_page(p: EntryPage) -> pb::EntryPage {
+    pb::EntryPage {
+        items: p
+            .items
+            .into_iter()
+            .map(|e| pb::Entry {
+                user_id: e.user_id,
+                pseudonym: e.pseudonym,
+                kind: word(&e.kind),
+                tags: e.tags,
+                proofing: word(&e.proofing),
+                icon: e.icon,
+            })
+            .collect(),
+        next: p.next,
+        registry_commit: p.registry_commit,
     }
 }

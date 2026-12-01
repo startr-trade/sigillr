@@ -32,8 +32,12 @@ Version 1 had only the first paragraph. Version 2 added the second, about your c
 - **Before your next publication after the notice changes.** If you acknowledged an earlier
   version, for example before you add a key, you are asked to acknowledge the current one first.
 
+Beside the notice, the sign-up page and the account page show one more line: a key stays bound for
+about 13 months after you last log in with it, so log in with it at least once a year. A login
+that confirms a key publishes the time of that login and the key it used.
+
 A program reads the notice from `GET /notice/permanence`. The answer holds the notice's `name`,
-`version`, `sha256`, `text` and `line` (the short form). The program sends the `version` and the
+`version`, `sha256`, `text`, `line` (the short form) and `binding_line`. The program sends the `version` and the
 `sha256` back with the request, so Sigillr knows which text you saw.
 
 ## What is recorded

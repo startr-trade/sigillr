@@ -1,0 +1,1 @@
+A key stays bound for about 13 months after you last log in with it. Log in with it at least once a year, or it lapses; after a year with no valid key your identity is parked.

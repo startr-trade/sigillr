@@ -66,6 +66,7 @@ COPY --chmod=0755 --from=bin /out/sigillr /sigillr
 COPY --from=bin /out/lib/ /lib/
 COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
+COPY crates/sigillr-account/data/PLACES-NOTICE.txt /usr/share/doc/sigillr/places/
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/sigillr"]

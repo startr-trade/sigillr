@@ -15,6 +15,7 @@
 <dt class="font-semibold text-heading">Status</dt><dd>{{ identity.status }}</dd>
 </dl>
 {% if let Some(d) = identity.recovery_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending recovery">{{ crate::ui::ICON_WARN|safe }}<p>A key recovery is pending and takes effect after {{ d }}.</p></div>{% endif %}
+{% include "partials/membership_badges.html" %}
 <p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ read.commit }}</code> on {{ read.checked_at }}. This page may be up to {{ read.max_age }} seconds old.</p>
 <p class="mt-2"><a class="ui-link" href="{{ read.json }}">The same answer as JSON</a> · <a class="ui-link" href="/">Look up another</a></p>
 <p class="mt-2 text-sm" data-report-link><a class="ui-link" href="{{ nav.cert }}/report?target={{ identity.user_id }}">Report impersonation</a></p>

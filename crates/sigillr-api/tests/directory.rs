@@ -1,0 +1,353 @@
+//! The directory against PostgreSQL (FEAT-047 T5, R-1): the three rpcs answer as the REST
+//! routes do, with the same codes, and count against the directory's rate limit. Run with
+//! `make test-pg`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use secrecy::SecretString;
+use serde_json::Value;
+use sigillr_api::grpc::pb;
+use sigillr_api::grpc::pb::lookup_client::LookupClient;
+use sigillr_api::ratelimit::{Class, Limit, RateLimitConfig, RateLimiter, SystemMonotonic};
+use sigillr_api::{ApiState, router};
+use sigillr_index::{Index, IndexConfig};
+use sigillr_model::{FixedClock, Kind, Pseudonym, UserId};
+use sigillr_store::Register;
+use sigillr_telemetry::Metrics;
+use sigillr_testkit::TempRegistry;
+use sigillr_testkit::keys::{Alg, new_key};
+use sigillr_testkit::pg::TestDb;
+use time::OffsetDateTime;
+use tower::ServiceExt;
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole seconds")
+}
+
+fn uid(s: &str) -> UserId {
+    UserId::from_registry(s).expect("a user_id")
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
+    let r = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    let status = r.status();
+    let bytes = r.into_body().collect().await.expect("body").to_bytes();
+    (status, serde_json::from_slice(&bytes).expect("a JSON body"))
+}
+
+fn pb_page(p: &pb::EntryPage) -> Value {
+    serde_json::json!({
+        "items": p.items.iter().map(|e| {
+            let mut v = serde_json::json!({
+                "user_id": e.user_id, "kind": e.kind, "tags": e.tags,
+                "proofing": e.proofing, "icon": e.icon,
+            });
+            if let Some(p) = &e.pseudonym {
+                v["pseudonym"] = Value::String(p.clone());
+            }
+            v
+        }).collect::<Vec<_>>(),
+        "next": p.next,
+        "registry_commit": p.registry_commit,
+    })
+}
+
+fn pb_tags(t: &pb::TagCounts) -> Value {
+    serde_json::json!({
+        "tags": t.tags.iter().map(|c| serde_json::json!({"tag": c.tag, "count": c.count}))
+            .collect::<Vec<_>>(),
+        "registry_commit": t.registry_commit,
+    })
+}
+
+fn code_of(s: &tonic::Status) -> &str {
+    s.metadata()
+        .get("sigillr-code")
+        .expect("sigillr-code")
+        .to_str()
+        .expect("ascii")
+}
+
+/// A limiter that limits the directory only, at `max` a minute.
+fn directory_limiter(max: u32) -> Arc<RateLimiter> {
+    let mut limits = HashMap::new();
+    limits.insert(
+        Class::Directory,
+        Limit {
+            max,
+            window: Duration::from_secs(60),
+        },
+    );
+    Arc::new(RateLimiter::new(
+        RateLimitConfig {
+            limits,
+            v4_prefix: 32,
+            v6_prefix: 64,
+            max_entries: 1000,
+        },
+        Arc::new(SystemMonotonic),
+        Metrics::noop(),
+    ))
+}
+
+/// R-1: ListTags, ListByTag and Search answer as their REST routes, errors included; an rpc
+/// after the directory's budget is `RESOURCE_EXHAUSTED` with `rate_limited`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn grpc_directory_matches_rest() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    for (id, kind, name, tags) in [
+        ("acme", Kind::Organisation, "Acme Labs", vec!["rust", "C#"]),
+        (
+            "alice",
+            Kind::Person,
+            "Alice Liddell",
+            vec!["Rust", "geo:IN"],
+        ),
+        ("bob", Kind::Person, "Bob Alder", vec!["rust"]),
+    ] {
+        let c = reg
+            .register(
+                Register {
+                    user_id: uid(id),
+                    kind,
+                    pseudonym: Some(Pseudonym::from_registry(name).expect("pseudonym")),
+                    tags: tags.into_iter().map(str::to_owned).collect(),
+                    key: new_key(Alg::P256, now()),
+                    notice_version: None,
+                    binding_until: None,
+                },
+                now(),
+            )
+            .expect("register");
+        ix.apply(reg.reader(), c.commit).await.expect("apply");
+    }
+    let state = ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    );
+    let app = router(state.clone());
+    let mut client = LookupClient::new(app.clone());
+
+    // ListTags.
+    let (st, rest) = get(&app, "/v1/directory/tags").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    assert_eq!(
+        rest["tags"][0],
+        serde_json::json!({"tag": "rust", "count": 3})
+    );
+    let grpc = client
+        .list_tags(pb::ListTagsRequest { limit: None })
+        .await
+        .expect("list_tags")
+        .into_inner();
+    assert_eq!(pb_tags(&grpc), rest);
+    let (_, rest) = get(&app, "/v1/directory/tags?limit=1").await;
+    let grpc = client
+        .list_tags(pb::ListTagsRequest { limit: Some(1) })
+        .await
+        .expect("list_tags 1")
+        .into_inner();
+    assert_eq!(pb_tags(&grpc), rest);
+
+    // ListByTag, with a kind and paging.
+    for (kind, after, limit) in [
+        (None, None, None),
+        (Some("person"), None, None),
+        (None, None, Some(1)),
+    ] {
+        let mut q = Vec::new();
+        if let Some(k) = kind {
+            q.push(format!("kind={k}"));
+        }
+        if let Some(l) = limit {
+            q.push(format!("limit={l}"));
+        }
+        let (st, rest) = get(&app, &format!("/v1/directory/tags/Rust?{}", q.join("&"))).await;
+        assert_eq!(st, StatusCode::OK, "{rest}");
+        let grpc = client
+            .list_by_tag(pb::ListByTagRequest {
+                tag: "Rust".into(),
+                kind: kind.map(str::to_owned),
+                after: after.map(str::to_owned),
+                limit,
+            })
+            .await
+            .expect("list_by_tag")
+            .into_inner();
+        assert_eq!(pb_page(&grpc), rest);
+    }
+    let (_, first) = get(&app, "/v1/directory/tags/rust?limit=1").await;
+    let next = first["next"].as_str().expect("a cursor").to_owned();
+    let (_, rest) = get(
+        &app,
+        &format!("/v1/directory/tags/rust?limit=1&after={next}"),
+    )
+    .await;
+    assert_eq!(rest["items"][0]["user_id"], "alice");
+    let grpc = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: "rust".into(),
+            kind: None,
+            after: Some(next),
+            limit: Some(1),
+        })
+        .await
+        .expect("page 2")
+        .into_inner();
+    assert_eq!(pb_page(&grpc), rest);
+    // The C# tag through a percent-encoded path segment.
+    let (st, rest) = get(&app, "/v1/directory/tags/c%23").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    assert_eq!(rest["items"][0]["user_id"], "acme");
+    assert_eq!(rest["items"][0]["icon"], "/icons/v1/acme.svg");
+
+    // Search.
+    let (st, rest) = get(&app, "/v1/directory/search?q=al").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    assert_eq!(rest["items"].as_array().expect("items").len(), 2, "{rest}");
+    let grpc = client
+        .search(pb::SearchRequest {
+            q: "al".into(),
+            kind: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect("search")
+        .into_inner();
+    assert_eq!(pb_page(&grpc), rest);
+
+    // Errors: the same code in REST and gRPC.
+    let cases: [(&str, pb::SearchRequest, &str); 3] = [
+        (
+            "/v1/directory/search?q=a+b",
+            pb::SearchRequest {
+                q: "a b".into(),
+                kind: None,
+                after: None,
+                limit: None,
+            },
+            "query_too_short",
+        ),
+        (
+            "/v1/directory/search?q=al&kind=robot",
+            pb::SearchRequest {
+                q: "al".into(),
+                kind: Some("robot".into()),
+                after: None,
+                limit: None,
+            },
+            "bad_kind",
+        ),
+        (
+            "/v1/directory/search?q=al&after=!!",
+            pb::SearchRequest {
+                q: "al".into(),
+                kind: None,
+                after: Some("!!".into()),
+                limit: None,
+            },
+            "bad_cursor",
+        ),
+    ];
+    for (uri, req, code) in cases {
+        let (st, rest) = get(&app, uri).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(rest["code"], code);
+        let e = client.search(req).await.expect_err(code);
+        assert_eq!(e.code(), tonic::Code::InvalidArgument);
+        assert_eq!(code_of(&e), code);
+    }
+    let (st, rest) = get(&app, "/v1/directory/tags/%20").await;
+    assert_eq!(
+        (st, rest["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_tag"))
+    );
+    let e = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: " ".into(),
+            kind: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect_err("invalid_tag");
+    assert_eq!(code_of(&e), "invalid_tag");
+    let e = client
+        .list_tags(pb::ListTagsRequest { limit: Some(0) })
+        .await
+        .expect_err("bad_limit");
+    assert_eq!(code_of(&e), "bad_limit");
+
+    // A mirror has no index: the routes and the rpcs are not served there.
+    let mirror = router(ApiState::new(
+        Arc::new(sigillr_api::SnapshotSource::for_tests(
+            reg.reader().clone(),
+            FixedClock::new(now()),
+            "https://upstream.example/registry.git",
+            now(),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    for uri in [
+        "/v1/directory/tags",
+        "/v1/directory/tags/rust",
+        "/v1/directory/search?q=al",
+    ] {
+        let (st, body) = get(&mirror, uri).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(body["code"], "not_served_by_a_mirror");
+    }
+    let e = LookupClient::new(mirror)
+        .list_tags(pb::ListTagsRequest { limit: None })
+        .await
+        .expect_err("mirror");
+    assert_eq!(e.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(code_of(&e), "not_served_by_a_mirror");
+
+    // The rpcs count against the directory's limit: two allowed, the third refused.
+    let limited = router(state.with_limiter(directory_limiter(2)));
+    let mut client = LookupClient::new(limited);
+    for _ in 0..2 {
+        client
+            .list_tags(pb::ListTagsRequest { limit: None })
+            .await
+            .expect("within the budget");
+    }
+    let e = client
+        .search(pb::SearchRequest {
+            q: "al".into(),
+            kind: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect_err("over the budget");
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted);
+    assert_eq!(code_of(&e), "rate_limited");
+}

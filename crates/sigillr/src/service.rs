@@ -343,6 +343,12 @@ impl Service {
         registry.set_metrics(metrics.clone());
         let registry = Arc::new(registry);
 
+        // 4b. the lifecycle policy (FTR-022), once, on a registry without it: every key bound
+        // before it gets the same first confirmation date. Under the private store's advisory
+        // lock, so two replicas starting at once write it once. Before the index, so the index
+        // (whose schema changed with it) is built with the policy.
+        write_lifecycle_policy(&config, &private, &registry, clock.now()).await?;
+
         // 5. the index at the head
         progress.enter(sigillr_telemetry::StartPhase::Index);
         let state = index
@@ -515,6 +521,13 @@ impl Service {
                     finaliser_interval: config.recovery.finaliser_interval,
                     max_failures_per_day: config.recovery.max_failures_per_day,
                 },
+                disable: sigillr_account::disable::DisableConfig {
+                    finaliser_interval: config.disable.finaliser_interval,
+                    logout_wait: time::Duration::try_from(config.disable.logout_wait)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_LOGOUT_WAIT),
+                    cooldown: time::Duration::try_from(config.disable.cooldown)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_COOLDOWN),
+                },
                 renewal: sigillr_account::RenewalConfig {
                     pending_ttl: time::Duration::seconds(i64::from(
                         config.second_factor.renew_pending_ttl_secs,
@@ -524,6 +537,8 @@ impl Service {
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
                 signing_keys: signing_keys_config(&config.web, &config.public_origin),
                 moderation: config.moderation.clone(),
+                orgs: config.orgs.clone(),
+                lifecycle: config.lifecycle.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -914,4 +929,38 @@ fn passkey_config(
         rp_id: url.host_str().unwrap_or_default().to_owned(),
         origin: url.origin().ascii_serialization(),
     }
+}
+
+/// Commits `.sigillr/lifecycle.yaml` if the registry has none (FTR-022): `legacy_binding_until`
+/// is `now` plus the binding life. A failure refuses the start: statuses cannot be computed
+/// without it.
+async fn write_lifecycle_policy(
+    config: &Config,
+    private: &PrivateStore,
+    registry: &Arc<Registry>,
+    now: time::OffsetDateTime,
+) -> Result<(), StartError> {
+    let cfg = &config.lifecycle;
+    let days = |d: time::Duration| u32::try_from(d.whole_days()).unwrap_or(u32::MAX);
+    let policy = sigillr_model::LifecyclePolicy {
+        legacy_binding_until: now + cfg.binding_life,
+        binding_life_days: days(cfg.binding_life),
+        confirm_window_days: days(cfg.confirm_window),
+        park_after_days: days(cfg.park_after),
+        written: now,
+    };
+    let reg = Arc::clone(registry);
+    let written = private
+        .with_advisory_lock("lifecycle-policy", || async move {
+            tokio::task::spawn_blocking(move || reg.write_lifecycle_policy(&policy, now))
+                .await
+                .unwrap_or_else(|e| rethrow(e))
+        })
+        .await
+        .map_err(StartError::Private)?
+        .map_err(StartError::Registry)?;
+    if let Some(c) = written {
+        tracing::info!(commit = %c.commit, "lifecycle policy written");
+    }
+    Ok(())
 }

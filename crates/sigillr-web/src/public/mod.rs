@@ -7,6 +7,8 @@
 //! Nothing here logs what was looked up: the handlers log nothing, and the request span holds
 //! the route template only.
 
+pub(crate) mod directory;
+pub(crate) mod orgs;
 pub(crate) mod view;
 
 use askama::Template;
@@ -26,7 +28,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::Origins;
 use crate::pages::page;
-use view::{IdentityFacts, KeyCard, ReadAt, commit_prefix, short_fingerprint};
+use view::{IdentityFacts, KeyCard, MembershipBadge, ReadAt, commit_prefix, short_fingerprint};
 
 /// The project's guide: the same for every instance.
 pub const GUIDE_URL: &str = "https://sigillr.startr.trade";
@@ -45,12 +47,23 @@ pub struct PublicState {
 
 /// The public pages' routes, with the trace layer (route template only) and [`public_headers`].
 pub fn public_page_routes(state: PublicState) -> Router {
+    // FEAT-047: the directory's pages, behind the directory's rate limit (the icons are not).
+    let directory_pages = Router::new()
+        .route("/directory", get(directory::directory))
+        .route("/tags/{tag}", get(directory::tag))
+        .route("/search", get(directory::search_page))
+        .layer(sigillr_api::ratelimit::layer(
+            state.api.limiter.clone(),
+            sigillr_api::ratelimit::Class::Directory,
+        ));
     Router::new()
         .route("/", get(home))
         .route("/lookup", get(lookup))
         .route("/id/{user_id}", get(identity))
         .route("/key/{fingerprint}", get(key))
+        .route("/o/{org}", get(orgs::org))
         .route("/assets/{name}", get(asset))
+        .merge(directory_pages)
         .layer(middleware::from_fn(public_headers))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
@@ -117,6 +130,8 @@ pub(crate) struct IdentityPage {
     pub(crate) identity: IdentityFacts,
     pub(crate) keys: Vec<KeyCard>,
     pub(crate) read: ReadAt,
+    /// The organisations the identity is a member of (FEAT-046).
+    pub(crate) memberships: Vec<MembershipBadge>,
 }
 
 #[derive(Template)]
@@ -127,6 +142,8 @@ pub(crate) struct KeyPage {
     pub(crate) key: KeyCard,
     pub(crate) identity: IdentityFacts,
     pub(crate) read: ReadAt,
+    /// The organisations the key's identity is a member of (FEAT-046).
+    pub(crate) memberships: Vec<MembershipBadge>,
 }
 
 #[derive(Template)]
@@ -240,6 +257,11 @@ async fn identity(
                 identity: IdentityFacts::from_identity(&a.identity),
                 keys: a.keys.iter().map(KeyCard::from_key).collect(),
                 read: ReadAt::of_identity(&a),
+                memberships: a
+                    .memberships
+                    .iter()
+                    .map(MembershipBadge::from_membership)
+                    .collect(),
             };
             found(&p, n, &a.registry_commit)
         }
@@ -260,6 +282,11 @@ async fn key(State(s): State<PublicState>, fp: Result<Path<String>, PathRejectio
                 key: KeyCard::from_lookup(&a),
                 identity: IdentityFacts::from_identity(&a.identity),
                 read: ReadAt::of_key(&a),
+                memberships: a
+                    .memberships
+                    .iter()
+                    .map(MembershipBadge::from_membership)
+                    .collect(),
             };
             found(&p, n, &a.registry_commit)
         }
@@ -268,7 +295,7 @@ async fn key(State(s): State<PublicState>, fp: Result<Path<String>, PathRejectio
 }
 
 /// A found answer's page, with the JSON answer's headers.
-fn found(t: &impl Template, max_age: u32, commit: &str) -> Response {
+pub(crate) fn found(t: &impl Template, max_age: u32, commit: &str) -> Response {
     let mut r = page(StatusCode::OK, t);
     if r.status() == StatusCode::OK {
         answer_headers(r.headers_mut(), max_age, Some(commit));
@@ -278,7 +305,7 @@ fn found(t: &impl Template, max_age: u32, commit: &str) -> Response {
 
 /// The page for a lookup's problem: 404 not found (with the problem's lifetime and commit), 400
 /// refused, and 503 unavailable for anything else.
-fn problem(s: &PublicState, for_key: bool, q: &str, p: Problem) -> Response {
+pub(crate) fn problem(s: &PublicState, for_key: bool, q: &str, p: Problem) -> Response {
     match p.status {
         404 => {
             let mut r = page(
@@ -316,7 +343,7 @@ fn problem(s: &PublicState, for_key: bool, q: &str, p: Problem) -> Response {
 }
 
 /// The 400 page: not something the registry can hold, never stored.
-fn refused(s: &PublicState, for_key: bool, detail: String) -> Response {
+pub(crate) fn refused(s: &PublicState, for_key: bool, detail: String) -> Response {
     let mut r = page(
         StatusCode::BAD_REQUEST,
         &RefusedPage {
@@ -441,6 +468,7 @@ mod tests {
             not_before: time::macros::datetime!(2026-01-01 00:00 UTC),
             not_after: Some(time::macros::datetime!(2027-01-01 00:00 UTC)),
             revoked: None,
+            binding_until: None,
             issuer: Issuer::SelfSigned(SelfSigned::SelfSigned),
             ca_status: None,
             ca_checked_at: None,
@@ -456,6 +484,9 @@ mod tests {
             proofing: Proofing::SelfAsserted,
             status: IdentityStatus::Active,
             pending_recovery: None,
+            pending_disable: None,
+            profile_state: sigillr_api::answer::IdentityProfileState::from_retired_at(None),
+            parked_since: None,
         })
     }
 
@@ -479,6 +510,7 @@ mod tests {
             identity: sample_identity(),
             keys: vec![KeyCard::from_key(&sample_key())],
             read: sample_read(),
+            memberships: vec![],
         }
         .render()
         .unwrap();
@@ -488,6 +520,7 @@ mod tests {
             key: KeyCard::from_key(&sample_key()),
             identity: sample_identity(),
             read: sample_read(),
+            memberships: vec![],
         }
         .render()
         .unwrap();
@@ -507,6 +540,7 @@ mod tests {
                 identity: sample_identity(),
                 keys: vec![KeyCard::from_key(&sample_key())],
                 read: sample_read(),
+                memberships: vec![],
             }
             .render()
             .unwrap(),
@@ -516,6 +550,7 @@ mod tests {
                 key: KeyCard::from_key(&sample_key()),
                 identity: sample_identity(),
                 read: sample_read(),
+                memberships: vec![],
             }
             .render()
             .unwrap(),

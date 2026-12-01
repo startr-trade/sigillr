@@ -342,6 +342,9 @@ async fn refused(
             .await;
         }
         RecoveryError::Refused(r) => return refusal_response(&r, false),
+        RecoveryError::NotPublished => {
+            return crate::pages::lifecycle::identity_provisional(false);
+        }
         RecoveryError::AlreadyBound => return see_other("/me"),
         RecoveryError::NoSuchIdentity => (
             StatusCode::NOT_FOUND,

@@ -1,0 +1,16 @@
+places.txt: names of populated places
+
+places.txt is derived from the GeoNames geographical database (https://www.geonames.org/),
+file cities15000.zip of https://download.geonames.org/export/dump/, by GeoNames, the extract
+dated and downloaded 2026-12-01.
+
+It is licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+The data is provided by GeoNames "as is", without warranty or any representation of accuracy,
+timeliness or completeness.
+
+Changes made: only the name and asciiname columns are kept; each name is normalised (NFKC,
+whitespace collapsed, lowercase), and the list is sorted and de-duplicated. The file's header
+comments name the download date and the SHA-256 of the source file.
+
+This licence covers places.txt only. The rest of Sigillr is licensed MIT OR Apache-2.0.

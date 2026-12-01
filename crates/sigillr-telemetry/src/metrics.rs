@@ -8,10 +8,10 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
 use crate::labels::ResolveOutcome;
 use crate::labels::{
-    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome, EVENT,
-    HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult,
-    OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE,
-    SigningKeyKind, TokenKind, active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
+    DisableEvent, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult,
+    LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult,
+    RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind, active_as_str,
 };
 use crate::labels::{
     DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
@@ -50,6 +50,14 @@ pub const CA_STATUS_UNKNOWN_KEYS: &str = "sigillr.ca_status.unknown_keys";
 pub const CA_HELD_KEYS: &str = "sigillr.ca.held_keys";
 /// `sigillr.ca.hold_events` (`sigillr_ca_hold_events_total`), FTR-013.
 pub const CA_HOLD_EVENTS: &str = "sigillr.ca.hold_events";
+/// `sigillr.disable.events` (`sigillr_disable_events_total`), FEAT-036.
+pub const DISABLE_EVENTS: &str = "sigillr.disable.events";
+/// `sigillr.disable.pending` (`sigillr_disable_pending`), FEAT-036.
+pub const DISABLE_PENDING: &str = "sigillr.disable.pending";
+/// `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`), FEAT-036.
+pub const DISABLE_OVERDUE: &str = "sigillr.disable.overdue";
+/// `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`), FEAT-036.
+pub const DISABLE_PURGE_FAILURES: &str = "sigillr.disable.purge_failures";
 /// `sigillr.kms.errors` (`sigillr_kms_errors_total`).
 pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 /// `sigillr.recoveries` (`sigillr_recoveries_total`).
@@ -108,6 +116,14 @@ pub const REPORTS_OPEN: &str = "sigillr.reports.open";
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
 pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
+/// `sigillr.lifecycle.parked` (`sigillr_lifecycle_parked_total`), FTR-022.
+pub const LIFECYCLE_PARKED: &str = "sigillr.lifecycle.parked";
+/// `sigillr.lifecycle.park_backlog` (`sigillr_lifecycle_park_backlog`), FTR-022.
+pub const LIFECYCLE_PARK_BACKLOG: &str = "sigillr.lifecycle.park_backlog";
+/// `sigillr.provisional.held` (`sigillr_provisional_held`), FTR-022.
+pub const PROVISIONAL_HELD: &str = "sigillr.provisional.held";
+/// `sigillr.provisional.reserved_names` (`sigillr_provisional_reserved_names`), FTR-022.
+pub const PROVISIONAL_RESERVED_NAMES: &str = "sigillr.provisional.reserved_names";
 /// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
 /// DEF-027: the time a registry commit holds the writer.
 pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
@@ -197,6 +213,10 @@ struct Instruments {
     ca_status_unknown_keys: Gauge<u64>,
     ca_held_keys: Gauge<u64>,
     ca_hold_events: Counter<u64>,
+    disable_events: Counter<u64>,
+    disable_pending: Gauge<u64>,
+    disable_overdue: Gauge<u64>,
+    disable_purge_failures: Counter<u64>,
     kms_errors: Counter<u64>,
     recoveries: Counter<u64>,
     key_binds: Counter<u64>,
@@ -222,6 +242,10 @@ struct Instruments {
     reports_open: Gauge<u64>,
     did_requests: Counter<u64>,
     did_key_skipped: Counter<u64>,
+    lifecycle_parked: Counter<u64>,
+    lifecycle_park_backlog: Gauge<u64>,
+    provisional_held: Gauge<u64>,
+    provisional_reserved_names: Gauge<u64>,
     registry_commit: Histogram<f64>,
     http_duration: Histogram<f64>,
     meter: Meter,
@@ -280,6 +304,10 @@ fn check_attrs(source: CheckSource, result: CheckResult) -> [KeyValue; 2] {
 }
 
 fn hold_attrs(event: HoldEvent) -> [KeyValue; 1] {
+    [KeyValue::new(EVENT, event.as_str())]
+}
+
+fn disable_attrs(event: DisableEvent) -> [KeyValue; 1] {
     [KeyValue::new(EVENT, event.as_str())]
 }
 
@@ -398,6 +426,26 @@ impl Metrics {
                 .u64_counter(CA_HOLD_EVENTS)
                 .with_unit("{event}")
                 .with_description("CA holds on bound keys started, lifted or made final")
+                .build(),
+            disable_events: meter
+                .u64_counter(DISABLE_EVENTS)
+                .with_unit("{event}")
+                .with_description("Steps of identities' disables: requested, cancelled, completed")
+                .build(),
+            disable_pending: meter
+                .u64_gauge(DISABLE_PENDING)
+                .with_unit("{identity}")
+                .with_description("Identities in their disable window")
+                .build(),
+            disable_overdue: meter
+                .u64_gauge(DISABLE_OVERDUE)
+                .with_unit("s")
+                .with_description("How long the oldest disable past its deadline has waited")
+                .build(),
+            disable_purge_failures: meter
+                .u64_counter(DISABLE_PURGE_FAILURES)
+                .with_unit("{failure}")
+                .with_description("Purges of a disabled identity's private data that failed")
                 .build(),
             kms_errors: meter
                 .u64_counter(KMS_ERRORS)
@@ -530,6 +578,26 @@ impl Metrics {
                     "Keys left out of a did:web document because they did not parse, by kind",
                 )
                 .build(),
+            lifecycle_parked: meter
+                .u64_counter(LIFECYCLE_PARKED)
+                .with_unit("{identity}")
+                .with_description("Identities parked for having no valid key for the park period")
+                .build(),
+            lifecycle_park_backlog: meter
+                .u64_gauge(LIFECYCLE_PARK_BACKLOG)
+                .with_unit("{identity}")
+                .with_description("Identities due to be parked that a park run left for the next")
+                .build(),
+            provisional_held: meter
+                .u64_gauge(PROVISIONAL_HELD)
+                .with_unit("{registration}")
+                .with_description("Provisional registrations held, not published yet")
+                .build(),
+            provisional_reserved_names: meter
+                .u64_gauge(PROVISIONAL_RESERVED_NAMES)
+                .with_unit("{name}")
+                .with_description("Names reserved after a used provisional registration expired")
+                .build(),
             registry_commit: meter
                 .f64_histogram(REGISTRY_COMMIT_DURATION)
                 .with_unit("s")
@@ -575,6 +643,12 @@ impl Metrics {
         for e in HoldEvent::ALL {
             i.ca_hold_events.add(0, &hold_attrs(e));
         }
+        for e in DisableEvent::ALL {
+            i.disable_events.add(0, &disable_attrs(e));
+        }
+        i.disable_pending.record(0, &[]);
+        i.disable_overdue.record(0, &[]);
+        i.disable_purge_failures.add(0, &[]);
         for o in KmsOperation::ALL {
             i.kms_errors.add(0, &kms_attrs(o));
         }
@@ -617,6 +691,10 @@ impl Metrics {
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
         }
+        i.lifecycle_parked.add(0, &[]);
+        i.lifecycle_park_backlog.record(0, &[]);
+        i.provisional_held.record(0, &[]);
+        i.provisional_reserved_names.record(0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -812,6 +890,29 @@ impl Metrics {
         }
     }
 
+    /// A step of an identity's disable (FEAT-036).
+    pub fn disable_event(&self, event: DisableEvent) {
+        if let Some(i) = &self.inner {
+            i.disable_events.add(1, &disable_attrs(event));
+        }
+    }
+
+    /// Identities in their disable window, and how many seconds the oldest disable past its
+    /// deadline has waited (0 when none); set (not added) at each finaliser run (FEAT-036).
+    pub fn disable_backlog(&self, pending: u64, overdue_seconds: u64) {
+        if let Some(i) = &self.inner {
+            i.disable_pending.record(pending, &[]);
+            i.disable_overdue.record(overdue_seconds, &[]);
+        }
+    }
+
+    /// A purge of a disabled identity's private data failed; it is retried (FEAT-036).
+    pub fn disable_purge_failure(&self) {
+        if let Some(i) = &self.inner {
+            i.disable_purge_failures.add(1, &[]);
+        }
+    }
+
     /// A registry commit ended after holding the writer for `took` (not primed: the series
     /// appear at the first commit).
     pub fn registry_commit(&self, took: Duration, result: CommitResult) {
@@ -890,6 +991,30 @@ impl Metrics {
     pub fn did_request(&self, outcome: DidOutcome) {
         if let Some(i) = &self.inner {
             i.did_requests.add(1, &did_outcome_attrs(outcome));
+        }
+    }
+
+    /// An identity was parked (FTR-022).
+    pub fn identity_parked(&self) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_parked.add(1, &[]);
+        }
+    }
+
+    /// The identities due to be parked that a park run left for the next; set at each run
+    /// (FTR-022).
+    pub fn park_backlog(&self, left: u64) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_park_backlog.record(left, &[]);
+        }
+    }
+
+    /// The provisional registrations held and the names reserved; set at each purge run
+    /// (FTR-022).
+    pub fn provisional_counts(&self, held: u64, reserved_names: u64) {
+        if let Some(i) = &self.inner {
+            i.provisional_held.record(held, &[]);
+            i.provisional_reserved_names.record(reserved_names, &[]);
         }
     }
 
@@ -1076,6 +1201,11 @@ mod tests {
         for e in HoldEvent::ALL {
             m.hold_event(e);
         }
+        for e in DisableEvent::ALL {
+            m.disable_event(e);
+        }
+        m.disable_backlog(2, 30);
+        m.disable_purge_failure();
         for o in KmsOperation::ALL {
             m.kms_error(o);
         }
@@ -1103,6 +1233,9 @@ mod tests {
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
+        m.identity_parked();
+        m.park_backlog(3);
+        m.provisional_counts(2, 1);
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -1116,6 +1249,7 @@ mod tests {
             .chain(CheckSource::ALL.iter().map(|v| v.as_str()))
             .chain(CheckResult::ALL.iter().map(|v| v.as_str()))
             .chain(HoldEvent::ALL.iter().map(|v| v.as_str()))
+            .chain(DisableEvent::ALL.iter().map(|v| v.as_str()))
             .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
@@ -1554,6 +1688,9 @@ mod tests {
         m.ca_status_unknown_keys(1);
         m.ca_held_keys(1);
         m.hold_event(HoldEvent::Lifted);
+        m.disable_event(DisableEvent::Completed);
+        m.disable_backlog(0, 0);
+        m.disable_purge_failure();
         m.kms_error(KmsOperation::Open);
         m.recovery(RecoveryResult::Lapsed);
         m.registry_pack_finished(Duration::ZERO, UNIX_EPOCH, 0, 0, 0);
@@ -1561,5 +1698,8 @@ mod tests {
         m.registry_commit_sync(Duration::ZERO);
         m.did_request(DidOutcome::Ok);
         m.did_key_skipped(DidKeyKind::Ssh);
+        m.identity_parked();
+        m.park_backlog(0);
+        m.provisional_counts(0, 0);
     }
 }

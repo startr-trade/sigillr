@@ -154,6 +154,11 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_db_pool_max",
     "sigillr_slow_hash_in_use",
     "sigillr_slow_hash_limit",
+    // FEAT-036
+    "sigillr_disable_events_total",
+    "sigillr_disable_pending",
+    "sigillr_disable_overdue_seconds",
+    "sigillr_disable_purge_failures_total",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.

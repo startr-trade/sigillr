@@ -143,8 +143,19 @@ impl CertClient {
         .await
     }
 
-    /// `POST path` with a JSON body, asking for JSON.
+    /// `POST path` with a JSON body, asking for JSON. A sign-up that is accepted is followed by
+    /// one login, which publishes it under the harness's `SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s`
+    /// (FTR-022); [`CertClient::post_json_raw`] leaves it provisional.
     pub async fn post_json(&self, path: &str, body: serde_json::Value) -> Answer {
+        let res = self.post_json_raw(path, body).await;
+        if path == "/signup" && res.status == 201 {
+            self.publish_after_sign_up().await;
+        }
+        res
+    }
+
+    /// `POST path` with a JSON body, asking for JSON, and nothing after it.
+    pub async fn post_json_raw(&self, path: &str, body: serde_json::Value) -> Answer {
         self.send(
             self.http
                 .post(self.url(path))
@@ -153,6 +164,16 @@ impl CertClient {
                 .body(body.to_string()),
         )
         .await
+    }
+
+    /// The login after a sign-up that publishes it (FTR-022).
+    async fn publish_after_sign_up(&self) {
+        let me = self.get_json("/v1/me/keys").await;
+        assert_eq!(
+            me.status, 200,
+            "the login after sign-up publishes it: {}",
+            me.body
+        );
     }
 
     /// `POST path` with an urlencoded form body (already encoded), as the browser's same-origin
@@ -167,7 +188,15 @@ impl CertClient {
         if json {
             req = req.header(ACCEPT, "application/json");
         }
-        self.send(req).await
+        let res = self.send(req).await;
+        // FTR-022: an accepted sign-up form lands on `/me/2fa` (303) or answers 201.
+        if path == "/signup" && (res.status == 201 || res.status == 303) {
+            let me = self.get_json("/v1/me/keys").await;
+            if me.status == 200 {
+                return res;
+            }
+        }
+        res
     }
 
     /// `DELETE path`, asking for JSON, with `headers` (none: a command-line client).
@@ -182,6 +211,20 @@ impl CertClient {
         self.send(req).await
     }
 
+    /// `method path` with a JSON body, asking for JSON (FEAT-046: `PUT` and `DELETE` with a
+    /// body).
+    pub async fn send_json(&self, method: &str, path: &str, body: serde_json::Value) -> Answer {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).expect("a method");
+        self.send(
+            self.http
+                .request(method, self.url(path))
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json")
+                .body(body.to_string()),
+        )
+        .await
+    }
+
     /// This client's origin, `https://<certificate host>:<port>`, as a browser names it.
     pub fn origin(&self) -> &str {
         &self.base
@@ -190,15 +233,21 @@ impl CertClient {
     /// `POST path` with an urlencoded form body (already encoded) and the headers a browser
     /// sends with a same-origin form post: `Sec-Fetch-Site: same-origin` and `Origin: origin`.
     pub async fn post_form_from(&self, path: &str, form: &str, origin: &str) -> Answer {
-        self.send(
-            self.http
-                .post(self.url(path))
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("sec-fetch-site", "same-origin")
-                .header("origin", origin)
-                .body(form.to_owned()),
-        )
-        .await
+        let res = self
+            .send(
+                self.http
+                    .post(self.url(path))
+                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("origin", origin)
+                    .body(form.to_owned()),
+            )
+            .await;
+        // FTR-022: an accepted sign-up form is published by the next login.
+        if path == "/signup" && res.status == 303 {
+            let _ = self.get_json("/v1/me/keys").await;
+        }
+        res
     }
 }
 

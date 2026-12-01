@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use sigillr_model::{CommitId, UserId};
+use sigillr_model::{CommitId, LifecyclePolicy, ParkedRecord, UserId};
 use sigillr_pg::{Pool, Row};
 use sigillr_store::{IdentityDir, Reader, StoreError};
 use sigillr_telemetry::{Metrics, Progress, StartPhase};
@@ -106,7 +106,13 @@ pub(crate) struct BuildHooks {
     pub progress: Progress,
 }
 
-type Batch = Result<Vec<IdentityDir>, StoreError>;
+type Batch = Result<
+    (
+        Vec<IdentityDir>,
+        Vec<(ParkedRecord, Option<serde_json::Value>)>,
+    ),
+    StoreError,
+>;
 
 fn join_error(e: tokio::task::JoinError) -> IndexError {
     IndexError::Corrupt(format!("an index build reader stopped: {e}"))
@@ -126,13 +132,16 @@ pub(crate) async fn build(
     let started = Instant::now();
     let progress = &hooks.progress;
     progress.enter(StartPhase::Index);
-    let ids: Arc<[UserId]> = {
+    let (ids, policy): (Arc<[UserId]>, Option<LifecyclePolicy>) = {
         let _pulse = progress.pulse(opts.pulse_every);
         let r = reader.clone();
-        tokio::task::spawn_blocking(move || r.snapshot(at)?.user_ids())
-            .await
-            .map_err(join_error)??
-            .into()
+        let (ids, policy) = tokio::task::spawn_blocking(move || {
+            let snap = r.snapshot(at)?;
+            Ok::<_, StoreError>((snap.user_ids()?, snap.lifecycle()?))
+        })
+        .await
+        .map_err(join_error)??;
+        (ids.into(), policy)
     };
     let total = ids.len() as u64;
     progress.set_total(total);
@@ -190,8 +199,8 @@ pub(crate) async fn build(
             break;
         };
         waited += waiting.elapsed();
-        let dirs = match batch {
-            Ok(dirs) => dirs,
+        let (dirs, parked) = match batch {
+            Ok(b) => b,
             Err(e) => {
                 failure = Some(e.into());
                 break;
@@ -199,13 +208,13 @@ pub(crate) async fn build(
         };
         let before = identities / PROGRESS_EVERY;
         let n = dirs.len() as u64;
-        if let Err(e) = projections::insert(&tx, &dirs).await {
+        if let Err(e) = projections::insert(&tx, &dirs, &parked, policy.as_ref()).await {
             failure = Some(e);
             break;
         }
         identities += n;
         keys += dirs.iter().map(|d| d.keys.len() as u64).sum::<u64>();
-        progress.add(n);
+        progress.add(n + parked.len() as u64);
         hooks.metrics.index_build_progress(identities, total);
         if identities / PROGRESS_EVERY > before {
             let elapsed = started.elapsed().as_secs_f64().max(f64::EPSILON);
@@ -281,17 +290,30 @@ fn read_chunks(
         }
         let chunk = &ids[n * BATCH..ids.len().min((n + 1) * BATCH)];
         let mut dirs = Vec::with_capacity(chunk.len());
+        let mut parked = Vec::new();
         for id in chunk {
-            match snapshot.identity(id) {
-                Ok(Some(d)) => dirs.push(d),
-                Ok(None) => {}
+            // a directory without identity.yaml may be a parked one (FTR-022)
+            let read = snapshot.identity(id).and_then(|d| match d {
+                Some(d) => Ok((Some(d), None)),
+                None => snapshot.parked(id).and_then(|p| match p {
+                    Some(p) => Ok((
+                        None,
+                        Some((p, crate::recovery::pending_of(&snapshot.ops_of(id)?))),
+                    )),
+                    None => Ok((None, None)),
+                }),
+            });
+            match read {
+                Ok((Some(d), _)) => dirs.push(d),
+                Ok((None, Some(p))) => parked.push(p),
+                Ok((None, None)) => {}
                 Err(e) => {
                     let _ = send.blocking_send(Err(e));
                     return;
                 }
             }
         }
-        if send.blocking_send(Ok(dirs)).is_err() {
+        if send.blocking_send(Ok((dirs, parked))).is_err() {
             return;
         }
     }
