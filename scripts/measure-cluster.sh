@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures Sigillr on a cluster: the measurement plan of docs/guide/sizing.md (F-01 to F-20) and
+# Measures Sigillr on a cluster: the measurement plan of docs/guide/sizing.md (F-01 to F-22) and
 # the cluster checks of docs/guide/running.md, "Checking the cluster" (C-1 to C-6).
 #
 #   SIGILLR_MEASURE_NAMESPACE=sigillr-test scripts/measure-cluster.sh <step> [options]
@@ -13,7 +13,7 @@
 # compares the report with scripts/measure-fixtures/report.md.
 #
 # Steps, in the order of a run: check, deploy, start, def-026, lookups, registrations,
-# second-factor, handshakes, benches, storage, waits, report, clean (benches-large alone, on its
+# second-factor, handshakes, benches, ftr-025, storage, waits, report, clean (benches-large alone, on its
 # own go-ahead: about 1.5 h). One step at a time, with no other heavy job on the node.
 set -euo pipefail
 
@@ -640,12 +640,45 @@ run_bench_job() {
 	[ -n "${SIGILLR_MEASURE_BENCH_IMAGE:-}" ] && [ -n "${SIGILLR_MEASURE_BENCH_DIGEST:-}" ] ||
 		die "set SIGILLR_MEASURE_BENCH_IMAGE (the pushed sigillr-bench repository) and SIGILLR_MEASURE_BENCH_DIGEST (its sha256 hex)"
 	k delete job "$name" --ignore-not-found >/dev/null
-	manifest "$repo/deploy/measure/bench-job.yaml" | sed "s/value: \"1000,10000\"/value: \"$sizes\"/" | k apply -f -
+	job_doc "$name" | manifest /dev/stdin | sed "s/value: \"1000,10000\"/value: \"$sizes\"/" | k apply -f -
 	k wait --for=condition=complete "job/$name" --timeout=10800s
 	local c
 	for c in commit rebuild recovery_hash token rotate; do
 		k logs "job/$name" -c "$c" >"$out/raw/bench-$c-$sizes.log" 2>&1 || true
 	done
+}
+
+# job_doc NAME: the document of deploy/measure/bench-job.yaml that defines Job NAME.
+job_doc() {
+	awk -v want="  name: $1" '
+		/^---$/ { if (keep) printf "%s", buf; buf = ""; keep = 0; next }
+		{ buf = buf $0 "\n"; if ($0 == want) keep = 1 }
+		END { if (keep) printf "%s", buf }
+	' "$repo/deploy/measure/bench-job.yaml"
+}
+
+# run_pack_job SIZES REGISTRY: FTR-025's pack bench Job at SIZES; with REGISTRY (/registry) it
+# measures the filled registry on the claim sigillr-measure-registry instead of filling one.
+run_pack_job() {
+	local sizes="$1" registry="$2" name=sigillr-measure-bench-pack
+	[ -n "${SIGILLR_MEASURE_BENCH_IMAGE:-}" ] && [ -n "${SIGILLR_MEASURE_BENCH_DIGEST:-}" ] ||
+		die "set SIGILLR_MEASURE_BENCH_IMAGE (the pushed sigillr-bench repository) and SIGILLR_MEASURE_BENCH_DIGEST (its sha256 hex)"
+	k delete job "$name" --ignore-not-found >/dev/null
+	job_doc "$name" | manifest /dev/stdin |
+		sed -e "s/value: \"PACK_SIZES\"/value: \"$sizes\"/" \
+			-e "s#value: \"PACK_REGISTRY\"#value: \"$registry\"#" |
+		if [ -n "$registry" ]; then
+			sed 's#emptyDir: {} \# REGISTRY_CLAIM#persistentVolumeClaim: { claimName: sigillr-measure-registry }#'
+		else
+			cat
+		fi | k apply -f -
+	k wait --for=condition=complete "job/$name" --timeout=21600s
+	k logs "job/$name" -c pack >"$out/raw/bench-pack-$sizes.log" 2>&1 || true
+}
+
+# pack_field LOG BENCH N KEY: KEY's value on the line `bench BENCH n=N …` of LOG.
+pack_field() {
+	grep -E "^bench $2 n=$3 " "$1" 2>/dev/null | head -n 1 | tr ' ' '\n' | sed -n "s/^$4=//p"
 }
 
 # bench_ms LOG PATTERN: a bench's figure in ms: its printed p95 when it prints one, otherwise
@@ -676,6 +709,36 @@ step_benches() {
 step_benches_large() {
 	run_bench_job "100000"
 	echo "F-11 and F-12 at 100000: raw/bench-rebuild-100000.log and raw/bench-commit-100000.log"
+}
+
+# FTR-025: registry space with deltas (F-21) and the merge of 500,000 objects (F-22). The bench
+# fills 10,000 and 100,000 identities in the Job; the 1,000,000 run reads a registry filled on
+# x86 with `fill_registry <dir> 1000000 --merge-cap 100000` and copied to the claim
+# sigillr-measure-registry, because filling it through the cluster's volume takes hours.
+step_ftr_025() {
+	local d="$out/raw" log big="" n
+	run_pack_job "10000,100000" ""
+	if k get pvc sigillr-measure-registry >/dev/null 2>&1; then
+		run_pack_job "1000000" /registry
+		big="$d/bench-pack-1000000.log"
+	fi
+	log="$d/bench-pack-10000,100000.log"
+	local bpi gib
+	if [ -n "$big" ] && [ -n "$(pack_field "$big" pack_space_at_size 1000000 objects_bytes)" ]; then
+		gib="$(awk -v b="$(pack_field "$big" pack_space_at_size 1000000 objects_bytes)" 'BEGIN { printf "%.2f\n", b / 1073741824 }')"
+		emit F-21 "$gib" GiB "<=4" record "objects/ at 1000000 identities (filled on x86, packed here); 10^4 and 10^5 in raw/bench-pack-10000,100000.log"
+	else
+		bpi="$(pack_field "$log" pack_space_at_size 100000 bytes_per_identity)"
+		gib="$([ -n "$bpi" ] && awk -v b="$bpi" 'BEGIN { printf "%.2f\n", b * 1e6 / 1073741824 }')"
+		emit F-21 "$gib" GiB "<=4" record "extrapolated from 100000 identities ($bpi bytes each): no claim sigillr-measure-registry with a filled registry"
+	fi
+	n=100000
+	[ -n "$big" ] && [ -n "$(pack_field "$big" pack_merge_at_size 1000000 seconds)" ] && log="$big" && n=1000000
+	local secs rss objs
+	secs="$(pack_field "$log" pack_merge_at_size "$n" seconds)"
+	rss="$(pack_field "$log" pack_merge_at_size "$n" peak_rss_growth_mib)"
+	objs="$(pack_field "$log" pack_merge_at_size "$n" objects)"
+	emit F-22 "$secs" s "<=300" record "merge of $objs objects at $n identities; peak memory above the process ${rss:-?} MiB (budget 256)"
 }
 
 step_storage() {
@@ -774,7 +837,7 @@ step_selftest() {
 
 main() {
 	local step="${1:-}"
-	[ -n "$step" ] || die "usage: measure-cluster.sh <check|deploy|lookups|registrations|second-factor|handshakes|start|benches|benches-large|storage|def-026|waits|report|clean|selftest>"
+	[ -n "$step" ] || die "usage: measure-cluster.sh <check|deploy|lookups|registrations|second-factor|handshakes|start|benches|benches-large|ftr-025|storage|def-026|waits|report|clean|selftest>"
 	shift
 	if [ "$step" = selftest ]; then
 		step_selftest
@@ -793,6 +856,7 @@ main() {
 	start) step_start ;;
 	benches) step_benches ;;
 	benches-large) step_benches_large ;;
+	ftr-025) step_ftr_025 ;;
 	storage) step_storage ;;
 	def-026) step_def_026 ;;
 	waits) step_waits ;;
