@@ -430,7 +430,7 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             scroll_to: Some("h2.ui-h2.mt-8"),
             ..load(
                 "organisation-admin-1280.png",
-                "an organisation's admin page: pending invitations, members and roles",
+                "an organisation's admin page: invite form, pending invitations, members and roles",
                 "/o/shots-org/admin",
                 Org,
                 1280,
