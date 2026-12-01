@@ -109,6 +109,7 @@ async fn pre_notice_identity(server: &TestServer, cert: &str, user_id: &str) -> 
         tags: Vec::new(),
         key: new_key(&parsed),
         notice_version: None,
+        binding_until: None,
     };
     let deps = &server.service.account;
     let done = deps

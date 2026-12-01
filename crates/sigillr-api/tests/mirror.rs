@@ -77,6 +77,7 @@ fn register(reg: &Registry, id: &str, key: NewKey) -> Fingerprint {
             tags: Vec::new(),
             key,
             notice_version: None,
+            binding_until: None,
         },
         now(),
     )
@@ -372,6 +373,7 @@ async fn mirror_memberships_match_online() {
                 tags: Vec::new(),
                 key: new_key(Alg::P256, now()),
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )

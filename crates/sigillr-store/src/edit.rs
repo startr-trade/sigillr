@@ -4,12 +4,12 @@
 //! mutex. Records are serialised as they are staged; each op gets its `seq`, its `prev` (the
 //! SHA-256 of the previous op file's bytes) and its `.sig` when it is pushed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sigillr_model::id::sha256;
 use sigillr_model::{
     By, Fingerprint, IdentityRecord, IdentityStatus, KeyRecord, Mapping, OpKind, OpRecord, OpSeq,
-    UserId, to_yaml,
+    ParkedRecord, UserId, from_yaml, to_yaml,
 };
 use time::OffsetDateTime;
 
@@ -34,6 +34,9 @@ pub const EDIT_OPERATIONS: &[&str] = &[
     "ops",
     "ops_head",
     "require",
+    "parked",
+    "park",
+    "unpark",
 ];
 
 /// A condition a write depends on, checked inside `Registry::commit`'s closure: under the write
@@ -62,8 +65,13 @@ pub struct Edit<'a> {
     ops: Vec<OpRecord>,
     ops_head: Option<OpSeq>,
     last_op_bytes: Option<Vec<u8>>,
+    /// The parked tombstone at head, or as staged in this edit (FTR-022).
+    parked: Option<ParkedRecord>,
     /// path → bytes, written into the tree on commit
     staged: BTreeMap<String, Vec<u8>>,
+    /// paths removed from the tree on commit, before the staged blobs are written (FTR-022:
+    /// only `park` and `unpark` remove, and never a fingerprint file or the directory itself)
+    removed: BTreeSet<String>,
     /// fingerprints claimed by this edit (new fingerprint files)
     claimed: Vec<Fingerprint>,
     pushed: Vec<OpKind>,
@@ -87,13 +95,25 @@ impl<'a> Edit<'a> {
         now: OffsetDateTime,
     ) -> Result<Edit<'a>, StoreError> {
         let dir = snap.identity(&user_id)?;
+        let mut parked = None;
         let (identity, keys, ops) = match dir {
             Some(d) => (
                 Some(d.identity),
                 d.keys.into_iter().map(|k| (k.fingerprint, k)).collect(),
                 d.ops,
             ),
-            None => (None, BTreeMap::new(), Vec::new()),
+            None => {
+                // a parked directory (FTR-022): its one op is the park op, the next op chains to it
+                parked = snap.parked(&user_id)?;
+                let mut ops = Vec::new();
+                for (name, bytes) in snap.files_under(&layout::ops_dir(&user_id))? {
+                    if name.ends_with(".yaml") {
+                        ops.push(from_yaml::<OpRecord>(&bytes)?);
+                    }
+                }
+                ops.sort_by_key(|o| o.seq);
+                (None, BTreeMap::new(), ops)
+            }
         };
         let ops_head = ops.last().map(|o| o.seq);
         let last_op_bytes = match ops_head {
@@ -110,7 +130,9 @@ impl<'a> Edit<'a> {
             ops,
             ops_head,
             last_op_bytes,
+            parked,
             staged: BTreeMap::new(),
+            removed: BTreeSet::new(),
             claimed: Vec::new(),
             pushed: Vec::new(),
         })
@@ -141,6 +163,7 @@ impl<'a> Edit<'a> {
         if r.user_id != self.user_id {
             return Err(StoreError::UnknownIdentity(r.user_id));
         }
+        self.removed.remove(&layout::identity_file(&self.user_id));
         self.staged
             .insert(layout::identity_file(&self.user_id), to_yaml(&r));
         self.identity = Some(r);
@@ -182,6 +205,8 @@ impl<'a> Edit<'a> {
                 self.claimed.push(fp);
             }
         }
+        self.removed
+            .remove(&layout::key_file(&self.user_id, &r.fingerprint));
         self.staged
             .insert(layout::key_file(&self.user_id, &r.fingerprint), to_yaml(&r));
         self.keys.insert(r.fingerprint, r);
@@ -254,6 +279,124 @@ impl<'a> Edit<'a> {
         }
     }
 
+    /// The parked tombstone: at head, or as staged in this edit (FTR-022).
+    pub fn parked(&self) -> Option<&ParkedRecord> {
+        self.parked.as_ref()
+    }
+
+    /// Parks the identity (FTR-022): pushes the `park` op (`by: service`, detail
+    /// `no_valid_key_since` and `parked_from`), stages `parked.yaml` with `last_op` set to that
+    /// op, and removes `identity.yaml`, every `keys/*` file and every `ops/*` file but the park
+    /// op's two. It never removes `parked.yaml`, a fingerprint file or the directory itself.
+    /// Refuses (`PreconditionFailed`) unless the identity has `identity.yaml`.
+    pub fn park(&mut self, mut rec: ParkedRecord) -> Result<OpSeq, StoreError> {
+        if self.identity.is_none() || rec.user_id != self.user_id {
+            return Err(StoreError::PreconditionFailed(
+                Precondition::IdentityStatusIs(IdentityStatus::Active),
+            ));
+        }
+        let mut detail = Mapping::new();
+        detail.insert(
+            "no_valid_key_since",
+            sigillr_model::format::rfc3339(rec.no_valid_key_since)
+                .map_err(|e| StoreError::Git(e.to_string()))?,
+        );
+        detail.insert("parked_from", rec.parked_from.to_string());
+        let seq = self.push_op(OpKind::PARK, By::Service, None, detail)?;
+        let keep = [
+            layout::op_file(&self.user_id, seq),
+            layout::op_sig_file(&self.user_id, seq),
+        ];
+        let mut gone = vec![layout::identity_file(&self.user_id)];
+        let keys_dir = layout::keys_dir(&self.user_id);
+        for (name, _) in self.snap.files_under(&keys_dir)? {
+            gone.push(format!("{keys_dir}/{name}"));
+        }
+        for fp in self.keys.keys() {
+            gone.push(layout::key_file(&self.user_id, fp));
+        }
+        let ops_dir = layout::ops_dir(&self.user_id);
+        for (name, _) in self.snap.files_under(&ops_dir)? {
+            gone.push(format!("{ops_dir}/{name}"));
+        }
+        let prefix = format!("{ops_dir}/");
+        gone.extend(
+            self.staged
+                .keys()
+                .filter(|p| p.starts_with(&prefix))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        for path in gone {
+            if keep.contains(&path) {
+                continue;
+            }
+            self.staged.remove(&path);
+            self.removed.insert(path);
+        }
+        rec.last_op = seq;
+        self.staged
+            .insert(layout::parked_file(&self.user_id), to_yaml(&rec));
+        self.identity = None;
+        self.keys.clear();
+        self.parked = Some(rec);
+        Ok(seq)
+    }
+
+    /// Restores a parked identity (FTR-022): stages its `identity.yaml`, `keys/*` and `ops/*`
+    /// files with the bytes they had at `from` (the `parked_from` snapshot; never re-serialised,
+    /// so git stores nothing new) and removes `parked.yaml`. The caller then pushes the `unpark`
+    /// op and stamps a key. Refuses (`PreconditionFailed`) unless the identity is parked.
+    pub fn unpark(&mut self, from: &Snapshot) -> Result<(), StoreError> {
+        if self.parked.is_none() {
+            return Err(StoreError::PreconditionFailed(
+                Precondition::IdentityStatusIs(IdentityStatus::Active),
+            ));
+        }
+        let id = self.user_id.clone();
+        let identity_bytes = from
+            .read(&layout::identity_file(&id))?
+            .ok_or_else(|| StoreError::UnknownIdentity(id.clone()))?;
+        let identity: IdentityRecord = from_yaml(&identity_bytes)?;
+        self.stage_raw(layout::identity_file(&id), identity_bytes);
+        let keys_dir = layout::keys_dir(&id);
+        for (name, bytes) in from.files_under(&keys_dir)? {
+            if name.ends_with(".yaml") {
+                let k: KeyRecord = from_yaml(&bytes)?;
+                self.keys.insert(k.fingerprint, k);
+            }
+            self.stage_raw(format!("{keys_dir}/{name}"), bytes);
+        }
+        let ops_dir = layout::ops_dir(&id);
+        let mut restored = Vec::new();
+        for (name, bytes) in from.files_under(&ops_dir)? {
+            if name.ends_with(".yaml") {
+                restored.push(from_yaml::<OpRecord>(&bytes)?);
+            }
+            self.stage_raw(format!("{ops_dir}/{name}"), bytes);
+        }
+        restored.retain(|o| !self.ops.iter().any(|p| p.seq == o.seq));
+        self.ops.extend(restored);
+        self.ops.sort_by_key(|o| o.seq);
+        let parked = layout::parked_file(&id);
+        self.staged.remove(&parked);
+        self.removed.insert(parked);
+        self.identity = Some(identity);
+        self.parked = None;
+        Ok(())
+    }
+
+    /// Stages `bytes` at `path` as read, and takes the path off the removals.
+    fn stage_raw(&mut self, path: String, bytes: Vec<u8>) {
+        self.removed.remove(&path);
+        self.staged.insert(path, bytes);
+    }
+
+    /// The paths this edit removes from the tree (FTR-022).
+    pub(crate) fn removed(&self) -> &BTreeSet<String> {
+        &self.removed
+    }
+
     /// The kinds pushed in this edit, in order.
     pub(crate) fn pushed(&self) -> &[OpKind] {
         &self.pushed
@@ -262,5 +405,193 @@ impl<'a> Edit<'a> {
     /// The staged blobs, by path.
     pub(crate) fn staged(&self) -> &BTreeMap<String, Vec<u8>> {
         &self.staged
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sigillr_model::{
+        By, CommitId, EffectiveKeyStatus, Fingerprint, Issuer, KeyType, KeyUsage, Kind, OpKind,
+        OpSeq, ParkedKey, ParkedRecord, Pseudonym, UserId,
+    };
+    use time::OffsetDateTime;
+
+    use super::Edit;
+    use crate::layout;
+    use crate::reader::Snapshot;
+    use crate::registry::tests::fresh;
+    use crate::registry::{NewKey, Register, Registry};
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_795_000_000).expect("time")
+    }
+
+    fn alice() -> UserId {
+        UserId::from_registry("alice").expect("user id")
+    }
+
+    fn fp() -> Fingerprint {
+        Fingerprint::of_spki(b"alice-spki")
+    }
+
+    fn register(reg: &Registry) -> CommitId {
+        let t = now();
+        reg.register(
+            Register {
+                user_id: alice(),
+                kind: Kind::Person,
+                pseudonym: Some(Pseudonym::from_registry("Alice").expect("pseudonym")),
+                tags: Vec::new(),
+                key: NewKey {
+                    fingerprint: fp(),
+                    public_key: sigillr_model::format::spki_to_pem(b"alice-spki"),
+                    algorithm: "ecdsa-p256".into(),
+                    key_type: KeyType::X509,
+                    usage: KeyUsage::Login,
+                    not_before: t,
+                    not_after: Some(t + time::Duration::days(3650)),
+                    issuer: Issuer::SelfSigned,
+                    subkeys: Vec::new(),
+                },
+                notice_version: Some(1),
+                binding_until: Some(t + time::Duration::days(395)),
+            },
+            t,
+        )
+        .expect("register")
+        .commit
+    }
+
+    fn tombstone(e: &Edit<'_>) -> ParkedRecord {
+        let id = e.identity().expect("identity");
+        ParkedRecord {
+            user_id: id.user_id.clone(),
+            kind: id.kind,
+            proofing: id.proofing,
+            parked_at: e.now(),
+            no_valid_key_since: e.now(),
+            parked_from: e.snapshot().commit,
+            last_op: OpSeq::FIRST,
+            keys: e
+                .keys()
+                .map(|k| ParkedKey {
+                    fingerprint: k.fingerprint,
+                    key_type: k.key_type,
+                    usage: k.usage,
+                    algorithm: k.algorithm.clone(),
+                    not_before: k.not_before,
+                    not_after: k.not_after,
+                    binding_until: k.binding_until,
+                    issuer: k.issuer.clone(),
+                    status: EffectiveKeyStatus::Lapsed,
+                    revoked: k.revoked.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Every (path, blob id) of `alice`'s `identity.yaml`, `keys/*` and `ops/*` in `snap`.
+    fn blobs(snap: &Snapshot) -> Vec<(String, gix::ObjectId)> {
+        let id = alice();
+        let mut out = Vec::new();
+        let file = layout::identity_file(&id);
+        if let Some(b) = snap.entry(&file).expect("entry") {
+            out.push((file, b));
+        }
+        for dir in [layout::keys_dir(&id), layout::ops_dir(&id)] {
+            for (name, b) in snap.list(snap.subtree(&dir).expect("dir")).expect("list") {
+                out.push((format!("{dir}/{name}"), b));
+            }
+        }
+        out
+    }
+
+    /// FTR-022, written first in T2: park then unpark restores `identity.yaml`, `keys/*` and
+    /// `ops/*` with the very blob ids they had at `parked_from`. Re-serialising them in
+    /// `unpark` gives other ids (the key record gains nothing, but the op chain and field order
+    /// would have to match byte for byte) and fails here.
+    #[test]
+    fn edit_park_then_unpark_restores_same_blobs() {
+        let (_dir, _cfg, reg) = fresh();
+        let c1 = register(&reg);
+        let from = reg.reader().snapshot(c1).expect("snapshot");
+        let before = blobs(&from);
+        assert_eq!(before.len(), 6, "{before:?}");
+
+        let later = now() + time::Duration::days(800);
+        let parked = reg
+            .commit(&alice(), later, |e| {
+                let rec = tombstone(e);
+                e.park(rec).map(|_| ())
+            })
+            .expect("park")
+            .commit;
+        let snap = reg.reader().snapshot(parked).expect("snapshot");
+        let left: Vec<String> = blobs(&snap).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(
+            left,
+            [
+                layout::op_file(&alice(), OpSeq::new(3)),
+                layout::op_sig_file(&alice(), OpSeq::new(3)),
+            ]
+        );
+        assert!(
+            snap.subtree(&layout::keys_dir(&alice()))
+                .expect("keys")
+                .is_none()
+        );
+        assert!(snap.exists(&layout::parked_file(&alice())).expect("parked"));
+        assert!(
+            snap.exists(&layout::fingerprint_file(&fp()))
+                .expect("fingerprint")
+        );
+
+        let restored = reg
+            .commit(&alice(), later, |e| {
+                assert!(e.parked().is_some());
+                assert_eq!(e.ops_head(), Some(OpSeq::new(3)));
+                e.unpark(&from)?;
+                e.push_op(OpKind::UNPARK, By::User, Some(fp()), Default::default())
+                    .map(|_| ())
+            })
+            .expect("unpark")
+            .commit;
+        let snap = reg.reader().snapshot(restored).expect("snapshot");
+        let after = blobs(&snap);
+        for (path, id) in &before {
+            assert!(
+                after.iter().any(|(p, i)| p == path && i == id),
+                "{path} keeps its blob id"
+            );
+        }
+        assert!(!snap.exists(&layout::parked_file(&alice())).expect("parked"));
+        let dir = snap.identity(&alice()).expect("read").expect("restored");
+        let kinds: Vec<&str> = dir.ops.iter().map(|o| o.op.as_str()).collect();
+        assert_eq!(kinds, ["acknowledge", "bind", "park", "unpark"]);
+    }
+
+    /// FTR-022: the removals `park` stages never include `parked.yaml`, a fingerprint file, the
+    /// park op's two files or the directory itself.
+    #[test]
+    fn edit_park_never_removes_parked_or_fingerprints() {
+        let (_dir, _cfg, reg) = fresh();
+        register(&reg);
+        let id = alice();
+        reg.commit(&id, now(), |e| {
+            let rec = tombstone(e);
+            let seq = e.park(rec)?;
+            let removed = e.removed();
+            assert_eq!(removed.len(), 6, "{removed:?}");
+            for p in removed {
+                assert!(!p.ends_with("/parked.yaml"), "{p}");
+                assert!(!p.starts_with(layout::FINGERPRINTS), "{p}");
+                assert_ne!(*p, layout::op_file(&id, seq));
+                assert_ne!(*p, layout::op_sig_file(&id, seq));
+                assert_ne!(*p, layout::identity_dir(&id));
+            }
+            assert!(e.staged().contains_key(&layout::parked_file(&id)));
+            Ok(())
+        })
+        .expect("park");
     }
 }

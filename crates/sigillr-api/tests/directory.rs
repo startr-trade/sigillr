@@ -133,6 +133,7 @@ async fn grpc_directory_matches_rest() {
                     tags: tags.into_iter().map(str::to_owned).collect(),
                     key: new_key(Alg::P256, now()),
                     notice_version: None,
+                    binding_until: None,
                 },
                 now(),
             )

@@ -62,6 +62,7 @@ fn registry() -> (TempRegistry, String) {
                 tags: Vec::new(),
                 key,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )

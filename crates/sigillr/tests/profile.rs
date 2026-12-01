@@ -53,6 +53,7 @@ async fn identity(
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         key: new_key(&parsed),
         notice_version: acked.then_some(CURRENT.version),
+        binding_until: None,
     };
     let deps = &server.service.account;
     let done = deps

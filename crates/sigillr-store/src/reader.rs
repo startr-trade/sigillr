@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 
 use gix::ObjectId;
 use sigillr_model::{
-    CommitId, Fingerprint, IdentityRecord, KeyRecord, OpRecord, OpSeq, UserId, from_yaml,
+    CommitId, Fingerprint, IdentityRecord, KeyRecord, LifecyclePolicy, OpRecord, OpSeq,
+    ParkedRecord, UserId, from_yaml,
 };
 use sigillr_telemetry::Progress;
 
@@ -596,6 +597,33 @@ impl Snapshot {
             keys,
             ops,
         }))
+    }
+
+    /// The tombstone of the parked identity `id` (FTR-022); `None` when it has no `parked.yaml`.
+    pub fn parked(&self, id: &UserId) -> Result<Option<ParkedRecord>, StoreError> {
+        match self.read(&layout::parked_file(id))? {
+            None => Ok(None),
+            Some(bytes) => Ok(Some(from_yaml(&bytes)?)),
+        }
+    }
+
+    /// The registry's lifecycle policy, `.sigillr/lifecycle.yaml` (FTR-022); `None` on a
+    /// registry written without it.
+    pub fn lifecycle(&self) -> Result<Option<LifecyclePolicy>, StoreError> {
+        match self.read(layout::LIFECYCLE)? {
+            None => Ok(None),
+            Some(bytes) => Ok(Some(from_yaml(&bytes)?)),
+        }
+    }
+
+    /// The (file name, bytes) of every file directly under `dir`, in git's order (FTR-022's
+    /// unpark restages them as read).
+    pub(crate) fn files_under(&self, dir: &str) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
+        let mut out = Vec::new();
+        for (name, oid) in self.list(self.subtree(dir)?)? {
+            out.push((name, self.blob(oid)?));
+        }
+        Ok(out)
     }
 
     /// The bytes of op `seq` of `id`, if any.

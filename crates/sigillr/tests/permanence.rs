@@ -63,6 +63,7 @@ async fn identity_at_notice(
         tags: Vec::new(),
         key: new_key(&parsed),
         notice_version: version,
+        binding_until: None,
     };
     let deps = &server.service.account;
     let done = deps

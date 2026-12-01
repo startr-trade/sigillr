@@ -62,6 +62,7 @@ fn setup(rt: &tokio::runtime::Runtime, keys: u64) -> Fixture {
                 tags: Vec::new(),
                 key: new_key(Alg::P256, now),
                 notice_version: None,
+                binding_until: None,
             },
             now,
         )

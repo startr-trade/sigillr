@@ -37,6 +37,7 @@ fn register(
                 tags: tags.iter().map(|t| (*t).to_owned()).collect(),
                 key: new_key(Alg::P256, now),
                 notice_version: None,
+                binding_until: None,
             },
             now,
         )

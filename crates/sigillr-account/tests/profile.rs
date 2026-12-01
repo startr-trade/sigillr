@@ -202,6 +202,7 @@ fn registered() -> (
                 tags: s(&["geo:IN", "lang:en", "rust"]),
                 key,
                 notice_version: None,
+                binding_until: None,
             },
             now,
         )
