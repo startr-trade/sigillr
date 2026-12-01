@@ -14,6 +14,7 @@
 
 mod apply;
 mod core;
+pub mod disable;
 mod dump;
 mod key_alias;
 mod projections;

@@ -16,6 +16,7 @@ use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
 pub mod ca_revocation;
+pub mod disable;
 pub mod factor_policy;
 pub mod jobs;
 pub mod key_ticket;
