@@ -305,10 +305,7 @@ impl Iterator for Emitter<'_> {
                 self.done = true;
                 None
             }
-            Ok(()) => {
-                self.buf.reverse();
-                Some(Ok(std::mem::take(&mut self.buf)))
-            }
+            Ok(()) => Some(Ok(std::mem::take(&mut self.buf))),
             Err(e) => {
                 self.done = true;
                 self.buf.clear();
