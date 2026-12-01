@@ -289,6 +289,8 @@ pub struct Config {
     pub moderation: sigillr_account::moderation::ModerationConfig,
     /// Organisation invitations and codes (FEAT-046).
     pub orgs: sigillr_account::orgs::OrgConfig,
+    /// The directory's page sizes (FEAT-047).
+    pub directory: sigillr_api::directory::DirectoryConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -452,6 +454,16 @@ fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
         max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
         code_ttl: days(code_ttl?),
         codes_per_window: codes?,
+    })
+}
+
+/// The directory's page sizes (FEAT-047); `count` refuses 0.
+fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
+    let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
+    let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
+    Some(sigillr_api::directory::DirectoryConfig {
+        page_size: page_size?,
+        max_page_size: max_page_size?,
     })
 }
 
@@ -1032,6 +1044,7 @@ impl Config {
         let limits = limits(raw);
         let moderation = moderation(raw);
         let orgs = orgs(raw);
+        let directory = directory(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1167,6 +1180,7 @@ impl Config {
             limits: limits?,
             moderation: moderation?,
             orgs: orgs?,
+            directory: directory?,
             public_origin,
             unknown,
             sources,

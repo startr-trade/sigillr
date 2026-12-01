@@ -64,6 +64,10 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 `GET /v1/orgs/{org}/members?after=&limit=` lists an organisation's `members` (`user_id`, `since`, `admin`) by user_id, with `next` (pass it as `after`) and `registry_commit`. `limit` defaults to 50 and is read as 100 above that; 0 or a value that is not a number is `400 bad_limit`. A user_id that is not an active organisation is `404 not_an_organisation`. `GET /v1/identities/{user_id}/memberships` answers the `memberships` alone. A mirror answers `409 not_served_by_a_mirror` to both.
 
+### Directory
+
+`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`.
+
 ### Problems and headers
 
 Every other answer is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)): `type` (always `about:blank`), `title`, `status`, `detail` and a stable `code`: `invalid_fingerprint` or `invalid_user_id` (400), `key_not_found` or `identity_not_found` (404, with `registry_commit` and `cache_max_age`), `index_behind`, `index_unavailable` or `registry_not_verified` (503).

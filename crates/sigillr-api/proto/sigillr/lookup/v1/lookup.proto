@@ -3,10 +3,11 @@
 // openapi.json); string fields that hold one of a set of values carry the same values as the
 // JSON. Adding a field is compatible; removing or renaming one needs v2.
 //
-// Errors: INVALID_ARGUMENT, NOT_FOUND, FAILED_PRECONDITION and UNAVAILABLE, with the JSON
-// problem's `code` (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found,
-// not_an_organisation, bad_limit, bad_cursor, not_served_by_a_mirror, index_behind,
-// index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
+// Errors: INVALID_ARGUMENT, NOT_FOUND, FAILED_PRECONDITION, RESOURCE_EXHAUSTED and
+// UNAVAILABLE, with the JSON problem's `code` (invalid_fingerprint, invalid_user_id,
+// key_not_found, identity_not_found, not_an_organisation, bad_limit, bad_cursor,
+// not_served_by_a_mirror, query_too_short, query_too_long, invalid_tag, bad_kind, rate_limited,
+// index_behind, index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
 
 syntax = "proto3";
 
@@ -26,6 +27,16 @@ service Lookup {
   // The active organisations an identity is a member of (FEAT-046); FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror.
   rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
+  // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
+  // directory's limit.
+  rpc ListTags(ListTagsRequest) returns (TagCounts);
+  // One page of the active identities carrying a tag (FEAT-047), as
+  // GET /v1/directory/tags/{tag}.
+  rpc ListByTag(ListByTagRequest) returns (EntryPage);
+  // One page of the active identities whose pseudonym matches (FEAT-047), as
+  // GET /v1/directory/search.
+  rpc Search(SearchRequest) returns (EntryPage);
 }
 
 message GetKeyRequest {
@@ -219,4 +230,61 @@ message MirrorFreshness {
   bool stale = 3;
   // The mirror's staleness limit, in seconds.
   uint64 stale_after_seconds = 4;
+}
+
+message ListTagsRequest {
+  // Tags to list: default 50, above 200 read as 200, 0 refused (bad_limit).
+  optional uint32 limit = 1;
+}
+
+// A tag and how many active identities carry it (FEAT-047).
+message TagCount {
+  string tag = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListTags.
+message TagCounts {
+  repeated TagCount tags = 1;
+  string registry_commit = 2;
+}
+
+message ListByTagRequest {
+  string tag = 1;
+  // `person` or `organisation`; absent: both.
+  optional string kind = 2;
+  // The `next` of the previous page.
+  optional string after = 3;
+  // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
+  optional uint32 limit = 4;
+}
+
+message SearchRequest {
+  string q = 1;
+  // `person` or `organisation`; absent: both.
+  optional string kind = 2;
+  // The `next` of the previous page.
+  optional string after = 3;
+  // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
+  optional uint32 limit = 4;
+}
+
+// One identity of a directory list (FEAT-047).
+message Entry {
+  string user_id = 1;
+  // Absent for an identity with no pseudonym.
+  optional string pseudonym = 2;
+  string kind = 3;
+  repeated string tags = 4;
+  string proofing = 5;
+  // The path of the identity's generated icon.
+  string icon = 6;
+}
+
+// The answer to ListByTag and Search.
+message EntryPage {
+  repeated Entry items = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
 }

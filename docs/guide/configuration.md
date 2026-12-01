@@ -152,6 +152,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | organisation invitations per organisation a day | `SIGILLR_ORG_INVITES_PER_ORG_PER_DAY` | `50` | read |
 | organisation code lifetime (days) | `SIGILLR_ORG_CODE_TTL_DAYS` | `14` | read |
 | organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
+| directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
+| longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.

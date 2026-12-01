@@ -221,6 +221,8 @@ pub static SETTINGS: &[Setting] = &[
     s("organisation invitations per organisation a day", "SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", Kind::Count, Value("50"), false, "FEAT-046"),
     s("organisation code lifetime (days)", "SIGILLR_ORG_CODE_TTL_DAYS", Kind::Count, Value("14"), false, "FEAT-046"),
     s("organisation codes per identity in 30 days", "SIGILLR_ORG_CODES_PER_IDENTITY", Kind::Count, Value("5"), false, "FEAT-046"),
+    s("directory page length", "SIGILLR_DIRECTORY_PAGE_SIZE", Kind::Count, Value("50"), false, "FEAT-047"),
+    s("longest directory page", "SIGILLR_DIRECTORY_MAX_PAGE_SIZE", Kind::Count, Value("100"), false, "FEAT-047"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

@@ -10,8 +10,10 @@ use crate::answer::{
     Identity, IdentityLookup, Issuer, Key, KeyLookup, Member, MembersPage, Membership, Memberships,
     MirrorFreshness, Problem, Revocation,
 };
+use crate::directory::{self, EntryPage, TagCounts};
 use crate::lookup::{lookup_identity, lookup_key};
 use crate::orgs;
+use crate::ratelimit::{Class, ClientAddr, Key as LimitKey, Verdict};
 
 /// The messages and service generated from `proto/sigillr/lookup/v1/lookup.proto`.
 #[allow(
@@ -75,6 +77,82 @@ impl pb::lookup_server::Lookup for GrpcLookup {
             .map_err(status)?;
         Ok(Response::new(memberships(m)))
     }
+
+    async fn list_tags(
+        &self,
+        req: Request<pb::ListTagsRequest>,
+    ) -> Result<Response<pb::TagCounts>, Status> {
+        self.directory_limit(&req)?;
+        let limit = req.get_ref().limit.map(|n| n.to_string());
+        let (t, _) = directory::tags(&self.state, limit.as_deref())
+            .await
+            .map_err(status)?;
+        Ok(Response::new(tag_counts(t)))
+    }
+
+    async fn list_by_tag(
+        &self,
+        req: Request<pb::ListByTagRequest>,
+    ) -> Result<Response<pb::EntryPage>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (p, _) = directory::by_tag(
+            &self.state,
+            &r.tag,
+            r.kind.as_deref(),
+            r.after.as_deref(),
+            limit.as_deref(),
+        )
+        .await
+        .map_err(status)?;
+        Ok(Response::new(entry_page(p)))
+    }
+
+    async fn search(
+        &self,
+        req: Request<pb::SearchRequest>,
+    ) -> Result<Response<pb::EntryPage>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (p, _) = directory::search(
+            &self.state,
+            Some(&r.q),
+            r.kind.as_deref(),
+            r.after.as_deref(),
+            limit.as_deref(),
+        )
+        .await
+        .map_err(status)?;
+        Ok(Response::new(entry_page(p)))
+    }
+}
+
+impl GrpcLookup {
+    /// Counts the call under the directory's rate limit, keyed on the client address the
+    /// listener put in the request (`0.0.0.0` without one), as the HTTP layer does; a refusal
+    /// is `RESOURCE_EXHAUSTED` with the `rate_limited` code.
+    fn directory_limit<T>(&self, req: &Request<T>) -> Result<(), Status> {
+        let ip = req
+            .extensions()
+            .get::<ClientAddr>()
+            .map_or(std::net::IpAddr::from([0, 0, 0, 0]), |c| c.0);
+        match self
+            .state
+            .limiter
+            .check(Class::Directory, &LimitKey::Client(ip))
+        {
+            Verdict::Allow => Ok(()),
+            Verdict::Refuse { retry_after } => {
+                let secs = retry_after
+                    .as_secs()
+                    .saturating_add(u64::from(retry_after.subsec_nanos() > 0))
+                    .max(1);
+                Err(status(Problem::rate_limited(secs)))
+            }
+        }
+    }
 }
 
 /// The gRPC routes, for [`crate::router`] to merge.
@@ -89,6 +167,7 @@ fn status(p: Problem) -> Status {
         400 => tonic::Code::InvalidArgument,
         404 => tonic::Code::NotFound,
         409 => tonic::Code::FailedPrecondition,
+        429 => tonic::Code::ResourceExhausted,
         503 => tonic::Code::Unavailable,
         _ => tonic::Code::Internal,
     };
@@ -239,5 +318,38 @@ fn mirror(m: MirrorFreshness) -> pb::MirrorFreshness {
         synced_at: Some(ts(m.synced_at)),
         stale: m.stale,
         stale_after_seconds: m.stale_after_seconds,
+    }
+}
+
+fn tag_counts(t: TagCounts) -> pb::TagCounts {
+    pb::TagCounts {
+        tags: t
+            .tags
+            .into_iter()
+            .map(|c| pb::TagCount {
+                tag: c.tag,
+                count: c.count,
+            })
+            .collect(),
+        registry_commit: t.registry_commit,
+    }
+}
+
+fn entry_page(p: EntryPage) -> pb::EntryPage {
+    pb::EntryPage {
+        items: p
+            .items
+            .into_iter()
+            .map(|e| pb::Entry {
+                user_id: e.user_id,
+                pseudonym: e.pseudonym,
+                kind: word(&e.kind),
+                tags: e.tags,
+                proofing: word(&e.proofing),
+                icon: e.icon,
+            })
+            .collect(),
+        next: p.next,
+        registry_commit: p.registry_commit,
     }
 }

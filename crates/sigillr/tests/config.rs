@@ -1068,3 +1068,34 @@ fn config_reads_org_settings() {
         );
     }
 }
+
+/// FEAT-047 R-1: the directory's page sizes default to 50 and 100, are read, and refuse 0.
+#[test]
+fn directory_settings_defaults() {
+    let c = Config::from_map(&required()).expect("defaults");
+    assert_eq!(c.directory.page_size, 50);
+    assert_eq!(c.directory.max_page_size, 100);
+    assert_eq!(
+        c.directory,
+        sigillr_api::directory::DirectoryConfig::default()
+    );
+
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PAGE_SIZE".into(), "20".into());
+    vars.insert("SIGILLR_DIRECTORY_MAX_PAGE_SIZE".into(), "40".into());
+    let c = Config::from_map(&vars).expect("valid directory settings");
+    assert_eq!((c.directory.page_size, c.directory.max_page_size), (20, 40));
+
+    for env in [
+        "SIGILLR_DIRECTORY_PAGE_SIZE",
+        "SIGILLR_DIRECTORY_MAX_PAGE_SIZE",
+    ] {
+        let mut vars = required();
+        vars.insert(env.into(), "0".into());
+        let err = Config::from_map(&vars).expect_err("0 refused");
+        assert!(
+            err.invalid.iter().any(|(s, _)| s.env == env),
+            "{env}: {err}"
+        );
+    }
+}

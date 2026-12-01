@@ -486,7 +486,9 @@ pub struct Problem {
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
     /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
     /// `registry_not_verified`; for the organisation routes (FEAT-046) also
-    /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`.
+    /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the
+    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,
+    /// `bad_kind` and `rate_limited`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -591,6 +593,47 @@ impl Problem {
             "Bad Request",
             "bad_cursor",
             "The cursor is not one this route gave.",
+        )
+    }
+
+    /// 400 `query_too_short` (FEAT-047): no search query, or a word of it used under 2
+    /// characters.
+    pub fn query_too_short() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "query_too_short",
+            "Give at least one word to search for, each word at least 2 characters long.",
+        )
+    }
+
+    /// 400 `query_too_long` (FEAT-047): a search query over 128 bytes.
+    pub fn query_too_long() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "query_too_long",
+            "The search query is longer than 128 bytes.",
+        )
+    }
+
+    /// 400 `invalid_tag` (FEAT-047): a tag that folds to nothing or to more than 64 characters.
+    pub fn invalid_tag() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "invalid_tag",
+            "The tag is empty or longer than 64 characters.",
+        )
+    }
+
+    /// 400 `bad_kind` (FEAT-047): a `kind` other than `person` or `organisation`.
+    pub fn bad_kind() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_kind",
+            "The kind is neither person nor organisation.",
         )
     }
 

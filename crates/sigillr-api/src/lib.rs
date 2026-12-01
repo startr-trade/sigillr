@@ -10,6 +10,7 @@ pub mod answer;
 pub mod ca;
 pub mod cache;
 pub mod did;
+pub mod directory;
 pub mod docs;
 mod fresh;
 pub mod grpc;
@@ -63,6 +64,8 @@ pub struct ApiState {
     pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
     /// Where the instance document comes from (FTR-006).
     pub instance: std::sync::Arc<dyn instance::InstanceSource>,
+    /// The directory's page sizes (FEAT-047).
+    pub directory: directory::DirectoryConfig,
 }
 
 impl ApiState {
@@ -84,6 +87,7 @@ impl ApiState {
             ca_status: None,
             limiter: ratelimit::RateLimiter::unlimited(),
             instance: std::sync::Arc::new(instance::NoInstance),
+            directory: directory::DirectoryConfig::default(),
         }
     }
 
@@ -124,6 +128,14 @@ impl ApiState {
         self.instance = instance;
         self
     }
+
+    /// The directory's page sizes (FEAT-047: `SIGILLR_DIRECTORY_PAGE_SIZE`,
+    /// `SIGILLR_DIRECTORY_MAX_PAGE_SIZE`).
+    #[must_use]
+    pub fn with_directory(mut self, directory: directory::DirectoryConfig) -> ApiState {
+        self.directory = directory;
+        self
+    }
 }
 
 /// The contract's fixed part: its title and version.
@@ -139,12 +151,15 @@ impl ApiState {
     tags(
         (name = "lookup", description = "Public, anonymous lookups"),
         (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
-        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document")
+        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document"),
+        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym")
     )
 )]
 struct ApiDoc;
 
-fn api() -> OpenApiRouter<ApiState> {
+/// The lookup routes, the instance route, the interoperability route and the organisation
+/// routes: every REST route that is not rate limited.
+fn lookup_api() -> OpenApiRouter<ApiState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
@@ -152,6 +167,11 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(did::get_did_document))
         .routes(routes!(orgs::list_members))
         .routes(routes!(orgs::get_memberships))
+}
+
+/// Every REST route of the contract: [`lookup_api`] and the directory (FEAT-047).
+fn api() -> OpenApiRouter<ApiState> {
+    lookup_api().merge(directory::routes())
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -162,7 +182,13 @@ pub fn router(state: ApiState) -> Router {
     let grpc = grpc::router(state.clone());
     let health = health::router(state.readiness.clone());
     let git = registry_git::router(state.reader.clone());
-    let (v1, _) = api().split_for_parts();
+    let (lookups, _) = lookup_api().split_for_parts();
+    // FEAT-047: the directory routes only, behind the directory's rate limit.
+    let (dir, _) = directory::routes().split_for_parts();
+    let v1 = lookups.merge(dir.layer(ratelimit::layer(
+        state.limiter.clone(),
+        ratelimit::Class::Directory,
+    )));
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([Method::GET]);
@@ -205,5 +231,8 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, did::DID_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),
+        (Method::GET, "/v1/directory/tags"),
+        (Method::GET, "/v1/directory/tags/{tag}"),
+        (Method::GET, "/v1/directory/search"),
     ]
 }
