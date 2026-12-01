@@ -36,7 +36,7 @@ const TMP_PREFIX: &str = "sigillr-tmp-";
 /// The prefix of the folder in `objects/pack` a new pack is indexed and checked in (FTR-025).
 const STAGE_PREFIX: &str = "sigillr-stage-";
 /// Packing rounds in one pass, at most (a million objects at the default batch).
-const MAX_ROUNDS: usize = 40;
+pub(crate) const MAX_ROUNDS: usize = 40;
 /// Packs younger than `merge_min_age` kept after a pass, at most: more are merged among
 /// themselves, so the object store's index slots stay bounded (see `reader.rs`).
 pub(crate) const MAX_YOUNG_PACKS: usize = 8;
