@@ -479,6 +479,7 @@ mod tests {
                     key_type: k.key_type,
                     usage: k.usage,
                     algorithm: k.algorithm.clone(),
+                    public_key: k.public_key.clone(),
                     not_before: k.not_before,
                     not_after: k.not_after,
                     binding_until: k.binding_until,

@@ -787,6 +787,7 @@ async fn index_projects_parked_and_binding_columns() {
                 key_type: k.key_type,
                 usage: k.usage,
                 algorithm: k.algorithm,
+                public_key: k.public_key.clone(),
                 not_before: k.not_before,
                 not_after: k.not_after,
                 binding_until: Some(p.legacy_binding_until),

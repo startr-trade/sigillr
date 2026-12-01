@@ -11,7 +11,7 @@ use http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde_json::Value;
-use sigillr_api::{ApiState, IndexSource, SnapshotSource, router};
+use sigillr_api::{ApiState, IndexSource, LookupSource, SnapshotSource, router};
 use sigillr_index::{Index, IndexConfig};
 use sigillr_model::{
     Bound, By, Fingerprint, FixedClock, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind,
@@ -278,6 +278,50 @@ async fn mirror_answers_match_online_for_same_commit() {
     );
 }
 
+/// FTR-022 T17 (supporting R-6): a parked identity's key keeps its public key and its end date,
+/// online and on a mirror, so a commit signed while the key was valid still verifies.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn parked_key_lookup_keeps_public_key() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let key = new_key(Alg::P256, now());
+    let (text, not_after) = (key.public_key.clone(), key.not_after);
+    assert!(!text.is_empty());
+    let fp = register(reg, "dave", key);
+    park(reg, "dave");
+
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let online = IndexSource::new(ix, reg.reader().clone(), Duration::from_secs(2));
+    let mirror = SnapshotSource::for_tests(
+        reg.reader().clone(),
+        FixedClock::new(now()),
+        UPSTREAM,
+        now(),
+    );
+    for (what, src) in [
+        ("online", &online as &dyn LookupSource),
+        ("mirror", &mirror as &dyn LookupSource),
+    ] {
+        let (answer, _) = src.parked_key(&fp).await.expect("parked key");
+        let k = answer.expect("the parked key is found").key;
+        assert_eq!(k.public_key, text, "{what}");
+        assert_eq!(k.not_after, not_after, "{what}");
+        assert_eq!(
+            k.status,
+            sigillr_model::EffectiveKeyStatus::Lapsed,
+            "{what}"
+        );
+    }
+    let (on, _) = online.parked_key(&fp).await.expect("online");
+    let (mi, _) = mirror.parked_key(&fp).await.expect("mirror");
+    assert_eq!(on.expect("online").key, mi.expect("mirror").key);
+}
+
 /// FEAT-036 and FEAT-039 on `id`: its profile retired (pseudonym and tags blanked, a `retire`
 /// op), then a disable requested (status `disabling`, a `disable_requested` op).
 fn disabling_and_retired(reg: &Registry, id: &str, key: Fingerprint) {
@@ -495,6 +539,7 @@ fn park(reg: &Registry, id: &str) {
                 key_type: k.key_type,
                 usage: k.usage,
                 algorithm: k.algorithm.clone(),
+                public_key: k.public_key.clone(),
                 not_before: k.not_before,
                 not_after: k.not_after,
                 binding_until: k.binding_until,
