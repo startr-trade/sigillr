@@ -77,11 +77,7 @@ async fn nip05_page_enables_and_route_serves() {
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json(), json!({"names": {"alice-1": HEX}}));
-    assert_eq!(
-        r.header("access-control-allow-origin"),
-        None,
-        "no Origin sent"
-    );
+    assert_eq!(r.header("access-control-allow-origin"), Some("*"));
     let page = alice.get("/me/nostr").await;
     assert!(page.body.contains(HEX), "{}", page.body);
 

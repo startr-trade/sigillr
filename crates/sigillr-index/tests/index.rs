@@ -590,7 +590,8 @@ async fn index_nip05_only_while_enabled() {
     ix.ensure(reader, reg.head()).await.expect("ensure");
     let req = register_request(1, now());
     let alice = req.user_id.clone();
-    reg.register(req, now()).expect("register");
+    let c = reg.register(req, now()).expect("register");
+    ix.apply(reader, c.commit).await.expect("apply");
 
     // Sets the identity's flag, key and status in one commit, then brings the index to it.
     let ix = &ix;
