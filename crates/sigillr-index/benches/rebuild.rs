@@ -5,6 +5,12 @@
 //! - `rebuild_at_size`: a full build of N identities (budget: <= 10 min at 10^6);
 //! - `apply_one_commit`: applying one registration commit (budget: p95 <= 50 ms).
 //!
+//! With `SIGILLR_BENCH_REGISTRY=<dir>` (a registry `fill_registry` made) it runs one build of that
+//! registry outside criterion and prints one `bench rebuild_at_size` line, which is how the
+//! build at 10^6 identities is measured (FTR-024): `n`, `seconds`, `per_identity_ms`, `threads`,
+//! `waited_for_reads_s` (the time the database side waited for the readers) and `peak_rss_mib`.
+//! The sized runs print the same line once per size before criterion times the build.
+//!
 //! Sizes come from `SIGILLR_BENCH_SIZES` (comma-separated, default `100,1000`): filling a
 //! registry of 10^6 identities takes hours, so that run is a separate, deliberate measurement.
 
@@ -12,10 +18,12 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use secrecy::SecretString;
-use sigillr_index::{Index, IndexConfig};
-use sigillr_testkit::TempRegistry;
+use sigillr_index::{BuildOptions, Index, IndexConfig};
+use sigillr_model::CommitId;
+use sigillr_store::Reader;
 use sigillr_testkit::fixtures::{register_n, register_request};
 use sigillr_testkit::pg::TestDb;
+use sigillr_testkit::{BenchRegistry, TempRegistry};
 use time::OffsetDateTime;
 
 fn sizes() -> Vec<usize> {
@@ -24,6 +32,58 @@ fn sizes() -> Vec<usize> {
         .map(|s| s.split(',').filter_map(|n| n.trim().parse().ok()).collect())
         .filter(|v: &Vec<usize>| !v.is_empty())
         .unwrap_or_else(|| vec![100, 1000])
+}
+
+/// This process's peak resident memory, in MiB (`VmHWM`); 0 where it is not reported.
+fn peak_rss_mib() -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse::<f64>().ok())
+        })
+        .map_or(0.0, |kib| kib / 1024.0)
+}
+
+/// One full build outside criterion; prints the `bench rebuild_at_size` line.
+fn one_build(rt: &tokio::runtime::Runtime, ix: &Index, reader: &Reader, head: CommitId, n: u64) {
+    let opts = BuildOptions::default();
+    let threads = opts.threads.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .min(4)
+    });
+    let started = std::time::Instant::now();
+    let report = rt
+        .block_on(ix.rebuild_with(reader, head, opts))
+        .expect("rebuild");
+    let seconds = started.elapsed().as_secs_f64();
+    println!(
+        "bench rebuild_at_size n={n} seconds={seconds:.1} per_identity_ms={:.3} threads={threads} \
+         waited_for_reads_s={:.1} peak_rss_mib={:.0}",
+        seconds * 1000.0 / n.max(1) as f64,
+        report.waited_for_reads_seconds,
+        peak_rss_mib()
+    );
+}
+
+/// `SIGILLR_BENCH_REGISTRY`: the build of a filled registry, run once.
+fn registry_build(dir: &str) {
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _in_rt = rt.enter();
+    let dir = std::path::Path::new(dir);
+    let n = BenchRegistry::recorded(dir).identities;
+    let reg = BenchRegistry::open(dir);
+    let db = TestDb::new();
+    let ix = rt
+        .block_on(Index::connect(IndexConfig::new(
+            SecretString::from(db.url().to_owned()),
+            db.tls(),
+        )))
+        .expect("connect");
+    one_build(&rt, &ix, reg.reader(), reg.head(), n);
 }
 
 fn rebuild_at_size(c: &mut Criterion) {
@@ -43,6 +103,7 @@ fn rebuild_at_size(c: &mut Criterion) {
             )))
             .expect("connect");
         let head = tr.registry().head();
+        one_build(&rt, &ix, tr.registry().reader(), head, n as u64);
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
             b.iter(|| {
                 black_box(
@@ -92,4 +153,15 @@ fn apply_one_commit(c: &mut Criterion) {
 }
 
 criterion_group!(benches, rebuild_at_size, apply_one_commit);
-criterion_main!(benches);
+
+fn main() {
+    if let Some(dir) = std::env::var("SIGILLR_BENCH_REGISTRY")
+        .ok()
+        .filter(|d| !d.is_empty())
+    {
+        registry_build(&dir);
+        return;
+    }
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
