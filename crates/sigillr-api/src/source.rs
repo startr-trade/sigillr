@@ -195,7 +195,7 @@ fn store_problem(e: &StoreError) -> Problem {
 fn view(dir: &IdentityDir) -> IdentityView {
     IdentityView {
         record: dir.identity.clone(),
-        pending_recovery: { let _ = pending_of(&dir.ops); None },
+        pending_recovery: pending_of(&dir.ops),
     }
 }
 
@@ -260,7 +260,7 @@ impl LookupSource for SnapshotSource {
         Some(MirrorFreshness {
             upstream: served.upstream,
             synced_at: served.synced_at,
-            stale: age <= self.stale_after,
+            stale: age > self.stale_after,
             stale_after_seconds: self.stale_after.as_secs(),
         })
     }

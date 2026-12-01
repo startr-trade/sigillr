@@ -28,9 +28,6 @@ const RPCS: [&str; 2] = [
 /// Whether a mirror serves `method` on `path`: an allowlist of paths, so a route added later is
 /// refused until this list names it.
 pub fn served(method: &Method, path: &str) -> bool {
-    if !path.is_empty() {
-        return true;
-    }
     if *method == Method::POST {
         return RPCS.contains(&path);
     }
