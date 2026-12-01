@@ -101,6 +101,16 @@ pub trait ReadinessSource: Send + Sync {
 /// The state of `/readyz`.
 pub type ReadyState = Arc<dyn ReadinessSource>;
 
+/// Always ready, with no problems: the readiness of tests and benches.
+pub struct AlwaysReady;
+
+#[async_trait]
+impl ReadinessSource for AlwaysReady {
+    async fn readiness(&self) -> Readiness {
+        Readiness::new(true, true, true, vec![])
+    }
+}
+
 /// 200 while the process runs.
 async fn healthz() -> StatusCode {
     StatusCode::OK

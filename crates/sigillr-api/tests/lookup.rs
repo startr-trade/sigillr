@@ -51,16 +51,6 @@ impl Env {
     }
 }
 
-/// A readiness source that is always ready: `/readyz` is tested in `health.rs`.
-struct Ready;
-
-#[sigillr_api::health::async_trait]
-impl sigillr_api::health::ReadinessSource for Ready {
-    async fn readiness(&self) -> sigillr_api::health::Readiness {
-        sigillr_api::health::Readiness::new(true, true, true, Vec::new())
-    }
-}
-
 /// A registry, a database and an index ensured at the registry's head, and the router on them.
 async fn env() -> Env {
     env_with(Metrics::noop()).await
@@ -77,17 +67,19 @@ async fn env_with(metrics: Metrics) -> Env {
     ix.ensure(&reader, tr.registry().head())
         .await
         .expect("ensure");
-    let app = router(ApiState {
-        index: ix.clone(),
-        reader,
-        cache_max_age: Duration::from_secs(MAX_AGE),
-        catchup_timeout: Duration::from_secs(2),
-        metrics,
-        readiness: std::sync::Arc::new(Ready),
-        ca_status: None,
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    });
+    let app = router(
+        ApiState::new(
+            std::sync::Arc::new(sigillr_api::IndexSource::new(
+                ix.clone(),
+                reader.clone(),
+                Duration::from_secs(2),
+            )),
+            reader,
+            std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+        )
+        .with_cache_max_age(Duration::from_secs(MAX_AGE))
+        .with_metrics(metrics),
+    );
     Env {
         tr,
         _db: db,
@@ -376,6 +368,31 @@ async fn answers_carry_cache_lifetime() {
         assert_eq!(body["code"], "index_unavailable");
         assert_open_origin(&h);
     }
+}
+
+/// FTR-002 T1 (supporting): `ApiState::new` with no setter answers as the released literals of
+/// tests and benches did: a 60 s cache lifetime, and `/readyz` ready through `AlwaysReady`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn api_state_new_defaults_match_the_released_literals() {
+    let e = env().await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let reader = e.reg().reader().clone();
+    let app = router(ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            e.ix.clone(),
+            reader.clone(),
+            Duration::from_secs(2),
+        )),
+        reader,
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let (st, h, body) = get(&app, &format!("/v1/keys/{fp}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(max_age_of(&h), 60);
+    assert_eq!(body["cache_max_age"], 60);
+    let (st, _, _) = get(&app, "/readyz").await;
+    assert_eq!(st, StatusCode::OK);
 }
 
 async fn drop_live_schema(db: &TestDb) {

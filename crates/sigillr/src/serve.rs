@@ -506,19 +506,22 @@ pub fn public_routes(service: &Service) -> axum::Router {
 /// The lookup API's state over the service; the public pages (FTR-019) share it, so a page
 /// answers as its JSON does.
 pub fn api_state(service: &Service) -> sigillr_api::ApiState {
-    sigillr_api::ApiState {
-        index: service.index.clone(),
-        reader: service.registry.reader().clone(),
-        cache_max_age: service.config.lookup_cache_max_age,
-        catchup_timeout: service.config.index.catchup_timeout,
-        metrics: service.metrics.clone(),
-        readiness: Arc::new(service.clone()),
-        ca_status: Some(ca_status_source(service)),
-        limiter: service.limiter.clone(),
-        instance: Arc::new(crate::instance::FileInstanceSource::new(
-            service.config.clone(),
+    sigillr_api::ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            service.index.clone(),
+            service.registry.reader().clone(),
+            service.config.index.catchup_timeout,
         )),
-    }
+        service.registry.reader().clone(),
+        Arc::new(service.clone()),
+    )
+    .with_cache_max_age(service.config.lookup_cache_max_age)
+    .with_metrics(service.metrics.clone())
+    .with_ca_status(ca_status_source(service))
+    .with_limiter(service.limiter.clone())
+    .with_instance(Arc::new(crate::instance::FileInstanceSource::new(
+        service.config.clone(),
+    )))
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
