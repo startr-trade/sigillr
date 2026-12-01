@@ -1067,23 +1067,33 @@ fn time_macros_declared_where_used() {
     let mut missing = vec![];
     for p in meta["packages"].as_array().expect("packages") {
         let name = p["name"].as_str().expect("name");
-        let manifest = std::path::PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
+        let manifest =
+            std::path::PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
         let mut files = vec![];
-        rust_files(&manifest.parent().expect("crate dir").join("src"), &mut files);
+        rust_files(
+            &manifest.parent().expect("crate dir").join("src"),
+            &mut files,
+        );
         let users: Vec<_> = files
             .iter()
-            .filter(|f| uses_time_macros_outside_tests(&std::fs::read_to_string(f).unwrap_or_default()))
+            .filter(|f| {
+                uses_time_macros_outside_tests(&std::fs::read_to_string(f).unwrap_or_default())
+            })
             .collect();
         if users.is_empty() {
             continue;
         }
-        let declared = p["dependencies"].as_array().expect("dependencies").iter().any(|d| {
-            d["name"] == "time"
-                && d["kind"].is_null()
-                && d["features"]
-                    .as_array()
-                    .is_some_and(|f| f.iter().any(|x| x == "macros"))
-        });
+        let declared = p["dependencies"]
+            .as_array()
+            .expect("dependencies")
+            .iter()
+            .any(|d| {
+                d["name"] == "time"
+                    && d["kind"].is_null()
+                    && d["features"]
+                        .as_array()
+                        .is_some_and(|f| f.iter().any(|x| x == "macros"))
+            });
         if !declared {
             missing.push(format!("{name} (uses them in {})", users[0].display()));
         }
