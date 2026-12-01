@@ -335,7 +335,8 @@ impl<'a> Edit<'a> {
             self.removed.insert(path);
         }
         rec.last_op = seq;
-        // FAULT (red-first): parked.yaml not staged
+        self.staged
+            .insert(layout::parked_file(&self.user_id), to_yaml(&rec));
         self.identity = None;
         self.keys.clear();
         self.parked = Some(rec);
@@ -372,7 +373,7 @@ impl<'a> Edit<'a> {
             if name.ends_with(".yaml") {
                 restored.push(from_yaml::<OpRecord>(&bytes)?);
             }
-            let _ = bytes; // FAULT (red-first): ops not restaged
+            self.stage_raw(format!("{ops_dir}/{name}"), bytes);
         }
         restored.retain(|o| !self.ops.iter().any(|p| p.seq == o.seq));
         self.ops.extend(restored);

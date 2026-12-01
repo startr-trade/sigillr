@@ -47,7 +47,7 @@ pub(crate) async fn apply_in(
             // FTR-022: the stored binding ends were computed with the policy at `from`; a
             // changed policy file would leave them stale, so the caller rebuilds instead.
             let before = reader.snapshot(from)?.read(layout::LIFECYCLE)?;
-            if false && snapshot.read(layout::LIFECYCLE)? != before {
+            if snapshot.read(layout::LIFECYCLE)? != before {
                 return Err(IndexError::PolicyChanged);
             }
             let policy = snapshot.lifecycle()?;
