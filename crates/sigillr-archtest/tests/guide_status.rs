@@ -27,7 +27,7 @@ const HOST: &str = "sigillr.provr.dev";
 
 /// The pages that may name the host (paths under `docs/guide`, and the README). The landing page
 /// names it only through the snippet's include.
-const HOST_PAGES: [&str; 8] = [
+const HOST_PAGES: &[&str] = &[
     "client-library.md",
     "instance-document.md",
     "oidc.md",
@@ -38,6 +38,8 @@ const HOST_PAGES: [&str; 8] = [
     "README.md",
     // FEAT-043's page shows the public instance's Fulcio entry and cosign commands.
     "sigstore.md",
+    // FEAT-042: the did:web example resolves the public instance's DID.
+    "interoperability.md",
 ];
 
 /// The roadmap line, the one Status line that may speak of plans.
@@ -243,11 +245,12 @@ fn unreleased_hits(text: &str, list: &Unreleased) -> Vec<String> {
 fn guide_names_no_unreleased_term_outside_its_pages() {
     let list = unreleased();
 
-    // The fault, once: a guide page naming `did:web` outside the plan pages.
-    let fault = "# Looking up keys\n\nEach identity has a did:web document.\n";
+    // The fault, once: a guide page naming `nip-05` outside the plan pages (did:web shipped with
+    // FEAT-042, so it is no longer the example).
+    let fault = "# Looking up keys\n\nEach identity has a NIP-05 name.\n";
     assert!(
         !unreleased_hits(fault, &list).is_empty(),
-        "the guard misses `did:web` on a page"
+        "the guard misses `nip-05` on a page"
     );
     let allowed = "| GPG keys | not planned until an OpenPGP library passes (FTR-018) |\n";
     assert!(unreleased_hits(allowed, &list).is_empty());

@@ -10,9 +10,9 @@ mod metrics;
 pub use labels::CommitResult;
 pub use labels::ResolveOutcome;
 pub use labels::{
-    CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
-    LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
-    TokenKind,
+    CheckResult, CheckSource, DidKeyKind, DidOutcome, HoldEvent, KeyBindOutcome, KmsOperation,
+    LogoutResult, LookupKey, LookupResult, RateClass, RecoveryResult, RegistrationOutcome,
+    RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::SIGSTORE_RESOLVE;
@@ -29,10 +29,12 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
+pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS};
 pub use metrics::{
-    REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION, REGISTRY_COMMIT_SYNC_BOUNDARIES,
-    REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES, REGISTRY_LOOSE_OBJECTS,
-    REGISTRY_PACK_DURATION, REGISTRY_PACK_FAILURES, REGISTRY_PACK_LAST_SUCCESS, REGISTRY_PACKS,
+    MIRROR_SYNC_FAILURES, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION,
+    REGISTRY_COMMIT_SYNC_BOUNDARIES, REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES,
+    REGISTRY_LOOSE_OBJECTS, REGISTRY_PACK_DURATION, REGISTRY_PACK_FAILURES,
+    REGISTRY_PACK_LAST_SUCCESS, REGISTRY_PACKS,
 };
 
 use std::fmt::Display;

@@ -17,6 +17,7 @@
 - [Recovering an identity](recovery.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
+- [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
 - [OpenID Connect](oidc.md)
 
@@ -35,6 +36,7 @@
 - [Sizing and capacity](sizing.md)
 - [Configuration](configuration.md)
 - [Sigstore](sigstore.md)
+- [Running a mirror](running-a-mirror.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)
 - [The observability check](observability-check.md)

@@ -4,7 +4,8 @@ This client was generated from Sigillr's verifier contract (`openapi-verifier.js
 OpenAPI Generator. It makes the two lookups, `GET /v1/keys/{fingerprint}` and
 `GET /v1/identities/{user_id}`, fetches the instance document,
 `GET /.well-known/sigillr-instance.json`, posts a Sigstore signing certificate to
-`POST /v1/sigstore/resolve`, and decodes the answers. Nothing more.
+`POST /v1/sigstore/resolve`, and the interoperability routes (the did:web document,
+`GET /u/{user_id}/did.json`), and decodes the answers. Nothing more.
 
 It does **not** implement the rules a verifier needs:
 

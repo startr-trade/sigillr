@@ -14,9 +14,10 @@ testing = []
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "matched-path", "query", "tokio", "tower-log", "tracing"] }
+base64.workspace = true
+const-oid.workspace = true
 http = "1"
 # FEAT-043: the Sigstore resolver reads a Fulcio certificate and checks its path with sigillr-pki.
-const-oid.workspace = true
 pem-rfc7468.workspace = true
 sigillr-pki.workspace = true
 x509-cert.workspace = true
@@ -24,10 +25,13 @@ prost = "0.14"
 prost-types = "0.14"
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sigillr-index.workspace = true
 sigillr-model.workspace = true
 sigillr-store.workspace = true
 sigillr-telemetry.workspace = true
+# FEAT-042: KeyData::Ecdsa for the did:web document (the `ecdsa` feature is only `dep:sec1`; no curve crate)
+ssh-key = { workspace = true, features = ["ecdsa"] }
 time.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
@@ -38,6 +42,7 @@ tower-http = { version = "0.6", features = ["cors", "set-header", "trace"] }
 tracing.workspace = true
 utoipa = { version = "6", features = ["time", "uuid"] }
 utoipa-axum = "0.3"
+x509-cert.workspace = true
 
 [build-dependencies]
 protox = "0.9"
@@ -50,7 +55,6 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 secrecy.workspace = true
 sigillr-client.workspace = true
-sha2.workspace = true
 sigillr-testkit.workspace = true
 # tests/registry_git.rs uses `time::macros` (it came through sqlx's features before MNT-004)
 time = { workspace = true, features = ["macros"] }
@@ -67,6 +71,10 @@ harness = false
 
 [[bench]]
 name = "sigstore"
+harness = false
+
+[[bench]]
+name = "did"
 harness = false
 
 [lints]

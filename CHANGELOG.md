@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Sigstore signatures made with a sigillr login resolve to the identity that made them: `POST /v1/sigstore/resolve` (and gRPC `ResolveSigstore`) takes a Fulcio signing certificate, checks its chain to the roots in `SIGILLR_SIGSTORE_ROOTS` at its issue time, its issuer and its `username` name, and answers the identity and its status; a guide page shows a Fulcio operator how to add sigillr as an issuer (FEAT-043).
+- A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
+- Lookup answers from a mirror carry a `mirror` block (upstream, sync time, staleness) over REST and gRPC; a stale one carries `Warning: 110` and is cached at most 60 seconds (FTR-002).
+- `sigillr serve --mirror` (or `SIGILLR_MODE=mirror`) serves the lookups read-only from a copy `sigillr sync` keeps, syncs it every `SIGILLR_MIRROR_SYNC_INTERVAL`, marks answers stale after `SIGILLR_MIRROR_STALE_AFTER`, asks for no client certificate and answers `409 not_served_by_a_mirror` to every other path (FTR-002).
+- The guide page Running a mirror; the client library guide describes `mirror(url)` as usable (FTR-002).
+### Changed
+
+- The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
+
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).

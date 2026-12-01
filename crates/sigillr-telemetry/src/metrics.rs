@@ -8,10 +8,10 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
 use crate::labels::ResolveOutcome;
 use crate::labels::{
-    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, EVENT, HoldEvent, KEY, KIND,
-    KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, OPERATION, OUTCOME,
-    RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind,
-    TokenKind, active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome, EVENT,
+    HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult,
+    OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE,
+    SigningKeyKind, TokenKind, active_as_str,
 };
 use crate::labels::{
     DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
@@ -77,6 +77,9 @@ pub const REGISTRY_PACK_DURATION: &str = "sigillr.registry.pack.duration";
 pub const REGISTRY_PACK_LAST_SUCCESS: &str = "sigillr.registry.pack.last_success_timestamp";
 /// `sigillr.registry.pack.failures` (`sigillr_registry_pack_failures_total`), DEF-026.
 pub const REGISTRY_PACK_FAILURES: &str = "sigillr.registry.pack.failures";
+/// `sigillr.mirror.sync_failures` (`sigillr_mirror_sync_failures_total`), FTR-002: a mirror's
+/// in-process sync attempts that failed.
+pub const MIRROR_SYNC_FAILURES: &str = "sigillr.mirror.sync_failures";
 /// `sigillr.registry.commit.sync_duration` (`sigillr_registry_commit_sync_duration_seconds`,
 /// histogram), DEF-026: the time a registry commit spent inside its syncs.
 pub const REGISTRY_COMMIT_SYNC_DURATION: &str = "sigillr.registry.commit.sync_duration";
@@ -91,6 +94,10 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.did.requests` (`sigillr_did_requests_total`), FEAT-042.
+pub const DID_REQUESTS: &str = "sigillr.did.requests";
+/// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
+pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
 /// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
 /// DEF-027: the time a registry commit holds the writer.
 pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
@@ -194,11 +201,14 @@ struct Instruments {
     pack_duration: Gauge<f64>,
     pack_last_success: Gauge<f64>,
     pack_failures: Counter<u64>,
+    mirror_sync_failures: Counter<u64>,
     commit_sync: opentelemetry::metrics::Histogram<f64>,
     ratelimit_refused: Counter<u64>,
     reports: Counter<u64>,
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
+    did_requests: Counter<u64>,
+    did_key_skipped: Counter<u64>,
     registry_commit: Histogram<f64>,
     http_duration: Histogram<f64>,
     meter: Meter,
@@ -281,6 +291,14 @@ fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
 
 fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
     [KeyValue::new(CLASS, class.as_str())]
+}
+
+fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
+}
+
+fn did_key_kind_attrs(kind: DidKeyKind) -> [KeyValue; 1] {
+    [KeyValue::new(KIND, kind.as_str())]
 }
 
 impl Metrics {
@@ -437,6 +455,11 @@ impl Metrics {
                 .with_unit("{pass}")
                 .with_description("Registry packing passes that failed")
                 .build(),
+            mirror_sync_failures: meter
+                .u64_counter(MIRROR_SYNC_FAILURES)
+                .with_unit("{attempt}")
+                .with_description("Mirror sync attempts that failed")
+                .build(),
             commit_sync: meter
                 .f64_histogram(REGISTRY_COMMIT_SYNC_DURATION)
                 .with_unit("s")
@@ -462,6 +485,18 @@ impl Metrics {
                 .u64_gauge(REPORTS_OPEN)
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
+                .build(),
+            did_requests: meter
+                .u64_counter(DID_REQUESTS)
+                .with_unit("{request}")
+                .with_description("did:web document requests, by outcome")
+                .build(),
+            did_key_skipped: meter
+                .u64_counter(DID_KEY_SKIPPED)
+                .with_unit("{key}")
+                .with_description(
+                    "Keys left out of a did:web document because they did not parse, by kind",
+                )
                 .build(),
             registry_commit: meter
                 .f64_histogram(REGISTRY_COMMIT_DURATION)
@@ -542,6 +577,12 @@ impl Metrics {
         i.reports.add(0, &[]);
         i.appeals.add(0, &[]);
         i.reports_open.record(0, &[]);
+        for o in DidOutcome::ALL {
+            i.did_requests.add(0, &did_outcome_attrs(o));
+        }
+        for k in DidKeyKind::ALL {
+            i.did_key_skipped.add(0, &did_key_kind_attrs(k));
+        }
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -630,6 +671,13 @@ impl Metrics {
     pub fn registry_pack_failed(&self) {
         if let Some(i) = &self.inner {
             i.pack_failures.add(1, &[]);
+        }
+    }
+
+    /// A mirror's in-process sync attempt failed (FTR-002); the mirror keeps serving.
+    pub fn mirror_sync_failure(&self) {
+        if let Some(i) = &self.inner {
+            i.mirror_sync_failures.add(1, &[]);
         }
     }
 
@@ -781,6 +829,20 @@ impl Metrics {
     pub fn reports_open(&self, n: u64) {
         if let Some(i) = &self.inner {
             i.reports_open.record(n, &[]);
+        }
+    }
+
+    /// A did:web document request ended with `outcome` (FEAT-042).
+    pub fn did_request(&self, outcome: DidOutcome) {
+        if let Some(i) = &self.inner {
+            i.did_requests.add(1, &did_outcome_attrs(outcome));
+        }
+    }
+
+    /// A key of `kind` was left out of a did:web document because it did not parse (FEAT-042).
+    pub fn did_key_skipped(&self, kind: DidKeyKind) {
+        if let Some(i) = &self.inner {
+            i.did_key_skipped.add(1, &did_key_kind_attrs(kind));
         }
     }
 
@@ -981,6 +1043,12 @@ mod tests {
         m.report_filed();
         m.appeal_filed();
         m.reports_open(4);
+        for o in DidOutcome::ALL {
+            m.did_request(o);
+        }
+        for k in DidKeyKind::ALL {
+            m.did_key_skipped(k);
+        }
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -1000,6 +1068,8 @@ mod tests {
             .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(ResolveOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
+            .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -1375,5 +1445,7 @@ mod tests {
         m.registry_pack_finished(Duration::ZERO, UNIX_EPOCH, 0, 0, 0);
         m.registry_pack_failed();
         m.registry_commit_sync(Duration::ZERO);
+        m.did_request(DidOutcome::Ok);
+        m.did_key_skipped(DidKeyKind::Ssh);
     }
 }

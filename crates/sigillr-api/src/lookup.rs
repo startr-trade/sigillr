@@ -15,7 +15,7 @@ use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
-use crate::answer::{CaStatus, IdentityLookup, KeyLookup, MatchedVia, Problem};
+use crate::answer::{CaStatus, IdentityLookup, KeyLookup, MatchedVia, MirrorFreshness, Problem};
 use crate::ca::CaState;
 use crate::cache::max_age;
 use crate::fresh::fresh;
@@ -24,11 +24,16 @@ use crate::key_query::parse_key_query;
 /// The header that names the registry commit an answer was read at.
 pub const COMMIT_HEADER: &str = "sigillr-registry-commit";
 
-/// A 200 answer: the JSON body with its cache lifetime and registry commit headers.
+/// The longest a stale mirror answer may be cached, in seconds (FTR-002).
+pub const STALE_CACHE_CAP: u32 = 60;
+
+/// A 200 answer: the JSON body with its cache lifetime and registry commit headers, and, when a
+/// mirror answers from a sync older than its limit, `Warning: 110`.
 pub struct Answer<T> {
     body: T,
     commit: String,
     cache_max_age: u32,
+    stale: bool,
 }
 
 impl<T: Serialize> IntoResponse for Answer<T> {
@@ -39,8 +44,25 @@ impl<T: Serialize> IntoResponse for Answer<T> {
         if let Ok(v) = HeaderValue::from_str(&self.commit) {
             h.insert(COMMIT_HEADER, v);
         }
+        if self.stale {
+            h.insert(
+                header::WARNING,
+                HeaderValue::from_static("110 - \"Response is stale\""),
+            );
+        }
         r
     }
+}
+
+/// The mirror block of an answer and its cache lifetime: a stale mirror answer is cached at
+/// most [`STALE_CACHE_CAP`] seconds.
+fn mirror_block(s: &ApiState, n: u32) -> (Option<MirrorFreshness>, u32) {
+    let m = s.source.mirror();
+    let n = match &m {
+        Some(m) if m.stale => n.min(STALE_CACHE_CAP),
+        _ => n,
+    };
+    (m, n)
 }
 
 fn public_max_age(n: u32) -> HeaderValue {
@@ -88,7 +110,7 @@ pub(crate) fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem
 
 /// The CA status of a CA-issued key (`None` for any other): from the configured source, else
 /// unknown.
-async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
+pub(crate) async fn ca_state(s: &ApiState, k: &sigillr_model::KeyRecord) -> Option<CaState> {
     if !matches!(k.issuer, sigillr_model::Issuer::Ca { .. }) {
         return None;
     }
@@ -142,12 +164,13 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
             ))
         }
         Some(a) => {
-            let n = max_age(s.cache_max_age, now, &[&a.key]);
+            let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &[&a.key]));
             let inst = instance(s, commit)?;
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::Found);
             let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
             answer.matched_via = via;
+            answer.mirror = mirror;
             if let Some(st) = ca_state(s, &a.key).await {
                 (answer.status, answer.ca_status, answer.ca_checked_at) =
                     CaStatus::apply(answer.status, st);
@@ -175,10 +198,11 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
         }
         Some(a) => {
             let keys: Vec<_> = a.keys.iter().collect();
-            let n = max_age(s.cache_max_age, now, &keys);
+            let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &keys));
             let inst = instance(s, commit)?;
             s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
             let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
+            answer.mirror = mirror;
             for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
                 if let Some(st) = ca_state(s, record).await {
                     (wire.status, wire.ca_status, wire.ca_checked_at) =
@@ -209,7 +233,8 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
         (status = 200, description = "The key and its identity", body = KeyLookup,
          headers(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
-             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at"),
+             ("Warning" = String, description = "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit")
          )),
         (status = 400, description = "`invalid_fingerprint`", body = Problem,
          content_type = "application/problem+json"),
@@ -235,6 +260,7 @@ pub(crate) async fn get_key(
     Ok(Answer {
         commit: body.registry_commit.clone(),
         cache_max_age: n,
+        stale: body.mirror.as_ref().is_some_and(|m| m.stale),
         body,
     })
 }
@@ -255,7 +281,8 @@ pub(crate) async fn get_key(
         (status = 200, description = "The identity and its keys", body = IdentityLookup,
          headers(
              ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
-             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at"),
+             ("Warning" = String, description = "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit")
          )),
         (status = 400, description = "`invalid_user_id`", body = Problem,
          content_type = "application/problem+json"),
@@ -281,6 +308,7 @@ pub(crate) async fn get_identity(
     Ok(Answer {
         commit: body.registry_commit.clone(),
         cache_max_age: n,
+        stale: body.mirror.as_ref().is_some_and(|m| m.stale),
         body,
     })
 }

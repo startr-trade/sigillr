@@ -351,6 +351,10 @@ pub struct KeyLookup {
     pub cache_max_age: u32,
     /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
     pub instance: String,
+    /// Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,
+    /// and whether that is older than its staleness limit. Absent from the online service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<MirrorFreshness>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -369,6 +373,26 @@ pub struct IdentityLookup {
     pub cache_max_age: u32,
     /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
     pub instance: String,
+    /// Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,
+    /// and whether that is older than its staleness limit. Absent from the online service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<MirrorFreshness>,
+}
+
+/// How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a
+/// mirror. A stale answer is still served, with `Warning: 110` and a cache lifetime of at most
+/// 60 s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MirrorFreshness {
+    /// The upstream registry address the mirror syncs from.
+    pub upstream: String,
+    /// When the mirror last synced.
+    #[serde(with = "time::serde::rfc3339")]
+    pub synced_at: OffsetDateTime,
+    /// True when the last sync is older than `stale_after_seconds`.
+    pub stale: bool,
+    /// The mirror's staleness limit, in seconds.
+    pub stale_after_seconds: u64,
 }
 
 /// An error, as `application/problem+json` (RFC 9457).
@@ -384,7 +408,8 @@ pub struct Problem {
     /// What went wrong, for people.
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
-    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`.
+    /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
+    /// `registry_not_verified`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,7 +425,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(status: u16, title: &str, code: &str, detail: &str) -> Problem {
+    pub(crate) fn new(status: u16, title: &str, code: &str, detail: &str) -> Problem {
         Problem {
             problem_type: "about:blank".to_owned(),
             title: title.to_owned(),
@@ -457,6 +482,21 @@ impl Problem {
                 "Not Found",
                 "identity_not_found",
                 "No identity with this user_id is registered.",
+            )
+        }
+    }
+
+    /// 410 `identity_disabled` (FEAT-042): the identity is disabled or retired for good, read at
+    /// `commit`, cacheable for `cache_max_age` seconds.
+    pub fn identity_disabled(commit: String, cache_max_age: u32) -> Problem {
+        Problem {
+            registry_commit: Some(commit),
+            cache_max_age: Some(cache_max_age),
+            ..Problem::new(
+                410,
+                "Gone",
+                "identity_disabled",
+                "This identity is disabled for good; it has no DID document.",
             )
         }
     }
@@ -640,6 +680,7 @@ impl KeyLookup {
             checked_at: now,
             cache_max_age,
             instance: instance.to_owned(),
+            mirror: None,
         }
     }
 }
@@ -661,6 +702,7 @@ impl IdentityLookup {
             checked_at: now,
             cache_max_age,
             instance: instance.to_owned(),
+            mirror: None,
         }
     }
 }

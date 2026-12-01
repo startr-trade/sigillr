@@ -9,6 +9,7 @@
 pub mod answer;
 pub mod ca;
 pub mod cache;
+pub mod did;
 pub mod docs;
 mod fresh;
 pub mod grpc;
@@ -37,7 +38,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
-pub use source::{IndexSource, LookupSource};
+pub use source::{IndexSource, LookupSource, MirrorServed, SnapshotSource};
 
 /// What the handlers share. Cheap to clone.
 ///
@@ -147,7 +148,8 @@ impl ApiState {
     ),
     tags(
         (name = "lookup", description = "Public, anonymous lookups"),
-        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys")
+        (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
+        (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document")
     )
 )]
 struct ApiDoc;
@@ -158,6 +160,7 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
         .routes(routes!(sigstore::resolve::resolve_sigstore))
+        .routes(routes!(did::get_did_document))
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -209,5 +212,6 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
         (Method::POST, sigstore::RESOLVE_PATH),
+        (Method::GET, did::DID_PATH),
     ]
 }
