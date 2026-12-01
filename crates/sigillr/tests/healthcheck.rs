@@ -205,3 +205,77 @@ fn healthcheck_exits_nonzero_on_unready_status() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("503"));
 }
+
+/// Runs `healthcheck --live` against a closed port, with `tmp` as the temporary directory the
+/// start file is read from.
+fn live_check(tmp: &std::path::Path, extra: &[&str]) -> std::process::Output {
+    let addr = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    };
+    Command::new(sigillr_testkit::bin_exe(
+        "sigillr",
+        env!("CARGO_BIN_EXE_sigillr"),
+    ))
+    .args(["healthcheck", "--live", "--timeout-secs", "3", "--addr"])
+    .arg(addr.to_string())
+    .args(extra)
+    .env_remove("SIGILLR_HEALTHCHECK_ADDR")
+    .env_remove("SIGILLR_PUBLIC_ORIGIN")
+    .env("TMPDIR", tmp)
+    .output()
+    .expect("sigillr binary runs")
+}
+
+fn write_start_file(tmp: &std::path::Path, moved_secs_ago: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let record = sigillr::start_progress::StartRecord {
+        phase: "index".into(),
+        done: 40,
+        total: 100,
+        moved_at: now - moved_secs_ago,
+        written_at: now,
+    };
+    std::fs::write(
+        tmp.join(sigillr::start_progress::START_FILE),
+        serde_json::to_string(&record).unwrap(),
+    )
+    .unwrap();
+}
+
+/// FTR-024 R-3: not ready, but the start file shows the count moved just now: exit 0, naming
+/// the phase and the count.
+#[test]
+fn live_check_passes_while_progress_moves() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_start_file(tmp.path(), 0);
+    let out = live_check(tmp.path(), &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("starting (index 40/100)"));
+    // without --live the same state is not ready
+    let addr = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    };
+    assert_eq!(healthcheck(addr).status.code(), Some(1));
+}
+
+/// FTR-024 R-3: the count moved 200 seconds ago: exit 1 naming the stall, and exit 0 again with
+/// a longer window; no start file: exit 1.
+#[test]
+fn live_check_fails_on_stalled_progress() {
+    let tmp = tempfile::tempdir().unwrap();
+    let none = live_check(tmp.path(), &[]);
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("no start in progress"));
+    write_start_file(tmp.path(), 200);
+    let stalled = live_check(tmp.path(), &[]);
+    assert_eq!(stalled.status.code(), Some(1), "{stalled:?}");
+    let said = String::from_utf8_lossy(&stalled.stderr);
+    assert!(said.contains("start stalled (index 40/100"), "{said}");
+    let longer = live_check(tmp.path(), &["--stall-secs", "300"]);
+    assert_eq!(longer.status.code(), Some(0), "{longer:?}");
+}
