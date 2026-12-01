@@ -75,19 +75,16 @@ fn paths_read(text: &str, is_build_script: bool) -> Vec<(usize, String, bool)> {
             while let Some(at) = rest.find(mac) {
                 let after = rest[at + mac.len()..].trim_start();
                 if let Some(inner) = after.strip_prefix("concat!(") {
-                    if inner.contains("CARGO_MANIFEST_DIR") {
-                        if let Some((_, tail)) =
-                            literal(inner.split_once("CARGO_MANIFEST_DIR").unwrap().1)
-                        {
-                            if let Some((p, _)) = literal(&format!("\"{tail}")) {
-                                found.push((n, p.to_owned(), true));
-                            }
-                        }
+                    // `env!("CARGO_MANIFEST_DIR"), "/rest"`: the second literal, from the crate folder.
+                    if let Some((_, after_env)) = inner.split_once("CARGO_MANIFEST_DIR\"")
+                        && let Some((p, _)) = literal(after_env)
+                    {
+                        found.push((n, p.to_owned(), true));
                     }
-                } else if after.starts_with('"') {
-                    if let Some((p, _)) = literal(after) {
-                        found.push((n, p.to_owned(), false));
-                    }
+                } else if after.starts_with('"')
+                    && let Some((p, _)) = literal(after)
+                {
+                    found.push((n, p.to_owned(), false));
                 }
                 rest = &rest[at + mac.len()..];
             }
