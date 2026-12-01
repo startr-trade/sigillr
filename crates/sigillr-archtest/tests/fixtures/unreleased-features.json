@@ -5,8 +5,6 @@
     "sigstore",
     "directory",
     "gpg",
-    "mirror",
-    "mirrors",
     "nip"
   ],
   "phrases": [

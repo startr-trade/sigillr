@@ -482,6 +482,7 @@ pub fn tls_settings(config: &Config) -> TlsSettings {
             .map(str::to_owned),
         public_cert: files(&web.tls),
         cert_host_cert: web.cert_origin_tls.as_ref().map(files),
+        public_only: false,
     }
 }
 
@@ -586,7 +587,7 @@ pub async fn run(
 }
 
 /// `router` with [`request_timer`] around all of it (MNT-008).
-fn timed(router: axum::Router, metrics: &Metrics, host: HostKind) -> axum::Router {
+pub(crate) fn timed(router: axum::Router, metrics: &Metrics, host: HostKind) -> axum::Router {
     router.layer(axum::middleware::from_fn_with_state(
         (metrics.clone(), host),
         request_timer,
