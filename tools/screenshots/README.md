@@ -83,7 +83,7 @@ The screens of the release's newer pages come from demonstration identities that
 |---|---|---|---|
 | `invite-codes-1280.png` | codes for registering an organisation | `/me/org-codes` | registered |
 | `organisation-1280.png` | an organisation's public page | `/o/shots-org` | none |
-| `organisation-admin-1280.png` | invite form, pending invitations, members, roles | `/o/shots-org/admin` | org |
+| `organisation-admin-1280.png` | pending invitations, members, roles (scrolled below the invite form) | `/o/shots-org/admin` | org |
 | `invitations-1280.png` | an invitation with Accept and Decline | `/me/invites` | pending |
 | `directory-1280.png` | the directory | `/directory` | none |
 | `profile-1280.png`, `profile-retire-1280.png` | pseudonym and tags; retiring | `/me/profile`, `/me/profile/retire` | admin |

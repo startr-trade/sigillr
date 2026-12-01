@@ -425,14 +425,18 @@ pub fn screens(forms: bool) -> Vec<Screen> {
                 "Members of shots-org",
             )
         },
-        load(
-            "organisation-admin-1280.png",
-            "an organisation's admin page: invite form, pending invitations, members and roles",
-            "/o/shots-org/admin",
-            Org,
-            1280,
-            "Members of shots-org",
-        ),
+        Screen {
+            // The invite form is above; the screen shows what it leads to.
+            scroll_to: Some("h2.ui-h2.mt-8"),
+            ..load(
+                "organisation-admin-1280.png",
+                "an organisation's admin page: pending invitations, members and roles",
+                "/o/shots-org/admin",
+                Org,
+                1280,
+                "Members of shots-org",
+            )
+        },
         load(
             "invitations-1280.png",
             "an invitation to join an organisation, with Accept and Decline",

@@ -2,7 +2,7 @@
   "tool": "sigillr-screenshots",
   "version": 1,
   "instance": "quickstart",
-  "pages_sha256": "2c9199553f86d1bb5a76b2c5aaaf6daa478d3cd317849e8612c8e98e234a76ed",
+  "pages_sha256": "5e804548237b59b66c048b401d9f16477db715a0fa397545b5a6355824b8ed0c",
   "images": [
     {
       "file": "account-1280-dark.png",
@@ -12,8 +12,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 89517,
-      "sha256": "edc1f1aa2038be5b6bb87210988d7ae106c40d027eb287e98080a5bc0e99fb51"
+      "bytes": 99697,
+      "sha256": "b71627fb8d12460dd39173c3a1d62903a847b7cd3fb97a3b387564f2e12137ec"
     },
     {
       "file": "account-1280.png",
@@ -23,8 +23,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 87557,
-      "sha256": "f62e2a7bbd29c1dafd2a6210b959d9af6d943db646e16867fc6300faab7d5f80"
+      "bytes": 97914,
+      "sha256": "da08328b4a1977552fd593bf038174baed13dc46cdc4484da9609075ef4d8bbd"
     },
     {
       "file": "account-390-dark.png",
@@ -56,8 +56,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 87203,
-      "sha256": "bb469a61301aca4f7fe648f72cf976d54ad2d97d8b2cbf717ffdd44d0983783c"
+      "bytes": 88168,
+      "sha256": "307711b845514b263abbb01726078aeea9306d9da83ef2bd8a30881e4e485ea4"
     },
     {
       "file": "add-key-ticket-1280.png",
@@ -67,8 +67,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 84544,
-      "sha256": "7bdc79257b935afd589df9c538bb26652a3d247f5ab1224b9fdf3b2370932ce5"
+      "bytes": 85128,
+      "sha256": "70c9ed5f4d7474fbef3fcb50e25c344f44fb7227f6ade5099ba4727bf6552d5a"
     },
     {
       "file": "claim-a-key-1280-dark.png",
@@ -78,8 +78,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 44710,
-      "sha256": "5dc52ea1374a62fe4ff09b6d4fabd00ba74037a4f1912c10b07f46b61b96e561"
+      "bytes": 44709,
+      "sha256": "3f891c6adb6cc9163ae816384335e86a45d327aa308857a5c91cf633ec7b8c13"
     },
     {
       "file": "claim-a-key-1280.png",
@@ -89,8 +89,96 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 43940,
-      "sha256": "9750fc68d9120fa33a3c2403c29c26dd7523f72f01b1da74ca68583f443914a1"
+      "bytes": 43941,
+      "sha256": "9ae8fd060a7a3f6f1f952211d68d94424f1e1c1554b9d59795795343ff630136"
+    },
+    {
+      "file": "directory-1280-dark.png",
+      "page": "the directory, listed by tag",
+      "route": "/directory",
+      "persona": "none",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 69440,
+      "sha256": "30d2593ec99154733a6fafde4ec4c9087d1c6f9943221856393d0f4c2046b4a0"
+    },
+    {
+      "file": "directory-1280.png",
+      "page": "the directory, listed by tag",
+      "route": "/directory",
+      "persona": "none",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 68320,
+      "sha256": "0d6a4df63977c291d6eade191440240f58bceb74f24a61b74f7b67a005c08c9a"
+    },
+    {
+      "file": "disable-1280-dark.png",
+      "page": "disabling the identity, with the cancellation window",
+      "route": "/me/disable",
+      "persona": "leaver",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 104551,
+      "sha256": "80d247211b01b21ee68f3d19c235116aad930de3f3567d658af7091680544b19"
+    },
+    {
+      "file": "disable-1280.png",
+      "page": "disabling the identity, with the cancellation window",
+      "route": "/me/disable",
+      "persona": "leaver",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 101637,
+      "sha256": "d3c0041e8ba1e4310748d2fc5766b6f1e283aa9db96ce2395a19e7fd522ed109"
+    },
+    {
+      "file": "disable-cancel-1280-dark.png",
+      "page": "cancelling a pending disable with a code",
+      "route": "/disable/cancel",
+      "persona": "none",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 48925,
+      "sha256": "b5eb2c544746b7013f4ca636181154ba55c25c7a2cede2f9c05aad9fada2383f"
+    },
+    {
+      "file": "disable-cancel-1280.png",
+      "page": "cancelling a pending disable with a code",
+      "route": "/disable/cancel",
+      "persona": "none",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 47787,
+      "sha256": "d384abd655d0aa497fa0f7fb2bf91e4a04a385bb60c0787a732f415cb6c0480a"
+    },
+    {
+      "file": "disable-pending-1280-dark.png",
+      "page": "the account page with the pending-disable banner",
+      "route": "/me/disable",
+      "persona": "leaver",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 98131,
+      "sha256": "b5601c3703624811fa97a7e6696e83fd12a43a1bfc5f057f851afdf38468f833"
+    },
+    {
+      "file": "disable-pending-1280.png",
+      "page": "the account page with the pending-disable banner",
+      "route": "/me/disable",
+      "persona": "leaver",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 96209,
+      "sha256": "8447966f5982b6f6b768efe44d730d368432a3769bcb3e5a1d818f52d6fc60d1"
     },
     {
       "file": "home-1280-dark.png",
@@ -100,8 +188,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 77647,
-      "sha256": "e3764e51ede76830210a9f8c5fbb61f5bafd1286cb7a2c7efe31fd77b2625b85"
+      "bytes": 79353,
+      "sha256": "d91729c171e9f652cf86c17c3152c3dcbfd5ced48f4cd01797963ed58b212ce4"
     },
     {
       "file": "home-1280.png",
@@ -111,8 +199,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 76975,
-      "sha256": "1c920967cd0c2003f742aeee5b3e928b1f1984b92f26bc703ced13817f587776"
+      "bytes": 78664,
+      "sha256": "c30837f0a2021c8bb304b21cd7d2ae773e138f1426b10f095332545123d6c614"
     },
     {
       "file": "home-390-dark.png",
@@ -122,8 +210,8 @@
       "theme": "dark",
       "width": 390,
       "height": 844,
-      "bytes": 57156,
-      "sha256": "1daa9ff16708f078211896e227bda6241a755163d0f60210c9dbf2d99a397882"
+      "bytes": 57502,
+      "sha256": "ac72110eda77900488e7ed0f199ab7af80c1314a7904feb73aedbe086bbffb48"
     },
     {
       "file": "home-390.png",
@@ -133,8 +221,74 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 56620,
-      "sha256": "c227fbdde8c627f2d7a32cea2401bca04eebcfb7025a828ddf53734fdaf94158"
+      "bytes": 56982,
+      "sha256": "5c44b1da3749c4d87bf57810b200efe1cb71dffb731a83990d13fc52bc3707c5"
+    },
+    {
+      "file": "invitations-1280-dark.png",
+      "page": "an invitation to join an organisation, with Accept and Decline",
+      "route": "/me/invites",
+      "persona": "pending",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 87517,
+      "sha256": "1f8dea0479a78a1ff0e2f6248e080ca3f2b1ad5aaf9323b82dc6fd403a85fa20"
+    },
+    {
+      "file": "invitations-1280.png",
+      "page": "an invitation to join an organisation, with Accept and Decline",
+      "route": "/me/invites",
+      "persona": "pending",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 86088,
+      "sha256": "584f6eb90435b5eeafa1759eb90a152441f86e397d1bab16179e182b490ad63c"
+    },
+    {
+      "file": "invite-codes-1280-dark.png",
+      "page": "the codes for registering an organisation",
+      "route": "/me/org-codes",
+      "persona": "registered",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 77714,
+      "sha256": "06199a75d3eb91d0157667068dcc058713951e6eebbf91fb7167bac0b014fce6"
+    },
+    {
+      "file": "invite-codes-1280.png",
+      "page": "the codes for registering an organisation",
+      "route": "/me/org-codes",
+      "persona": "registered",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 76518,
+      "sha256": "9099cff78e4cd534e3ea055ecef808295dd54b1e1f8bf1e86de28334330418d7"
+    },
+    {
+      "file": "key-revoke-1280-dark.png",
+      "page": "the confirmation page for revoking a key",
+      "route": "/me",
+      "persona": "member",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 96357,
+      "sha256": "50d82309889c2a04703929bb5153f3c3fc84f95ea1b4ad3b555cfb5f5830cd94"
+    },
+    {
+      "file": "key-revoke-1280.png",
+      "page": "the confirmation page for revoking a key",
+      "route": "/me",
+      "persona": "member",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 94245,
+      "sha256": "420b033cca4db69c8c7b171227ed75eee7ca6f60b770418a3882204ae1fa83cd"
     },
     {
       "file": "no-certificate-1280-dark.png",
@@ -157,6 +311,28 @@
       "height": 800,
       "bytes": 44761,
       "sha256": "38ac214bbabb4ce86369ee9023b58cc8f6496913a8a8dc9b078d3d92b5fd0981"
+    },
+    {
+      "file": "nostr-name-1280-dark.png",
+      "page": "the NIP-05 name turned on",
+      "route": "/me/nostr",
+      "persona": "member",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 107119,
+      "sha256": "1ffcbb4476f510546553e1ac294916314435b1dac8d0c618b0c062c4d783d020"
+    },
+    {
+      "file": "nostr-name-1280.png",
+      "page": "the NIP-05 name turned on",
+      "route": "/me/nostr",
+      "persona": "member",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 105327,
+      "sha256": "661e6d34401b781300f921da41760d578ffa310aa48decaa4043b5fce3337127"
     },
     {
       "file": "not-registered-1280-dark.png",
@@ -203,6 +379,50 @@
       "sha256": "f0f49341ca5fb9b5147f3655e7421d764c6426483d61f4bfeb80e0689d0b2425"
     },
     {
+      "file": "organisation-1280-dark.png",
+      "page": "an organisation's public page, with its members",
+      "route": "/o/shots-org",
+      "persona": "none",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 63652,
+      "sha256": "dbb7ed975f29201dd62a91d07093f1d6fc9425b149d7ffe028f4275e4ec66c92"
+    },
+    {
+      "file": "organisation-1280.png",
+      "page": "an organisation's public page, with its members",
+      "route": "/o/shots-org",
+      "persona": "none",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 63169,
+      "sha256": "d756485b092389ce4882a71bed4036e9f7df88cc2a96e84c212c316fbea751b2"
+    },
+    {
+      "file": "organisation-admin-1280-dark.png",
+      "page": "an organisation's admin page: invite form, pending invitations, members and roles",
+      "route": "/o/shots-org/admin",
+      "persona": "org",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 59326,
+      "sha256": "ee7f74aa4b23efa4c5a87b36986d9550208120e32c283c434e2f84bf484e9517"
+    },
+    {
+      "file": "organisation-admin-1280.png",
+      "page": "an organisation's admin page: invite form, pending invitations, members and roles",
+      "route": "/o/shots-org/admin",
+      "persona": "org",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 58167,
+      "sha256": "02342b2b0f9a46719c9e647e081d5a76a50f2de35425eac4913caa7e03b8dd3e"
+    },
+    {
       "file": "passkeys-1280-dark.png",
       "page": "passkeys",
       "route": "/me/passkeys",
@@ -231,9 +451,9 @@
       "persona": "newcomer",
       "theme": "dark",
       "width": 1280,
-      "height": 317,
-      "bytes": 66982,
-      "sha256": "75ce09107d6c4311d5a7a7de75a3d73948dd9ffb21bfd8dc30ef4e64b640712d"
+      "height": 357,
+      "bytes": 67696,
+      "sha256": "9b215433fadf07c14dca4a9fc1b4fb70726fced2fdc7d0bcb7168b96277370b7"
     },
     {
       "file": "permanence-notice-1280.png",
@@ -242,9 +462,53 @@
       "persona": "newcomer",
       "theme": "light",
       "width": 1280,
-      "height": 317,
-      "bytes": 65820,
-      "sha256": "89e68fb48bd61767b23db462a01f1b8a8f0fb39dc3db7de24d429d00ddec9d2e"
+      "height": 357,
+      "bytes": 66522,
+      "sha256": "4c6311d360366cdc2a2192daf0ac4275de8b3565a2c6d1c039d2a9313e79722c"
+    },
+    {
+      "file": "profile-1280-dark.png",
+      "page": "the profile page with a pseudonym and tags",
+      "route": "/me/profile",
+      "persona": "admin",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 65208,
+      "sha256": "2b0aa7e0c6fcd19ae52753a95982e6e7a17bb6865c19efb49a0fd4bd1ddcd19c"
+    },
+    {
+      "file": "profile-1280.png",
+      "page": "the profile page with a pseudonym and tags",
+      "route": "/me/profile",
+      "persona": "admin",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 64057,
+      "sha256": "fb4c00353be573fef56477ea3aa8976464f55e9d7bec4f1182bed4248a783784"
+    },
+    {
+      "file": "profile-retire-1280-dark.png",
+      "page": "retiring the profile",
+      "route": "/me/profile/retire",
+      "persona": "admin",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 82474,
+      "sha256": "d3c4ed3149f5c10f0cbe99122e2f102fe91a90d293c1ddd095df819f36ca806b"
+    },
+    {
+      "file": "profile-retire-1280.png",
+      "page": "retiring the profile",
+      "route": "/me/profile/retire",
+      "persona": "admin",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 80917,
+      "sha256": "408ec35597ceaec43ebabc61db267f92c5d68527bc5fe9e98397845315be8ed6"
     },
     {
       "file": "recovery-1280-dark.png",
@@ -254,8 +518,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 77852,
-      "sha256": "5b173b4d52c9d571d430808924f31fa40b8f93af11fa64300c2de999425708f4"
+      "bytes": 77854,
+      "sha256": "51e3a15eff0dda1fc6c0c58b3d890c01fd36f04637d9db03fe07cab3b9c15004"
     },
     {
       "file": "recovery-1280.png",
@@ -265,8 +529,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 75949,
-      "sha256": "9a1123827cd6f37807b72d5fd5f152eb27a21c8e51d4a35666a706b6b44061bd"
+      "bytes": 75952,
+      "sha256": "f72c8209b254c793f1312cb996a15d322cefbedc1cdbc4b9212a72e1874dd962"
     },
     {
       "file": "sign-up-1280-dark.png",
@@ -276,8 +540,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 107668,
-      "sha256": "779af722af7ad68133036d7cdae0ec51a125450690fafc2b89dfd6142e5b0ca8"
+      "bytes": 68990,
+      "sha256": "f0591df3a48a9ed2b9b2e19449da0c9e59b687d5403418c931531ad60faf2069"
     },
     {
       "file": "sign-up-1280.png",
@@ -287,8 +551,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 105765,
-      "sha256": "8f2e61f1fe35aa47d960d21c5ad5da654af1bb7442d2d8b6207d52262b8ad222"
+      "bytes": 68147,
+      "sha256": "42bf13d33d4a204f84952408f40459760630ec90ca0d90536b3a9f735c95b405"
     },
     {
       "file": "sign-up-390-dark.png",
@@ -298,8 +562,8 @@
       "theme": "dark",
       "width": 390,
       "height": 844,
-      "bytes": 71529,
-      "sha256": "80af9879116a1fa1e72eaf0d3227ae78342cd0ae1ac58b2a2ed5f52166b419d6"
+      "bytes": 56739,
+      "sha256": "9ccfdedaea2fde2c17fb68674d562c228404c3b74903cd5a82b52bbe24379541"
     },
     {
       "file": "sign-up-390.png",
@@ -309,8 +573,8 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 69198,
-      "sha256": "a6ca0e2b43bef4dbd272a12f28e15a06dce0cad0418d483bcd01306133b4db5e"
+      "bytes": 55760,
+      "sha256": "eef306940a44cc4918e960dadb8e5516a2b9498d3db670b3bd9b99f5a877d821"
     },
     {
       "file": "sign-up-refused-1280-dark.png",
@@ -320,8 +584,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 104612,
-      "sha256": "1523f26e046a1af95ed536cd55794cec6c9f65e9a63c04c4cdef602e6fb23d22"
+      "bytes": 73288,
+      "sha256": "7cebfbfea26116ecbcd444849a34c5b2f7eb3ce750654970120973f4b92b1666"
     },
     {
       "file": "sign-up-refused-1280.png",
@@ -331,8 +595,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 102351,
-      "sha256": "8f99a4f0dbf374929a30d254213400d98dce663f788c750ea7138fbc716682d9"
+      "bytes": 72140,
+      "sha256": "84d933c162b9bbe002b4a6cab40ff343d96cf0988c6bbc82ba2d29ecc9b3a70d"
     },
     {
       "file": "signing-keys-1280-dark.png",
@@ -386,8 +650,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 70731,
-      "sha256": "141026bceb582ec548e4c3ae02073fa1195c8fd8b5bf7474339a1decd69f7a86"
+      "bytes": 69715,
+      "sha256": "148968f7c051441a7a145f45b8fd7eabb5197d178ec3c1d9a042e76813f30177"
     },
     {
       "file": "two-factor-codes-1280.png",
@@ -397,8 +661,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 69524,
-      "sha256": "6719b5ba87451eee5c147b9822c60276b14ffd92bdffe833845ab2b2b758cf75"
+      "bytes": 68579,
+      "sha256": "85366c95f26e9a1b0911182d3487fa7e91f28a9161f5a3899d473909878a45a3"
     },
     {
       "file": "two-factor-renewal-1280-dark.png",
@@ -408,8 +672,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 84846,
-      "sha256": "f94002e4d68d0ac0b09b5f277f4b478cfe5b7252e3075b6caa4ea036754fe8a3"
+      "bytes": 84773,
+      "sha256": "fffb3ac09f244995d25953e34edb0a132b73d79860ba451ff42f5888d52e1ce6"
     },
     {
       "file": "two-factor-renewal-1280.png",
@@ -419,8 +683,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 83041,
-      "sha256": "bb31531d1eb8d5300e08cfcf057d14810c9b7ec7fd1dcf5668ff01f8c0014fe3"
+      "bytes": 83063,
+      "sha256": "4a87bb2a84bee5dc8053108210e6fb2d4b38efe0305da5876c2e514e66b5bbbf"
     },
     {
       "file": "two-factor-setup-1280-dark.png",
@@ -430,8 +694,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 54544,
-      "sha256": "777dcfdf09562b5526198b10a474d51735d3146063b935141c9b1a24057c49b4"
+      "bytes": 53545,
+      "sha256": "16b2c211393057236f0f5d93eefcda119987f3ca186cc995ccfffa6aba883504"
     },
     {
       "file": "two-factor-setup-1280.png",
@@ -441,8 +705,30 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 53188,
-      "sha256": "c128aa4219492020cc5aaca1a1985c75589066f5e84e90cd6a382f51adba0200"
+      "bytes": 52246,
+      "sha256": "d68fe46e0066459dec94f5a081d3b559d639dcab1ad303945cb11057036b8f30"
+    },
+    {
+      "file": "unpark-1280-dark.png",
+      "page": "restoring a parked identity",
+      "route": "/me/unpark",
+      "persona": "parkee",
+      "theme": "dark",
+      "width": 1280,
+      "height": 800,
+      "bytes": 77183,
+      "sha256": "51076be2bddb57cd38453db49d51ed53e2d3b4d12920b20d30a458f013480d4e"
+    },
+    {
+      "file": "unpark-1280.png",
+      "page": "restoring a parked identity",
+      "route": "/me/unpark",
+      "persona": "parkee",
+      "theme": "light",
+      "width": 1280,
+      "height": 800,
+      "bytes": 75887,
+      "sha256": "7881ae7097727c9e75431b5dd86771c36f1ab4e78885cb4a0f7488d0399d2486"
     }
   ]
 }

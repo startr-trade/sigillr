@@ -22,7 +22,7 @@ any member it gives the admin role. Admins invite people, remove members and giv
 admin role, each with their own key. The organisation's own login is how the first admin is
 named. A member without the role has no powers.
 
-![An organisation admin page: invite form, pending invitations, members and roles](images/screens/organisation-admin-1280.png)
+![An organisation admin page: pending invitations, members and roles](images/screens/organisation-admin-1280.png)
 
 ## Inviting and accepting
 
