@@ -4,14 +4,15 @@
 mod support;
 
 use sigillr_account::{
-    LoggedIn, SignUp, TicketError, TicketId, claim, confirm, open_ticket, register, reject,
+    LoggedIn, SignUp, TicketError, TicketId, claim, confirm, open_ticket, register_published,
+    reject,
 };
 use sigillr_model::{Clock, UserId};
 use support::{Env, chain};
 use time::Duration;
 
 async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
-    register(
+    register_published(
         &env.deps,
         env.checked(cert).await,
         SignUp {

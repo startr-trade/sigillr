@@ -71,24 +71,29 @@ pub enum Source {
     Mirror,
 }
 
-/// FEAT-021's precedence: revoked from `revoked.at` on, then expired from `not_after` on,
-/// then not yet valid before `not_before`. `Unknown`, `Suspended` and `Other` are returned
-/// unchanged.
+/// FEAT-021's precedence: revoked from `revoked.at` on, then expired from `not_after` on, then
+/// lapsed from `binding_until` on, then not yet valid before `not_before`. `Unknown`,
+/// `Suspended`, `Provisional` and `Other` are returned unchanged.
 fn status_at(
     current: KeyStatus,
     not_before: OffsetDateTime,
     not_after: Option<OffsetDateTime>,
+    binding_until: Option<OffsetDateTime>,
     revoked: Option<&Revoked>,
     t: OffsetDateTime,
 ) -> KeyStatus {
     match current {
-        KeyStatus::Unknown | KeyStatus::Suspended | KeyStatus::Other => return current,
+        KeyStatus::Unknown | KeyStatus::Suspended | KeyStatus::Provisional | KeyStatus::Other => {
+            return current;
+        }
         _ => {}
     }
     if revoked.is_some_and(|r| r.at <= t) {
         KeyStatus::Revoked
     } else if not_after.is_some_and(|na| na <= t) {
         KeyStatus::Expired
+    } else if binding_until.is_some_and(|b| b <= t) {
+        KeyStatus::Lapsed
     } else if t < not_before {
         KeyStatus::NotYetValid
     } else {
@@ -118,15 +123,17 @@ fn valid(
 }
 
 impl KeyLookup {
-    /// The status at `t`, recomputed from `not_before`, `not_after` and `revoked` with
-    /// FEAT-021's precedence (revoked from `revoked.at` on, then expired from `not_after` on,
-    /// then not yet valid before `not_before`). Returns `self.status` unchanged when it is
-    /// `Unknown`, `Suspended` or `Other`.
+    /// The status at `t`, recomputed from `not_before`, `not_after`, `binding_until` and
+    /// `revoked` with FEAT-021's precedence (revoked from `revoked.at` on, then expired from
+    /// `not_after` on, then lapsed from `binding_until` on, then not yet valid before
+    /// `not_before`). Returns `self.status` unchanged when it is `Unknown`, `Suspended`,
+    /// `Provisional` or `Other`.
     pub fn status_at(&self, t: OffsetDateTime) -> KeyStatus {
         status_at(
             self.status,
             self.not_before,
             self.not_after,
+            self.binding_until,
             self.revoked.as_ref(),
             t,
         )
@@ -160,6 +167,7 @@ impl KeyEntry {
             self.status,
             self.not_before,
             self.not_after,
+            self.binding_until,
             self.revoked.as_ref(),
             t,
         )

@@ -53,10 +53,17 @@ rules, such as which key usages are refused.
 3. Enter a `user_id`: 3 to 32 characters, the letters `a` to `z`, digits and single hyphens. It is
    public, permanent and never reused. You may add a pseudonym. Names that look like an email
    address are refused: see [Choosing a user_id and pseudonym](choosing-a-user-id.md).
-4. Choose **Register**.
+4. Choose the kind: a person, or an organisation. An organisation also needs an invite code,
+   which any existing identity can issue on its account page. The code is used once and is
+   never published. Do not use a legal name as an organisation's pseudonym.
+5. Choose **Register**.
 
-The instance then binds the key to your `user_id` and publishes the binding. You are offered
-[two-factor](two-factor.md) next.
+The instance then holds your registration as a provisional registration: nothing is published
+yet. Log in again from a day later (`SIGILLR_PROVISIONAL_CONFIRM_AFTER`), or add a second key, and
+the binding is published. A registration not published within 7 days is deleted, and its
+`user_id` is freed unless it was used, by a sign-in somewhere or a lookup. Until then your account
+page says when it publishes and offers to cancel it. You are offered [two-factor](two-factor.md)
+next.
 
 ## Logging in
 

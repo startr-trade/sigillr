@@ -88,6 +88,24 @@ impl LookupSource for Untouched {
     fn mirror(&self) -> Option<sigillr_api::answer::MirrorFreshness> {
         None
     }
+    async fn memberships_of(
+        &self,
+        _: &UserId,
+    ) -> Result<(Vec<sigillr_index::MemberRef>, CommitId), Problem> {
+        panic!("the resolver read memberships")
+    }
+    async fn parked_key(
+        &self,
+        _: &Fingerprint,
+    ) -> Result<(Option<sigillr_index::ParkedKeyAnswer>, CommitId), Problem> {
+        panic!("the resolver read a parked key")
+    }
+    async fn parked_identity(
+        &self,
+        _: &UserId,
+    ) -> Result<(Option<sigillr_index::ParkedIdentityAnswer>, CommitId), Problem> {
+        panic!("the resolver read a parked identity")
+    }
 }
 
 /// The router over a temporary registry and a source that is never read, with `sigstore`.
@@ -127,6 +145,7 @@ impl Env {
                     tags: Vec::new(),
                     key: new_key(Alg::P256, now()),
                     notice_version: None,
+                    binding_until: None,
                 },
                 now(),
             )

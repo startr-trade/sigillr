@@ -22,6 +22,13 @@ A pseudonym is the name others see. It can be written in any script, with spaces
 characters long. Extra spaces are removed, and the text is stored in its normalised Unicode form
 (NFKC).
 
+## Tags
+
+Tags are optional and public: interests, `lang:` and a language code, `geo:` and a country code,
+separated by commas on the form. They follow the same rules as on your profile page, where you
+can change them later; a refused tag names its reason and nothing is published. The directory
+lists you under each tag.
+
 ## What is refused, and why
 
 Both the user_id and the pseudonym are checked against the rules below. The first rule that

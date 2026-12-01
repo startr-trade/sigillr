@@ -4,7 +4,7 @@
 mod support;
 
 use sigillr_account::key_revocation::{HolderReason, commit_step, resume_pending};
-use sigillr_account::{LoggedIn, NoticeAck, SignUp, register};
+use sigillr_account::{LoggedIn, NoticeAck, SignUp, register_published};
 use sigillr_model::{Fingerprint, KeyStatus, Proofing, UserId};
 use sigillr_private::{GrantId, NewGrant, RevokeReason};
 use support::{Env, NOW};
@@ -14,7 +14,7 @@ use time::Duration;
 async fn signed_up(env: &Env, name: &str) -> LoggedIn {
     let checked = env.checked("s1").await;
     let fp = checked.cert.fingerprint;
-    let done = register(
+    let done = register_published(
         &env.deps,
         checked,
         SignUp {

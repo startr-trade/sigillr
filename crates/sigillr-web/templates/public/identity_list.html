@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block nav %}{% let current = "directory" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/directory">Directory</a></p>
+<h1 class="ui-h1 break-all">{{ title }}</h1>
+{% if let Some(q) = search %}
+<form method="get" action="/search" class="ui-field mt-6" role="search">
+<label for="sq" class="ui-label">Search pseudonyms</label>
+<div class="flex flex-wrap gap-2">
+<input id="sq" name="q" type="text" required maxlength="128" autocomplete="off" value="{{ q }}" aria-describedby="sq-hint" class="ui-control min-w-0 flex-1">
+<button type="submit" class="ui-btn-primary">Search</button>
+</div>
+<p id="sq-hint" class="ui-hint">Words match from their start, each at least 2 characters; accents and case do not matter.</p>
+</form>
+{% endif %}
+{% if let Some(e) = error %}
+<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
+{% else %}
+{% if rows.is_empty() %}
+<p class="ui-empty mt-4">No active identity matches.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Identities">
+<table class="ui-table">
+<thead><tr><th scope="col">Identity</th><th scope="col">Kind</th><th scope="col">Tags</th><th scope="col">Proofing</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr data-row>
+<td><img src="{{ r.icon }}" width="24" height="24" alt=""> <a class="ui-link" href="{{ r.href }}">{{ r.name }}</a>{% if r.named %} <code class="font-mono">{{ r.user_id }}</code>{% endif %}</td>
+<td>{{ r.kind }}</td>
+<td>{% for t in r.tags %}<a class="ui-link" href="{{ t.href }}">{{ t.tag }}</a>{% if !loop.last %}, {% endif %}{% endfor %}</td>
+<td>{{ r.proofing }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
+<p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+<p class="mt-2"><a class="ui-link" href="{{ json }}">The same answer as JSON</a></p>
+{% endif %}
+{% endblock %}

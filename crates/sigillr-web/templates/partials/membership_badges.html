@@ -1,0 +1,11 @@
+{#- FEAT-046: the organisations the identity shown is a member of, on the lookup pages. Needs `memberships`. -#}
+{% if !memberships.is_empty() %}
+<section class="mt-6" data-memberships aria-labelledby="member-of">
+<h2 id="member-of" class="ui-h2">Member of</h2>
+<ul class="ui-list mt-4">
+{% for m in memberships %}
+<li class="ui-list-item"><a class="ui-link" href="/o/{{ m.org }}">{{ m.name }}</a> <code class="font-mono text-sm">{{ m.org }}</code>{% if m.admin %} <span class="ui-badge-neutral">admin</span>{% endif %}</li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}

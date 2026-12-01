@@ -3990,6 +3990,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "sigillr-api",
  "sigillr-index",
  "sigillr-model",
  "sigillr-pki",
@@ -4133,6 +4134,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4329,6 +4331,7 @@ version = "0.2.1"
 dependencies = [
  "askama",
  "axum",
+ "criterion",
  "data-encoding",
  "hmac 0.12.1",
  "http",

@@ -5,6 +5,7 @@ yanked = "deny"
 ignore = []
 
 # The public root bundle in crates/sigillr-pki/public-roots/ is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.
+# The place-name list crates/sigillr-account/data/places.txt is GeoNames data under CC BY 4.0; its attribution, PLACES-NOTICE.txt, ships beside it. No crate carries that licence.
 [licenses]
 allow = [
     "MIT",

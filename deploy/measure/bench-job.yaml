@@ -269,3 +269,83 @@ spec:
             claimName: sigillr-measure-scratch
         - name: registry
           emptyDir: {} # REGISTRY_CLAIM
+---
+# FTR-024: the index rebuild at 10^6 identities (scripts/measure-cluster.sh benches-large): one build
+# of the registry filled on x86 with `fill_registry <dir> 1000000 --merge-cap 100000` and held on
+# the claim sigillr-measure-registry, printing the `bench rebuild_at_size` line.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sigillr-measure-bench-rebuild
+  namespace: SIGILLR_MEASURE_NAMESPACE
+  labels:
+    app.kubernetes.io/name: sigillr-measure
+    app.kubernetes.io/component: bench
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sigillr-measure
+        app.kubernetes.io/component: bench
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        fsGroup: 65532
+      initContainers:
+        - name: rebuild
+          image: BENCH_IMAGE@sha256:BENCH_DIGEST
+          command: ["/bench/rebuild"]
+          workingDir: /scratch
+          env:
+            - { name: SIGILLR_BENCH_REGISTRY, value: /registry }
+            - { name: TMPDIR, value: /scratch }
+            - name: SIGILLR_TEST_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: sigillr-measure-db, key: url }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: "1"
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - { name: scratch, mountPath: /scratch }
+            - { name: registry, mountPath: /registry }
+      containers:
+        - name: done
+          image: BENCH_IMAGE@sha256:BENCH_DIGEST
+          # Exits 0 at once: criterion lists the benches and runs none.
+          command: ["/bench/commit", "--list"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: scratch
+          persistentVolumeClaim:
+            claimName: sigillr-measure-scratch
+        - name: registry
+          persistentVolumeClaim: { claimName: sigillr-measure-registry }

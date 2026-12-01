@@ -15,10 +15,14 @@
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)
 - [Recovering an identity](recovery.md)
+- [Disabling your identity](disable.md)
+- [Your profile](profile.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
 - [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
+- [Organisations](organisations.md)
+- [Directory](directory.md)
 - [OpenID Connect](oidc.md)
 
 # Check

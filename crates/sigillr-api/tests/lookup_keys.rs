@@ -102,6 +102,7 @@ async fn lookup_resolves_ssh_keys() {
                 tags: Vec::new(),
                 key: new_key(Alg::P256, now()),
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )
@@ -126,6 +127,7 @@ async fn lookup_resolves_ssh_keys() {
                 issuer: Issuer::SelfSigned,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: Vec::new(),
             })

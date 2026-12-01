@@ -17,4 +17,5 @@ mod readiness;
 pub mod registry_client;
 pub mod serve;
 pub mod service;
+pub mod start_progress;
 pub mod sync;

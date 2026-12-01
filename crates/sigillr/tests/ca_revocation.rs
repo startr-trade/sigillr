@@ -8,7 +8,7 @@ use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use serde_json::json;
-use sigillr_account::{SignUp, record_revocation_inputs, register};
+use sigillr_account::{SignUp, record_revocation_inputs, register_published};
 use sigillr_model::{Fingerprint, KeyStatus, UserId};
 use sigillr_pki::revocation::RowStatus;
 use sigillr_pki::revocation::fetch::FetchKind;
@@ -55,7 +55,9 @@ async fn bind_unchecked(s: &TestServer, name: &str, user_id: &str) -> (UserId, F
             &sigillr_account::notice::CURRENT,
         )),
     };
-    let done = register(deps, checked, form).await.expect("registered");
+    let done = register_published(deps, checked, form)
+        .await
+        .expect("registered");
     record_revocation_inputs(deps, &done.user_id, &cert, &issuer)
         .await
         .expect("inputs stored");
@@ -431,7 +433,7 @@ async fn ca_key_without_revocation_inputs_is_unknown() {
             &sigillr_account::notice::CURRENT,
         )),
     };
-    register(&s.service.account, checked, form)
+    register_published(&s.service.account, checked, form)
         .await
         .expect("registered");
     let row = s.service.private.revocation_inputs().get(&fp).await;
@@ -497,7 +499,9 @@ async fn bind_public_unchecked(s: &TestServer, name: &str, user_id: &str) -> Use
             &sigillr_account::notice::CURRENT,
         )),
     };
-    let done = register(deps, checked, form).await.expect("registered");
+    let done = register_published(deps, checked, form)
+        .await
+        .expect("registered");
     record_revocation_inputs(deps, &done.user_id, &cert, &issuer)
         .await
         .expect("inputs stored");

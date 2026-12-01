@@ -1,4 +1,4 @@
-//! The serde mirror of the `/v1` lookup wire types (FEAT-021, FEAT-041, FTR-002).
+//! The serde mirror of the `/v1` lookup wire types (FEAT-021, FEAT-041, FTR-002, FEAT-046).
 //!
 //! Forward compatibility: a field the server adds is ignored (no `deny_unknown_fields`), a
 //! field that is absent or `null` decodes as `None` where the type is an `Option`, and an
@@ -36,6 +36,10 @@ pub struct KeyLookup {
     /// The revocation, if any.
     #[serde(default)]
     pub revoked: Option<Revoked>,
+    /// The binding's end: `Lapsed` from then until the owner confirms it; `None` when the key
+    /// has none or the server does not report it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// Whether the query matched the primary key or a subkey (OpenPGP).
@@ -68,6 +72,10 @@ pub struct KeyLookup {
     /// The mirror's freshness; present only on answers from a mirror.
     #[serde(default)]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names the identity (FEAT-046); empty when
+    /// there are none or the server predates them.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
 }
 
 /// A key, as listed in an [`IdentityLookup`].
@@ -94,6 +102,10 @@ pub struct KeyEntry {
     /// The revocation, if any.
     #[serde(default)]
     pub revoked: Option<Revoked>,
+    /// The binding's end: `Lapsed` from then until the owner confirms it; `None` when the key
+    /// has none or the server does not report it.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// Whether the key is a primary key or a subkey (OpenPGP).
@@ -131,6 +143,10 @@ pub struct IdentityLookup {
     /// The mirror's freshness; present only on answers from a mirror.
     #[serde(default)]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names the identity (FEAT-046); empty when
+    /// there are none or the server predates them.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
 }
 
 /// An identity: a person or an organisation.
@@ -151,6 +167,17 @@ pub struct Identity {
     /// A pending or recent recovery; `None` until recovery exists.
     #[serde(default)]
     pub pending_recovery: Option<serde_json::Value>,
+    /// A pending disable, `{requested_at, effective_at}`; `None` when none is pending or the
+    /// server predates it. The identity stays `disabling`, and its keys valid, until then.
+    #[serde(default)]
+    pub pending_disable: Option<serde_json::Value>,
+    /// The public profile's state (`state`: `active` or `retired`, and `retired_at`); `None`
+    /// from a server that does not report it. Retiring a profile leaves keys valid.
+    #[serde(default)]
+    pub profile_state: Option<serde_json::Value>,
+    /// When a parked identity was parked; `None` otherwise.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub parked_since: Option<OffsetDateTime>,
 }
 
 /// Whether an identity is a person or an organisation.
@@ -178,6 +205,21 @@ pub struct Revoked {
     pub by: RevokedBy,
     /// A literal code: `user`, `key_compromise`, `ca:<crl reason>` or `identity_disabled`.
     pub reason: String,
+}
+
+/// An organisation an identity is a member of (FEAT-046).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Membership {
+    /// The organisation's user_id.
+    pub org_user_id: String,
+    /// The organisation's pseudonym, or its user_id when it has none.
+    pub org_pseudonym: String,
+    /// When the member was listed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the organisation's admin role.
+    pub admin: bool,
 }
 
 /// A mirror's freshness (FTR-002).
@@ -334,6 +376,10 @@ pub enum KeyStatus {
     Unknown,
     /// The issuing CA has put the certificate on hold (FTR-013): not valid while it lasts.
     Suspended,
+    /// The binding's end has passed: not valid until the owner confirms it by logging in.
+    Lapsed,
+    /// The key belongs to a registration that is not published yet: not valid.
+    Provisional,
     /// A status this client does not know: not valid.
     #[serde(other)]
     Other,
@@ -371,6 +417,10 @@ pub enum IdentityStatus {
     Disabled,
     /// Retired.
     Retired,
+    /// Parked: no valid key for the park period; its keys answer with their last status.
+    Parked,
+    /// A registration that is not published yet.
+    Provisional,
     /// A status this client does not know.
     #[serde(other)]
     Other,

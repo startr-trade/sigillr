@@ -37,7 +37,7 @@ async fn register_binds_self_signed_key_without_subject() {
     let env = Env::new().await;
     let cert = env.checked("s1").await;
     let fp = cert.cert.fingerprint;
-    let done = register(
+    let done = sigillr_account::register_published(
         &env.deps,
         cert,
         SignUp {
@@ -97,6 +97,18 @@ async fn register_refuses_bound_key() {
         .await
         .expect("first");
     let head = env.deps.registry.head();
+    // FTR-022: while held provisional, the key answers `KeyHeld`; once published, the index's
+    // `AlreadyBound`.
+    let err = register(&env.deps, env.checked("s1").await, form("second"))
+        .await
+        .expect_err("second");
+    assert!(matches!(err, SignUpError::KeyHeld), "{err:?}");
+    assert_eq!(env.deps.registry.head(), head);
+    let fp = env.checked("s1").await.cert.fingerprint;
+    sigillr_account::provisional::publish_with(&env.deps, &fp, false, || Ok(()))
+        .await
+        .expect("published");
+    let head = env.deps.registry.head();
     let err = register(&env.deps, env.checked("s1").await, form("second"))
         .await
         .expect_err("second");
@@ -105,6 +117,39 @@ async fn register_refuses_bound_key() {
         other => panic!("{other:?}"),
     }
     assert_eq!(env.deps.registry.head(), head);
+}
+
+/// FTR-022: a publication whose private commit fails after the registry commit leaves the row;
+/// the next attempt finds the identity at head with this very key, deletes the row, and the
+/// identity is active. Without that branch the second attempt fails `UserIdTaken`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn publish_recovers_after_private_commit_failure() {
+    let env = Env::new().await;
+    let fp = env.checked("s1").await.cert.fingerprint;
+    register(&env.deps, env.checked("s1").await, form("recover-one"))
+        .await
+        .expect("held");
+    let failed =
+        sigillr_account::provisional::publish_with(&env.deps, &fp, false, || Err(())).await;
+    assert!(failed.is_err(), "the private commit failed");
+    let store = env.deps.private.provisional();
+    assert!(
+        store.by_fingerprint(&fp).await.expect("read").is_some(),
+        "the row stays"
+    );
+    let head = env.deps.registry.head();
+    let again = sigillr_account::provisional::publish_with(&env.deps, &fp, false, || Ok(()))
+        .await
+        .expect("recovered");
+    assert_eq!(again.user_id.as_str(), "recover-one");
+    assert_eq!(env.deps.registry.head(), head, "nothing new published");
+    assert!(
+        store.by_fingerprint(&fp).await.expect("read").is_none(),
+        "the row is gone"
+    );
+    let (answer, _) = env.deps.index.key(&fp).await.expect("index");
+    assert!(answer.is_some(), "the identity is active");
 }
 
 #[tokio::test(flavor = "multi_thread")]

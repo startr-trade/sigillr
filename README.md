@@ -98,3 +98,5 @@ Read [Taking part](docs/guide/contributing.md) and [CONTRIBUTING](CONTRIBUTING.m
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
 
 The public root bundle in `crates/sigillr-pki/public-roots/` is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.
+
+The place-name list in `crates/sigillr-account/data/` is GeoNames data under CC BY 4.0; its attribution, `PLACES-NOTICE.txt`, ships beside it.

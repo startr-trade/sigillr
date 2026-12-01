@@ -56,6 +56,7 @@ fn setup(rt: &tokio::runtime::Runtime) -> Fixture {
                 tags: Vec::new(),
                 key: new_key(Alg::P256, now),
                 notice_version: None,
+                binding_until: None,
             },
             now,
         )
@@ -81,6 +82,7 @@ fn setup(rt: &tokio::runtime::Runtime) -> Fixture {
                     issuer: key.issuer,
                     status: KeyStatus::Active,
                     bound: Bound { at: now, op: seq },
+                    binding_until: None,
                     revoked: None,
                     subkeys: key.subkeys,
                 })

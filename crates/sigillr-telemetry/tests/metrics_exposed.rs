@@ -15,7 +15,8 @@ use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point;
 use sigillr_telemetry::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,
-    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, CommitResult, HoldEvent,
+    CA_STATUS_UNKNOWN_KEYS, CheckResult, CheckSource, CommitResult, DISABLE_EVENTS,
+    DISABLE_OVERDUE, DISABLE_PENDING, DISABLE_PURGE_FAILURES, DisableEvent, HoldEvent,
     INDEX_REBUILD_DURATION, INDEX_REBUILD_LAST_SUCCESS, INTROSPECTION, KMS_ERRORS, KmsOperation,
     LOGOUT_DELIVERIES, LOOKUPS, LogoutResult, LookupKey, LookupResult, Metrics, RECOVERIES,
     REGISTRATIONS, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION, REGISTRY_REHASH_DURATION,
@@ -155,6 +156,9 @@ async fn metrics_exposed() {
     m.ca_status_unknown_keys(3);
     m.ca_held_keys(1);
     m.hold_event(HoldEvent::Held);
+    m.disable_event(DisableEvent::Requested);
+    m.disable_backlog(1, 0);
+    m.disable_purge_failure();
     m.kms_error(KmsOperation::Seal);
     m.recovery(RecoveryResult::Lapsed);
     m.registry_commit(Duration::from_millis(40), CommitResult::Committed);
@@ -192,6 +196,16 @@ async fn metrics_exposed() {
             "s".to_owned(),
             "gauge",
         ),
+        (
+            sigillr_telemetry::INDEX_BUILD_DONE.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::INDEX_BUILD_TOTAL.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
         (LOOKUPS.to_owned(), "{lookup}".to_owned(), "sum"),
         (REGISTRATIONS.to_owned(), "{registration}".to_owned(), "sum"),
         (REVOCATIONS.to_owned(), "{revocation}".to_owned(), "sum"),
@@ -216,6 +230,15 @@ async fn metrics_exposed() {
         // FTR-013
         (CA_HELD_KEYS.to_owned(), "{key}".to_owned(), "gauge"),
         (CA_HOLD_EVENTS.to_owned(), "{event}".to_owned(), "sum"),
+        // FEAT-036
+        (DISABLE_EVENTS.to_owned(), "{event}".to_owned(), "sum"),
+        (DISABLE_PENDING.to_owned(), "{identity}".to_owned(), "gauge"),
+        (DISABLE_OVERDUE.to_owned(), "s".to_owned(), "gauge"),
+        (
+            DISABLE_PURGE_FAILURES.to_owned(),
+            "{failure}".to_owned(),
+            "sum",
+        ),
         (KMS_ERRORS.to_owned(), "{error}".to_owned(), "sum"),
         (RECOVERIES.to_owned(), "{recovery}".to_owned(), "sum"),
         (AUDIT_SPOOL_BYTES.to_owned(), "By".to_owned(), "gauge"),
@@ -272,6 +295,33 @@ async fn metrics_exposed() {
         (
             sigillr_telemetry::DID_KEY_SKIPPED.to_owned(),
             "{key}".to_owned(),
+            "sum",
+        ),
+        // FTR-022: parking and provisional sign-ups, primed at start
+        (
+            sigillr_telemetry::LIFECYCLE_PARKED.to_owned(),
+            "{identity}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::LIFECYCLE_PARK_BACKLOG.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::PROVISIONAL_HELD.to_owned(),
+            "{registration}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::PROVISIONAL_RESERVED_NAMES.to_owned(),
+            "{name}".to_owned(),
+            "gauge",
+        ),
+        // FEAT-043: primed at start, one point per outcome
+        (
+            sigillr_telemetry::SIGSTORE_RESOLVE.to_owned(),
+            "{resolution}".to_owned(),
             "sum",
         ),
         // DEF-027
@@ -364,6 +414,11 @@ async fn metrics_exposed() {
     assert!(sum_points(last, KMS_ERRORS).contains(&(pairs(&[("operation", "seal")]), 1)));
     assert!(sum_points(last, RECOVERIES).contains(&(pairs(&[("result", "lapsed")]), 1)));
     assert!(sum_points(last, CA_HOLD_EVENTS).contains(&(pairs(&[("event", "held")]), 1)));
+    assert!(sum_points(last, DISABLE_EVENTS).contains(&(pairs(&[("event", "requested")]), 1)));
+    assert_eq!(
+        sum_points(last, DISABLE_PURGE_FAILURES),
+        vec![(Vec::new(), 1)]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -415,6 +470,9 @@ async fn metrics_start_at_zero() {
     let holds = sum_points(&first, CA_HOLD_EVENTS);
     assert_eq!(holds.len(), 3, "{holds:?}");
     assert!(holds.iter().all(|(_, v)| *v == 0));
+    let disables = sum_points(&first, DISABLE_EVENTS);
+    assert_eq!(disables.len(), 3, "{disables:?}");
+    assert!(disables.iter().all(|(_, v)| *v == 0));
     let rec = sum_points(&first, RECOVERIES);
     assert_eq!(rec.len(), 4, "{rec:?}");
     assert!(rec.iter().all(|(_, v)| *v == 0));
@@ -442,6 +500,9 @@ fn telemetry_off_without_endpoint() {
     m.ca_status_unknown_keys(0);
     m.ca_held_keys(0);
     m.hold_event(HoldEvent::Final);
+    m.disable_event(DisableEvent::Cancelled);
+    m.disable_backlog(0, 0);
+    m.disable_purge_failure();
     m.kms_error(KmsOperation::Open);
     m.recovery(RecoveryResult::Requested);
     tokio::runtime::Runtime::new()

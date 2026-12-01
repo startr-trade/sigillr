@@ -93,6 +93,14 @@ origin, an unknown passkey, an expired or reused request, a bad signature); an a
 could not even read does not count, as a code that is not six digits does not. Someone who types your user_id into the recovery form cannot lock your own two-factor
 checks. Only one recovery can be pending at a time.
 
+## A parked identity
+
+An identity with no valid key for 365 days is parked: it leaves the current registry tree, its
+history stays, and its `user_id` is never given to anyone else. Logging in with one of its keys
+whose certificate is still valid offers **Restore this identity**, which brings its records back
+and confirms that key. When the certificate has expired too, recover the identity as above with
+your second factor. To delete a parked identity's private data, restore it first, then disable it.
+
 ## What verifiers see
 
 Every step is an operation in the identity's public ledger: `state: pending` with the new key's

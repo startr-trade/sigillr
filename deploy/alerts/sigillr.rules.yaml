@@ -182,3 +182,34 @@ groups:
             Registry packing has not succeeded for two hours, so loose objects are piling up. Look for
             the warn lines of the registry-pack job (sync failure, disk full, a skipped object). A
             sync failure has also stopped registry writes: check the disk, then restart the service.
+  - name: sigillr-disable # FEAT-036
+    rules:
+      - alert: DisableOverdue
+        # A disable has waited past its deadline for 15 minutes without being completed: the
+        # finaliser is not running, or a step keeps failing.
+        expr: sigillr_disable_overdue_seconds > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "A disable has been overdue for {{ $value | humanizeDuration }}"
+          runbook: >-
+            Run the disable finaliser once by hand (`sigillr jobs run disable-finaliser`), then
+            read `disable_completion` in the private store: a row whose public_done is false
+            waits for the registry commit, one with logout_enqueued_at set waits for the purge.
+            Look for the job's warn log lines, and for sigillr_disable_purge_failures_total rising.
+  - name: sigillr-lifecycle # FTR-022
+    rules:
+      - alert: ReservedNamesNearLimit
+        # Reserved names of used, expired provisional registrations passed 80 % of
+        # SIGILLR_RESERVED_NAMES_MAX (default 1000000; an operator who changes it edits this rule).
+        expr: sigillr_provisional_reserved_names / 1000000 > 0.8
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reserved names are at {{ $value | humanizePercentage }} of their limit"
+          runbook: >-
+            At the limit, provisional identities stop signing in to relying parties and answering
+            lookups until they are published; sign-ups go on. Look at the sign-up rate per address
+            and the sigillr_provisional_held gauge for a flood, tighten SIGILLR_LIMIT_SIGNUP if
+            so, or raise SIGILLR_RESERVED_NAMES_MAX (and this rule) when the growth is genuine.

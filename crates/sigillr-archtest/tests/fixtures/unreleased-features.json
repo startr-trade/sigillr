@@ -1,8 +1,5 @@
 {
   "words": [
-    "organisation",
-    "organisations",
-    "directory",
     "gpg",
     "nip"
   ],
@@ -11,6 +8,7 @@
     "provisional identit",
     "provisional registration",
     "provisional sign-up",
+    "allowed-signers export",
     "gpg key"
   ],
   "plan_pages": [

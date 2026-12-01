@@ -130,6 +130,9 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_lookups_total",
     "sigillr_index_rebuild_duration_seconds",
     "sigillr_index_rebuild_last_success_seconds",
+    // FTR-024
+    "sigillr_index_build_identities_done",
+    "sigillr_index_build_identities_total",
     // DEF-007
     "sigillr_registry_verified",
     "sigillr_registry_rehash_duration_seconds",
@@ -151,6 +154,11 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_db_pool_max",
     "sigillr_slow_hash_in_use",
     "sigillr_slow_hash_limit",
+    // FEAT-036
+    "sigillr_disable_events_total",
+    "sigillr_disable_pending",
+    "sigillr_disable_overdue_seconds",
+    "sigillr_disable_purge_failures_total",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.

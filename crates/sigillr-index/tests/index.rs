@@ -1,10 +1,10 @@
 //! The index against PostgreSQL (FEAT-012 R-1, R-2). Run with `make test-pg`.
 
 use secrecy::SecretString;
-use sigillr_index::{Index, IndexConfig, IndexError};
+use sigillr_index::{BuildOptions, Index, IndexConfig, IndexError};
 use sigillr_model::{By, CommitId, Fingerprint, Issuer, KeyStatus, UserId};
 use sigillr_store::Registry;
-use sigillr_telemetry::Metrics;
+use sigillr_telemetry::{Metrics, Progress};
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::fixtures::{register_request, user_id};
 use sigillr_testkit::pg::TestDb;
@@ -571,5 +571,308 @@ async fn ensure_on_current_index_applies_without_rebuild() {
             .0
             .is_some(),
         "the commit since the index's commit was not applied"
+    );
+}
+
+/// FTR-024 R-1: a build on four reader threads writes the same rows as a build on one, over
+/// 2,500 identities of which some keys are revoked.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn parallel_build_matches_serial_build() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let ids = sigillr_testkit::fixtures::register_n(reg, 2500, now());
+    let later = now() + time::Duration::hours(1);
+    for id in ids.iter().step_by(50) {
+        let fp = first_key(reg, id);
+        reg.revoke_key(id, &fp, By::User, "user", None, later)
+            .expect("revoke");
+    }
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let build = |threads| BuildOptions {
+        threads: Some(threads),
+        ..BuildOptions::default()
+    };
+    let one = ix
+        .rebuild_with(reader, reg.head(), build(1))
+        .await
+        .expect("one thread");
+    let serial = ix.dump().await.expect("dump serial");
+    let four = ix
+        .rebuild_with(reader, reg.head(), build(4))
+        .await
+        .expect("four threads");
+    let parallel = ix.dump().await.expect("dump parallel");
+    assert_eq!(one.identities, 2500);
+    assert_eq!((four.identities, four.keys), (one.identities, one.keys));
+    assert_eq!(serial.identities.len(), 2500);
+    assert_eq!(
+        serial, parallel,
+        "the rows do not depend on the thread count"
+    );
+}
+
+/// FTR-024 R-2: a build whose final step is slow keeps beating, so the start file's count keeps
+/// moving.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn silent_final_step_keeps_beating() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    sigillr_testkit::fixtures::register_n(reg, 500, now());
+    let db = TestDb::new();
+    let progress = Progress::new();
+    let ix = index_on(&db).await.with_progress(progress.clone());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let sampler = {
+        let (progress, stop) = (progress.clone(), Arc::clone(&stop));
+        tokio::spawn(async move {
+            let (mut last, mut moved) = (progress.snapshot(), Instant::now());
+            let mut longest = Duration::ZERO;
+            while !stop.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let now = progress.snapshot();
+                if now != last {
+                    last = now;
+                    moved = Instant::now();
+                }
+                // only the final step counts: every identity is written, nothing is left to count
+                if now.total > 0 && now.done == now.total {
+                    longest = longest.max(moved.elapsed());
+                }
+            }
+            longest
+        })
+    };
+    let opts = BuildOptions {
+        threads: Some(2),
+        pulse_every: Duration::from_millis(200),
+        final_step_delay: Duration::from_secs(3),
+    };
+    let report = ix
+        .rebuild_with(reg.reader(), reg.head(), opts)
+        .await
+        .expect("rebuild");
+    stop.store(true, Ordering::Relaxed);
+    let longest = sampler.await.expect("sampler");
+    assert!(report.seconds >= 3.0, "the final step was slowed");
+    assert!(
+        longest < Duration::from_secs(1),
+        "the count stood still for {longest:?}"
+    );
+}
+
+/// FTR-024 R-5: the build's gauges end at the identities written, of the identities to write.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn build_reports_progress_gauges() {
+    use opentelemetry::metrics::MeterProvider as _;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    sigillr_testkit::fixtures::register_n(reg, 1200, now());
+    let db = TestDb::new();
+    let ix = index_on(&db)
+        .await
+        .with_metrics(Metrics::new(&provider.meter("sigillr")));
+    ix.rebuild(reg.reader(), reg.head()).await.expect("rebuild");
+    provider.force_flush().expect("flush");
+    let rm = exporter
+        .get_finished_metrics()
+        .expect("metrics")
+        .pop()
+        .expect("one export");
+    let value = |name: &str| -> u64 {
+        rm.scope_metrics()
+            .flat_map(|s| s.metrics())
+            .find(|m| m.name() == name)
+            .map_or(0, |m| match m.data() {
+                AggregatedMetrics::U64(MetricData::Gauge(g)) => {
+                    g.data_points().last().map_or(0, |p| p.value())
+                }
+                _ => 0,
+            })
+    };
+    assert_eq!(value("sigillr.index.build.identities_total"), 1200);
+    assert_eq!(value("sigillr.index.build.identities_done"), 1200);
+}
+
+fn policy(at: OffsetDateTime) -> sigillr_model::LifecyclePolicy {
+    sigillr_model::LifecyclePolicy {
+        legacy_binding_until: at + time::Duration::days(395),
+        binding_life_days: 395,
+        confirm_window_days: 60,
+        park_after_days: 365,
+        written: at,
+    }
+}
+
+/// FTR-022: keys carry their effective binding end (the policy's legacy date for a key without
+/// its own), identities their latest validity end, and a parked identity leaves `identities`
+/// and `keys` for `parked` and `parked_keys`, where its key and user_id are found.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_projects_parked_and_binding_columns() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let p = policy(now());
+    reg.write_lifecycle_policy(&p, now())
+        .expect("policy")
+        .expect("written");
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let mut own = register_request(2, now());
+    let own_end = now() + time::Duration::days(30);
+    own.binding_until = Some(own_end);
+    reg.register(own, now()).expect("register");
+    let (alice, bob) = (user_id(1), user_id(2));
+    let (fa, fb) = (first_key(reg, &alice), first_key(reg, &bob));
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+
+    let (a, _) = ix.key(&fa).await.expect("key");
+    assert_eq!(
+        a.expect("alice").key.binding_until,
+        Some(p.legacy_binding_until)
+    );
+    let (b, _) = ix.key(&fb).await.expect("key");
+    assert_eq!(b.expect("bob").key.binding_until, Some(own_end));
+    // bob's validity ends first, so he is the first candidate
+    let far = now() + time::Duration::days(365 * 50);
+    assert_eq!(
+        ix.park_candidates(far, 10).await.expect("candidates"),
+        [bob.clone(), alice.clone()]
+    );
+    assert_eq!(
+        ix.park_candidates(far, 1).await.expect("candidates"),
+        std::slice::from_ref(&bob)
+    );
+    assert!(
+        ix.park_candidates(now(), 10)
+            .await
+            .expect("candidates")
+            .is_empty()
+    );
+
+    // park alice
+    let later = now() + time::Duration::days(800);
+    reg.commit(&alice, later, |e| {
+        let id = e.identity().expect("identity").clone();
+        let k = e.keys().next().expect("key").clone();
+        e.park(sigillr_model::ParkedRecord {
+            user_id: id.user_id,
+            kind: id.kind,
+            proofing: id.proofing,
+            parked_at: later,
+            no_valid_key_since: p.legacy_binding_until,
+            parked_from: e.snapshot().commit,
+            last_op: sigillr_model::OpSeq::FIRST,
+            keys: vec![sigillr_model::ParkedKey {
+                fingerprint: k.fingerprint,
+                key_type: k.key_type,
+                usage: k.usage,
+                algorithm: k.algorithm,
+                not_before: k.not_before,
+                not_after: k.not_after,
+                binding_until: Some(p.legacy_binding_until),
+                issuer: k.issuer,
+                status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                revoked: None,
+            }],
+        })
+        .map(|_| ())
+    })
+    .expect("park");
+    ix.apply(reader, reg.head()).await.expect("apply");
+    assert!(ix.key(&fa).await.expect("key").0.is_none());
+    assert!(ix.identity(&alice).await.expect("identity").0.is_none());
+    let (pk, commit) = ix.parked_key(&fa).await.expect("parked key");
+    let pk = pk.expect("found");
+    assert_eq!(pk.user_id, alice);
+    assert_eq!(pk.status, sigillr_model::EffectiveKeyStatus::Lapsed);
+    assert_eq!(pk.parked_at, later);
+    assert_eq!(pk.commit, commit);
+    assert_eq!(commit, reg.head());
+    let (pi, _) = ix.parked_identity(&alice).await.expect("parked identity");
+    let pi = pi.expect("found");
+    assert_eq!(pi.record.keys.len(), 1);
+    assert_eq!(pi.record.last_op, sigillr_model::OpSeq::new(2));
+    assert!(ix.parked_key(&fb).await.expect("parked key").0.is_none());
+    assert_eq!(
+        ix.park_candidates(far, 10).await.expect("candidates"),
+        [bob]
+    );
+
+    // a rebuild from empty answers the same
+    drop_live_schema(&db).await;
+    let ix2 = index_on(&db).await;
+    ix2.ensure(reader, reg.head()).await.expect("rebuild");
+    assert_eq!(
+        ix2.parked_identity(&alice)
+            .await
+            .expect("parked")
+            .0
+            .expect("found")
+            .record,
+        pi.record
+    );
+}
+
+/// FTR-022: a commit that changes `.sigillr/lifecycle.yaml` makes the incremental apply refuse
+/// with `PolicyChanged` (the stored binding ends would be stale), and `ensure` rebuilds.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn policy_change_forces_rebuild() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let fa = first_key(reg, &user_id(1));
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+    assert_eq!(
+        ix.key(&fa)
+            .await
+            .expect("key")
+            .0
+            .expect("key")
+            .key
+            .binding_until,
+        None
+    );
+
+    let p = policy(now());
+    reg.write_lifecycle_policy(&p, now())
+        .expect("policy")
+        .expect("written");
+    let err = ix.apply(reader, reg.head()).await.expect_err("refused");
+    assert!(matches!(err, IndexError::PolicyChanged), "{err:?}");
+    ix.ensure(reader, reg.head()).await.expect("rebuilt");
+    assert_eq!(
+        ix.key(&fa)
+            .await
+            .expect("key")
+            .0
+            .expect("key")
+            .key
+            .binding_until,
+        Some(p.legacy_binding_until)
     );
 }

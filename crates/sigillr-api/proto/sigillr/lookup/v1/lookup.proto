@@ -3,9 +3,11 @@
 // openapi.json); string fields that hold one of a set of values carry the same values as the
 // JSON. Adding a field is compatible; removing or renaming one needs v2.
 //
-// Errors: INVALID_ARGUMENT, NOT_FOUND and UNAVAILABLE, with the JSON problem's `code`
-// (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found, index_behind,
-// index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
+// Errors: INVALID_ARGUMENT, NOT_FOUND, FAILED_PRECONDITION, RESOURCE_EXHAUSTED and
+// UNAVAILABLE, with the JSON problem's `code` (invalid_fingerprint, invalid_user_id,
+// key_not_found, identity_not_found, not_an_organisation, bad_limit, bad_cursor,
+// not_served_by_a_mirror, query_too_short, query_too_long, invalid_tag, bad_kind, rate_limited,
+// index_behind, index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
 
 syntax = "proto3";
 
@@ -19,6 +21,22 @@ service Lookup {
   rpc GetKey(GetKeyRequest) returns (KeyLookup);
   // Look up an identity by user_id, folded to lower case.
   rpc GetIdentity(GetIdentityRequest) returns (IdentityLookup);
+  // One page of an active organisation's members (FEAT-046); FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror.
+  rpc ListMembers(ListMembersRequest) returns (MembersPage);
+  // The active organisations an identity is a member of (FEAT-046); FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror.
+  rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
+  // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
+  // directory's limit.
+  rpc ListTags(ListTagsRequest) returns (TagCounts);
+  // One page of the active identities carrying a tag (FEAT-047), as
+  // GET /v1/directory/tags/{tag}.
+  rpc ListByTag(ListByTagRequest) returns (EntryPage);
+  // One page of the active identities whose pseudonym matches (FEAT-047), as
+  // GET /v1/directory/search.
+  rpc Search(SearchRequest) returns (EntryPage);
   // Resolve a Sigstore signing certificate (PEM) to the identity it names, and its status now.
   rpc ResolveSigstore(ResolveSigstoreRequest) returns (ResolveSigstoreReply);
 }
@@ -68,6 +86,21 @@ message Identity {
   string status = 5;
   // The recovery waiting for its deadline; absent when none is pending.
   PendingRecovery pending_recovery = 6;
+  // The disable waiting for its deadline; absent when none is pending. Field 7 is this one's
+  // for good.
+  PendingDisable pending_disable = 7;
+  // Whether the public profile is active or retired; retiring leaves `status` alone.
+  ProfileState profile_state = 8;
+  // When a parked identity was parked; absent otherwise (FTR-022).
+  google.protobuf.Timestamp parked_since = 9;
+}
+
+// The public profile's state.
+message ProfileState {
+  // `active` or `retired`.
+  string state = 1;
+  // When the profile was retired; absent while it is active.
+  google.protobuf.Timestamp retired_at = 2;
 }
 
 // A recovery waiting for its deadline: the key it will bind, the second factor that
@@ -82,6 +115,14 @@ message PendingRecovery {
   google.protobuf.Timestamp requested_at = 4;
   // When it takes effect unless cancelled.
   google.protobuf.Timestamp effective_after = 5;
+}
+
+// A disable waiting for its deadline: when it was asked for and when it takes effect unless
+// the owner cancels it. Until then the identity stays `disabling` and its keys stay valid.
+message PendingDisable {
+  google.protobuf.Timestamp requested_at = 1;
+  // When it takes effect unless cancelled.
+  google.protobuf.Timestamp effective_at = 2;
 }
 
 // A key, as listed in an identity lookup.
@@ -111,6 +152,9 @@ message Key {
   // The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
   // SubjectPublicKeyInfo, as the registry record holds it.
   string public_key = 11;
+  // The binding's end: `lapsed` from then until its owner confirms it; absent when the key has
+  // none (FTR-022).
+  google.protobuf.Timestamp binding_until = 12;
 }
 
 // The answer to GetKey.
@@ -143,9 +187,13 @@ message KeyLookup {
   string matched_via = 18;
   // The public key, as in `Key.public_key`.
   string public_key = 19;
-  // Field 20 is reserved for the key's binding lifetime (FTR-022).
+  // The binding's end: `lapsed` from then until its owner confirms it; absent when the key has
+  // none (FTR-022).
+  google.protobuf.Timestamp binding_until = 20;
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 21;
+  // The active organisations whose member list names the key's identity (FEAT-046).
+  repeated Membership memberships = 22;
 }
 
 // The answer to GetIdentity.
@@ -159,6 +207,52 @@ message IdentityLookup {
   string instance = 6;
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 7;
+  // The active organisations whose member list names this identity (FEAT-046).
+  repeated Membership memberships = 8;
+}
+
+// An organisation an identity is a member of (FEAT-046).
+message Membership {
+  string org_user_id = 1;
+  // The organisation's pseudonym, or its user_id when it has none.
+  string org_pseudonym = 2;
+  // When the member was listed.
+  google.protobuf.Timestamp since = 3;
+  // Whether the member holds the organisation's admin role.
+  bool admin = 4;
+}
+
+message ListMembersRequest {
+  string org = 1;
+  // The `next` of the previous page.
+  optional string after = 2;
+  // Members per page: default 50, above 100 read as 100, 0 refused (bad_limit).
+  optional uint32 limit = 3;
+}
+
+// A member of an organisation (FEAT-046).
+message Member {
+  string user_id = 1;
+  google.protobuf.Timestamp since = 2;
+  bool admin = 3;
+}
+
+// The answer to ListMembers.
+message MembersPage {
+  repeated Member members = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
+}
+
+message GetMembershipsRequest {
+  string user_id = 1;
+}
+
+// The answer to GetMemberships.
+message Memberships {
+  repeated Membership memberships = 1;
+  string registry_commit = 2;
 }
 
 // How fresh a mirror's answer is (FTR-002).
@@ -171,6 +265,63 @@ message MirrorFreshness {
   bool stale = 3;
   // The mirror's staleness limit, in seconds.
   uint64 stale_after_seconds = 4;
+}
+
+message ListTagsRequest {
+  // Tags to list: default 50, above 200 read as 200, 0 refused (bad_limit).
+  optional uint32 limit = 1;
+}
+
+// A tag and how many active identities carry it (FEAT-047).
+message TagCount {
+  string tag = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListTags.
+message TagCounts {
+  repeated TagCount tags = 1;
+  string registry_commit = 2;
+}
+
+message ListByTagRequest {
+  string tag = 1;
+  // `person` or `organisation`; absent: both.
+  optional string kind = 2;
+  // The `next` of the previous page.
+  optional string after = 3;
+  // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
+  optional uint32 limit = 4;
+}
+
+message SearchRequest {
+  string q = 1;
+  // `person` or `organisation`; absent: both.
+  optional string kind = 2;
+  // The `next` of the previous page.
+  optional string after = 3;
+  // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
+  optional uint32 limit = 4;
+}
+
+// One identity of a directory list (FEAT-047).
+message Entry {
+  string user_id = 1;
+  // Absent for an identity with no pseudonym.
+  optional string pseudonym = 2;
+  string kind = 3;
+  repeated string tags = 4;
+  string proofing = 5;
+  // The path of the identity's generated icon.
+  string icon = 6;
+}
+
+// The answer to ListByTag and Search.
+message EntryPage {
+  repeated Entry items = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
 }
 
 // The request of ResolveSigstore: one PEM signing certificate.

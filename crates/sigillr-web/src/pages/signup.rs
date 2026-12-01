@@ -6,7 +6,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
-use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, register};
+use sigillr_account::orgs::OrgCodeRefusal;
+use sigillr_account::{CheckedCert, Refusal, SignUp, SignUpError, SignUpProfile, register_with};
+use sigillr_model::Kind;
 use sigillr_pki::AnchorOrigin;
 use sigillr_pki::fingerprint::short;
 use sigillr_telemetry::RegistrationOutcome;
@@ -35,6 +37,12 @@ struct SignupPage {
     public_ca: bool,
     /// The appeal form for a refused name (FEAT-048).
     appeal: Option<&'static str>,
+    /// The organisation choice is ticked (FEAT-046).
+    organisation: bool,
+    /// The invite code typed, shown again after a refusal (FEAT-046).
+    org_code: String,
+    /// The tags typed, comma-separated, shown again after a refusal (FEAT-047).
+    tags: String,
 }
 
 /// Whether `checked` chains to a public root (FTR-012 R-4).
@@ -60,6 +68,15 @@ struct SignupForm {
     notice_version: Option<u32>,
     #[serde(default)]
     notice_sha256: Option<String>,
+    /// `person` (the default) or `organisation` (FEAT-046).
+    #[serde(default)]
+    kind: Option<String>,
+    /// The invite code an organisation registers with (FEAT-046).
+    #[serde(default)]
+    org_code: Option<String>,
+    /// The tags, comma-separated (FEAT-047).
+    #[serde(default)]
+    tags: Option<String>,
 }
 
 /// The JSON body a command-line client sends.
@@ -77,6 +94,61 @@ pub struct SignupJson {
     /// The `sha256` of the acknowledged notice's text, from `GET /notice/permanence`.
     #[serde(default)]
     notice_sha256: Option<String>,
+    /// `person` (the default) or `organisation`; anything else is `422 invalid_kind`.
+    #[serde(default)]
+    kind: Option<String>,
+    /// The invite code an organisation registers with, issued by an active identity; required
+    /// for an organisation (`422 org_code_required`), ignored for a person. An unknown, used or
+    /// expired code is `422 org_code_invalid`. Never published.
+    #[serde(default)]
+    org_code: Option<String>,
+    /// Optional tags, one per entry: interests, `lang:` and a language code, `geo:` and a
+    /// country code. Public and permanent; a refused tag is `422 invalid_tags` with every
+    /// error in `errors`, and nothing is published.
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// The `422` body of a sign-up whose tags are refused (FEAT-047).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TagsRefusedBody {
+    /// `invalid_tags`.
+    error: String,
+    /// Every error, in one sentence each, joined.
+    message: String,
+    /// Every error, one per entry.
+    errors: Vec<String>,
+}
+
+/// The tags of the form's comma-separated field: split on commas, blank entries dropped.
+fn form_tags(text: Option<&str>) -> Vec<String> {
+    text.unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The kind a form or body names: `None` for a word other than the two.
+fn kind_of(word: Option<&str>) -> Option<Kind> {
+    match word.map(str::trim) {
+        None | Some("") | Some("person") => Some(Kind::Person),
+        Some("organisation") => Some(Kind::Organisation),
+        Some(_) => None,
+    }
+}
+
+/// `422 invalid_kind`: the kind is neither `person` nor `organisation`.
+fn invalid_kind() -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "error": "invalid_kind",
+            "message": "The kind must be person or organisation.",
+        })),
+    )
+        .into_response()
 }
 
 /// The `201` body of a JSON sign-up.
@@ -110,6 +182,8 @@ pub enum SignupRefused {
     Name(ErrorBody),
     /// The current permanence notice was not acknowledged.
     Notice(NoticeRequiredBody),
+    /// A tag is refused (FEAT-047).
+    Tags(TagsRefusedBody),
 }
 
 /// What GET and POST share: the presented certificate, checked, and not bound yet.
@@ -179,7 +253,26 @@ fn form_page(
     error: Option<String>,
     shown: Shown,
 ) -> Response {
-    form_page_with(st, session, status, user_id, pseudonym, error, shown, None)
+    form_page_with(
+        st,
+        session,
+        status,
+        Typed {
+            user_id,
+            pseudonym,
+            profile: SignUpProfile::default(),
+        },
+        error,
+        shown,
+        None,
+    )
+}
+
+/// What the person typed, shown again on the form.
+struct Typed {
+    user_id: String,
+    pseudonym: String,
+    profile: SignUpProfile,
 }
 
 /// The appeal form for a refused name, unless its rule is one no appeal overrides (FEAT-048).
@@ -194,13 +287,11 @@ fn appeal_link(n: &sigillr_model::names::Refusal) -> Option<&'static str> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn form_page_with(
     st: &AppState,
     session: &CertSession,
     status: StatusCode,
-    user_id: String,
-    pseudonym: String,
+    typed: Typed,
     error: Option<String>,
     shown: Shown,
     appeal: Option<&'static str>,
@@ -209,8 +300,11 @@ fn form_page_with(
         appeal,
         fingerprint: short(&session.key_fingerprint),
         csrf: csrf::issue(&st.csrf, session, FORM, st.clock.now()),
-        user_id,
-        pseudonym,
+        user_id: typed.user_id,
+        pseudonym: typed.pseudonym,
+        organisation: typed.profile.kind == Kind::Organisation,
+        org_code: typed.profile.org_code.unwrap_or_default(),
+        tags: typed.profile.tags.join(", "),
         error,
         notice: NoticeView::current(shown.highlight),
         public_ca: shown.public_ca,
@@ -239,7 +333,8 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
 }
 
 /// `POST /signup`: the form (`application/x-www-form-urlencoded`, with its CSRF token) or a
-/// JSON body (`{"user_id": …, "pseudonym": …, "notice_version": …, "notice_sha256": …}`).
+/// JSON body (`{"user_id": …, "pseudonym": …, "notice_version": …, "notice_sha256": …,
+/// "kind": …, "org_code": …}`); an organisation needs an invite code (FEAT-046).
 /// Either must carry the acknowledgement of the current permanence notice (FEAT-037), else
 /// `422`: the form re-rendered with the notice highlighted, or `{"error": "notice_required"}`.
 /// Success is `303` to `/me/2fa` for the form and `201 {"user_id", "commit"}` for JSON.
@@ -253,7 +348,7 @@ pub async fn show(State(st): State<AppState>, req: Request) -> Response {
         (status = 201, description = "Registered: the key of the presented certificate is bound to the user_id", body = SignupDone),
         (status = 403, description = "The certificate is not acceptable (`no_client_certificate`, `certificate_expired`, ...)", body = ErrorBody),
         (status = 409, description = "`already_registered` or `user_id_taken`", body = ErrorBody),
-        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`); nothing is published", body = SignupRefused),
+        (status = 422, description = "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or `invalid_tags` (every error in `errors`), or for an organisation `org_code_required` or `org_code_invalid`; nothing is published", body = SignupRefused),
         (status = 503, description = "The registry or index is unavailable", body = ErrorBody)
     )
 )]
@@ -266,18 +361,30 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     let from_public_ca = public_ca(&checked);
     let json = sends_json(&parts);
     let req = Request::from_parts(parts, body);
-    let form = if json {
+    let (form, profile) = if json {
         match Json::<SignupJson>::from_request(req, &st).await {
-            Ok(Json(b)) => SignUp {
-                notice: match (b.notice_version, b.notice_sha256) {
-                    (Some(version), Some(sha256)) => {
-                        Some(sigillr_account::NoticeAck { version, sha256 })
-                    }
-                    _ => None,
-                },
-                user_id: b.user_id,
-                pseudonym: b.pseudonym,
-            },
+            Ok(Json(b)) => {
+                let Some(kind) = kind_of(b.kind.as_deref()) else {
+                    return invalid_kind();
+                };
+                (
+                    SignUp {
+                        notice: match (b.notice_version, b.notice_sha256) {
+                            (Some(version), Some(sha256)) => {
+                                Some(sigillr_account::NoticeAck { version, sha256 })
+                            }
+                            _ => None,
+                        },
+                        user_id: b.user_id,
+                        pseudonym: b.pseudonym,
+                    },
+                    SignUpProfile {
+                        kind,
+                        org_code: b.org_code,
+                        tags: b.tags,
+                    },
+                )
+            }
             Err(e) => return e.into_response(),
         }
     } else {
@@ -299,33 +406,53 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
                 },
             );
         }
-        SignUp {
-            notice: notice::form_ack(
-                f.notice_ack.as_deref(),
-                f.notice_version,
-                f.notice_sha256.as_deref(),
-            ),
-            user_id: f.user_id,
-            pseudonym: f.pseudonym,
-        }
+        // A browser form offers only the two kinds; anything else reads as a person.
+        let kind = kind_of(f.kind.as_deref()).unwrap_or(Kind::Person);
+        (
+            SignUp {
+                notice: notice::form_ack(
+                    f.notice_ack.as_deref(),
+                    f.notice_version,
+                    f.notice_sha256.as_deref(),
+                ),
+                user_id: f.user_id,
+                pseudonym: f.pseudonym,
+            },
+            SignUpProfile {
+                kind,
+                org_code: f.org_code,
+                tags: form_tags(f.tags.as_deref()),
+            },
+        )
     };
-    let typed = form.clone();
-    let result = register(&st.account, checked, form).await;
+    let typed = Typed {
+        user_id: form.user_id.clone(),
+        pseudonym: form.pseudonym.clone().unwrap_or_default(),
+        profile: profile.clone(),
+    };
+    let result = register_with(&st.account, checked, form, profile).await;
     // Accepted after the commit; refused at the decision point (a name, a taken user_id or a
     // bound key), not for a certificate problem or a store failure.
     match &result {
         Ok(_) => st.metrics.registration(RegistrationOutcome::Accepted),
-        Err(SignUpError::Name(_) | SignUpError::UserIdTaken | SignUpError::AlreadyBound { .. }) => {
-            st.metrics.registration(RegistrationOutcome::Refused)
-        }
+        Err(
+            SignUpError::Name(_)
+            | SignUpError::UserIdTaken
+            | SignUpError::AlreadyBound { .. }
+            | SignUpError::KeyHeld,
+        ) => st.metrics.registration(RegistrationOutcome::Refused),
         Err(_) => {}
     }
     match result {
         Ok(done) if json => (
             StatusCode::CREATED,
+            // FTR-022: held provisional; nothing is committed until a later login or a second
+            // key publishes it.
             Json(serde_json::json!({
                 "user_id": done.user_id.as_str(),
-                "commit": done.commit.to_string(),
+                "status": "provisional",
+                "confirmable_at": sigillr_model::format::rfc3339(done.confirmable_at).unwrap_or_default(),
+                "expires_at": sigillr_model::format::rfc3339(done.expires_at).unwrap_or_default(),
             })),
         )
             .into_response(),
@@ -335,11 +462,19 @@ pub async fn submit(State(st): State<AppState>, req: Request) -> Response {
     }
 }
 
+/// One message naming every refused tag; nothing was published.
+fn tags_message(errors: &[String]) -> String {
+    format!(
+        "Nothing was published. These tags are refused: {}.",
+        errors.join("; ")
+    )
+}
+
 fn refused(
     st: &AppState,
     session: &CertSession,
     e: SignUpError,
-    typed: SignUp,
+    typed: Typed,
     json: bool,
     public_ca: bool,
 ) -> Response {
@@ -351,12 +486,11 @@ fn refused(
         }
         SignUpError::NoticeRequired(_) if json => return notice::required_json(),
         SignUpError::NoticeRequired(_) => {
-            return form_page(
+            return form_page_with(
                 st,
                 session,
                 StatusCode::UNPROCESSABLE_ENTITY,
-                typed.user_id,
-                typed.pseudonym.unwrap_or_default(),
+                typed,
                 Some(
                     "Nothing was published. Read the notice and tick the box to acknowledge it."
                         .to_owned(),
@@ -365,10 +499,52 @@ fn refused(
                     highlight: true,
                     public_ca,
                 },
+                None,
             );
         }
-        SignUpError::AlreadyBound { .. } if !json => return see_other("/me"),
-        SignUpError::AlreadyBound { .. } => return already_registered(),
+        SignUpError::OrgCode(OrgCodeRefusal::Unavailable) => {
+            return refusal_response(&Refusal::Unavailable, json);
+        }
+        SignUpError::OrgCode(OrgCodeRefusal::Required) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "org_code_required",
+            "An organisation registers with an invite code from an existing identity.".to_owned(),
+        ),
+        SignUpError::OrgCode(OrgCodeRefusal::Invalid) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "org_code_invalid",
+            "This invite code cannot be used. Ask for a new one.".to_owned(),
+        ),
+        SignUpError::Tags(errors) if json => {
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "error": "invalid_tags",
+                    "message": tags_message(&errors),
+                    "errors": errors,
+                })),
+            )
+                .into_response();
+        }
+        SignUpError::Tags(errors) => {
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_tags",
+                tags_message(&errors),
+            )
+        }
+        SignUpError::AlreadyBound { .. } | SignUpError::KeyHeld if !json => {
+            return see_other("/me");
+        }
+        SignUpError::AlreadyBound { .. } | SignUpError::KeyHeld => return already_registered(),
+        SignUpError::Full => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "signups_full",
+            "Too many registrations are waiting to be confirmed. Nothing was stored; try again later."
+                .to_owned(),
+        ),
         SignUpError::UserIdTaken => (
             StatusCode::CONFLICT,
             "user_id_taken",
@@ -395,8 +571,7 @@ fn refused(
             st,
             session,
             status,
-            typed.user_id,
-            typed.pseudonym.unwrap_or_default(),
+            typed,
             Some(message),
             Shown {
                 highlight: false,
@@ -421,6 +596,9 @@ pub(crate) mod tests {
             notice: NoticeView::current(false),
             public_ca: true,
             appeal: None,
+            organisation: false,
+            org_code: String::new(),
+            tags: String::new(),
         }
         .render()
         .unwrap()

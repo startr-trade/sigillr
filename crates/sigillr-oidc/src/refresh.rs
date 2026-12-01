@@ -176,6 +176,9 @@ enum KeyRefused {
     End(RevokeReason),
     /// The key's certificate is on hold (FTR-013): `invalid_grant`, the grant kept.
     Held,
+    /// The login key's binding has lapsed (FTR-022): `invalid_grant`, the grant kept, so the
+    /// same refresh token works again once the owner confirms the key by logging in.
+    Lapsed,
     /// No fresh answer, or the store is down: `503`, nothing changes.
     Defer,
 }
@@ -189,10 +192,18 @@ fn key_refused(why: &Refusal) -> KeyRefused {
         // `CaChecks::check_bound` has already published the CA's revocation.
         Refusal::RevokedByCa => KeyRefused::End(RevokeReason::CaRevoked),
         Refusal::HeldByCa => KeyRefused::Held,
+        Refusal::KeyLapsed { .. } => KeyRefused::Lapsed,
+        // a parked key has no index row, so `recheck_key` reports `NotBound`; kept explicit
+        Refusal::IdentityParked { .. } => KeyRefused::End(RevokeReason::KeyRevoked),
         // RevocationUnknown or Unavailable (the others are about a presented certificate and
         // are not answered here): unknown is never good, and nothing changes.
         _ => KeyRefused::Defer,
     }
+}
+
+/// The answer to a refresh while the login key's binding has lapsed (FTR-022).
+fn lapsed_refusal() -> RefreshOutcome {
+    refused("invalid_grant", "the login key's binding has lapsed")
 }
 
 /// The answer to a refresh while the login key's certificate is on hold (FTR-013).
@@ -267,6 +278,12 @@ pub async fn refresh(
                 counted("held");
                 tracing::info!(grant_id = %grant.id, "refresh refused: login key on hold");
                 return held_refusal();
+            }
+            KeyRefused::Lapsed => {
+                // FTR-022: the grant is kept; a login with the key confirms it again.
+                counted("lapsed");
+                tracing::info!(grant_id = %grant.id, "refresh refused: login key binding lapsed");
+                return lapsed_refusal();
             }
             KeyRefused::Defer => {
                 counted("unknown");
@@ -440,5 +457,28 @@ mod tests {
             e.error_description,
             "the login key's certificate is on hold"
         );
+    }
+
+    /// FTR-022: a lapsed login key refuses the refresh with `invalid_grant` and keeps the grant;
+    /// with the wildcard (`Defer`) it would be a 503 for ever.
+    #[test]
+    fn lapsed_key_refresh_is_refused_and_grant_kept() {
+        let since = time::OffsetDateTime::UNIX_EPOCH;
+        assert_eq!(
+            key_refused(&Refusal::KeyLapsed { since }),
+            KeyRefused::Lapsed
+        );
+        assert_eq!(
+            key_refused(&Refusal::IdentityParked {
+                since,
+                last_status: sigillr_model::EffectiveKeyStatus::Lapsed
+            }),
+            KeyRefused::End(RevokeReason::KeyRevoked)
+        );
+        let RefreshOutcome::Refused(e) = lapsed_refusal() else {
+            panic!("a lapse is a refusal, not a 503");
+        };
+        assert_eq!(e.error, "invalid_grant");
+        assert_eq!(e.error_description, "the login key's binding has lapsed");
     }
 }

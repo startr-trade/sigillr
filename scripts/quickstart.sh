@@ -313,6 +313,9 @@ case "$code" in
     esac ;;
 esac
 
+# 9b. A second login publishes the provisional sign-up (SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s).
+curl -sS --noproxy '*' --resolve "$login:$port:127.0.0.1" --cacert "$dir/tls/login.crt" --cert "$dir/client/client.crt" --key "$dir/client/client.key" -H 'Accept: application/json' -o /dev/null "https://$login:$port/v1/me/keys" || fail 1 "the login that publishes the sign-up failed"
+
 # 10. Fingerprint: the SHA-256 of the certificate's SubjectPublicKeyInfo DER, through files.
 say "fingerprint"
 # doc: client public key

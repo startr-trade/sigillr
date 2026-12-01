@@ -125,6 +125,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| disable finaliser interval | `SIGILLR_DISABLE_FINALISER_INTERVAL` | `60s` | read |
+| wait for logout notices before a disable's purge | `SIGILLR_DISABLE_LOGOUT_WAIT` | `60s` | read |
+| wait after a cancelled disable before another | `SIGILLR_DISABLE_COOLDOWN` | `24h` | read |
 | audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
 | audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
 | audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |
@@ -150,6 +153,22 @@ or file). Secrets are printed as `(set)`, never their value.
 | decided reports kept (days) | `SIGILLR_REPORT_RETENTION_DAYS` | `90` | read |
 | decided appeals kept (days) | `SIGILLR_APPEAL_RETENTION_DAYS` | `30` | read |
 | unused name allowances kept (days) | `SIGILLR_ALLOWANCE_DAYS` | `30` | read |
+| organisation invitation lifetime (days) | `SIGILLR_ORG_INVITE_TTL_DAYS` | `14` | read |
+| members per organisation | `SIGILLR_ORG_MAX_MEMBERS` | `1000` | read |
+| organisation invitations per organisation a day | `SIGILLR_ORG_INVITES_PER_ORG_PER_DAY` | `50` | read |
+| organisation code lifetime (days) | `SIGILLR_ORG_CODE_TTL_DAYS` | `14` | read |
+| organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
+| directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
+| longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
+| key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
+| confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
+| time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |
+| park job interval | `SIGILLR_PARK_EVERY` | `1h` | read |
+| identities parked per run | `SIGILLR_PARK_BATCH` | `100` | read |
+| wait before a login publishes a registration | `SIGILLR_PROVISIONAL_CONFIRM_AFTER` | `24h` | read |
+| provisional registration lifetime | `SIGILLR_PROVISIONAL_LIFETIME` | `7d` | read |
+| provisional registrations held at once | `SIGILLR_PROVISIONAL_MAX` | `50000` | read |
+| reserved names before provisional identities stop | `SIGILLR_RESERVED_NAMES_MAX` | `1000000` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.
@@ -375,6 +394,14 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.disable.events` (`sigillr_disable_events_total`, `{event}`): label `event` (`requested`,
+  `cancelled`, `completed`), each step of an identity's disable (FEAT-036).
+- `sigillr.disable.pending` (`sigillr_disable_pending`, gauge, `{identity}`): identities in their
+  disable window, set at each finaliser run.
+- `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`, gauge, `s`): how long the oldest
+  disable past its deadline has waited, 0 when none; set at each finaliser run.
+- `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`, `{failure}`): purges of
+  a disabled identity's private data that failed and will be retried.
 - `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
   (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
   bind by challenge (FEAT-041).

@@ -12,13 +12,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time::OffsetDateTime;
 
 use crate::format::{Versioned, rfc3339};
-use crate::id::{Fingerprint, OpSeq, Pseudonym, UserId, from_hex, to_hex};
+use crate::id::{CommitId, Fingerprint, OpSeq, Pseudonym, UserId, from_hex, to_hex};
 
 /// A person or an organisation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
-    /// `person`
+    /// `person` (the default, FEAT-046)
+    #[default]
     Person,
     /// `organisation`
     Organisation,
@@ -82,8 +83,9 @@ pub enum KeyStatus {
     Revoked,
 }
 
-/// The status of a key at a given time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The status of a key at a given time; stored as a word in a parked tombstone (FTR-022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EffectiveKeyStatus {
     /// Bound, valid now, not revoked.
     Active,
@@ -93,6 +95,8 @@ pub enum EffectiveKeyStatus {
     Expired,
     /// `not_before` is still in the future.
     NotYetValid,
+    /// The binding's end has passed while the certificate is still valid (FTR-022).
+    Lapsed,
 }
 
 /// Who performed an operation.
@@ -168,6 +172,16 @@ impl OpKind {
     /// (FTR-011). Its detail holds `not_after`, `previous_not_after`, `cert_not_before`, `issuer`
     /// and, when the issuer changed, `previous_issuer`.
     pub const RENEW: OpKind = OpKind::new_static("renew");
+    /// `confirm`: a login confirmed a key's binding (FTR-022). Its detail holds
+    /// `binding_until`, `previous_binding_until` when the key had a binding end, and `also`: the
+    /// signing keys confirmed with it.
+    pub const CONFIRM: OpKind = OpKind::new_static("confirm");
+    /// `park`: the identity had no valid key for the park period and left the current tree
+    /// (FTR-022). Its detail holds `no_valid_key_since` and `parked_from`.
+    pub const PARK: OpKind = OpKind::new_static("park");
+    /// `unpark`: the owner restored a parked identity (FTR-022). Its detail holds
+    /// `restored_from` and `binding_until`.
+    pub const UNPARK: OpKind = OpKind::new_static("unpark");
 
     /// A kind named by a literal.
     pub const fn new_static(s: &'static str) -> OpKind {
@@ -247,7 +261,7 @@ pub struct IdentityRecord {
     /// `None`: blanked by a retire or disable tombstone (FEAT-039, FEAT-036); absent in YAML.
     #[serde(default)]
     pub pseudonym: Option<Pseudonym>,
-    /// Tags; their rules are FEAT-047's.
+    /// Tags; their rules are FEAT-039's (`sigillr_account::profile::check_tags`).
     #[serde(default)]
     pub tags: Vec<String>,
     /// The proofing level (G-6).
@@ -263,6 +277,10 @@ pub struct IdentityRecord {
     /// Members, for organisations only (FEAT-046).
     #[serde(default)]
     pub members: Vec<UserId>,
+    /// The members with the admin role, for organisations only: always a subset of `members`,
+    /// sorted (FEAT-046); omitted when empty.
+    #[serde(default)]
+    pub admins: Vec<UserId>,
     /// When the identity was registered.
     #[serde(with = "ts")]
     pub created: OffsetDateTime,
@@ -291,6 +309,7 @@ impl IdentityRecord {
             nip05: false,
             nip05_pubkey: None,
             members: Vec::new(),
+            admins: Vec::new(),
             created: now,
         }
     }
@@ -298,7 +317,7 @@ impl IdentityRecord {
 
 impl Serialize for IdentityRecord {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("IdentityRecord", 11)?;
+        let mut st = s.serialize_struct("IdentityRecord", 12)?;
         st.serialize_field("format", Self::FORMAT)?;
         st.serialize_field("user_id", &self.user_id)?;
         st.serialize_field("kind", &self.kind)?;
@@ -315,6 +334,11 @@ impl Serialize for IdentityRecord {
             None => st.skip_field("nip05_pubkey")?,
         }
         st.serialize_field("members", &self.members)?;
+        if self.admins.is_empty() {
+            st.skip_field("admins")?;
+        } else {
+            st.serialize_field("admins", &self.admins)?;
+        }
         st.serialize_field("created", &Ts(&self.created))?;
         st.end()
     }
@@ -371,6 +395,11 @@ pub struct KeyRecord {
     pub status: KeyStatus,
     /// When and by which op it was bound.
     pub bound: Bound,
+    /// The binding's end (FTR-022): the last bind, renewal, claim or confirmation plus the
+    /// binding life. `None`: written before the lifecycle policy; the policy's
+    /// `legacy_binding_until` applies ([`KeyRecord::binding_end`]).
+    #[serde(default, deserialize_with = "ts::opt::deserialize")]
+    pub binding_until: Option<OffsetDateTime>,
     /// The revocation, if revoked.
     #[serde(default)]
     pub revoked: Option<Revocation>,
@@ -384,12 +413,37 @@ impl Versioned for KeyRecord {
 }
 
 impl KeyRecord {
-    /// The status at `now`: Revoked > Expired > NotYetValid > Active.
-    pub fn effective_status(&self, now: OffsetDateTime) -> EffectiveKeyStatus {
+    /// The binding's end: `binding_until`, else the policy's `legacy_binding_until`, else `None`
+    /// (a registry without `.sigillr/lifecycle.yaml`: no binding end).
+    pub fn binding_end(&self, policy: Option<&LifecyclePolicy>) -> Option<OffsetDateTime> {
+        self.binding_until
+            .or_else(|| policy.map(|p| p.legacy_binding_until))
+    }
+
+    /// The earliest of `not_after`, the binding's end and the revocation time; `None`: no end.
+    pub fn valid_until(&self, policy: Option<&LifecyclePolicy>) -> Option<OffsetDateTime> {
+        [
+            self.not_after,
+            self.binding_end(policy),
+            self.revoked.as_ref().map(|r| r.at),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// The status at `now`: Revoked > Expired > Lapsed > NotYetValid > Active.
+    pub fn effective_status(
+        &self,
+        now: OffsetDateTime,
+        policy: Option<&LifecyclePolicy>,
+    ) -> EffectiveKeyStatus {
         if self.status == KeyStatus::Revoked {
             EffectiveKeyStatus::Revoked
         } else if self.not_after.is_some_and(|na| now >= na) {
             EffectiveKeyStatus::Expired
+        } else if self.binding_end(policy).is_some_and(|end| now >= end) {
+            EffectiveKeyStatus::Lapsed
         } else if now < self.not_before {
             EffectiveKeyStatus::NotYetValid
         } else {
@@ -400,7 +454,7 @@ impl KeyRecord {
 
 impl Serialize for KeyRecord {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("KeyRecord", 13)?;
+        let mut st = s.serialize_struct("KeyRecord", 14)?;
         st.serialize_field("format", Self::FORMAT)?;
         st.serialize_field("fingerprint", &self.fingerprint)?;
         st.serialize_field("type", &self.key_type)?;
@@ -415,12 +469,150 @@ impl Serialize for KeyRecord {
         st.serialize_field("issuer", &self.issuer)?;
         st.serialize_field("status", &self.status)?;
         st.serialize_field("bound", &self.bound)?;
+        match &self.binding_until {
+            Some(t) => st.serialize_field("binding_until", &Ts(t))?,
+            None => st.skip_field("binding_until")?,
+        }
         st.serialize_field("revoked", &self.revoked)?;
         if self.subkeys.is_empty() {
             st.skip_field("subkeys")?;
         } else {
             st.serialize_field("subkeys", &self.subkeys)?;
         }
+        st.end()
+    }
+}
+
+/// The registry's lifecycle policy: `.sigillr/lifecycle.yaml` (FTR-022), committed once by the
+/// service on a registry without it. Readers use only `legacy_binding_until`; the periods record
+/// what the instance used when the policy was written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LifecyclePolicy {
+    /// The binding end of every key written before the policy (one without `binding_until`).
+    #[serde(with = "ts")]
+    pub legacy_binding_until: OffsetDateTime,
+    /// The binding life in days when the policy was written.
+    pub binding_life_days: u32,
+    /// The confirmation window in days when the policy was written.
+    pub confirm_window_days: u32,
+    /// The park period in days when the policy was written.
+    pub park_after_days: u32,
+    /// When the policy was written.
+    #[serde(with = "ts")]
+    pub written: OffsetDateTime,
+}
+
+impl Versioned for LifecyclePolicy {
+    const FORMAT: &'static str = "sigillr.lifecycle/v1";
+}
+
+impl Serialize for LifecyclePolicy {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("LifecyclePolicy", 6)?;
+        st.serialize_field("format", Self::FORMAT)?;
+        st.serialize_field("legacy_binding_until", &Ts(&self.legacy_binding_until))?;
+        st.serialize_field("binding_life_days", &self.binding_life_days)?;
+        st.serialize_field("confirm_window_days", &self.confirm_window_days)?;
+        st.serialize_field("park_after_days", &self.park_after_days)?;
+        st.serialize_field("written", &Ts(&self.written))?;
+        st.end()
+    }
+}
+
+/// One key of a parked identity, as it was when the identity was parked (FTR-022). It carries
+/// no public key: that stays in history.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ParkedKey {
+    /// The fingerprint.
+    pub fingerprint: Fingerprint,
+    /// x509, ssh or openpgp.
+    #[serde(rename = "type")]
+    pub key_type: KeyType,
+    /// login or signing.
+    pub usage: KeyUsage,
+    /// The algorithm, as in the key record.
+    pub algorithm: String,
+    /// Start of validity.
+    #[serde(with = "ts")]
+    pub not_before: OffsetDateTime,
+    /// End of validity; `None`: no expiry.
+    #[serde(default, deserialize_with = "ts::opt::deserialize")]
+    pub not_after: Option<OffsetDateTime>,
+    /// The binding's end (the effective one, with the policy).
+    #[serde(default, deserialize_with = "ts::opt::deserialize")]
+    pub binding_until: Option<OffsetDateTime>,
+    /// The certificate's issuer.
+    pub issuer: Issuer,
+    /// `lapsed`, `expired` or `revoked`, at `parked_at`.
+    pub status: EffectiveKeyStatus,
+    /// The revocation, as in the key record.
+    #[serde(default)]
+    pub revoked: Option<Revocation>,
+}
+
+impl Serialize for ParkedKey {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("ParkedKey", 10)?;
+        st.serialize_field("fingerprint", &self.fingerprint)?;
+        st.serialize_field("type", &self.key_type)?;
+        st.serialize_field("usage", &self.usage)?;
+        st.serialize_field("algorithm", &self.algorithm)?;
+        st.serialize_field("not_before", &Ts(&self.not_before))?;
+        match &self.not_after {
+            Some(t) => st.serialize_field("not_after", &Ts(t))?,
+            None => st.skip_field("not_after")?,
+        }
+        match &self.binding_until {
+            Some(t) => st.serialize_field("binding_until", &Ts(t))?,
+            None => st.skip_field("binding_until")?,
+        }
+        st.serialize_field("issuer", &self.issuer)?;
+        st.serialize_field("status", &self.status)?;
+        st.serialize_field("revoked", &self.revoked)?;
+        st.end()
+    }
+}
+
+/// A parked identity's tombstone: `parked.yaml` (FTR-022). It never grows after it is written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ParkedRecord {
+    /// The user_id.
+    pub user_id: UserId,
+    /// Person or organisation.
+    pub kind: Kind,
+    /// The proofing level when parked.
+    pub proofing: Proofing,
+    /// When it was parked.
+    #[serde(with = "ts")]
+    pub parked_at: OffsetDateTime,
+    /// The latest `valid_until` of its keys.
+    #[serde(with = "ts")]
+    pub no_valid_key_since: OffsetDateTime,
+    /// The commit whose tree held the identity's records.
+    pub parked_from: CommitId,
+    /// The park op, the one op file left in `ops/`.
+    pub last_op: OpSeq,
+    /// Its keys as they were.
+    #[serde(default)]
+    pub keys: Vec<ParkedKey>,
+}
+
+impl Versioned for ParkedRecord {
+    const FORMAT: &'static str = "sigillr.parked/v1";
+}
+
+impl Serialize for ParkedRecord {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("ParkedRecord", 9)?;
+        st.serialize_field("format", Self::FORMAT)?;
+        st.serialize_field("user_id", &self.user_id)?;
+        st.serialize_field("kind", &self.kind)?;
+        st.serialize_field("proofing", &self.proofing)?;
+        st.serialize_field("parked_at", &Ts(&self.parked_at))?;
+        st.serialize_field("no_valid_key_since", &Ts(&self.no_valid_key_since))?;
+        st.serialize_field("parked_from", &self.parked_from)?;
+        st.serialize_field("last_op", &self.last_op)?;
+        st.serialize_field("keys", &self.keys)?;
         st.end()
     }
 }
@@ -510,5 +702,28 @@ mod tests {
         assert_eq!(back, OpKind::RENEW);
         assert_ne!(back, OpKind::BIND);
         assert_ne!(back, OpKind::REVOKE);
+    }
+
+    fn round_trips(kind: &OpKind, word: &str) {
+        assert_eq!(kind.as_str(), word);
+        let yaml = serde_saphyr::to_string(kind).unwrap();
+        assert_eq!(yaml.trim(), word);
+        let back: OpKind = serde_saphyr::from_slice(yaml.as_bytes()).unwrap();
+        assert_eq!(&back, kind);
+    }
+
+    #[test]
+    fn op_kind_confirm_round_trips() {
+        round_trips(&OpKind::CONFIRM, "confirm");
+    }
+
+    #[test]
+    fn op_kind_park_round_trips() {
+        round_trips(&OpKind::PARK, "park");
+    }
+
+    #[test]
+    fn op_kind_unpark_round_trips() {
+        round_trips(&OpKind::UNPARK, "unpark");
     }
 }

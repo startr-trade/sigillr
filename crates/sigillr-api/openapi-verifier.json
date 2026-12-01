@@ -226,6 +226,399 @@
         }
       }
     },
+    "/v1/directory/search": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "Search the directory by pseudonym.",
+        "description": "The active identities whose pseudonym has, for each of the first four words of `q`, a word\nthat starts with it (accents and case ignored), by user_id, a page at a time.",
+        "operationId": "search_directory",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The words to find, each matched against the start of a pseudonym's words; at most 128\nbytes, every word used at least 2 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`person` or `organisation`; absent: both.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries per page: 1 or more, default 50, above the maximum (100) read as the maximum.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of identities",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory/tags": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the most used directory tags.",
+        "description": "The tags active identities carry, most used first, then by tag, with their counts.",
+        "operationId": "list_tags",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Tags to list: 1 or more, default 50, above 200 read as 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The most used tags",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory/tags/{tag}": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the active identities carrying a tag.",
+        "description": "The active identities whose tags fold to `tag`, by user_id, a page at a time.",
+        "operationId": "list_by_tag",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The tag, folded (NFKC, lower case, each run of spaces as `-`); percent-encoded as one path segment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`person` or `organisation`; absent: both.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries per page: 1 or more, default 50, above the maximum (100) read as the maximum.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of identities",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_tag`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/identities/{user_id}": {
       "get": {
         "tags": [
@@ -339,6 +732,99 @@
         }
       }
     },
+    "/v1/identities/{user_id}/memberships": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "List the organisations an identity is a member of.",
+        "description": "The active organisations whose member list names the identity, by organisation user_id.",
+        "operationId": "get_memberships",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The identity's memberships",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memberships"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/keys/{fingerprint}": {
       "get": {
         "tags": [
@@ -415,6 +901,127 @@
                 "description": "The registry commit read at"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orgs/{org}/members": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "List an organisation's members.",
+        "description": "The members of an active organisation, by user_id, a page at a time, each with when it was\nlisted and whether it holds the admin role.",
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of members",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -718,6 +1325,78 @@
         ],
         "description": "A public JWK: an Ed25519 (`OKP`), EC or RSA key. Values are base64url without padding.\n\nNamed `DidJwk` in the contract: the merged contract already has a `Jwk` (the OpenID\nprovider's signing keys), of another shape."
       },
+      "Entry": {
+        "type": "object",
+        "description": "One identity of a directory list.",
+        "required": [
+          "user_id",
+          "kind",
+          "tags",
+          "proofing",
+          "icon"
+        ],
+        "properties": {
+          "icon": {
+            "type": "string",
+            "description": "The path of the identity's generated icon."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IdentityKind",
+            "description": "Person or organisation."
+          },
+          "proofing": {
+            "$ref": "#/components/schemas/Proofing",
+            "description": "The proofing level, as the record says."
+          },
+          "pseudonym": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pseudonym; absent for an identity with none."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags, as the identity's record holds them."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The user_id."
+          }
+        }
+      },
+      "EntryPage": {
+        "type": "object",
+        "description": "One page of a directory list.",
+        "required": [
+          "items",
+          "next",
+          "registry_commit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "description": "The identities, by user_id."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page (pass it as `after`); null on the last page."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
       "HostPins": {
         "type": "object",
         "description": "One host's pins, each `sha256//<base64 of the SHA-256 of the SubjectPublicKeyInfo>`, the form\n`curl --pinnedpubkey` and `sigillr-client` take.",
@@ -751,12 +1430,33 @@
           "pseudonym",
           "proofing",
           "status",
-          "pending_recovery"
+          "pending_recovery",
+          "pending_disable",
+          "profile_state"
         ],
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
+          },
+          "parked_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a parked identity was parked; absent otherwise (FTR-022)."
+          },
+          "pending_disable": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingDisable",
+                "description": "The disable waiting for its deadline; null when none is pending. Until `effective_at`\nthe identity stays `disabling` and its keys stay valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_recovery": {
             "oneOf": [
@@ -768,6 +1468,10 @@
                 "type": "null"
               }
             ]
+          },
+          "profile_state": {
+            "$ref": "#/components/schemas/IdentityProfileState",
+            "description": "Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves\n`status` alone."
           },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
@@ -836,6 +1540,13 @@
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
           },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "description": "The active organisations whose member list names this identity, by organisation user_id\n(FEAT-046); empty when there are none."
+          },
           "mirror": {
             "oneOf": [
               {
@@ -853,6 +1564,28 @@
           }
         }
       },
+      "IdentityProfileState": {
+        "type": "object",
+        "description": "The public profile's state: `active`, or `retired` (blanked and frozen for good) since\n`retired_at`.",
+        "required": [
+          "state",
+          "retired_at"
+        ],
+        "properties": {
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the profile was retired; null while it is active."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProfileStateKind",
+            "description": "`active` or `retired`."
+          }
+        }
+      },
       "IdentityStatus": {
         "type": "string",
         "description": "The identity's lifecycle status.",
@@ -860,7 +1593,9 @@
           "active",
           "disabling",
           "disabled",
-          "retired"
+          "retired",
+          "parked",
+          "provisional"
         ]
       },
       "InstanceDocument": {
@@ -946,6 +1681,14 @@
           "public_key"
         ],
         "properties": {
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -1042,6 +1785,14 @@
             "type": "string",
             "description": "The key algorithm, e.g. `ssh-ed25519` or `ecdsa-sha2-nistp256` (FEAT-041)."
           },
+          "binding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The binding's end: the key is `lapsed` from then until its owner confirms it by logging\nin (FTR-022); absent when the key has no binding end."
+          },
           "ca_checked_at": {
             "type": [
               "string",
@@ -1095,6 +1846,13 @@
           "matched_via": {
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "description": "The active organisations whose member list names the identity the key is bound to, by\norganisation user_id (FEAT-046); empty when there are none."
           },
           "mirror": {
             "oneOf": [
@@ -1161,7 +1919,9 @@
           "not_yet_valid",
           "expired",
           "revoked",
-          "suspended"
+          "suspended",
+          "lapsed",
+          "provisional"
         ]
       },
       "KeyType": {
@@ -1188,6 +1948,109 @@
           "primary",
           "subkey"
         ]
+      },
+      "Member": {
+        "type": "object",
+        "description": "A member of an organisation (FEAT-046).",
+        "required": [
+          "user_id",
+          "since",
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Whether they hold the admin role."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they were listed."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The member's user_id."
+          }
+        }
+      },
+      "MembersPage": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/members` (FEAT-046).",
+        "required": [
+          "members",
+          "next",
+          "registry_commit"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "description": "The members, by user_id."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page (pass it as `after`); null on the last page."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
+      "Membership": {
+        "type": "object",
+        "description": "An organisation an identity is a member of (FEAT-046).",
+        "required": [
+          "org_user_id",
+          "org_pseudonym",
+          "since",
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Whether the member holds the organisation's admin role."
+          },
+          "org_pseudonym": {
+            "type": "string",
+            "description": "The organisation's pseudonym, or its user_id when it has none."
+          },
+          "org_user_id": {
+            "type": "string",
+            "description": "The organisation's user_id."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the member was listed (their acceptance's commit time)."
+          }
+        }
+      },
+      "Memberships": {
+        "type": "object",
+        "description": "The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).",
+        "required": [
+          "memberships",
+          "registry_commit"
+        ],
+        "properties": {
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "description": "The active organisations whose member list names the identity, by organisation user_id."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
       },
       "MirrorFreshness": {
         "type": "object",
@@ -1217,6 +2080,26 @@
           "upstream": {
             "type": "string",
             "description": "The upstream registry address the mirror syncs from."
+          }
+        }
+      },
+      "PendingDisable": {
+        "type": "object",
+        "description": "A disable waiting for its deadline: when it was asked for and when it takes effect unless\nthe owner cancels it.",
+        "required": [
+          "requested_at",
+          "effective_at"
+        ],
+        "properties": {
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it takes effect unless cancelled."
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was requested."
           }
         }
       },
@@ -1277,7 +2160,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,\n`bad_kind` and `rate_limited`."
           },
           "detail": {
             "type": "string",
@@ -1312,6 +2195,14 @@
             "description": "Always `about:blank`: `code` tells the problems apart."
           }
         }
+      },
+      "ProfileStateKind": {
+        "type": "string",
+        "description": "Whether the profile is active or retired.",
+        "enum": [
+          "active",
+          "retired"
+        ]
       },
       "Proofing": {
         "type": "string",
@@ -1464,6 +2355,47 @@
           }
         }
       },
+      "TagCount": {
+        "type": "object",
+        "description": "A tag and how many active identities carry it.",
+        "required": [
+          "tag",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active identities carrying it.",
+            "minimum": 0
+          },
+          "tag": {
+            "type": "string",
+            "description": "The folded tag."
+          }
+        }
+      },
+      "TagCounts": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/tags`.",
+        "required": [
+          "tags",
+          "registry_commit"
+        ],
+        "properties": {
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCount"
+            },
+            "description": "The tags, most used first, then by tag."
+          }
+        }
+      },
       "TlsPins": {
         "type": "object",
         "description": "The pins of the TLS keys of both hosts.",
@@ -1530,6 +2462,10 @@
     {
       "name": "interop",
       "description": "Documents for other ecosystems' tools: the did:web DID document"
+    },
+    {
+      "name": "directory",
+      "description": "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"
     }
   ]
 }

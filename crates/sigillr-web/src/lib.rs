@@ -26,6 +26,8 @@ pub mod auth;
 pub mod conn;
 pub mod csrf;
 pub mod host_guard;
+pub mod icons;
+pub mod identicon;
 pub mod pages;
 pub mod public;
 pub mod tls;
@@ -136,7 +138,24 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/me/signing-keys/challenge",
             post(pages::signing_keys::issue),
         )
+        .route(
+            "/me/profile",
+            get(pages::profile::show).post(pages::profile::submit),
+        )
+        .route(
+            "/me/profile/retire",
+            get(pages::profile::retire_form).post(pages::profile::retire_submit),
+        )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
+        .route(
+            "/me/disable",
+            get(pages::disable::show).post(pages::disable::submit),
+        )
+        .route("/me/disable/cancel", post(pages::disable::cancel))
+        .route(
+            "/disable/cancel",
+            get(pages::disable::code_form).post(pages::disable::code_submit),
+        )
         .route(
             "/report",
             get(pages::moderation::report_form).post(
@@ -170,7 +189,58 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/appeals/{appeal_id}",
             get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
         )
+        .route(
+            "/v1/me/orgs/{org}/invites",
+            get(api::orgs::sent).post(api::orgs::invite),
+        )
+        .route("/v1/me/invites", get(api::orgs::mine))
+        .route("/v1/me/invites/{invite_id}/accept", post(api::orgs::accept))
+        .route(
+            "/v1/me/invites/{invite_id}/decline",
+            post(api::orgs::decline),
+        )
+        .route(
+            "/v1/me/orgs/{org}/members/{member}",
+            axum::routing::delete(api::orgs::remove),
+        )
+        .route(
+            "/v1/me/orgs/{org}/admins/{member}",
+            axum::routing::put(api::orgs::role),
+        )
+        .route(
+            "/v1/me/org-codes",
+            get(api::orgs::codes).post(api::orgs::issue_code),
+        )
+        .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
+        .route(
+            "/o/{org}/admin/members/{member}/remove",
+            get(pages::orgs::remove_confirm).post(pages::orgs::remove),
+        )
+        .route(
+            "/o/{org}/admin/members/{member}/role",
+            post(pages::orgs::role),
+        )
+        .route("/me/invites", get(pages::orgs::invites))
+        .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))
+        .route(
+            "/me/invites/{invite_id}/decline",
+            post(pages::orgs::decline),
+        )
+        .route(
+            "/me/org-codes",
+            get(pages::orgs::codes).post(pages::orgs::issue_code),
+        )
         .route("/v1/me/keys", get(api::key_revocation::list))
+        .route("/v1/me/confirm", post(api::binding::confirm))
+        .route(
+            "/me/unpark",
+            get(pages::lifecycle::unpark_show).post(pages::lifecycle::unpark_submit),
+        )
+        .route(
+            "/me/provisional/cancel",
+            post(pages::lifecycle::provisional_cancel),
+        )
         .route(
             "/v1/me/keys/{fingerprint}/revoke",
             post(api::key_revocation::revoke),

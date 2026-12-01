@@ -1707,14 +1707,18 @@ fn layout_logo_follows_theme() {
         "sigillr-lockup-compact.svg",
         "sigillr-lockup-compact-dark.svg",
     ] {
-        let at = LAYOUT.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
         let tag = &LAYOUT[at..LAYOUT[at..].find('>').map(|e| at + e).unwrap()];
         assert!(tag.contains("width=") && tag.contains("height="), "{file}");
         assert!(tag.contains(r#"alt="Sigillr""#), "{file}");
     }
     assert!(!LAYOUT.contains("bg-plate"));
     let span_of = |file: &str| {
-        let at = LAYOUT.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
         let open = LAYOUT[..at].rfind("<span").expect(file);
         &LAYOUT[open..at]
     };

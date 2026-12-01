@@ -381,3 +381,53 @@ fn client_lifted_hold_is_valid_again() {
     assert_eq!(k.status, KeyStatus::Active);
     assert!(k.is_valid());
 }
+
+/// FTR-022 R-13: `lapsed`, `provisional` and `parked` parse to their variants and are never
+/// valid; an unknown value is `Other`; an answer without `binding_until` and `parked_since` still
+/// parses; `status_at` turns an active key `Lapsed` from its `binding_until` on.
+#[test]
+fn new_statuses_are_not_valid() {
+    for (word, status) in [
+        ("lapsed", KeyStatus::Lapsed),
+        ("provisional", KeyStatus::Provisional),
+        ("dormant", KeyStatus::Other),
+    ] {
+        let mut v: Value = serde_json::from_str(KEY).unwrap();
+        v["status"] = Value::String(word.into());
+        let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+        assert_eq!(k.status, status, "{word}");
+        assert!(!k.is_valid(), "{word}");
+    }
+    for (word, status) in [
+        ("parked", IdentityStatus::Parked),
+        ("provisional", IdentityStatus::Provisional),
+    ] {
+        let mut v: Value = serde_json::from_str(KEY).unwrap();
+        v["identity"]["status"] = Value::String(word.into());
+        v["identity"]["parked_since"] = Value::String("2027-02-01T00:00:00Z".into());
+        let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+        assert_eq!(k.identity.status, status, "{word}");
+        assert_eq!(k.identity.parked_since, Some(at("2027-02-01T00:00:00Z")));
+        assert!(!k.is_valid(), "{word}");
+    }
+    // Without the new fields: parses, as before.
+    let k: KeyLookup = serde_json::from_str(KEY).expect("decodes");
+    assert_eq!(k.binding_until, None);
+    assert_eq!(k.identity.parked_since, None);
+    assert!(k.is_valid());
+
+    // A binding end passing while cached recomputes to Lapsed; a provisional key stays so.
+    let mut v: Value = serde_json::from_str(KEY).unwrap();
+    v["binding_until"] = Value::String("2027-03-01T00:00:00Z".into());
+    let k: KeyLookup = serde_json::from_value(v).expect("decodes");
+    assert_eq!(k.binding_until, Some(at("2027-03-01T00:00:00Z")));
+    assert_eq!(k.status_at(at("2027-02-28T00:00:00Z")), k.status);
+    assert_eq!(k.status_at(at("2027-03-01T00:00:00Z")), KeyStatus::Lapsed);
+    let mut v: Value = serde_json::from_str(KEY).unwrap();
+    v["status"] = Value::String("provisional".into());
+    let p: KeyLookup = serde_json::from_value(v).expect("decodes");
+    assert_eq!(
+        p.status_at(at("2030-01-01T00:00:00Z")),
+        KeyStatus::Provisional
+    );
+}

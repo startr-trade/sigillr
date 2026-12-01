@@ -2,8 +2,9 @@
 
 use sigillr_model::{
     Bound, By, EffectiveKeyStatus, FingerprintError, FormatError, FpAlg, IdentityRecord,
-    IdentityStatus, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind, OpKind, OpRecord, OpSeq,
-    Proofing, Pseudonym, Revocation, UserId, from_yaml, to_yaml,
+    IdentityStatus, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, Kind, LifecyclePolicy, OpKind,
+    OpRecord, OpSeq, ParkedKey, ParkedRecord, Proofing, Pseudonym, Revocation, UserId, from_yaml,
+    to_yaml,
 };
 use sigillr_model::{Fingerprint, format};
 use time::OffsetDateTime;
@@ -36,6 +37,7 @@ fn key() -> KeyRecord {
             at: NOW,
             op: OpSeq::new(2),
         },
+        binding_until: None,
         revoked: None,
         subkeys: vec![],
     }
@@ -155,7 +157,7 @@ fn key_and_op_records_round_trip() {
         op: OpSeq::new(3),
     });
     assert_eq!(from_yaml::<KeyRecord>(&to_yaml(&k)).unwrap(), k);
-    assert_eq!(k.effective_status(NOW), EffectiveKeyStatus::Revoked);
+    assert_eq!(k.effective_status(NOW, None), EffectiveKeyStatus::Revoked);
 
     let op = OpRecord {
         seq: OpSeq::new(2),
@@ -206,13 +208,13 @@ fn unknown_fields_and_kinds_are_kept_unknown_versions_refused() {
 #[test]
 fn effective_status_orders_expired_and_not_yet_valid() {
     let k = key();
-    assert_eq!(k.effective_status(NOW), EffectiveKeyStatus::Active);
+    assert_eq!(k.effective_status(NOW, None), EffectiveKeyStatus::Active);
     assert_eq!(
-        k.effective_status(datetime!(2027-11-22 00:00:00 UTC)),
+        k.effective_status(datetime!(2027-11-22 00:00:00 UTC), None),
         EffectiveKeyStatus::Expired
     );
     assert_eq!(
-        k.effective_status(datetime!(2026-11-21 00:00:00 UTC)),
+        k.effective_status(datetime!(2026-11-21 00:00:00 UTC), None),
         EffectiveKeyStatus::NotYetValid
     );
 }
@@ -225,4 +227,163 @@ fn spki_pem_round_trips() {
         format::spki_from_pem(&pem).unwrap(),
         b"\x30\x03\x02\x01\x00"
     );
+}
+
+/// FEAT-046 R-1: `admins` is written only when it is not empty, so every record without
+/// admins keeps its v0.2.1 bytes; a record with admins round-trips.
+#[test]
+fn admins_field_absent_when_empty() {
+    let a = alice();
+    assert!(a.admins.is_empty());
+    let yaml = String::from_utf8(to_yaml(&a)).expect("utf-8");
+    assert_eq!(
+        yaml,
+        "format: sigillr.identity/v1\nuser_id: alice\nkind: person\npseudonym: Alice\ntags: []\n\
+         proofing: self-asserted\nstatus: active\nnip05: false\nmembers: []\n\
+         created: \"2026-11-22T10:00:00Z\"\n"
+    );
+    assert!(!yaml.contains("admins"));
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, a);
+
+    let mut org = alice();
+    org.kind = Kind::Organisation;
+    let bob = UserId::from_registry("bob").unwrap();
+    let carol = UserId::from_registry("carol").unwrap();
+    org.members = vec![bob.clone(), carol];
+    org.admins = vec![bob];
+    let yaml = String::from_utf8(to_yaml(&org)).expect("utf-8");
+    let (m, ad, c) = (
+        yaml.find("members:").expect("members"),
+        yaml.find("admins:").expect("admins written"),
+        yaml.find("created:").expect("created"),
+    );
+    assert!(m < ad && ad < c, "admins after members: {yaml}");
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, org);
+    assert_eq!(Kind::default(), Kind::Person);
+}
+
+fn policy(legacy: OffsetDateTime) -> LifecyclePolicy {
+    LifecyclePolicy {
+        legacy_binding_until: legacy,
+        binding_life_days: 395,
+        confirm_window_days: 60,
+        park_after_days: 365,
+        written: NOW,
+    }
+}
+
+/// FTR-022 R-1: a key with a binding end before its certificate's end is active before it and
+/// lapsed after it; revoked and expired still win; with no policy and no `binding_until` it
+/// never lapses; a key without `binding_until` takes the policy's legacy date.
+#[test]
+fn key_lapses_at_binding_end() {
+    let mut k = key();
+    let end = datetime!(2027-03-01 00:00:00 UTC);
+    k.binding_until = Some(end);
+    let before = datetime!(2027-02-28 23:59:59 UTC);
+    assert_eq!(k.effective_status(before, None), EffectiveKeyStatus::Active);
+    assert_eq!(k.effective_status(end, None), EffectiveKeyStatus::Lapsed);
+    assert_eq!(k.binding_end(None), Some(end));
+    assert_eq!(k.valid_until(None), Some(end));
+    // Expired wins over lapsed.
+    assert_eq!(
+        k.effective_status(datetime!(2027-11-22 00:00:00 UTC), None),
+        EffectiveKeyStatus::Expired
+    );
+    // The binding end round-trips and is written after `bound`.
+    let text = String::from_utf8(to_yaml(&k)).unwrap();
+    let (b, bu, r) = (
+        text.find("bound:").unwrap(),
+        text.find("binding_until:").unwrap(),
+        text.find("revoked:").unwrap(),
+    );
+    assert!(b < bu && bu < r, "{text}");
+    assert_eq!(from_yaml::<KeyRecord>(text.as_bytes()).unwrap(), k);
+
+    // Revoked wins over lapsed.
+    let mut revoked = k.clone();
+    revoked.status = KeyStatus::Revoked;
+    revoked.revoked = Some(Revocation {
+        at: datetime!(2027-01-01 00:00:00 UTC),
+        by: By::User,
+        reason: "user".into(),
+        op: OpSeq::new(3),
+    });
+    assert_eq!(
+        revoked.effective_status(end, None),
+        EffectiveKeyStatus::Revoked
+    );
+    assert_eq!(
+        revoked.valid_until(None),
+        Some(datetime!(2027-01-01 00:00:00 UTC))
+    );
+
+    // No policy and no binding end: never lapses before the certificate ends.
+    let plain = key();
+    assert!(!to_yaml(&plain).windows(13).any(|w| w == b"binding_until"));
+    assert_eq!(plain.binding_end(None), None);
+    assert_eq!(
+        plain.effective_status(datetime!(2027-11-21 00:00:00 UTC), None),
+        EffectiveKeyStatus::Active
+    );
+    // The policy's legacy date applies to a key without its own binding end.
+    let p = policy(end);
+    assert_eq!(plain.binding_end(Some(&p)), Some(end));
+    assert_eq!(
+        plain.effective_status(end, Some(&p)),
+        EffectiveKeyStatus::Lapsed
+    );
+    // A key's own binding end wins over the policy's.
+    let later = datetime!(2027-06-01 00:00:00 UTC);
+    let mut own = key();
+    own.binding_until = Some(later);
+    assert_eq!(
+        own.effective_status(end, Some(&p)),
+        EffectiveKeyStatus::Active
+    );
+}
+
+/// FTR-022: the lifecycle policy and the parked tombstone round-trip with their format lines.
+#[test]
+fn parked_record_round_trips() {
+    let p = policy(datetime!(2027-12-22 10:00:00 UTC));
+    let yaml = to_yaml(&p);
+    assert!(
+        String::from_utf8(yaml.clone())
+            .unwrap()
+            .starts_with("format: sigillr.lifecycle/v1\n")
+    );
+    assert_eq!(from_yaml::<LifecyclePolicy>(&yaml).unwrap(), p);
+
+    let k = key();
+    let rec = ParkedRecord {
+        user_id: UserId::from_registry("alice").unwrap(),
+        kind: Kind::Person,
+        proofing: Proofing::SelfAsserted,
+        parked_at: datetime!(2028-02-01 03:00:00 UTC),
+        no_valid_key_since: datetime!(2027-01-30 10:12:00 UTC),
+        parked_from: "4f1c0000000000000000000000000000000000aa".parse().unwrap(),
+        last_op: OpSeq::new(7),
+        keys: vec![ParkedKey {
+            fingerprint: k.fingerprint,
+            key_type: k.key_type,
+            usage: k.usage,
+            algorithm: k.algorithm.clone(),
+            not_before: k.not_before,
+            not_after: k.not_after,
+            binding_until: Some(datetime!(2027-01-30 10:12:00 UTC)),
+            issuer: k.issuer.clone(),
+            status: EffectiveKeyStatus::Lapsed,
+            revoked: None,
+        }],
+    };
+    let yaml = to_yaml(&rec);
+    let text = String::from_utf8(yaml.clone()).unwrap();
+    assert!(text.starts_with("format: sigillr.parked/v1\n"), "{text}");
+    assert!(text.contains("status: lapsed"), "{text}");
+    assert!(!text.contains("public_key"), "{text}");
+    assert_eq!(from_yaml::<ParkedRecord>(&yaml).unwrap(), rec);
+    assert_eq!(to_yaml(&rec), yaml, "deterministic");
 }

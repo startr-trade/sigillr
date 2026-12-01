@@ -17,8 +17,10 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use sigillr_model::names;
 use sigillr_model::{
     Bound, By, CommitId, Fingerprint, IdentityRecord, Issuer, KeyRecord, KeyStatus, KeyType,
-    KeyUsage, Kind, Mapping, OpKind, OpSeq, Pseudonym, RestoreNotice, Revocation, UserId, to_yaml,
+    KeyUsage, Kind, LifecyclePolicy, Mapping, OpKind, OpSeq, Pseudonym, RestoreNotice, Revocation,
+    UserId, to_yaml,
 };
+use sigillr_telemetry::Progress;
 use time::OffsetDateTime;
 
 use crate::checked::{self, CheckingOdb, Integrity};
@@ -78,6 +80,8 @@ pub struct Register {
     pub key: NewKey,
     /// The publication notice the user acknowledged (FEAT-037): pushes op 1 `acknowledge`.
     pub notice_version: Option<u32>,
+    /// The new key's binding end (FTR-022), written into its key record.
+    pub binding_until: Option<OffsetDateTime>,
 }
 
 /// A key to bind.
@@ -399,7 +403,7 @@ impl Registry {
     /// (R-3). It trusts the marker, which is on the volume: for tests, benches and tools. The
     /// service and the operator commands use [`Registry::open_at`]. It also sets the floor.
     pub fn open(cfg: &RegistryConfig) -> Result<Registry, StoreError> {
-        Registry::open_with(cfg, None)
+        Registry::open_with(cfg, None, None)
     }
 
     /// What the service and the operator commands open (DEF-008): as [`Registry::open`], but
@@ -407,12 +411,23 @@ impl Registry {
     /// ([`Reader::check_descends`]); the marker is not read. With no floors the whole chain is
     /// verified. The marker is still written, for the previous release.
     pub fn open_at(cfg: &RegistryConfig, floors: &[CommitId]) -> Result<Registry, StoreError> {
-        Registry::open_with(cfg, Some(floors))
+        Registry::open_with(cfg, Some(floors), None)
+    }
+
+    /// As [`Registry::open_at`], counting each commit the open verifies on `progress` (FTR-024);
+    /// the registry's reader and its clones keep counting on it.
+    pub fn open_at_with(
+        cfg: &RegistryConfig,
+        floors: &[CommitId],
+        progress: Progress,
+    ) -> Result<Registry, StoreError> {
+        Registry::open_with(cfg, Some(floors), Some(progress))
     }
 
     fn open_with(
         cfg: &RegistryConfig,
         floors: Option<&[CommitId]>,
+        progress: Option<Progress>,
     ) -> Result<Registry, StoreError> {
         if !cfg.path.join("HEAD").exists() {
             return Err(StoreError::NotInitialised);
@@ -431,7 +446,10 @@ impl Registry {
         let lock = WriterLock(lock);
         let signer = load_signer(&cfg.signing_key)?;
         let trusted = trusted_signers(cfg, &signer)?;
-        let reader = Reader::open(&cfg.path, &trusted)?;
+        let mut reader = Reader::open(&cfg.path, &trusted)?;
+        if let Some(p) = progress {
+            reader = reader.with_progress(p);
+        }
         let head = reader.head()?;
         let origin = reader.snapshot(head)?.origin()?;
         if origin != cfg.origin {
@@ -573,6 +591,7 @@ impl Registry {
             tags,
             key,
             notice_version,
+            binding_until,
         } = req;
         // the naming rules of FEAT-013: an email-like or otherwise refused name never reaches git
         let user_id = match &allow.user_id {
@@ -633,6 +652,7 @@ impl Registry {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: now, op: seq },
+                binding_until,
                 revoked: None,
                 subkeys: key.subkeys,
             })
@@ -696,10 +716,12 @@ impl Registry {
                 .iter()
                 .map(|(p, b)| (p.clone(), b.clone()))
                 .collect();
+            let removed: Vec<String> = edit.removed().iter().cloned().collect();
             let new = self.write_commit(
                 &mut state,
                 old,
                 &staged,
+                &removed,
                 message(edit.pushed(), user_id),
                 &reflog,
                 now,
@@ -779,8 +801,15 @@ impl Registry {
                 "restore registry\n\nSigillr-Op: restore\nSigillr-Restored-From: {from}\n\
                  Sigillr-Restored-To: {old}\n"
             );
-            let new =
-                self.write_commit(&mut state, old, &staged, message, "sigillr: restore", at)?;
+            let new = self.write_commit(
+                &mut state,
+                old,
+                &staged,
+                &[],
+                message,
+                "sigillr: restore",
+                at,
+            )?;
             Ok((new, old, staged.len()))
         })();
         self.record_commit(started.elapsed(), result.as_ref().map(|r| r.2));
@@ -791,6 +820,63 @@ impl Registry {
             parent: old,
             changed: Vec::new(),
         })
+    }
+
+    /// Writes the lifecycle policy (FTR-022) once: under the write mutex, `Ok(None)` when
+    /// `.sigillr/lifecycle.yaml` exists at head; otherwise one signed commit adding the file and
+    /// its `.sig` (`Signer::op` over the bytes), message `lifecycle policy`, trailer
+    /// `Sigillr-Op: lifecycle`, `changed` empty.
+    pub fn write_lifecycle_policy(
+        &self,
+        p: &LifecyclePolicy,
+        now: OffsetDateTime,
+    ) -> Result<Option<Committed>, StoreError> {
+        let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        let started = std::time::Instant::now();
+        let result: Result<Option<(CommitId, CommitId, usize)>, StoreError> = (|| {
+            self.check_not_stopped()?;
+            let old = self.reader.head()?;
+            if old != state.head {
+                self.reader.verify_chain(Some(state.head), old)?;
+            }
+            let snap = self.reader.snapshot(old)?;
+            if snap.exists(layout::LIFECYCLE)? {
+                return Ok(None);
+            }
+            let bytes = to_yaml(p);
+            let sig = self
+                .signer
+                .op(&bytes)
+                .map_err(|e| StoreError::Git(e.to_string()))?;
+            let staged = vec![
+                (layout::LIFECYCLE.to_owned(), bytes),
+                (layout::LIFECYCLE_SIG.to_owned(), sig),
+            ];
+            let new = self.write_commit(
+                &mut state,
+                old,
+                &staged,
+                &[],
+                "lifecycle policy\n\nSigillr-Op: lifecycle\n".into(),
+                "sigillr: lifecycle",
+                now,
+            )?;
+            Ok(Some((new, old, staged.len())))
+        })();
+        match &result {
+            Ok(Some(r)) => self.record_commit(started.elapsed(), Ok(r.2)),
+            Ok(None) => {}
+            Err(e) => self.record_commit(started.elapsed(), Err(e)),
+        }
+        let Some((new, old, _)) = result? else {
+            return Ok(None);
+        };
+        self.packer.committed();
+        Ok(Some(Committed {
+            commit: new,
+            parent: old,
+            changed: Vec::new(),
+        }))
     }
 
     /// A signed commit of `staged` on the head, with no checks of what it holds: for tests
@@ -804,7 +890,7 @@ impl Registry {
     ) -> Result<CommitId, StoreError> {
         let mut state = self.write.lock().unwrap_or_else(|p| p.into_inner());
         let old = self.reader.head()?;
-        self.write_commit(&mut state, old, staged, message, "sigillr: test", now)
+        self.write_commit(&mut state, old, staged, &[], message, "sigillr: test", now)
     }
 
     /// The service signer, for tests that sign forged content.
@@ -815,12 +901,18 @@ impl Registry {
 
     /// Steps 3 to 9 of [`Registry::commit`], shared with the restore notice: the staged blobs
     /// and the tree on `old`'s tree, the signed commit, the compare-and-swap of main, the
-    /// fsync of the ref, and the marker. Called with the write mutex held (`state`).
+    /// fsync of the ref, and the marker. Called with the write mutex held (`state`). `removed`
+    /// paths leave the tree before the staged blobs are written (FTR-022).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the write's parts, each named at the three call sites"
+    )]
     fn write_commit(
         &self,
         state: &mut WriteState,
         old: CommitId,
         staged: &[(String, Vec<u8>)],
+        removed: &[String],
         message: String,
         reflog: &str,
         now: OffsetDateTime,
@@ -855,6 +947,17 @@ impl Registry {
         let odb = CheckingOdb::new(&repo, integrity);
         let mut editor = gix::objs::tree::Editor::new(root, &odb, gix::hash::Kind::Sha1);
         let mut dirs: Vec<&str> = Vec::new();
+        // FTR-022: removals first (no error when absent); a tree left empty is dropped on write
+        for path in removed {
+            editor
+                .remove(path.as_str().split('/'))
+                .map_err(|e| odb.into_error(e))?;
+            let mut p = path.as_str();
+            while let Some((d, _)) = p.rsplit_once('/') {
+                dirs.push(d);
+                p = d;
+            }
+        }
         for (path, bytes) in staged {
             let id = repo.write_blob(bytes).map_err(git)?.detach();
             self.synced(sync_object(sync, &objects, &id))?;

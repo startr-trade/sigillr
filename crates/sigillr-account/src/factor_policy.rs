@@ -92,7 +92,8 @@ pub async fn prove_second_factor(
     let recovery_cfg;
     let sf = match scope {
         AttemptScope::Signed => SecondFactor::of(d),
-        AttemptScope::Recovery => {
+        // The cancel-by-code form of FEAT-036 has the recovery form's limits, on its own counter.
+        AttemptScope::Recovery | AttemptScope::DisableCancel => {
             recovery_cfg = recovery_factor_cfg(d);
             SecondFactor {
                 cfg: &recovery_cfg,

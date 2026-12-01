@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block title %}Members of {{ org }}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Organisation</p>
+<h1 class="ui-h1">{{ name }}</h1>
+<p class="mt-2"><code class="font-mono break-all">{{ org }}</code> · <a class="ui-link" href="{{ org_page }}">Its identity and keys</a></p>
+<h2 class="ui-h2 mt-8">Members</h2>
+{% if members.is_empty() %}
+<p class="ui-empty mt-4">This organisation lists no member{% if first_page %}{% else %} after this point{% endif %}.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Members">
+<table class="ui-table">
+<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Since</th></tr></thead>
+<tbody>
+{% for m in members %}
+<tr data-member>
+<td><img src="/icons/v1/{{ m.user_id }}.svg" width="24" height="24" alt=""> <a class="ui-link font-mono" href="{{ m.href }}">{{ m.user_id }}</a></td>
+<td>{% if m.admin %}<span class="ui-badge-neutral">admin</span>{% else %}member{% endif %}</td>
+<td>{{ m.since }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
+<p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+<p class="mt-2"><a class="ui-link" href="{{ json }}">The same answer as JSON</a> · <a class="ui-link" href="/">Look up another</a></p>
+<p class="mt-2 text-sm" data-report-link><a class="ui-link" href="{{ nav.cert }}/report?target={{ org }}">Report impersonation</a></p>
+{% endblock %}

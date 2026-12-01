@@ -22,6 +22,7 @@ use sigillr_pki::PresentedChain;
 use sigillr_private::{NewAccessToken, NewGrant, RefreshPolicy, RevokeReason, RotateOutcome};
 use sigillr_store::{Register, layout};
 use sigillr_telemetry::{Metrics, REVOCATIONS};
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use support::client::{Answer, csrf_for};
 use support::{CertClient, Options, TestCa, TestServer};
 use time::Duration;
@@ -65,6 +66,7 @@ fn record_of(cert: &str) -> KeyRecord {
             at: k.not_before,
             op: OpSeq::FIRST,
         },
+        binding_until: None,
         revoked: None,
         subkeys: k.subkeys,
     }
@@ -108,6 +110,7 @@ async fn pre_notice_identity(server: &TestServer, cert: &str, user_id: &str) -> 
         tags: Vec::new(),
         key: new_key(&parsed),
         notice_version: None,
+        binding_until: None,
     };
     let deps = &server.service.account;
     let done = deps
@@ -135,12 +138,11 @@ fn text(server: &TestServer, path: &str) -> String {
 }
 
 fn git(server: &TestServer, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(server.repo())
-        .args(args)
-        .output()
-        .expect("git runs");
+    let out = run_tool(
+        Command::new("git").arg("-C").arg(server.repo()).args(args),
+        TOOL_TIMEOUT,
+    )
+    .expect("git runs");
     assert!(out.status.success(), "git {args:?}");
     String::from_utf8(out.stdout)
         .expect("utf-8")

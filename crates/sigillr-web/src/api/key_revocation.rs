@@ -40,7 +40,8 @@ pub struct MeKeyEntry {
     pub key_type: String,
     /// `login` or `signing`.
     pub usage: String,
-    /// `active`, `revoked`, `expired` or `not yet valid`, as `/me` shows it.
+    /// `active`, `revoked`, `expired`, `not yet valid`, `lapsed` or `provisional`, as `/me` shows
+    /// it.
     pub status: String,
     /// The start of validity (RFC 3339).
     pub valid_from: String,
@@ -51,6 +52,14 @@ pub struct MeKeyEntry {
     pub revoked_reason: Option<String>,
     /// The key this request logged in with.
     pub this_one: bool,
+    /// The binding's end (RFC 3339): the key lapses then unless a login with it confirms it
+    /// (FTR-022); absent when the key has no binding end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_until: Option<String>,
+    /// The binding ends within the confirmation window or has lapsed: a login with this key
+    /// (or `POST /v1/me/confirm`) confirms it (FTR-022).
+    #[serde(default)]
+    pub due: bool,
 }
 
 /// The body of `POST /v1/me/keys/{fingerprint}/revoke`.
@@ -232,19 +241,41 @@ pub async fn list(State(st): State<AppState>, who: LoggedIn) -> Response {
         }
     };
     let now = st.clock.now();
+    let policy = st.login.lifecycle_policy();
+    let cfg = st.account.lifecycle();
     let mut keys: Vec<MeKeyEntry> = keys
         .iter()
-        .map(|k| MeKeyEntry {
-            fingerprint: k.fingerprint.to_string(),
-            key_type: word(&k.key_type),
-            usage: word(&k.usage),
-            status: status_word(key_status(k, now)).to_owned(),
-            valid_from: rfc3339(k.not_before).unwrap_or_default(),
-            valid_to: k.not_after.and_then(|t| rfc3339(t).ok()),
-            revoked_reason: k.revoked.as_ref().map(|r| r.reason.clone()),
-            this_one: k.fingerprint == who.key_fingerprint,
+        .map(|k| {
+            let life = sigillr_account::binding::key_life(k, policy.as_ref(), now, cfg);
+            MeKeyEntry {
+                fingerprint: k.fingerprint.to_string(),
+                key_type: word(&k.key_type),
+                usage: word(&k.usage),
+                status: status_word(key_status(k, now)).to_owned(),
+                valid_from: rfc3339(k.not_before).unwrap_or_default(),
+                valid_to: k.not_after.and_then(|t| rfc3339(t).ok()),
+                revoked_reason: k.revoked.as_ref().map(|r| r.reason.clone()),
+                this_one: k.fingerprint == who.key_fingerprint,
+                binding_until: life.binding_end.and_then(|t| rfc3339(t).ok()),
+                due: !matches!(life.due, sigillr_account::binding::Due::NotDue),
+            }
         })
         .collect();
+    // FTR-022: a provisional identity has one key, the one it logged in with.
+    if keys.is_empty() && crate::pages::lifecycle::is_provisional(&who) {
+        keys.push(MeKeyEntry {
+            fingerprint: who.key_fingerprint.to_string(),
+            key_type: "x509".to_owned(),
+            usage: "login".to_owned(),
+            status: "provisional".to_owned(),
+            valid_from: String::new(),
+            valid_to: rfc3339(who.cert_not_after).ok(),
+            revoked_reason: None,
+            this_one: true,
+            binding_until: None,
+            due: false,
+        });
+    }
     keys.sort_by(|a, b| a.fingerprint.cmp(&b.fingerprint));
     let mut r = Json(MeKeysAnswer { keys }).into_response();
     r.headers_mut()
