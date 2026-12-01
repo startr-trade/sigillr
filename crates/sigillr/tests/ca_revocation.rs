@@ -290,17 +290,18 @@ async fn stapled_ocsp_accepted() {
 
 /// The lookup API over the test server's service, with the CA status from the private store.
 fn lookup_api(s: &TestServer) -> axum::Router {
-    sigillr_api::router(sigillr_api::ApiState {
-        index: s.service.index.clone(),
-        reader: s.service.registry.reader().clone(),
-        cache_max_age: std::time::Duration::from_secs(60),
-        catchup_timeout: std::time::Duration::from_secs(2),
-        metrics: sigillr_telemetry::Metrics::noop(),
-        readiness: std::sync::Arc::new(s.service.clone()),
-        ca_status: Some(sigillr::serve::ca_status_source(&s.service)),
-        limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
-        instance: std::sync::Arc::new(sigillr_api::instance::NoInstance),
-    })
+    sigillr_api::router(
+        sigillr_api::ApiState::new(
+            std::sync::Arc::new(sigillr_api::IndexSource::new(
+                s.service.index.clone(),
+                s.service.registry.reader().clone(),
+                std::time::Duration::from_secs(2),
+            )),
+            s.service.registry.reader().clone(),
+            std::sync::Arc::new(s.service.clone()),
+        )
+        .with_ca_status(sigillr::serve::ca_status_source(&s.service)),
+    )
 }
 
 async fn lookup(api: &axum::Router, path: &str) -> serde_json::Value {

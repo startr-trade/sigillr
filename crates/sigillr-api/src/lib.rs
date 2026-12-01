@@ -18,6 +18,7 @@ pub mod key_query;
 mod lookup;
 pub mod ratelimit;
 pub mod registry_git;
+mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -26,7 +27,6 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::MatchedPath;
 use http::{Method, Request};
-use sigillr_index::Index;
 use sigillr_store::Reader;
 use sigillr_telemetry::Metrics;
 use tower_http::cors::{Any, CorsLayer};
@@ -36,18 +36,21 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
+pub use source::{IndexSource, LookupSource, MirrorServed, SnapshotSource};
 
 /// What the handlers share. Cheap to clone.
+///
+/// Built only with [`ApiState::new`] and its `with_` setters (`#[non_exhaustive]`), so a field a
+/// later change adds gets its default in one place and no call site can leave it out.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ApiState {
-    /// The relational index answers come from.
-    pub index: Index,
-    /// The registry, for its head (the catch-up guard) and its instance origin.
+    /// Where lookups read from: the index online ([`IndexSource`]), a registry clone on a mirror.
+    pub source: std::sync::Arc<dyn LookupSource>,
+    /// The registry, for its head, its instance origin and `/registry.git`.
     pub reader: Reader,
     /// `SIGILLR_LOOKUP_CACHE_MAX_AGE`: the longest an answer may be cached.
     pub cache_max_age: Duration,
-    /// `SIGILLR_INDEX_CATCHUP_TIMEOUT`: how long a lookup waits for the index to catch up.
-    pub catchup_timeout: Duration,
     /// The recorders: one `lookup` per answered lookup (FEAT-024).
     pub metrics: Metrics,
     /// Where `/readyz` gets its answer (`sigillr`'s `Service`).
@@ -58,6 +61,67 @@ pub struct ApiState {
     pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
     /// Where the instance document comes from (FTR-006).
     pub instance: std::sync::Arc<dyn instance::InstanceSource>,
+}
+
+impl ApiState {
+    /// The state over `source` and `reader`, with `/readyz` from `readiness`, and these
+    /// defaults, which suit tests and benches: a 60 s cache lifetime, no-op metrics, no CA
+    /// status source (CA-issued keys answer `unknown`), no rate limit and no instance document.
+    /// The service and a mirror set every one they have with the `with_` setters.
+    pub fn new(
+        source: std::sync::Arc<dyn LookupSource>,
+        reader: Reader,
+        readiness: health::ReadyState,
+    ) -> ApiState {
+        ApiState {
+            source,
+            reader,
+            cache_max_age: Duration::from_secs(60),
+            metrics: Metrics::noop(),
+            readiness,
+            ca_status: None,
+            limiter: ratelimit::RateLimiter::unlimited(),
+            instance: std::sync::Arc::new(instance::NoInstance),
+        }
+    }
+
+    /// The longest an answer may be cached (`SIGILLR_LOOKUP_CACHE_MAX_AGE`).
+    #[must_use]
+    pub fn with_cache_max_age(mut self, max_age: Duration) -> ApiState {
+        self.cache_max_age = max_age;
+        self
+    }
+
+    /// The recorders lookups report to.
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: Metrics) -> ApiState {
+        self.metrics = metrics;
+        self
+    }
+
+    /// Where CA-issued keys' CA status comes from.
+    #[must_use]
+    pub fn with_ca_status(mut self, ca_status: std::sync::Arc<dyn ca::CaStatusSource>) -> ApiState {
+        self.ca_status = Some(ca_status);
+        self
+    }
+
+    /// The process's rate limiter.
+    #[must_use]
+    pub fn with_limiter(mut self, limiter: std::sync::Arc<ratelimit::RateLimiter>) -> ApiState {
+        self.limiter = limiter;
+        self
+    }
+
+    /// Where the instance document comes from.
+    #[must_use]
+    pub fn with_instance(
+        mut self,
+        instance: std::sync::Arc<dyn instance::InstanceSource>,
+    ) -> ApiState {
+        self.instance = instance;
+        self
+    }
 }
 
 /// The contract's fixed part: its title and version.
