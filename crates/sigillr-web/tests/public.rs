@@ -286,7 +286,9 @@ async fn home_page_has_lookup_box_and_three_links() {
         html.contains("/assets/sigillr-lockup-compact.svg"),
         "{html}"
     );
-    assert!(!html.contains("<script"), "{html}");
+    // the theme script of the layout is the one script (FTR-027)
+    assert_eq!(html.matches("<script").count(), 1, "{html}");
+    assert!(html.contains(r#"<script src="/assets/theme.js"></script>"#));
 
     // the stylesheet is served on the public host, cached for an hour
     let (st, h, _) = get(&e.pages, "/assets/app.css").await;
