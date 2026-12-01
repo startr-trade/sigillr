@@ -319,6 +319,8 @@ pub struct Config {
     pub orgs: sigillr_account::orgs::OrgConfig,
     /// The directory's page sizes (FEAT-047).
     pub directory: sigillr_api::directory::DirectoryConfig,
+    /// Binding life, parking and provisional registrations (FTR-022).
+    pub lifecycle: sigillr_account::binding::LifecycleConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -482,6 +484,32 @@ fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
         max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
         code_ttl: days(code_ttl?),
         codes_per_window: codes?,
+    })
+}
+
+/// Binding life, parking and provisional registrations (FTR-022). The confirm-after wait may be
+/// 0 (the test harness and the quickstart), and so may the reserved-names limit.
+fn lifecycle(raw: &mut Raw) -> Option<sigillr_account::binding::LifecycleConfig> {
+    let dur = |d: Duration| time::Duration::try_from(d).unwrap_or(time::Duration::MAX);
+    let life = raw.duration("SIGILLR_BINDING_LIFE");
+    let window = raw.duration("SIGILLR_BINDING_CONFIRM_WINDOW");
+    let park_after = raw.duration("SIGILLR_PARK_AFTER");
+    let park_every = raw.duration("SIGILLR_PARK_EVERY");
+    let park_batch = raw.parse("SIGILLR_PARK_BATCH", parse::count);
+    let confirm_after = raw.parse("SIGILLR_PROVISIONAL_CONFIRM_AFTER", parse::duration_or_zero);
+    let lifetime = raw.duration("SIGILLR_PROVISIONAL_LIFETIME");
+    let max = raw.parse("SIGILLR_PROVISIONAL_MAX", parse::count);
+    let reserved = raw.parse("SIGILLR_RESERVED_NAMES_MAX", parse::count_or_zero);
+    Some(sigillr_account::binding::LifecycleConfig {
+        binding_life: dur(life?),
+        confirm_window: dur(window?),
+        park_after: dur(park_after?),
+        park_every: park_every?,
+        park_batch: park_batch?,
+        provisional_confirm_after: dur(confirm_after?),
+        provisional_lifetime: dur(lifetime?),
+        provisional_max: max?,
+        reserved_names_max: reserved?,
     })
 }
 
@@ -1079,6 +1107,7 @@ impl Config {
         let moderation = moderation(raw);
         let orgs = orgs(raw);
         let directory = directory(raw);
+        let lifecycle = lifecycle(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1225,6 +1254,7 @@ impl Config {
             moderation: moderation?,
             orgs: orgs?,
             directory: directory?,
+            lifecycle: lifecycle?,
             public_origin,
             unknown,
             sources,

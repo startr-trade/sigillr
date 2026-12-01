@@ -93,7 +93,12 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         Arc::clone(person),
         Arc::new(CaChecks::new(Arc::clone(&service.account))),
         Arc::clone(&service.clock),
-    );
+    )
+    // FTR-022: confirmation at login, parked keys and provisional registrations.
+    .with_life(Arc::new(sigillr_account::binding::Life::new(
+        Arc::clone(&service.account),
+        lifecycle_policy(service),
+    )));
     Ok(AppState {
         login: Arc::new(login),
         account: Arc::clone(&service.account),
@@ -361,7 +366,31 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
     jobs.add(sigillr_account::key_revocation::resume_job(Arc::clone(
         &service.account,
     )));
+    // FTR-022: parking identities with no valid key, under `job:identity-park`, and purging
+    // unconfirmed provisional registrations, under `job:provisional-purge`.
+    jobs.add(sigillr_account::park::park_job(Arc::clone(
+        &service.account,
+    )));
+    jobs.add(sigillr_account::provisional::purge_job(Arc::clone(
+        &service.account,
+    )));
     jobs
+}
+
+/// The registry's lifecycle policy at its head (FTR-022): written once at start, never changed,
+/// so it is read once here. `None` when it cannot be read (no binding end is then known).
+pub fn lifecycle_policy(service: &Service) -> Option<sigillr_model::LifecyclePolicy> {
+    let reader = service.registry.reader();
+    match reader
+        .snapshot(service.registry.head())
+        .and_then(|s| s.lifecycle())
+    {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(error = %e, "lifecycle policy unreadable");
+            None
+        }
+    }
 }
 
 /// The provider's signing keys in `private`: sealed by the configured sealer
@@ -550,7 +579,11 @@ pub fn api_state(
     .with_instance(Arc::new(crate::instance::FileInstanceSource::new(
         service.config.clone(),
     )))
-    .with_directory(service.config.directory);
+    .with_directory(service.config.directory)
+    // FTR-022: provisional registrations answer lookups; a mirror never sets this.
+    .with_provisional(Arc::new(
+        sigillr_account::provisional::ProvisionalLookups::new(Arc::clone(&service.account)),
+    ));
     match sigstore {
         Some(cfg) => state.with_sigstore(cfg),
         None => state,

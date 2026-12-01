@@ -160,6 +160,15 @@ or file). Secrets are printed as `(set)`, never their value.
 | organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
 | directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
 | longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
+| key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
+| confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
+| time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |
+| park job interval | `SIGILLR_PARK_EVERY` | `1h` | read |
+| identities parked per run | `SIGILLR_PARK_BATCH` | `100` | read |
+| wait before a login publishes a registration | `SIGILLR_PROVISIONAL_CONFIRM_AFTER` | `24h` | read |
+| provisional registration lifetime | `SIGILLR_PROVISIONAL_LIFETIME` | `7d` | read |
+| provisional registrations held at once | `SIGILLR_PROVISIONAL_MAX` | `50000` | read |
+| reserved names before provisional identities stop | `SIGILLR_RESERVED_NAMES_MAX` | `1000000` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.

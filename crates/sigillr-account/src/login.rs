@@ -440,7 +440,7 @@ impl LoginCheck {
         // FTR-022 step 1: a key the index does not know may be parked or provisional.
         let answer = match self.bound(&fp).await {
             Err(Refusal::NotBound) => match self.unbound(&checked, now).await? {
-                Unbound::Answer(a) => a,
+                Unbound::Answer(a) => *a,
                 Unbound::Provisional(who) => return Ok(*who),
             },
             other => other?,
@@ -612,7 +612,7 @@ impl LoginCheck {
             .publish_provisional(&fp)
             .await
             .map_err(|()| Refusal::Unavailable)?;
-        self.bound(&fp).await.map(Unbound::Answer)
+        self.bound(&fp).await.map(|a| Unbound::Answer(Box::new(a)))
     }
 
     /// `HeldByCa` if the bound CA-issued key is suspended by a hold; `Unavailable` if that
@@ -643,7 +643,7 @@ impl LoginCheck {
 /// What a key the index does not know turned out to be.
 enum Unbound {
     /// A provisional registration published by this login: bound now.
-    Answer(KeyAnswer),
+    Answer(Box<KeyAnswer>),
     /// A provisional registration not confirmable yet.
     Provisional(Box<LoggedIn>),
 }
