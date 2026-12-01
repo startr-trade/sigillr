@@ -18,7 +18,7 @@ async fn server_with(env: &[(&str, &str)]) -> TestServer {
 async fn sign_up(server: &TestServer, identity: &str, user: &str) -> support::client::Answer {
     server
         .client(Some(identity))
-        .post_json("/signup", support::with_ack(json!({ "user_id": user })))
+        .post_json_raw("/signup", support::with_ack(json!({ "user_id": user })))
         .await
 }
 

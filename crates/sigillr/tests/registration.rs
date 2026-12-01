@@ -23,7 +23,7 @@ async fn register_with_self_signed_cert_binds_key() {
 
     let before = server.head();
     let res = s1
-        .post_json(
+        .post_json_raw(
             "/signup",
             support::with_ack(json!({"user_id": "alice-1", "pseudonym": "Alice"})),
         )

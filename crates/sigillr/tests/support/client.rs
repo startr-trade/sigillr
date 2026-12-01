@@ -143,8 +143,19 @@ impl CertClient {
         .await
     }
 
-    /// `POST path` with a JSON body, asking for JSON.
+    /// `POST path` with a JSON body, asking for JSON. A sign-up that is accepted is followed by
+    /// one login, which publishes it under the harness's `SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s`
+    /// (FTR-022); [`CertClient::post_json_raw`] leaves it provisional.
     pub async fn post_json(&self, path: &str, body: serde_json::Value) -> Answer {
+        let res = self.post_json_raw(path, body).await;
+        if path == "/signup" && res.status == 201 {
+            self.publish_after_sign_up().await;
+        }
+        res
+    }
+
+    /// `POST path` with a JSON body, asking for JSON, and nothing after it.
+    pub async fn post_json_raw(&self, path: &str, body: serde_json::Value) -> Answer {
         self.send(
             self.http
                 .post(self.url(path))
@@ -153,6 +164,16 @@ impl CertClient {
                 .body(body.to_string()),
         )
         .await
+    }
+
+    /// The login after a sign-up that publishes it (FTR-022).
+    async fn publish_after_sign_up(&self) {
+        let me = self.get_json("/v1/me/keys").await;
+        assert_eq!(
+            me.status, 200,
+            "the login after sign-up publishes it: {}",
+            me.body
+        );
     }
 
     /// `POST path` with an urlencoded form body (already encoded), as the browser's same-origin
@@ -167,7 +188,15 @@ impl CertClient {
         if json {
             req = req.header(ACCEPT, "application/json");
         }
-        self.send(req).await
+        let res = self.send(req).await;
+        // FTR-022: an accepted sign-up form lands on `/me/2fa` (303) or answers 201.
+        if path == "/signup" && (res.status == 201 || res.status == 303) {
+            let me = self.get_json("/v1/me/keys").await;
+            if me.status == 200 {
+                return res;
+            }
+        }
+        res
     }
 
     /// `DELETE path`, asking for JSON, with `headers` (none: a command-line client).
