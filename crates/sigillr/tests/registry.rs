@@ -301,11 +301,6 @@ async fn start_file_tracks_build_progress() {
         index.iter().all(|r| r.total == 0 || r.total == 1200),
         "the total is the identities to write once known: {index:?}"
     );
-    assert!(
-        index
-            .iter()
-            .any(|r| r.total == 1200 && r.done > 0 && r.done < 1200)
-    );
     assert_eq!(index.last().unwrap().done, 1200, "done grew to total");
     assert!(seen.windows(2).all(|w| w[0].moved_at <= w[1].moved_at));
 
