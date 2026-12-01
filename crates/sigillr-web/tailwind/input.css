@@ -170,6 +170,11 @@
   :root[data-theme=dark] .logo-on-dark {
     display: inline;
   }
+  /* The QR code's plate: the code scales down on a window narrower than the code (FTR-027). */
+  .ui-qr svg {
+    max-width: 100%;
+    height: auto;
+  }
   [class*="ui-btn-"] {
     @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
     @apply motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-60;

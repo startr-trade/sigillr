@@ -12,7 +12,7 @@
 <p class="font-semibold text-heading">Add the new entry to your authenticator app</p>
 <p class="mt-1 text-sm">Scan this code. It is shown only on this page.</p>
 <div class="mt-4 flex flex-wrap gap-6">
-<div class="rounded-xl border border-line bg-plate p-3">{{ s.qr_svg|safe }}</div>
+<div class="ui-qr min-w-0 max-w-full rounded-xl border border-line bg-plate p-3">{{ s.qr_svg|safe }}</div>
 <div class="ui-field min-w-0 flex-1">
 <label for="totp_uri" class="ui-label">Or add it by hand</label>
 <textarea id="totp_uri" readonly rows="3" class="ui-control py-2 font-mono text-sm">{{ s.totp_uri }}</textarea>
