@@ -14,7 +14,7 @@ use crate::{IdentityView, IndexError};
 pub(crate) const IDENTITY_COLS: &str = "i.user_id AS i_user_id, i.kind AS i_kind, \
      i.pseudonym AS i_pseudonym, i.nip05_pubkey AS i_nip05_pubkey, i.tags AS i_tags, \
      i.proofing AS i_proofing, i.status AS i_status, i.nip05 AS i_nip05, \
-     i.members AS i_members, i.created AS i_created, i.pending_recovery AS i_pending_recovery";
+     i.members AS i_members, i.admins AS i_admins, i.created AS i_created, i.pending_recovery AS i_pending_recovery";
 
 /// The key columns, aliased `k_*`, of `keys k`.
 pub(crate) const KEY_COLS: &str = "k.fingerprint AS k_fingerprint, k.user_id AS k_user_id, \
@@ -54,6 +54,7 @@ pub(crate) async fn insert(
     let mut status = Vec::new();
     let mut nip05 = Vec::new();
     let mut members = Vec::new();
+    let mut admins = Vec::new();
     let mut created = Vec::new();
     for d in dirs {
         let r = &d.identity;
@@ -67,16 +68,20 @@ pub(crate) async fn insert(
         nip05.push(r.nip05);
         let m: Vec<&str> = r.members.iter().map(UserId::as_str).collect();
         members.push(json_text(&m)?);
+        let a: Vec<&str> = r.admins.iter().map(UserId::as_str).collect();
+        admins.push(json_text(&a)?);
         created.push(r.created);
     }
     let st = tx
         .prepare_cached(
         "INSERT INTO identities (user_id, kind, pseudonym, nip05_pubkey, tags, proofing, status, \
-         nip05, members, created, pending_recovery) \
+         nip05, members, created, pending_recovery, admins) \
          SELECT u, k, p, n, ARRAY(SELECT jsonb_array_elements_text(t::jsonb)), pr, st, n5, \
-         ARRAY(SELECT jsonb_array_elements_text(mb::jsonb)), c, NULL \
+         ARRAY(SELECT jsonb_array_elements_text(mb::jsonb)), c, NULL, \
+         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)) \
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
-         $7::text[], $8::bool[], $9::text[], $10::timestamptz[]) AS x(u, k, p, n, t, pr, st, n5, mb, c)",
+         $7::text[], $8::bool[], $9::text[], $10::timestamptz[], $11::text[]) \
+         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad)",
     )
     .await?;
     tx.execute(
@@ -92,6 +97,7 @@ pub(crate) async fn insert(
             &nip05,
             &members,
             &created,
+            &admins,
         ],
     )
     .await?;
@@ -171,6 +177,7 @@ pub(crate) async fn insert(
 pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
     let tags: Vec<String> = row.try_get("i_tags")?;
     let members: Vec<String> = row.try_get("i_members")?;
+    let admins: Vec<String> = row.try_get("i_admins")?;
     let pseudonym: Option<String> = row.try_get("i_pseudonym")?;
     let record = IdentityRecord {
         user_id: user_id(row.try_get("i_user_id")?)?,
@@ -184,7 +191,7 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
         nip05: row.try_get("i_nip05")?,
         nip05_pubkey: row.try_get("i_nip05_pubkey")?,
         members: members.into_iter().map(user_id).collect::<Result<_, _>>()?,
-        admins: Vec::new(),
+        admins: admins.into_iter().map(user_id).collect::<Result<_, _>>()?,
         created: row.try_get("i_created")?,
     };
     Ok(IdentityView {
@@ -233,7 +240,7 @@ pub(crate) fn fingerprint(s: String) -> Result<Fingerprint, IndexError> {
         .map_err(|e| IndexError::Corrupt(format!("fingerprint `{s}`: {e:?}")))
 }
 
-fn op_to_db(op: OpSeq) -> Result<i32, IndexError> {
+pub(crate) fn op_to_db(op: OpSeq) -> Result<i32, IndexError> {
     i32::try_from(op.get()).map_err(corrupt)
 }
 

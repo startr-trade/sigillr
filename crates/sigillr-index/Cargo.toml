@@ -35,5 +35,9 @@ sigillr-testkit.workspace = true
 name = "rebuild"
 harness = false
 
+[[bench]]
+name = "memberships"
+harness = false
+
 [lints]
 workspace = true

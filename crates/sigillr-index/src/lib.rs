@@ -16,6 +16,7 @@ mod apply;
 mod core;
 mod dump;
 mod key_alias;
+mod memberships;
 mod projections;
 mod query;
 pub mod recovery;
@@ -32,6 +33,7 @@ use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
 pub use dump::IndexDump;
+pub use memberships::{MemberRef, MemberRow, MembersPage};
 pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.
@@ -607,6 +609,26 @@ impl Index {
         id: &UserId,
     ) -> Result<(Option<IdentityAnswer>, CommitId), IndexError> {
         query::identity(&self.pool(), id).await
+    }
+
+    /// The active organisations `member` is listed by, ordered by the organisation's user_id,
+    /// and the commit read at (FEAT-046).
+    pub async fn memberships_of(
+        &self,
+        member: &UserId,
+    ) -> Result<(Vec<MemberRef>, CommitId), IndexError> {
+        memberships::memberships_of(&self.pool(), member).await
+    }
+
+    /// One page of the members of the active organisation `org`, ordered by user_id, after
+    /// `after`; none for an identity that is not an active organisation (FEAT-046).
+    pub async fn members_of(
+        &self,
+        org: &UserId,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<MembersPage, IndexError> {
+        memberships::members_of(&self.pool(), org, after, limit).await
     }
 }
 
