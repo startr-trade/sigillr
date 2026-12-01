@@ -98,7 +98,7 @@ job's result.
 
 ### What the scripted traffic does not drive
 
-The scenario signs up, looks up and rebuilds the index. The panels (`<dashboard uid>#<panel id>`)
+The scenario signs up, looks up, rebuilds the index and waits for the packing pass. The panels (`<dashboard uid>#<panel id>`)
 and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stayed 0` or
 `no sample` note is expected.
 

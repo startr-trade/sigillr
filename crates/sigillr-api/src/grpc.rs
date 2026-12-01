@@ -109,6 +109,24 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         Ok(Response::new(entry_page(p)))
     }
 
+    async fn resolve_sigstore(
+        &self,
+        req: Request<pb::ResolveSigstoreRequest>,
+    ) -> Result<Response<pb::ResolveSigstoreReply>, Status> {
+        let r = crate::sigstore::resolve::resolve(&self.state, Ok(req.into_inner().certificate))
+            .await
+            .map_err(status)?;
+        Ok(Response::new(pb::ResolveSigstoreReply {
+            user_id: r.user_id,
+            status: word(&r.status),
+            proofing: word(&r.proofing),
+            issuer: r.issuer,
+            not_before: Some(ts(r.not_before)),
+            not_after: Some(ts(r.not_after)),
+            registry_commit: r.registry_commit,
+        }))
+    }
+
     async fn search(
         &self,
         req: Request<pb::SearchRequest>,
@@ -168,6 +186,9 @@ fn status(p: Problem) -> Status {
         404 => tonic::Code::NotFound,
         409 => tonic::Code::FailedPrecondition,
         429 => tonic::Code::ResourceExhausted,
+        413 => tonic::Code::ResourceExhausted,
+        422 => tonic::Code::InvalidArgument,
+        501 => tonic::Code::Unimplemented,
         503 => tonic::Code::Unavailable,
         _ => tonic::Code::Internal,
     };

@@ -103,6 +103,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
 | OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
 | OIDC RSA key size | `SIGILLR_OIDC_RSA_BITS` | `2048` | read |
+| Sigstore trust roots | `SIGILLR_SIGSTORE_ROOTS` | unset | read |
+| largest Sigstore certificate (bytes) | `SIGILLR_SIGSTORE_MAX_CERT_BYTES` | `16384` | read |
+| longest Sigstore chain | `SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH` | `4` | read |
 | TOTP key service address | `SIGILLR_TRANSIT_ADDR` | unset | read |
 | TOTP key service mount | `SIGILLR_TRANSIT_MOUNT` | `transit` | read |
 | TOTP key name | `SIGILLR_TRANSIT_TOTP_KEY` | `sigillr-totp` | read |
@@ -288,6 +291,12 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - The signing keys rotate as ADR-0003 decides: each signs for `SIGILLR_OIDC_KEY_LIFETIME`, is
   published `SIGILLR_OIDC_KEY_PREPUBLISH` before it signs, and stays published
   `SIGILLR_OIDC_KEY_OVERLAP` after. `SIGILLR_OIDC_RSA_BITS` is at least 2048 (RFC 7518).
+- `SIGILLR_SIGSTORE_ROOTS` is a PEM bundle of the Fulcio root and intermediates whose signing
+  certificates `POST /v1/sigstore/resolve` accepts (see the Sigstore page); unset, that route
+  answers `501`. A file that cannot be read, or holds no self-signed root, stops the start. The
+  start-up log names each root and its SHA-256. A certificate longer than
+  `SIGILLR_SIGSTORE_MAX_CERT_BYTES`, or a chain above it of more than
+  `SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH` certificates, is refused.
 - On SIGTERM the service stops accepting connections and gives requests in flight
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
@@ -389,6 +398,10 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   bind by challenge (FEAT-041).
 - `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
   signing-key challenge issued (FEAT-041).
+- `sigillr.sigstore.resolve` (`sigillr_sigstore_resolve_total`, `{resolution}`): label `outcome`
+  (`ok`, `malformed`, `too_large`, `not_code_signing`, `untrusted_chain`, `wrong_issuer`,
+  `no_identity_in_san`, `not_found`, `not_configured`, `unavailable`), each Sigstore certificate
+  resolution (FEAT-043).
 - `sigillr.did.requests` (`sigillr_did_requests_total`, `{request}`): label `outcome` (`ok`,
   `not_modified`, `invalid`, `not_found`, `deactivated`, `unavailable`), each did:web document
   request (FEAT-042).

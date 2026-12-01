@@ -21,6 +21,7 @@ mod lookup;
 pub mod orgs;
 pub mod ratelimit;
 pub mod registry_git;
+pub mod sigstore;
 mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -66,6 +67,8 @@ pub struct ApiState {
     pub instance: std::sync::Arc<dyn instance::InstanceSource>,
     /// The directory's page sizes (FEAT-047).
     pub directory: directory::DirectoryConfig,
+    /// The Sigstore resolver's roots and limits (FEAT-043); `None`: it answers 501.
+    pub sigstore: Option<std::sync::Arc<sigstore::SigstoreCfg>>,
 }
 
 impl ApiState {
@@ -88,6 +91,7 @@ impl ApiState {
             limiter: ratelimit::RateLimiter::unlimited(),
             instance: std::sync::Arc::new(instance::NoInstance),
             directory: directory::DirectoryConfig::default(),
+            sigstore: None,
         }
     }
 
@@ -136,6 +140,13 @@ impl ApiState {
         self.directory = directory;
         self
     }
+
+    /// The Sigstore resolver's roots and limits.
+    #[must_use]
+    pub fn with_sigstore(mut self, sigstore: std::sync::Arc<sigstore::SigstoreCfg>) -> ApiState {
+        self.sigstore = Some(sigstore);
+        self
+    }
 }
 
 /// The contract's fixed part: its title and version.
@@ -164,6 +175,7 @@ fn lookup_api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
+        .routes(routes!(sigstore::resolve::resolve_sigstore))
         .routes(routes!(did::get_did_document))
         .routes(routes!(orgs::list_members))
         .routes(routes!(orgs::get_memberships))
@@ -228,6 +240,7 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
+        (Method::POST, sigstore::RESOLVE_PATH),
         (Method::GET, did::DID_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),

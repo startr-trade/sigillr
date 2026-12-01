@@ -37,6 +37,8 @@ service Lookup {
   // One page of the active identities whose pseudonym matches (FEAT-047), as
   // GET /v1/directory/search.
   rpc Search(SearchRequest) returns (EntryPage);
+  // Resolve a Sigstore signing certificate (PEM) to the identity it names, and its status now.
+  rpc ResolveSigstore(ResolveSigstoreRequest) returns (ResolveSigstoreReply);
 }
 
 message GetKeyRequest {
@@ -308,4 +310,20 @@ message EntryPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
+}
+
+// The request of ResolveSigstore: one PEM signing certificate.
+message ResolveSigstoreRequest {
+  string certificate = 1;
+}
+
+// The answer of ResolveSigstore, as the REST answer.
+message ResolveSigstoreReply {
+  string user_id = 1;
+  string status = 2;
+  string proofing = 3;
+  string issuer = 4;
+  google.protobuf.Timestamp not_before = 5;
+  google.protobuf.Timestamp not_after = 6;
+  string registry_commit = 7;
 }

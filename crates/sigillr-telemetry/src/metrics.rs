@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
+use crate::labels::ResolveOutcome;
 use crate::labels::{
     ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
     DisableEvent, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult,
@@ -57,6 +58,8 @@ pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 pub const RECOVERIES: &str = "sigillr.recoveries";
 /// `sigillr.key.bind` (`sigillr_key_bind_total`), FEAT-041.
 pub const KEY_BINDS: &str = "sigillr.key.bind";
+/// `sigillr.sigstore.resolve` (`sigillr_sigstore_resolve_total`), FEAT-043.
+pub const SIGSTORE_RESOLVE: &str = "sigillr.sigstore.resolve";
 /// `sigillr.key.challenge` (`sigillr_key_challenge_total`), FEAT-041.
 pub const KEY_CHALLENGES: &str = "sigillr.key.challenge";
 /// `sigillr.audit.spool_bytes` (`sigillr_audit_spool_bytes`), FTR-001.
@@ -202,6 +205,7 @@ struct Instruments {
     recoveries: Counter<u64>,
     key_binds: Counter<u64>,
     key_challenges: Counter<u64>,
+    sigstore_resolves: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
     audit_oldest_age: Gauge<f64>,
     registry_verified: Gauge<u64>,
@@ -293,6 +297,10 @@ fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
 
 fn recovery_attrs(result: RecoveryResult) -> [KeyValue; 1] {
     [KeyValue::new(RESULT, result.as_str())]
+}
+
+fn sigstore_resolve_attrs(outcome: ResolveOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
 }
 
 fn key_bind_attrs(kind: SigningKeyKind, outcome: KeyBindOutcome) -> [KeyValue; 2] {
@@ -428,6 +436,13 @@ impl Metrics {
                 .u64_counter(KEY_CHALLENGES)
                 .with_unit("{challenge}")
                 .with_description("Signing-key challenges issued, by key kind")
+                .build(),
+            sigstore_resolves: meter
+                .u64_counter(SIGSTORE_RESOLVE)
+                .with_unit("{resolution}")
+                .with_description(
+                    "Sigstore signing certificates resolved to identities, by outcome",
+                )
                 .build(),
             audit_spool_bytes: meter
                 .f64_gauge(AUDIT_SPOOL_BYTES)
@@ -595,6 +610,9 @@ impl Metrics {
                 i.key_binds.add(0, &key_bind_attrs(k, o));
             }
             i.key_challenges.add(0, &key_challenge_attrs(k));
+        }
+        for o in ResolveOutcome::ALL {
+            i.sigstore_resolves.add(0, &sigstore_resolve_attrs(o));
         }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
@@ -862,6 +880,13 @@ impl Metrics {
         }
     }
 
+    /// A Sigstore certificate resolution ended (FEAT-043).
+    pub fn sigstore_resolve(&self, outcome: ResolveOutcome) {
+        if let Some(i) = &self.inner {
+            i.sigstore_resolves.add(1, &sigstore_resolve_attrs(outcome));
+        }
+    }
+
     /// A signing-key challenge was issued (FEAT-041).
     pub fn key_challenge(&self, kind: SigningKeyKind) {
         if let Some(i) = &self.inner {
@@ -1104,6 +1129,9 @@ mod tests {
             }
             m.key_challenge(k);
         }
+        for o in ResolveOutcome::ALL {
+            m.sigstore_resolve(o);
+        }
         for c in RateClass::ALL {
             m.ratelimit_refused(c);
         }
@@ -1134,6 +1162,7 @@ mod tests {
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(ResolveOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))

@@ -291,6 +291,7 @@ async fn disable_commits_pending_op_and_shows_deadline() {
     );
     let mut grpc = LookupClient::new(sigillr_api::router(sigillr::serve::api_state(
         &server.service,
+        None,
     )));
     let answer = grpc
         .get_identity(pb::GetIdentityRequest {

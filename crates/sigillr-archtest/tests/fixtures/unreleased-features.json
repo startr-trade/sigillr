@@ -1,6 +1,5 @@
 {
   "words": [
-    "sigstore",
     "gpg",
     "nip"
   ],
@@ -10,8 +9,7 @@
     "provisional registration",
     "provisional sign-up",
     "allowed-signers export",
-    "gpg key",
-    "sigstore identit"
+    "gpg key"
   ],
   "plan_pages": [
     "comparison.md",

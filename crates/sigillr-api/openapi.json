@@ -2762,6 +2762,122 @@
           }
         }
       }
+    },
+    "/v1/sigstore/resolve": {
+      "post": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "Resolve a Sigstore signing certificate to the identity it names.",
+        "description": "Takes a signing certificate a Fulcio trusting this instance issued for a sigillr login, checks\nits chain to the configured Fulcio roots at its issue time, its issuer and its `username` SAN\n(`<user_id>!<this host>`), and answers the identity's status now. Rekor inclusion and the\nsignature over the artefact stay the verifier's to check.",
+        "operationId": "resolve_sigstore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The identity the certificate names",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`identity_not_found`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`request_too_large`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`certificate_not_accepted`, with `reason` `not_code_signing`, `untrusted_chain`, `wrong_issuer` or `no_identity_in_san`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "`sigstore_not_configured`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5076,6 +5192,64 @@
             "format": "int32",
             "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
             "minimum": 0
+          }
+        }
+      },
+      "ResolveRequest": {
+        "type": "object",
+        "description": "The request: one PEM certificate.",
+        "required": [
+          "certificate"
+        ],
+        "properties": {
+          "certificate": {
+            "type": "string",
+            "description": "The Sigstore signing certificate, PEM (one `CERTIFICATE` block)."
+          }
+        }
+      },
+      "Resolved": {
+        "type": "object",
+        "description": "The identity a certificate names, and its status now.",
+        "required": [
+          "user_id",
+          "status",
+          "proofing",
+          "issuer",
+          "not_before",
+          "not_after",
+          "registry_commit"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "The OIDC issuer the certificate was issued for: this instance's origin."
+          },
+          "not_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The certificate's `notAfter` (RFC 3339)."
+          },
+          "not_before": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The certificate's `notBefore` (RFC 3339)."
+          },
+          "proofing": {
+            "$ref": "#/components/schemas/Proofing",
+            "description": "The identity's proofing level."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the identity was read at."
+          },
+          "status": {
+            "$ref": "#/components/schemas/IdentityStatus",
+            "description": "The identity's lifecycle status now."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The user_id the certificate names."
           }
         }
       },
