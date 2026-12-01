@@ -314,7 +314,7 @@ async fn read_at_head(
     let reader = d.reader.clone();
     blocking(move || {
         let head = reader.head()?;
-        let snap = reader.snapshot(head.clone())?;
+        let snap = reader.snapshot(head)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in &ids {
             out.push(
@@ -448,7 +448,7 @@ pub async fn accept(
             Ok(p) => p,
             Err(OrgError::AlreadyMember) => {
                 return Ok(Committed {
-                    commit: head_commit.clone(),
+                    commit: head_commit,
                     parent: head_commit,
                     changed: Vec::new(),
                 });
@@ -559,7 +559,7 @@ where
                 }
             }
         };
-        let key = who.key_fingerprint.clone();
+        let key = who.key_fingerprint;
         let (k, det) = (kind.clone(), detail.clone());
         let out = publish(d, target, Some(ack), move |edit| {
             edit.require(&Precondition::OpsHeadIs(ops_head))?;
