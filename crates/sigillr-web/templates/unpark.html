@@ -7,7 +7,7 @@
 <div class="ui-card mt-6">
 <p>Restoring it brings back its records as they were, with their history, and confirms the key of the certificate you are using. Its other keys come back as they were: each is confirmed when you log in with it.</p>
 {% if let Some(e) = error %}
-<p id="form-error" class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
+<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
 {% endif %}
 <form method="post" action="/me/unpark" class="mt-4 space-y-4" data-publishes>
 <input type="hidden" name="csrf" value="{{ csrf }}">
