@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Registry packs carry git offset deltas, planned in the process and installed through a staging folder, so the registry takes a fraction of the space (22.5 % of the bytes without deltas at 2,000 identities on a development machine); a counter `sigillr_registry_pack_objects_total` counts objects stored as deltas or in full (FTR-025).
+
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
