@@ -28,3 +28,19 @@ pub fn with_ack(mut body: serde_json::Value) -> serde_json::Value {
     body["notice_sha256"] = sha256_hex(&CURRENT).into();
     body
 }
+
+/// Signs up with `body` (the acknowledgement added) and logs in again, which publishes the
+/// provisional registration under `SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s` (FTR-022). Returns the
+/// sign-up's answer; the identity is in the registry and the index when it returns.
+pub async fn sign_up_published(client: &CertClient, body: serde_json::Value) -> client::Answer {
+    let res = client.post_json("/signup", with_ack(body)).await;
+    if res.status == 201 {
+        let me = client.get("/me").await;
+        assert_eq!(
+            me.status, 200,
+            "the login after sign-up publishes: {}",
+            me.body
+        );
+    }
+    res
+}

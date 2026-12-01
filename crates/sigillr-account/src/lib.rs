@@ -62,7 +62,8 @@ pub use recovery::{
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
 pub use register::{
-    RegisteredIdentity, SignUp, SignUpError, SignUpProfile, new_key, register, register_with,
+    RegisteredIdentity, SignUp, SignUpError, SignUpProfile, new_key, register, register_published,
+    register_published_with, register_with,
 };
 pub use renew::{RenewError, RenewRequest, Renewed, renew};
 pub use renewal::{NewFactors, RenewalConfig, RenewalError};

@@ -258,13 +258,13 @@ use std::sync::Arc;
 use sigillr_account::signing_keys::SigningKind;
 use sigillr_account::signing_keys::bind::{BindError, BoundKeyInput, bind, plan_bind};
 use sigillr_account::signing_keys::challenge::{self, ChallengeError};
-use sigillr_account::{AccountConfig, AccountDeps, LoggedIn, SignUp, register};
+use sigillr_account::{AccountConfig, AccountDeps, LoggedIn, SignUp, register_published};
 use sigillr_model::{IdentityStatus, MemoryAuditSink, OpKind};
 use sigillr_store::{Precondition, StoreError};
 use support::{Env, NOW, chain};
 
 async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
-    register(
+    register_published(
         &env.deps,
         env.checked(cert).await,
         SignUp {

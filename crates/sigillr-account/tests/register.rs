@@ -37,7 +37,7 @@ async fn register_binds_self_signed_key_without_subject() {
     let env = Env::new().await;
     let cert = env.checked("s1").await;
     let fp = cert.cert.fingerprint;
-    let done = register(
+    let done = sigillr_account::register_published(
         &env.deps,
         cert,
         SignUp {

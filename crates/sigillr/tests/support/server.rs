@@ -191,6 +191,8 @@ fn default_vars(registry: &TempRegistry, db: &TestDb) -> BTreeMap<String, String
         ("SIGILLR_LIMIT_REPORT", "1000000/3600".to_owned()),
         ("SIGILLR_LIMIT_APPEAL", "1000000/3600".to_owned()),
         ("SIGILLR_LIMIT_DIRECTORY", "1000000/3600".to_owned()),
+        // FTR-022: a sign-up is published by the next login, at once.
+        ("SIGILLR_PROVISIONAL_CONFIRM_AFTER", "0s".to_owned()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
@@ -450,6 +452,30 @@ impl TestServer {
             self.service.config.disable.finaliser_interval,
         ));
         jobs.run_once(sigillr_account::disable::DISABLE_JOB).await
+    }
+
+    /// Runs the park job once, as its scheduler tick does (FTR-022).
+    pub async fn run_identity_park(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::park::park_job(Arc::clone(
+            &self.service.account,
+        )));
+        jobs.run_once(sigillr_account::park::PARK_JOB).await
+    }
+
+    /// Runs the provisional purge once, as its scheduler tick does (FTR-022).
+    pub async fn run_provisional_purge(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::provisional::purge_job(Arc::clone(
+            &self.service.account,
+        )));
+        jobs.run_once(sigillr_account::provisional::PURGE_JOB).await
     }
 
     /// Runs the key-revocation resume job once, as its scheduler tick does (FEAT-030).

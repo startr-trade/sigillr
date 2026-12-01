@@ -168,6 +168,42 @@ pub async fn register(
     register_with(deps, cert, form, SignUpProfile::default()).await
 }
 
+/// [`register`], then the publication at once, as a second key would publish it (FTR-022): for
+/// tests and tools that need a published identity in one call. The answer carries the
+/// registration commit.
+#[doc(hidden)]
+pub async fn register_published(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+) -> Result<crate::provisional::Published, SignUpError> {
+    register_published_with(deps, cert, form, SignUpProfile::default()).await
+}
+
+/// [`register_published`] for the kind `profile` names.
+#[doc(hidden)]
+pub async fn register_published_with(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+    profile: SignUpProfile,
+) -> Result<crate::provisional::Published, SignUpError> {
+    let fp = cert.cert.fingerprint;
+    register_with(deps, cert, form, profile).await?;
+    crate::provisional::publish_now(deps, &fp)
+        .await
+        .map_err(|e| match e {
+            crate::provisional::PublishProvisionalError::NoticeRequired(n) => {
+                SignUpError::NoticeRequired(n)
+            }
+            crate::provisional::PublishProvisionalError::Store(e) => SignUpError::Store(e),
+            other => {
+                tracing::warn!(error = %other, "registration not published");
+                SignUpError::Refused(Refusal::Unavailable)
+            }
+        })
+}
+
 /// [`register`] for the kind `profile` names. An organisation needs an invite code issued by an
 /// active identity (FEAT-046): it is taken after the names, the key and the notice are checked
 /// and before anything is stored, and released again if the registration then fails.

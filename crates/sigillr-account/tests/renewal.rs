@@ -6,7 +6,7 @@
 mod support;
 
 use sigillr_account::renewal::{RENEW_2FA, flush_op_outbox};
-use sigillr_account::{SignUp, register};
+use sigillr_account::{SignUp, register_published};
 use sigillr_model::{OpRecord, UserId, Value};
 use sigillr_private::NewOutboxRow;
 use support::Env;
@@ -42,7 +42,7 @@ fn registry_writable(env: &Env, writable: bool) {
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn op_outbox_flush_commits_in_order_and_retries() {
     let env = Env::new().await;
-    let done = register(
+    let done = register_published(
         &env.deps,
         env.checked("s1").await,
         SignUp {

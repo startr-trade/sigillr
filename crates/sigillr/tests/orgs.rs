@@ -66,10 +66,11 @@ fn login_of(server: &TestServer, identity: &str, user_id: &str) -> LoggedIn {
 
 /// Registers `user_id` as a person with `identity`'s certificate.
 async fn sign_up(server: &TestServer, identity: &str, user_id: &str) {
-    let res = server
-        .client(Some(identity))
-        .post_json("/signup", support::with_ack(json!({ "user_id": user_id })))
-        .await;
+    let res = support::sign_up_published(
+        &server.client(Some(identity)),
+        json!({ "user_id": user_id }),
+    )
+    .await;
     assert_eq!(res.status, 201, "{user_id}: {}", res.body);
 }
 
@@ -84,10 +85,7 @@ async fn sign_up_org(
     if let Some(c) = code {
         body["org_code"] = c.into();
     }
-    server
-        .client(Some(identity))
-        .post_json("/signup", support::with_ack(body))
-        .await
+    support::sign_up_published(&server.client(Some(identity)), body).await
 }
 
 /// A code issued by `issuer` (logged in with `identity`), grouped for showing.
@@ -159,7 +157,7 @@ async fn signup_registers_organisation() {
 
     let res = sign_up_org(&server, "s2", "acme-org", Some(&code.display())).await;
     assert_eq!(res.status, 201, "{}", res.body);
-    assert_eq!(res.json()["commit"], server.head().to_string());
+    assert_eq!(res.json()["status"], "provisional");
     let yaml = String::from_utf8(
         server
             .read(&layout::identity_file(&user("acme-org")))
