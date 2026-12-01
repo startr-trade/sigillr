@@ -962,6 +962,9 @@ impl Key {
             issuer: issuer(&k.issuer),
             ca_status: None,
             ca_checked_at: None,
+            // the tombstone carries no public key (it stays in history); what a parked key's
+            // answer gives here is an open question for FTR-005 and FTR-022
+            public_key: String::new(),
         }
     }
 }
@@ -1108,6 +1111,7 @@ impl KeyLookup {
             issuer: k.issuer,
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
+            public_key: k.public_key,
             user_id: identity.user_id.clone(),
             identity,
             registry_commit: commit,
