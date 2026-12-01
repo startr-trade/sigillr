@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
+### Added
+
+- A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
 
 ## [0.2.1] - 2026-12-01
 
