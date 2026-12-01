@@ -12,7 +12,7 @@ use http::{HeaderValue, StatusCode, header};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use sigillr_api::answer::{IdentityKind, Problem, Proofing};
-use sigillr_api::directory::{EntryPage, TagCounts, by_tag, search, tags};
+use sigillr_api::directory::{EntryPage, TagCounts, by_tag, fold_tag, search, tags};
 
 use super::view::commit_prefix;
 use super::{Nav, PublicState, found, lookup_target, problem};
@@ -153,7 +153,7 @@ impl IdentityListPage {
                         .iter()
                         .map(|t| RowTag {
                             tag: t.clone(),
-                            href: tag_href(&sigillr_index::directory::fold::fold_tag(t)),
+                            href: tag_href(&fold_tag(t)),
                         })
                         .collect(),
                     proofing: proofing_word(e.proofing),
@@ -233,7 +233,7 @@ pub(crate) async fn tag(
     let title = format!("Tag {tag}");
     match by_tag(&s.api, &tag, None, after.as_deref(), None).await {
         Ok((p, n)) => {
-            let folded = sigillr_index::directory::fold::fold_tag(&tag);
+            let folded = fold_tag(&tag);
             let base = format!("{}?", tag_href(&folded));
             let json = format!("/v1/directory/tags/{}", enc(&folded));
             let commit = p.registry_commit.clone();

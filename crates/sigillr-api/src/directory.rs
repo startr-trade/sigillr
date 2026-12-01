@@ -12,7 +12,8 @@ use axum::extract::{Path, Query, State};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use sigillr_index::directory::fold::fold_tag;
+/// How a tag is folded into its browse key (for the pages' links).
+pub use sigillr_index::directory::fold::fold_tag;
 use sigillr_index::{Entry as IndexEntry, IndexError, Page};
 use sigillr_model::{Kind as ModelKind, Proofing as ModelProofing, UserId};
 use time::OffsetDateTime;
