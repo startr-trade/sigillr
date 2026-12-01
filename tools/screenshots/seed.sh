@@ -85,13 +85,14 @@ compose_up() { # compose_up [extra compose file]: restarts the service with the 
   case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in *rootless*) qs_uid=0; qs_gid=0 ;; esac
   QS_DIR="$STATE" QS_PORT="$PORT" QS_IMAGE="$IMAGE" QS_UID="$qs_uid" QS_GID="$qs_gid" \
     QS_DB_PASSWORD="$(cat "$STATE/secrets/db-password")" \
-    docker compose -p "$PROJECT" -f "$ROOT/deploy/quickstart/compose.yaml" ${1:+-f "$1"} \
+    docker compose -p "$PROJECT" -f "$ROOT/deploy/quickstart/compose.yaml" -f "$HERE/run.override.yaml" ${1:+-f "$1"} \
     up -d --force-recreate --no-deps --wait --wait-timeout 120 sigillr >/dev/null
 }
 
 seed_registry() {
   [ -f "$STATE/seeded-v1" ] && return 0
   notice_fields
+  compose_up
   local out code
   # The organisation: an active identity issues a code; the organisation signs up with it.
   out="$(api registered POST /v1/me/org-codes '{}')"; ok "issuing the organisation's code" 201 "$out"
