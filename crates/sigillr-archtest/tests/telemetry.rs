@@ -130,6 +130,9 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_lookups_total",
     "sigillr_index_rebuild_duration_seconds",
     "sigillr_index_rebuild_last_success_seconds",
+    // FTR-024
+    "sigillr_index_build_identities_done",
+    "sigillr_index_build_identities_total",
     // DEF-007
     "sigillr_registry_verified",
     "sigillr_registry_rehash_duration_seconds",

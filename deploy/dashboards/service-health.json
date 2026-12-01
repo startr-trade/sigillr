@@ -487,6 +487,60 @@
       }
     },
     {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Index build progress",
+      "description": "Identities the running full index build has written and the number it will write (FTR-024). Both are 0 when no build runs; a build that stops moving is restarted by the liveness probe.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 8,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(sigillr_index_build_identities_done)",
+          "legendFormat": "written",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(sigillr_index_build_identities_total)",
+          "legendFormat": "to write",
+          "refId": "B"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 20,
       "type": "row",
       "title": "Capacity",

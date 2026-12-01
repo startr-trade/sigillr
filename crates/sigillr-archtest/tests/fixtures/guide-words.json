@@ -2,8 +2,8 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "1ce7e8b",
   "guide_total": 31661,
-  "guide_growth_max": 2641,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-043 adds 668 (Sigstore resolver: operator guide, settings, contract text); the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-030 adds none",
+  "guide_growth_max": 2728,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-043 adds 668 (Sigstore resolver: operator guide, settings, contract text); the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-030 adds none; FTR-024 adds 65 words to running.md (the live check and the build's limits) and 22 to sizing.md (F-11 from the bench registry)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
@@ -110,13 +110,13 @@
     },
     "running.md": {
       "words": 6363,
-      "allowance": 150,
-      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9)"
+      "allowance": 215,
+      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9); FTR-024: the live check and the build's limits replace the 75,000-identity workaround (65 words)"
     },
     "sizing.md": {
       "words": 1587,
-      "allowance": 60,
-      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words)"
+      "allowance": 82,
+      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words); FTR-024: F-11 from the bench registry (22 words)"
     },
     "threat-model.md": {
       "words": 748,

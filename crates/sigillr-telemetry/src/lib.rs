@@ -6,6 +6,7 @@
 
 pub mod labels;
 mod metrics;
+mod progress;
 
 pub use labels::CommitResult;
 pub use labels::ResolveOutcome;
@@ -30,6 +31,7 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
+pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
 pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS};
 pub use metrics::{
     MIRROR_SYNC_FAILURES, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION,
@@ -37,6 +39,7 @@ pub use metrics::{
     REGISTRY_LOOSE_OBJECTS, REGISTRY_PACK_DURATION, REGISTRY_PACK_FAILURES,
     REGISTRY_PACK_LAST_SUCCESS, REGISTRY_PACKS,
 };
+pub use progress::{PULSE_MAX, Progress, ProgressSnapshot, Pulse, StartPhase};
 
 use std::fmt::Display;
 use std::time::Duration;
