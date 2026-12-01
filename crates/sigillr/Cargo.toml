@@ -54,6 +54,8 @@ tempfile = { workspace = true }
 test-hooks = []
 
 [dev-dependencies]
+# FTR-005: tests/git_verify.rs serves the registry through sigillr_api::testing::LookupServer.
+sigillr-api = { workspace = true, features = ["testing"] }
 # FTR-005: git_parsers_do_not_panic feeds arbitrary bytes to the commit and signature parsers.
 proptest = { workspace = true }
 # FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.

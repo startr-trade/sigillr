@@ -89,6 +89,14 @@ enum Command {
     /// codes: 0 ok, 1 local I/O, 2 no answer, 3 refused, 4 busy, 5 transfer, 6 copy invalid,
     /// 78 configuration.
     Sync(crate::cmd::sync::SyncArgs),
+    /// Write git's allowed-signers file, and its revocation file, for the user_ids named, from
+    /// the registry. Exit codes: 0 written, 1 unknown user_id, 2 usage, 3 no usable answer,
+    /// 4 local I/O, 78 configuration.
+    AllowedSigners(crate::cmd::allowed_signers::AllowedSignersArgs),
+    /// Check one commit's SSH signature and print the identity, status and registry commit behind
+    /// its key, judged now or at the commit date. Exit codes: 0 verified, 1 not verified, 3 no
+    /// usable answer, 4 local, 78 configuration.
+    VerifyCommit(crate::cmd::verify_commit::VerifyCommitArgs),
 }
 
 #[derive(clap::Subcommand)]
@@ -167,6 +175,8 @@ pub fn run() -> ExitCode {
         Some(Command::Migrate) => crate::cmd::migrate::run(),
         Some(Command::Moderation { command }) => crate::cmd::moderation::run(command),
         Some(Command::Sync(args)) => crate::cmd::sync::run(args),
+        Some(Command::AllowedSigners(args)) => crate::cmd::allowed_signers::run(args),
+        Some(Command::VerifyCommit(args)) => crate::cmd::verify_commit::run(args),
     }
 }
 
