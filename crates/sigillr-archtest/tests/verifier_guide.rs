@@ -11,12 +11,13 @@ use sigillr_archtest::{read, repo_root};
 #[test]
 fn python_reference_runner_passes_the_vectors() {
     let root = repo_root();
-    let out = match Command::new("python3")
-        .arg("-I")
-        .arg(root.join("conformance/runner/run.py"))
-        .arg(root.join("conformance/lookup/v1"))
-        .output()
-    {
+    let out = match sigillr_testkit::tool::run_tool(
+        Command::new("python3")
+            .arg("-I")
+            .arg(root.join("conformance/runner/run.py"))
+            .arg(root.join("conformance/lookup/v1")),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
         Ok(out) => out,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             eprintln!("skipped: python3 is not installed");

@@ -4049,6 +4049,7 @@ version = "0.2.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
+ "sigillr-testkit",
  "toml",
 ]
 
@@ -4064,6 +4065,7 @@ dependencies = [
  "sha2 0.10.9",
  "sigillr-model",
  "sigillr-pki",
+ "sigillr-testkit",
  "tempfile",
  "thiserror",
  "time",

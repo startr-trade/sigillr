@@ -10,7 +10,11 @@ mod unix {
 
     fn host_target() -> &'static str {
         let uname = |flag: &str| {
-            let out = Command::new("uname").arg(flag).output().expect("uname");
+            let out = sigillr_testkit::tool::run_tool(
+                Command::new("uname").arg(flag),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            )
+            .expect("uname");
             String::from_utf8(out.stdout)
                 .expect("utf8")
                 .trim()
@@ -33,11 +37,11 @@ mod unix {
         dir
     }
 
-    fn run_ok(cmd: &mut Command) {
-        let out = cmd.output().expect("spawn");
+    fn run_ok(what: &str, out: std::io::Result<Output>) {
+        let out = out.expect("spawn");
         assert!(
             out.status.success(),
-            "{cmd:?} failed: {}",
+            "{what} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
@@ -50,11 +54,17 @@ mod unix {
         std::fs::write(src.join("sigillr"), "#!/bin/sh\necho sigillr fixture\n").expect("bin");
         let archive = format!("{name}.tar.gz");
         run_ok(
-            Command::new("tar")
-                .args(["-czf", &archive, "-C", "src", &name])
-                .current_dir(base),
+            "tar",
+            sigillr_testkit::tool::run_tool(
+                Command::new("tar")
+                    .args(["-czf", &archive, "-C", "src", &name])
+                    .current_dir(base),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            ),
         );
         run_ok(
+            "sh",
+            sigillr_testkit::tool::run_tool(
             Command::new("sh")
                 .args([
                     "-c",
@@ -63,18 +73,22 @@ mod unix {
                     ),
                 ])
                 .current_dir(base),
+                sigillr_testkit::tool::TOOL_TIMEOUT,
+            ),
         );
         archive
     }
 
     pub fn install(base: &Path, dir: &Path) -> Output {
-        Command::new("sh")
-            .arg(repo_root().join("scripts/install.sh"))
-            .env("SIGILLR_RELEASE_BASE", format!("file://{}", base.display()))
-            .env("SIGILLR_VERSION", "v9.9.9")
-            .env("SIGILLR_INSTALL_DIR", dir)
-            .output()
-            .expect("run install.sh")
+        sigillr_testkit::tool::run_tool(
+            Command::new("sh")
+                .arg(repo_root().join("scripts/install.sh"))
+                .env("SIGILLR_RELEASE_BASE", format!("file://{}", base.display()))
+                .env("SIGILLR_VERSION", "v9.9.9")
+                .env("SIGILLR_INSTALL_DIR", dir),
+            sigillr_testkit::tool::TOOL_TIMEOUT,
+        )
+        .expect("run install.sh")
     }
 }
 
