@@ -181,6 +181,8 @@ async fn mirror_answers_match_online_for_same_commit() {
     let login = register(reg, "alice", new_key(Alg::P256, now()));
     let ssh = ssh_key(now());
     let ssh_fp = ssh.fingerprint;
+    let ssh_text = ssh.public_key.clone();
+    assert!(!ssh_text.is_empty());
     bind(reg, "alice", ssh);
     let second = new_key(Alg::P256, now());
     let second_fp = second.fingerprint;
@@ -262,6 +264,18 @@ async fn mirror_answers_match_online_for_same_commit() {
             assert!(mi.get("mirror").is_none(), "{path}: {mi}");
         }
         assert_eq!(comparable(on), comparable(mi), "{path}");
+    }
+    // FTR-005: the key's public_key is in both answers, from the same record.
+    let ssh_path = format!("/v1/keys/ssh:{}", ssh_fp.hex());
+    for app in [&online, &mirror] {
+        let (_, _, k) = get(app, &ssh_path).await;
+        assert_eq!(k["public_key"], ssh_text.as_str(), "{k}");
+        let (_, _, i) = get(app, "/v1/identities/alice").await;
+        let listed = i["keys"]
+            .as_array()
+            .and_then(|ks| ks.iter().find(|k| k["fingerprint"] == ssh_fp.to_string()))
+            .map(|k| k["public_key"].clone());
+        assert_eq!(listed, Some(Value::from(ssh_text.as_str())), "{i}");
     }
     let (_, _, alice) = get(&mirror, "/v1/identities/alice").await;
     assert!(alice["identity"]["pending_recovery"].is_object(), "{alice}");

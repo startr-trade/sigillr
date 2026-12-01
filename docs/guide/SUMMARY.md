@@ -31,6 +31,7 @@
 - [Write a verifier in any language](write-a-verifier.md)
 - [The instance document](instance-document.md)
 - [Verifying the registry](verifying-the-registry.md)
+- [Verifying git commits](verifying-git-commits.md)
 - [Threat model](threat-model.md)
 - [How Sigillr compares](comparison.md)
 
