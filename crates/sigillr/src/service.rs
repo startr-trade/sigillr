@@ -503,6 +503,13 @@ impl Service {
                     finaliser_interval: config.recovery.finaliser_interval,
                     max_failures_per_day: config.recovery.max_failures_per_day,
                 },
+                disable: sigillr_account::disable::DisableConfig {
+                    finaliser_interval: config.disable.finaliser_interval,
+                    logout_wait: time::Duration::try_from(config.disable.logout_wait)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_LOGOUT_WAIT),
+                    cooldown: time::Duration::try_from(config.disable.cooldown)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_COOLDOWN),
+                },
                 renewal: sigillr_account::RenewalConfig {
                     pending_ttl: time::Duration::seconds(i64::from(
                         config.second_factor.renew_pending_ttl_secs,

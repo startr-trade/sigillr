@@ -7,6 +7,7 @@
 <p class="ui-eyebrow">Your identity</p>
 <h1 class="ui-h1 font-mono break-all">{{ user_id }}</h1>
 <p class="ui-lede" data-purpose>This is your identity. Others use it to check that a key is yours. It holds no name or email address.</p>
+{% include "partials/disable_banner.html" %}
 <p class="mt-2"><a class="ui-link" href="{{ public_page }}">How others see you</a></p>
 {% if let Some(p) = pseudonym %}<dl class="mt-2"><div><dt class="inline font-semibold text-heading">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div></dl>{% endif %}
 {% if let Some(r) = renewal %}
@@ -63,6 +64,8 @@
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/invites">Organisation invitations</a></h3><p class="mt-1 text-sm">Invitations to join an organisation as a member, and the organisations you administer.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/org-codes">Codes for registering an organisation</a></h3><p class="mt-1 text-sm">An organisation registers with a code from an existing identity. Issue one here.</p></li>
 {% if is_organisation %}<li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/o/{{ user_id }}/admin">Members</a></h3><p class="mt-1 text-sm">Invite and remove this organisation's members, and name its admins.</p></li>{% endif %}
+{% include "partials/disable_entry.html" %}
+{% include "partials/profile_entry.html" %}
 </ul>
 {% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

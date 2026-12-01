@@ -15,9 +15,11 @@
 mod apply;
 mod core;
 pub mod directory;
+pub mod disable;
 mod dump;
 mod key_alias;
 mod memberships;
+pub mod profile;
 mod projections;
 mod query;
 pub mod recovery;
@@ -113,6 +115,10 @@ pub struct IdentityView {
     pub record: IdentityRecord,
     /// A pending recovery (FEAT-033's projection); `None` until then.
     pub pending_recovery: Option<serde_json::Value>,
+    /// A pending disable, `{requested_at, effective_at}` (FEAT-036); `None` when none.
+    pub pending_disable: Option<serde_json::Value>,
+    /// When the profile was retired (FEAT-039's projection); `None` while it is active.
+    pub profile_retired_at: Option<OffsetDateTime>,
 }
 
 /// The answer to a key lookup.

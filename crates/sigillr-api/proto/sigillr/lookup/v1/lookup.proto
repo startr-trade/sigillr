@@ -84,6 +84,19 @@ message Identity {
   string status = 5;
   // The recovery waiting for its deadline; absent when none is pending.
   PendingRecovery pending_recovery = 6;
+  // The disable waiting for its deadline; absent when none is pending. Field 7 is this one's
+  // for good; 8 and 9 are reserved for later identity fields.
+  PendingDisable pending_disable = 7;
+  // Whether the public profile is active or retired; retiring leaves `status` alone.
+  ProfileState profile_state = 8;
+}
+
+// The public profile's state.
+message ProfileState {
+  // `active` or `retired`.
+  string state = 1;
+  // When the profile was retired; absent while it is active.
+  google.protobuf.Timestamp retired_at = 2;
 }
 
 // A recovery waiting for its deadline: the key it will bind, the second factor that
@@ -98,6 +111,14 @@ message PendingRecovery {
   google.protobuf.Timestamp requested_at = 4;
   // When it takes effect unless cancelled.
   google.protobuf.Timestamp effective_after = 5;
+}
+
+// A disable waiting for its deadline: when it was asked for and when it takes effect unless
+// the owner cancels it. Until then the identity stays `disabling` and its keys stay valid.
+message PendingDisable {
+  google.protobuf.Timestamp requested_at = 1;
+  // When it takes effect unless cancelled.
+  google.protobuf.Timestamp effective_at = 2;
 }
 
 // A key, as listed in an identity lookup.

@@ -218,6 +218,74 @@ pub struct Identity {
     /// The recovery waiting for its deadline; null when none is pending.
     #[schema(required = true)]
     pub pending_recovery: Option<PendingRecovery>,
+    /// The disable waiting for its deadline; null when none is pending. Until `effective_at`
+    /// the identity stays `disabling` and its keys stay valid.
+    #[schema(required = true)]
+    pub pending_disable: Option<PendingDisable>,
+    /// Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves
+    /// `status` alone.
+    pub profile_state: IdentityProfileState,
+}
+
+/// The public profile's state: `active`, or `retired` (blanked and frozen for good) since
+/// `retired_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IdentityProfileState {
+    /// `active` or `retired`.
+    #[schema(required = true)]
+    pub state: ProfileStateKind,
+    /// When the profile was retired; null while it is active.
+    #[schema(required = true)]
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+/// Whether the profile is active or retired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileStateKind {
+    /// The profile can be edited.
+    Active,
+    /// The profile is retired for good.
+    Retired,
+}
+
+impl IdentityProfileState {
+    /// The state of a profile retired at `retired_at`, or active when `None`.
+    pub fn from_retired_at(retired_at: Option<OffsetDateTime>) -> IdentityProfileState {
+        IdentityProfileState {
+            state: if retired_at.is_some() {
+                ProfileStateKind::Retired
+            } else {
+                ProfileStateKind::Active
+            },
+            retired_at,
+        }
+    }
+}
+
+/// A disable waiting for its deadline: when it was asked for and when it takes effect unless
+/// the owner cancels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PendingDisable {
+    /// When it was requested.
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: OffsetDateTime,
+    /// When it takes effect unless cancelled.
+    #[serde(with = "time::serde::rfc3339")]
+    pub effective_at: OffsetDateTime,
+}
+
+impl PendingDisable {
+    /// The pending disable in the index's `pending_disable` JSON; `None` (logged) when it does
+    /// not read.
+    fn from_index(v: &serde_json::Value) -> Option<PendingDisable> {
+        let p = serde_json::from_value(v.clone());
+        if let Err(e) = &p {
+            tracing::warn!(error = %e, "unreadable pending disable in the index");
+        }
+        p.ok()
+    }
 }
 
 /// The second factor that authorised a recovery.
@@ -755,7 +823,12 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
+fn identity_record(
+    r: &IdentityRecord,
+    pending_recovery: Option<PendingRecovery>,
+    pending_disable: Option<PendingDisable>,
+    profile_retired_at: Option<OffsetDateTime>,
+) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -774,6 +847,8 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>
             ModelIdentityStatus::Retired => IdentityStatus::Retired,
         },
         pending_recovery,
+        pending_disable,
+        profile_state: IdentityProfileState::from_retired_at(profile_retired_at),
     }
 }
 
@@ -784,6 +859,10 @@ impl From<&IdentityView> for Identity {
             v.pending_recovery
                 .as_ref()
                 .and_then(PendingRecovery::from_index),
+            v.pending_disable
+                .as_ref()
+                .and_then(PendingDisable::from_index),
+            v.profile_retired_at,
         )
     }
 }

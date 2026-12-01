@@ -698,9 +698,22 @@ pub async fn finalise_if_due(
 }
 
 async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<CommitId>, StoreError> {
-    let Some(ops) = ops_at_head(d, user).await? else {
+    let reader = d.reader.clone();
+    let who = user.clone();
+    let Some(dir) = blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        snap.identity(&who)
+    })
+    .await?
+    else {
         return Ok(None);
     };
+    // FEAT-036: a disabled identity binds no key ever again; its pending recovery is void.
+    if dir.identity.status == IdentityStatus::Disabled {
+        tracing::info!(user = %user, "pending recovery of a disabled identity left void");
+        return Ok(None);
+    }
+    let ops = dir.ops;
     let Some(op) = pending_op(&ops) else {
         return Ok(None);
     };

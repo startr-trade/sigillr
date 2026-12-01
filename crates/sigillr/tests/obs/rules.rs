@@ -97,6 +97,7 @@ mod tests {
                 ("sigillr-registry", "RegistryNotVerified"),
                 ("sigillr-registry", "RegistryRehashStale"),
                 ("sigillr-registry", "RegistryPackStale"),
+                ("sigillr-disable", "DisableOverdue"),
             ]
         );
         assert_eq!(r[1].expr, "sigillr_ca_status_unknown_keys > 0");

@@ -23,6 +23,7 @@ mod auth_txns;
 mod ca_holds;
 mod ca_status;
 mod codes;
+mod disable_completion;
 mod grants;
 mod key_challenges;
 mod key_tickets;
@@ -52,6 +53,7 @@ mod second_factor;
 
 pub use ca_holds::{CaHold, CaHolds, HoldReason};
 pub use ca_status::{CaKeyState, CaStatusTable};
+pub use disable_completion::{CompletionRow, DisableCompletion};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_challenges::{ConsumeOutcome, KeyChallenges, NewKeyChallenge};
 pub use key_tickets::{
@@ -427,6 +429,12 @@ impl PrivateStore {
     /// the issuer's rows by their `user_id`.
     pub fn org_codes(&self) -> OrgCodes<'_> {
         OrgCodes::new(&self.pool)
+    }
+
+    /// The intent rows of disable completions (FEAT-036); `delete_user` covers them by their
+    /// `user_id`.
+    pub fn disable_completion(&self) -> DisableCompletion<'_> {
+        DisableCompletion::new(&self.pool)
     }
 
     /// The signing-key challenges (FEAT-041); `delete_user` covers them by their `user_id`.

@@ -156,8 +156,8 @@ fn comparable(mut v: Value) -> Value {
 }
 
 /// R-2: the same registry commit served by the index and by the mirror's snapshot gives equal
-/// JSON for a key, an identity with a revoked key and a pending recovery, an SSH key and two
-/// not-found answers, except the mirror block. No key here is CA-issued, the one stated
+/// JSON for a key, an identity with a revoked key and a pending recovery, an identity with a
+/// pending disable and a retired profile, an SSH key and two not-found answers, except the mirror block. No key here is CA-issued, the one stated
 /// difference (a mirror answers its `ca_status` as `unknown`).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
@@ -189,7 +189,8 @@ async fn mirror_answers_match_online_for_same_commit() {
     reg.revoke_key(&uid("alice"), &second_fp, By::User, "user", None, now())
         .expect("revoke");
     pending_recovery(reg, "alice", new_key(Alg::P256, now()).fingerprint);
-    register(reg, "bob", new_key(Alg::P256, now()));
+    let bob_key = register(reg, "bob", new_key(Alg::P256, now()));
+    disabling_and_retired(reg, "bob", bob_key);
 
     let db = TestDb::new();
     let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
@@ -230,6 +231,50 @@ async fn mirror_answers_match_online_for_same_commit() {
     let (_, _, alice) = get(&mirror, "/v1/identities/alice").await;
     assert!(alice["identity"]["pending_recovery"].is_object(), "{alice}");
     assert_eq!(alice["keys"].as_array().map(Vec::len), Some(3), "{alice}");
+    let (_, _, bob) = get(&mirror, "/v1/identities/bob").await;
+    assert!(bob["identity"]["pending_disable"].is_object(), "{bob}");
+    assert_eq!(
+        bob["identity"]["profile_state"]["state"], "retired",
+        "{bob}"
+    );
+}
+
+/// FEAT-036 and FEAT-039 on `id`: its profile retired (pseudonym and tags blanked, a `retire`
+/// op), then a disable requested (status `disabling`, a `disable_requested` op).
+fn disabling_and_retired(reg: &Registry, id: &str, key: Fingerprint) {
+    let t = now();
+    reg.commit(&uid(id), t, move |ed| {
+        let mut r = ed.identity().cloned().expect("identity");
+        r.pseudonym = None;
+        r.tags.clear();
+        ed.put_identity(r)?;
+        ed.push_op(
+            sigillr_index::profile::RETIRE,
+            By::User,
+            Some(key),
+            Mapping::new(),
+        )?;
+        Ok(())
+    })
+    .expect("retire");
+    reg.commit(&uid(id), t, move |ed| {
+        let mut r = ed.identity().cloned().expect("identity");
+        r.status = sigillr_model::IdentityStatus::Disabling;
+        ed.put_identity(r)?;
+        let detail = sigillr_index::disable::DisableRequested {
+            effective_at: t + time::Duration::hours(48),
+            notice: 1,
+        }
+        .to_detail();
+        ed.push_op(
+            sigillr_index::disable::DISABLE_REQUESTED,
+            By::User,
+            Some(key),
+            detail,
+        )?;
+        Ok(())
+    })
+    .expect("disable requested");
 }
 
 /// R-3: a mirror answer carries the commit, the sync time and its staleness: within 24 h of

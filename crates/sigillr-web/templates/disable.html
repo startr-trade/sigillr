@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block title %}Disable this identity{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Disable this identity</h1>
+<p class="ui-lede">Disabling ends the identity <code class="font-mono break-all">{{ user_id }}</code> for good, after a waiting window.</p>
+<div class="ui-alert-danger mt-6" role="region" aria-label="What disabling does">{{ crate::ui::ICON_DANGER|safe }}<div>
+<p>Until {{ deadline }} the identity keeps working and you can cancel. After that:</p>
+<ul class="mt-2 list-disc space-y-1 pl-6">
+<li>the identity stops working and every one of its keys is revoked;</li>
+<li>its User ID is never given to anyone else;</li>
+<li>its two-factor secret, recovery codes, authorisations and tokens are deleted;</li>
+<li>what was published stays in the public history of the registry.</li>
+</ul>
+<p class="mt-2">Until the deadline any of your bound keys, a code from your authenticator app or a recovery code cancels it.</p>
+</div></div>
+{% if let Some(e) = error %}
+<p id="form-error" class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
+{% endif %}
+<form method="post" action="/me/disable" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="ui-field">
+<label for="user_id" class="ui-label">Type your User ID to confirm</label>
+<p class="ui-hint">Exactly as shown above.</p>
+<input id="user_id" name="user_id" required maxlength="32" autocomplete="off" spellcheck="false" class="ui-control font-mono"{% if error.is_some() %} aria-describedby="form-error" aria-invalid="true"{% endif %}>
+</div>
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<div class="flex flex-wrap items-center gap-3">
+<button type="submit" class="ui-btn-danger">Disable this identity</button>
+<a class="ui-btn-secondary" href="/me">Keep it</a>
+</div>
+</form>
+{% endblock %}

@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::challenge::{self, ChallengeError};
 use super::ssh::{SshKey, parse_ssh, verify_ssh};
 use super::{KeyError, SigningKind};
+use crate::guard::identity_usable;
 use crate::login::LoggedIn;
 use crate::notice::{NoticeAck, NoticeRequired};
 use crate::publish::{PublishError, PublishTarget, publish};
@@ -173,12 +174,6 @@ pub fn plan_bind(
     let mut record = key_record(key, now);
     record.bound = Bound { at: now, op: seq };
     edit.put_key(record)
-}
-
-/// The identity rule login applies: usable while `Active` or `Disabling`. FEAT-036 T3's
-/// `guard::identity_usable` replaces this function.
-fn identity_usable(status: IdentityStatus) -> bool {
-    matches!(status, IdentityStatus::Active | IdentityStatus::Disabling)
 }
 
 /// What a bind reads at head: the identity's status, its key count and its last op.

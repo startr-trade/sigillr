@@ -439,6 +439,19 @@ impl TestServer {
             .await
     }
 
+    /// Runs the disable completion once, as its scheduler tick does (FEAT-036).
+    pub async fn run_disable_completion(&self) -> Result<(), JobError> {
+        let mut jobs = Scheduler::new(
+            self.service.private.clone(),
+            Arc::clone(&self.service.clock),
+        );
+        jobs.add(sigillr_account::disable::completion_job(
+            Arc::clone(&self.service.account),
+            self.service.config.disable.finaliser_interval,
+        ));
+        jobs.run_once(sigillr_account::disable::DISABLE_JOB).await
+    }
+
     /// The registry's head commit.
     pub fn head(&self) -> CommitId {
         self.service.registry.head()

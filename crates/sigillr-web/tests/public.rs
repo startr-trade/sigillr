@@ -332,6 +332,58 @@ async fn identity_page_shows_the_json_facts() {
     assert!(html.contains(r#"href="/v1/identities/alice""#), "{html}");
 }
 
+/// FEAT-036 R-1: an identity in its disable window shows the deadline on its public page, as
+/// the lookup answer carries it in `pending_disable`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_page_shows_disable_deadline() {
+    use sigillr_index::disable::{DISABLE_REQUESTED, DisableRequested};
+    let e = Env::new().await;
+    let fp = e.register("alice", new_key(Alg::P256, now())).await;
+    let (_, _, html) = get(&e.pages, "/id/alice").await;
+    assert!(!html.contains("It takes effect after"), "{html}");
+    let t = now();
+    let effective_at = t + time::Duration::hours(48);
+    let c = e
+        .reg()
+        .commit(&uid("alice"), t, move |ed| {
+            let mut r = ed.identity().cloned().expect("identity");
+            r.status = sigillr_model::IdentityStatus::Disabling;
+            let detail = DisableRequested {
+                effective_at,
+                notice: 2,
+            };
+            ed.push_op(DISABLE_REQUESTED, By::User, Some(fp), detail.to_detail())?;
+            ed.put_identity(r)
+        })
+        .expect("request");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    let (st, _, json) = get(&e.api, "/v1/identities/alice").await;
+    assert_eq!(st, StatusCode::OK);
+    let json: Value = serde_json::from_str(&json).expect("json");
+    let pending = &json["identity"]["pending_disable"];
+    assert_eq!(json["identity"]["status"], "disabling");
+    let at = |v: &Value| {
+        OffsetDateTime::parse(
+            v.as_str().expect("a time"),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .expect("rfc3339")
+    };
+    assert_eq!(at(&pending["effective_at"]), effective_at);
+    assert_eq!(at(&pending["requested_at"]), t);
+
+    let (st, _, html) = get(&e.pages, "/id/alice").await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    assert!(
+        html.contains("This identity is being disabled. It takes effect after"),
+        "{html}"
+    );
+    assert!(html.contains(&effective_at.year().to_string()), "{html}");
+    assert!(html.contains("Being disabled"), "{html}");
+}
+
 /// R-3: the key page shows the key and links to the identity it is bound to, for an X.509
 /// fingerprint and for OpenSSH's `SHA256:<base64>` form, percent-encoded as one segment.
 #[tokio::test(flavor = "multi_thread")]
@@ -527,4 +579,43 @@ async fn lookup_pages_log_no_identifiers() {
     ] {
         assert!(!lower.contains(&secret), "the logs carry {secret}:\n{logs}");
     }
+}
+
+/// FEAT-039 R-3: a retired profile reads as retired on the identity page, with the day, in place
+/// of the pseudonym; the identity's status is unchanged.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn public_page_shows_retired_profile() {
+    let e = Env::new().await;
+    let fp = e.register("alice", new_key(Alg::P256, now())).await;
+    let t = now();
+    let c = e
+        .reg()
+        .commit(&uid("alice"), t, move |ed| {
+            let mut r = ed.identity().cloned().expect("identity");
+            r.pseudonym = None;
+            r.tags.clear();
+            ed.put_identity(r)?;
+            ed.push_op(
+                sigillr_index::profile::RETIRE,
+                By::User,
+                Some(fp),
+                Mapping::new(),
+            )?;
+            Ok(())
+        })
+        .expect("retire");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    let (st, _, html) = get(&e.pages, "/id/alice").await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    let day = t
+        .format(time::macros::format_description!("[year]-[month]-[day]"))
+        .expect("day");
+    assert!(
+        html.contains(&format!("This profile was retired on {day}.")),
+        "{html}"
+    );
+    assert!(!html.contains(">Alice<"), "{html}");
+    assert!(html.contains("<dd>Active</dd>"), "{html}");
 }

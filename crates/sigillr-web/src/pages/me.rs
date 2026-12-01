@@ -51,6 +51,8 @@ struct MePage {
     tiles: Vec<Tile>,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+    /// The pending-disable banner (FEAT-036).
+    disable: Option<crate::pages::disable::DisableNotice>,
     /// The renewal notice (FTR-011): the presented certificate's new end of validity.
     renewal: Option<String>,
     /// The full permanence notice in each confirm form, while this identity has not
@@ -170,6 +172,7 @@ pub(crate) async fn render(
             confirm_csrf: csrf::issue(&st.csrf, &session, FORM_CONFIRM, now),
             tiles,
             recovery: crate::pages::recover::notice(st, who),
+            disable: crate::pages::disable::notice(st, who),
             renewal: who.notices.iter().find_map(|n| match n {
                 LoginNotice::RenewalAvailable(o) => Some(day(o.presented_not_after)),
                 _ => None,

@@ -159,6 +159,14 @@ pub struct Identity {
     /// A pending or recent recovery; `None` until recovery exists.
     #[serde(default)]
     pub pending_recovery: Option<serde_json::Value>,
+    /// A pending disable, `{requested_at, effective_at}`; `None` when none is pending or the
+    /// server predates it. The identity stays `disabling`, and its keys valid, until then.
+    #[serde(default)]
+    pub pending_disable: Option<serde_json::Value>,
+    /// The public profile's state (`state`: `active` or `retired`, and `retired_at`); `None`
+    /// from a server that does not report it. Retiring a profile leaves keys valid.
+    #[serde(default)]
+    pub profile_state: Option<serde_json::Value>,
 }
 
 /// Whether an identity is a person or an organisation.

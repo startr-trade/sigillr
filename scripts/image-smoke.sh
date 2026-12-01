@@ -144,6 +144,8 @@ docker cp "$name:/usr/share/doc/sigillr/public-roots/SOURCE" "$tmp/public-roots-
   || fail "the image lacks /usr/share/doc/sigillr/public-roots/SOURCE"
 docker cp "$name:/usr/share/doc/sigillr/public-roots/LICENSE-CDLA-Permissive-2.0" "$tmp/public-roots-LICENSE" >/dev/null \
   || fail "the image lacks the public roots' licence"
+docker cp "$name:/usr/share/doc/sigillr/places/PLACES-NOTICE.txt" "$tmp/places-NOTICE" >/dev/null \
+  || fail "the image lacks the place-name list's attribution (PLACES-NOTICE.txt)"
 
 docker rm -f "$name" >/dev/null
 

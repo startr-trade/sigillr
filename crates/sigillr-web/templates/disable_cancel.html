@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Cancel a disable{% endblock %}
+{% block content %}
+<h1 class="ui-h1">Cancel a disable</h1>
+<p class="ui-lede">Stop a pending disable of your identity with a code from your authenticator app or one of your recovery codes. No certificate is needed.</p>
+{% if done %}
+<p class="ui-alert-ok mt-6" role="status">{{ crate::ui::ICON_OK|safe }}<span>The disable is cancelled. Your identity stays active.</span></p>
+{% else %}
+{% if let Some(e) = error %}
+<p id="form-error" class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
+{% endif %}
+<form method="post" action="/disable/cancel" class="mt-6 space-y-4">
+<div class="ui-field">
+<label for="user_id" class="ui-label">User ID</label>
+<input id="user_id" name="user_id" value="{{ user_id }}" required maxlength="32" autocomplete="off" spellcheck="false" class="ui-control font-mono"{% if error.is_some() %} aria-describedby="form-error" aria-invalid="true"{% endif %}>
+</div>
+<div class="ui-field">
+<label for="code" class="ui-label">Code</label>
+<input id="code" name="code" required autocomplete="one-time-code" spellcheck="false" class="ui-control font-mono"{% if error.is_some() %} aria-describedby="form-error" aria-invalid="true"{% endif %}>
+</div>
+<button type="submit" class="ui-btn-primary">Cancel the disable</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -16,7 +16,9 @@ use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
 pub mod ca_revocation;
+pub mod disable;
 pub mod factor_policy;
+pub mod guard;
 pub mod jobs;
 pub mod key_ticket;
 pub mod login;
@@ -24,6 +26,7 @@ pub mod moderation;
 pub mod notice;
 pub mod orgs;
 pub mod passkey;
+pub mod profile;
 pub mod publish;
 pub mod recovery;
 pub mod register;
@@ -84,6 +87,8 @@ pub struct AccountConfig {
     pub moderation: moderation::ModerationConfig,
     /// Organisation invitations and invite codes (FEAT-046).
     pub orgs: orgs::OrgConfig,
+    /// The disable settings (FEAT-036).
+    pub disable: disable::DisableConfig,
 }
 
 impl Default for AccountConfig {
@@ -97,6 +102,7 @@ impl Default for AccountConfig {
             signing_keys: signing_keys::SigningKeysConfig::default(),
             moderation: moderation::ModerationConfig::default(),
             orgs: orgs::OrgConfig::default(),
+            disable: disable::DisableConfig::default(),
         }
     }
 }

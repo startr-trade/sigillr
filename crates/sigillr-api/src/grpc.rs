@@ -207,6 +207,14 @@ fn identity(i: Identity) -> pb::Identity {
             requested_at: Some(ts(p.requested_at)),
             effective_after: Some(ts(p.effective_after)),
         }),
+        pending_disable: i.pending_disable.map(|p| pb::PendingDisable {
+            requested_at: Some(ts(p.requested_at)),
+            effective_at: Some(ts(p.effective_at)),
+        }),
+        profile_state: Some(pb::ProfileState {
+            state: word(&i.profile_state.state),
+            retired_at: i.profile_state.retired_at.map(ts),
+        }),
     }
 }
 

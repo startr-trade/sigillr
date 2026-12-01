@@ -157,6 +157,38 @@ fn guide_lists_reporting_page() {
     }
 }
 
+/// FEAT-036 R-1: the guide's "Use" part links the page on disabling an identity, after the one
+/// on recovery, and the page says how to start, what happens and how to cancel.
+#[test]
+fn guide_has_disable_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    let targets = link_targets(use_part);
+    let at = |t: &str| targets.iter().position(|x| x == t);
+    let (recovery, disable) = (at("recovery.md"), at("disable.md"));
+    assert!(
+        disable.is_some(),
+        "the \"Use\" part of SUMMARY.md does not link disable.md"
+    );
+    assert!(recovery < disable, "disable.md comes after recovery.md");
+    let page = read("docs/guide/disable.md");
+    assert!(page.starts_with("# Disabling your identity"));
+    for must in [
+        "## What happens",
+        "## Cancelling",
+        "**Disable this\nidentity**",
+        "`pending_disable`",
+        "never given to anyone else",
+        "public history",
+        "recovery codes",
+    ] {
+        assert!(page.contains(must), "disable.md does not say {must:?}");
+    }
+}
+
 /// FEAT-042 R-1. The guide page Interoperability has a section `did:web` and `SUMMARY.md` links
 /// the page once.
 #[test]

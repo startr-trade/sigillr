@@ -2,16 +2,16 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "1ce7e8b",
   "guide_total": 31661,
-  "guide_growth_max": 2522,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-046 adds 39 to configuration.md, 45 to registering.md, 99 to write-a-verifier.md and the new page organisations.md 300; FEAT-047 adds 12 to configuration.md and 54 to write-a-verifier.md for the directory",
+  "guide_growth_max": 3286,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-036 adds 32 (pending_disable in the lookup pages), 27 (its settings rows) and 79 (its metrics bullets and not-driven row), and 208 (the Disabling your identity page); FEAT-039 adds 35 (profile_state in the lookup pages) and 195 (the Your profile page); the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FEAT-046 adds 39 to configuration.md, 45 to registering.md, 99 to write-a-verifier.md and the new page organisations.md 300; FEAT-047 adds 12 to configuration.md and 54 to write-a-verifier.md for the directory",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
   "pages": {
     "README.md": {
       "words": 479,
-      "allowance": 150,
-      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3)"
+      "allowance": 168,
+      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3); FEAT-039: the place-name list's licence line (18)"
     },
     "auditing.md": {
       "words": 901,
@@ -38,6 +38,11 @@
       "allowance": 300,
       "reason": "new page: organisations, their admins, invitations and invite codes (FEAT-046)"
     },
+    "disable.md": {
+      "words": 0,
+      "allowance": 208,
+      "reason": "FEAT-036: the Disabling your identity page"
+    },
     "running-a-mirror.md": {
       "words": 0,
       "allowance": 500,
@@ -45,8 +50,8 @@
     },
     "configuration.md": {
       "words": 3315,
-      "allowance": 159,
-      "reason": "stale notes corrected or removed only; the mirror's three settings and their note (FTR-002, 68 words); the did:web document's two metrics (FEAT-042, 40 words); the five organisation settings (FEAT-046, 39 words); the two directory settings (FEAT-047, 12 words)"
+      "allowance": 253,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: three settings rows (27) and four metrics bullets (67); the mirror's three settings and their note (FTR-002, 68 words); the did:web document's two metrics (FEAT-042, 40 words); the five organisation settings (FEAT-046, 39 words); the two directory settings (FEAT-047, 12 words)"
     },
     "contributing.md": {
       "words": 209,
@@ -70,8 +75,8 @@
     },
     "looking-up-keys.md": {
       "words": 735,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 52,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: the identity.pending_disable row (23); FEAT-039: the profile_state row (29)"
     },
     "oidc.md": {
       "words": 2567,
@@ -82,6 +87,11 @@
       "words": 498,
       "allowance": 0,
       "reason": "stale notes corrected or removed only; no new section"
+    },
+    "profile.md": {
+      "words": 0,
+      "allowance": 195,
+      "reason": "FEAT-039: the Your profile page"
     },
     "quickstart.md": {
       "words": 1558,
@@ -145,8 +155,8 @@
     },
     "write-a-verifier.md": {
       "words": 1960,
-      "allowance": 228,
-      "reason": "stale notes corrected or removed only; no new section; the mirror block of the lookup answers and its Warning header (FTR-002, 53 words); the did:web routes in the verifier contract (FEAT-042, 22 words); the memberships field and the two organisation reads (FEAT-046, 99 words); the three directory routes (FEAT-047, 54 words)"
+      "allowance": 243,
+      "reason": "stale notes corrected or removed only; no new section; FEAT-036: pending_disable in the identity object's fields (9); FEAT-039: profile_state among them (6); the mirror block of the lookup answers and its Warning header (FTR-002, 53 words); the did:web routes in the verifier contract (FEAT-042, 22 words); the memberships field and the two organisation reads (FEAT-046, 99 words); the three directory routes (FEAT-047, 54 words)"
     }
   }
 }

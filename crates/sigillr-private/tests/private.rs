@@ -702,8 +702,33 @@ async fn delete_user_leaves_nothing() {
         .expect("other");
     s.refresh_tokens().issue(other.id, t).await.expect("issue");
 
-    // The three grants, and the logout queued when one was revoked (FEAT-028's outbox).
-    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 4);
+    // A disable's completion in progress (FEAT-036's intent row), for both users.
+    s.disable_completion()
+        .start(&gone, t)
+        .await
+        .expect("intent");
+    s.disable_completion()
+        .start(&kept, t)
+        .await
+        .expect("intent");
+
+    // The three grants, the logout queued when one was revoked (FEAT-028's outbox) and the
+    // intent row.
+    assert_eq!(s.delete_user(&gone).await.expect("delete_user"), 5);
+    assert!(
+        s.disable_completion()
+            .get(&gone)
+            .await
+            .expect("get")
+            .is_none()
+    );
+    assert!(
+        s.disable_completion()
+            .get(&kept)
+            .await
+            .expect("get")
+            .is_some()
+    );
 
     let conn = raw(&db).await;
     let tables: Vec<String> = conn
@@ -733,6 +758,89 @@ async fn delete_user_leaves_nothing() {
     assert_eq!(token_count(&conn, &other).await, 1);
     assert!(s.grants().get(other.id).await.expect("get").is_some());
     assert_eq!(s.delete_user(&gone).await.expect("again"), 0);
+}
+
+/// FEAT-036 R-3: every base table of `sigillr_private` is reached by `delete_user` (a `user_id`
+/// column, or a foreign key to a table that has one) or is listed, with its reason, in
+/// `tests/fixtures/tables_without_user.txt`. A new table fails until it is classified; a listed
+/// table must exist.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn every_private_table_has_a_purger() {
+    let db = TestDb::new();
+    let _s = store(&db).await;
+    let conn = raw(&db).await;
+    let names = |sql: &'static str| {
+        let conn = &conn;
+        async move {
+            conn.query(sql, &[])
+                .await
+                .expect("query")
+                .iter()
+                .map(|r| r.get::<_, String>(0))
+                .collect::<std::collections::BTreeSet<String>>()
+        }
+    };
+    let tables = names(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = 'sigillr_private' AND table_type = 'BASE TABLE'",
+    )
+    .await;
+    let with_user = names(
+        "SELECT c.table_name::text FROM information_schema.columns c \
+         JOIN information_schema.tables t \
+           ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
+         WHERE c.table_schema = 'sigillr_private' AND c.column_name = 'user_id' \
+           AND t.table_type = 'BASE TABLE'",
+    )
+    .await;
+    let edges: Vec<(String, String)> = conn
+        .query(
+            "SELECT ch.relname::text, pa.relname::text FROM pg_constraint k \
+             JOIN pg_class ch ON ch.oid = k.conrelid \
+             JOIN pg_class pa ON pa.oid = k.confrelid \
+             JOIN pg_namespace n ON n.oid = ch.relnamespace \
+             WHERE k.contype = 'f' AND n.nspname = 'sigillr_private'",
+            &[],
+        )
+        .await
+        .expect("foreign keys")
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    let listed: std::collections::BTreeMap<&str, &str> =
+        include_str!("fixtures/tables_without_user.txt")
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (t, why) = l.split_once('\t').expect("<table>\t<reason>");
+                assert!(!why.trim().is_empty(), "{t}: no reason");
+                (t, why)
+            })
+            .collect();
+    assert!(tables.contains("disable_completion"), "{tables:?}");
+    let mut unclassified = Vec::new();
+    for t in &tables {
+        let purged = with_user.contains(t)
+            || edges
+                .iter()
+                .any(|(child, parent)| child == t && with_user.contains(parent));
+        if purged {
+            assert!(
+                !listed.contains_key(t.as_str()),
+                "{t} is purged by delete_user but listed as holding no person"
+            );
+        } else if !listed.contains_key(t.as_str()) {
+            unclassified.push(t.clone());
+        }
+    }
+    assert!(
+        unclassified.is_empty(),
+        "tables delete_user does not reach and tables_without_user.txt does not list: {unclassified:?}"
+    );
+    for t in listed.keys() {
+        assert!(tables.contains(*t), "{t} is listed but is not a table");
+    }
 }
 
 /// `purge` deletes grants ended longer ago than the retention, and nothing else.

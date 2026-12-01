@@ -181,6 +181,18 @@ fn defaults_match_configuration_doc() {
         l.revocation_cache_max,
         dur(default_text("SIGILLR_REVOCATION_CACHE_MAX"))
     );
+    assert_eq!(
+        c.disable.finaliser_interval,
+        dur(default_text("SIGILLR_DISABLE_FINALISER_INTERVAL"))
+    );
+    assert_eq!(
+        c.disable.logout_wait,
+        dur(default_text("SIGILLR_DISABLE_LOGOUT_WAIT"))
+    );
+    assert_eq!(
+        c.disable.cooldown,
+        dur(default_text("SIGILLR_DISABLE_COOLDOWN"))
+    );
     assert!(c.unknown.is_empty());
     for (s, source) in c.sources() {
         let given = required().contains_key(s.env);

@@ -13,6 +13,10 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - `KeyLookup` and `KeyEntry` read the server's `ca_status` and `ca_checked_at` (the new
   `CaStatus` enum), `KeyStatus` has `Suspended` (a key whose CA has put its certificate on hold),
   and `KeyEntry::is_valid(identity)` applies the same rule as `KeyLookup::is_valid`.
+- `Identity` reads the server's `profile_state` (`active` or `retired`, with `retired_at`). A
+  retired profile has no pseudonym or tags; its keys are judged as before.
+- `Identity` reads the server's `pending_disable` (when a disabling identity's disable takes
+  effect); an answer without it reads as `None`.
 
 ### Changed
 

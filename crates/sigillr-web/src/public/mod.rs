@@ -483,6 +483,8 @@ mod tests {
             proofing: Proofing::SelfAsserted,
             status: IdentityStatus::Active,
             pending_recovery: None,
+            pending_disable: None,
+            profile_state: sigillr_api::answer::IdentityProfileState::from_retired_at(None),
         })
     }
 
