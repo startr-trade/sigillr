@@ -280,10 +280,8 @@ async fn start_file_tracks_build_progress() {
         });
         (task, stop)
     };
-    let opts = sigillr::service::StartOptions {
-        progress: Some(progress.clone()),
-        ..sigillr::service::StartOptions::default()
-    };
+    let mut opts = sigillr::service::StartOptions::default();
+    opts.progress = Some(progress.clone());
     let service = sigillr::service::Service::start_with(config, opts)
         .await
         .expect("the service starts");

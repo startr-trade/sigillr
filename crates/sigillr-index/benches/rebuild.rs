@@ -16,7 +16,7 @@
 
 use std::hint::black_box;
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group};
 use secrecy::SecretString;
 use sigillr_index::{BuildOptions, Index, IndexConfig};
 use sigillr_model::CommitId;
