@@ -1003,12 +1003,10 @@ fn tofu_lock_gaps(text: &str) -> Vec<String> {
     let inner = text
         .find("pub fn run_tofu(")
         .map(|s| s..text[s..].find("\n    }\n").map_or(text.len(), |e| s + e));
-    // Split so that this scan does not match its own patterns.
-    for pat in [
-        concat!("Command::new(&", "tofu)"),
-        concat!("Command::new(\"", "tofu\")"),
-    ] {
-        for (at, _) in text.match_indices(pat) {
+    // Kept apart from the paren so that this scan does not match its own patterns.
+    const NEW: &str = "Command::new";
+    for pat in [format!("{NEW}(&tofu)"), format!("{NEW}(\"tofu\")")] {
+        for (at, _) in text.match_indices(pat.as_str()) {
             if inner.as_ref().is_some_and(|r| r.contains(&at)) {
                 continue;
             }
@@ -1047,7 +1045,7 @@ fn tofu_tests_take_the_cache_lock() {
         "a test body without the lock call was not found: {:?}",
         tofu_lock_gaps(&unlocked)
     );
-    let stray = format!("{good}\nfn x() {{ std::process::Command::new(&§tofu).arg(\"init\"); }}\n");
+    let stray = format!("{good}\nfn x() {{ std::process::Command::new§(&tofu).arg(\"init\"); }}\n");
     let stray = sample(&stray);
     assert!(
         tofu_lock_gaps(&stray)
