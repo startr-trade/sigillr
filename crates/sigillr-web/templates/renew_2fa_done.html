@@ -1,14 +1,15 @@
 {% extends "layout.html" %}
 {% block title %}Second factor replaced{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "two-factor" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Second factor replaced</h1>
-<p class="mt-4 rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900" role="status">Your new authenticator entry and recovery codes are in use (generation {{ generation }}). The old entry and the old recovery codes no longer work.</p>
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Second factor replaced</h1>
+<div class="ui-alert-ok mt-4" role="status">{{ crate::ui::ICON_OK|safe }}<p>Your new authenticator entry and recovery codes are in use (generation {{ generation }}). The old entry and the old recovery codes no longer work.</p></div>
 {% if op_committed %}
 <p class="mt-4 text-sm">The replacement is recorded publicly in your identity's history.</p>
 {% else %}
 <p class="mt-4 text-sm">The replacement will be recorded publicly in your identity's history shortly.</p>
 {% endif %}
-<p class="mt-6"><a class="text-seal underline" href="/me/2fa">Done</a></p>
+<p class="mt-6"><a class="ui-btn-primary" href="/me/2fa">Done</a></p>
 {% endblock %}

@@ -1,8 +1,11 @@
 {% extends "layout.html" %}
 {% block title %}Unavailable{% endblock %}
-{% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Unavailable</h1>
-<p class="mt-4">The registry cannot answer right now. Try again in a minute.</p>
-<p class="mt-2 text-sm text-muted"><code class="font-mono">{{ code }}</code></p>
+<div class="ui-empty">{{ crate::ui::ICON_WARN|safe }}
+<h1 class="ui-h2">Unavailable</h1>
+<p>The registry cannot answer right now. Try again in a minute.</p>
+<p class="ui-hint"><code class="font-mono">{{ code }}</code></p>
+<p><a class="ui-btn-primary" href="/">Look up another</a></p>
+</div>
 {% endblock %}

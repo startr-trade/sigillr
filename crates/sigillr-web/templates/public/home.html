@@ -1,13 +1,15 @@
 {% extends "layout.html" %}
 {% block title %}Look up a key or an identity{% endblock %}
-{% block nav %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Sigillr</h1>
-<p class="mt-4">Sigillr is a public registry that says which identity a key or certificate belongs to. It holds no names or email addresses: an identity is a pseudonymous User ID.</p>
+<section class="ui-card sm:p-8">
+<h1 class="ui-h1">Check who a key belongs to</h1>
+<p class="ui-lede">Sigillr is a public registry that says which identity a key or certificate belongs to. It holds no names or email addresses: an identity is a pseudonymous User ID.</p>
 {% include "partials/lookup_box.html" %}
-<ul class="mt-8 space-y-2">
-<li><a class="text-seal underline" href="{{ nav.cert }}/">Register</a> <span class="text-sm text-muted">(needs a certificate)</span></li>
-<li><a class="text-seal underline" href="{{ nav.guide }}">Guide</a></li>
-<li><a class="text-seal underline" href="/docs">API reference</a></li>
+</section>
+<ul class="mt-8 grid gap-4 sm:grid-cols-3">
+<li class="ui-card"><h2 class="ui-h3"><a class="ui-link" href="{{ nav.cert }}/">Register</a></h2><p class="ui-hint mt-1">(needs a certificate)</p></li>
+<li class="ui-card"><h2 class="ui-h3"><a class="ui-link" href="{{ nav.guide }}">Guide</a></h2></li>
+<li class="ui-card"><h2 class="ui-h3"><a class="ui-link" href="/docs">API reference</a></h2></li>
 </ul>
 {% endblock %}
