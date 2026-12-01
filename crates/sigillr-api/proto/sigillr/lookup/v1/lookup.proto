@@ -3,8 +3,9 @@
 // openapi.json); string fields that hold one of a set of values carry the same values as the
 // JSON. Adding a field is compatible; removing or renaming one needs v2.
 //
-// Errors: INVALID_ARGUMENT, NOT_FOUND and UNAVAILABLE, with the JSON problem's `code`
-// (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found, index_behind,
+// Errors: INVALID_ARGUMENT, NOT_FOUND, FAILED_PRECONDITION and UNAVAILABLE, with the JSON
+// problem's `code` (invalid_fingerprint, invalid_user_id, key_not_found, identity_not_found,
+// not_an_organisation, bad_limit, bad_cursor, not_served_by_a_mirror, index_behind,
 // index_unavailable, registry_not_verified) in the `sigillr-code` metadata key.
 
 syntax = "proto3";
@@ -19,6 +20,12 @@ service Lookup {
   rpc GetKey(GetKeyRequest) returns (KeyLookup);
   // Look up an identity by user_id, folded to lower case.
   rpc GetIdentity(GetIdentityRequest) returns (IdentityLookup);
+  // One page of an active organisation's members (FEAT-046); FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror.
+  rpc ListMembers(ListMembersRequest) returns (MembersPage);
+  // The active organisations an identity is a member of (FEAT-046); FAILED_PRECONDITION
+  // (not_served_by_a_mirror) on a mirror.
+  rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
 }
 
 message GetKeyRequest {
@@ -139,6 +146,8 @@ message KeyLookup {
   // Fields 19 and 20 are reserved for the key's public key (FTR-005) and its binding lifetime (FTR-022).
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 21;
+  // The active organisations whose member list names the key's identity (FEAT-046).
+  repeated Membership memberships = 22;
 }
 
 // The answer to GetIdentity.
@@ -152,6 +161,52 @@ message IdentityLookup {
   string instance = 6;
   // Present only when a mirror answered (FTR-002).
   optional MirrorFreshness mirror = 7;
+  // The active organisations whose member list names this identity (FEAT-046).
+  repeated Membership memberships = 8;
+}
+
+// An organisation an identity is a member of (FEAT-046).
+message Membership {
+  string org_user_id = 1;
+  // The organisation's pseudonym, or its user_id when it has none.
+  string org_pseudonym = 2;
+  // When the member was listed.
+  google.protobuf.Timestamp since = 3;
+  // Whether the member holds the organisation's admin role.
+  bool admin = 4;
+}
+
+message ListMembersRequest {
+  string org = 1;
+  // The `next` of the previous page.
+  optional string after = 2;
+  // Members per page: default 50, above 100 read as 100, 0 refused (bad_limit).
+  optional uint32 limit = 3;
+}
+
+// A member of an organisation (FEAT-046).
+message Member {
+  string user_id = 1;
+  google.protobuf.Timestamp since = 2;
+  bool admin = 3;
+}
+
+// The answer to ListMembers.
+message MembersPage {
+  repeated Member members = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
+}
+
+message GetMembershipsRequest {
+  string user_id = 1;
+}
+
+// The answer to GetMemberships.
+message Memberships {
+  repeated Membership memberships = 1;
+  string registry_commit = 2;
 }
 
 // How fresh a mirror's answer is (FTR-002).

@@ -4,7 +4,7 @@
 //! removing or renaming one needs `/v2`.
 
 use serde::{Deserialize, Serialize};
-use sigillr_index::{IdentityAnswer, IdentityView, KeyAnswer};
+use sigillr_index::{IdentityAnswer, IdentityView, KeyAnswer, MemberRef, MemberRow};
 use sigillr_model::{
     By, EffectiveKeyStatus, IdentityRecord, IdentityStatus as ModelIdentityStatus,
     Issuer as ModelIssuer, KeyRecord, KeyType as ModelKeyType, KeyUsage as ModelKeyUsage,
@@ -355,6 +355,10 @@ pub struct KeyLookup {
     /// and whether that is older than its staleness limit. Absent from the online service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names the identity the key is bound to, by
+    /// organisation user_id (FEAT-046); empty when there are none.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -377,6 +381,78 @@ pub struct IdentityLookup {
     /// and whether that is older than its staleness limit. Absent from the online service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names this identity, by organisation user_id
+    /// (FEAT-046); empty when there are none.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
+}
+
+/// An organisation an identity is a member of (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Membership {
+    /// The organisation's user_id.
+    pub org_user_id: String,
+    /// The organisation's pseudonym, or its user_id when it has none.
+    pub org_pseudonym: String,
+    /// When the member was listed (their acceptance's commit time).
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the organisation's admin role.
+    pub admin: bool,
+}
+
+impl From<&MemberRef> for Membership {
+    fn from(m: &MemberRef) -> Membership {
+        Membership {
+            org_user_id: m.org_user_id.as_str().to_owned(),
+            org_pseudonym: m.org_pseudonym.clone(),
+            since: m.since,
+            admin: m.admin,
+        }
+    }
+}
+
+/// A member of an organisation (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Member {
+    /// The member's user_id.
+    pub user_id: String,
+    /// When they were listed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether they hold the admin role.
+    pub admin: bool,
+}
+
+impl From<&MemberRow> for Member {
+    fn from(m: &MemberRow) -> Member {
+        Member {
+            user_id: m.user_id.as_str().to_owned(),
+            since: m.since,
+            admin: m.admin,
+        }
+    }
+}
+
+/// The answer to `GET /v1/orgs/{org}/members` (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembersPage {
+    /// The members, by user_id.
+    pub members: Vec<Member>,
+    /// The cursor of the next page (pass it as `after`); null on the last page.
+    #[schema(required = true)]
+    pub next: Option<String>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+}
+
+/// The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Memberships {
+    /// The active organisations whose member list names the identity, by organisation user_id.
+    pub memberships: Vec<Membership>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
 }
 
 /// How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a
@@ -408,7 +484,9 @@ pub struct Problem {
     /// What went wrong, for people.
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
-    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`.
+    /// `identity_not_found`, `index_behind`, `index_unavailable` or `registry_not_verified`;
+    /// for the organisation routes (FEAT-046) also `not_an_organisation`, `bad_limit`,
+    /// `bad_cursor` and `not_served_by_a_mirror`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -481,6 +559,50 @@ impl Problem {
                 "Not Found",
                 "identity_not_found",
                 "No identity with this user_id is registered.",
+            )
+        }
+    }
+
+    /// 404 `not_an_organisation` (FEAT-046): the user_id is not an active organisation.
+    pub fn not_an_organisation() -> Problem {
+        Problem::new(
+            404,
+            "Not Found",
+            "not_an_organisation",
+            "No active organisation with this user_id is registered.",
+        )
+    }
+
+    /// 400 `bad_limit` (FEAT-046, shared with FEAT-047): a `limit` that is not a whole number or
+    /// is 0. A limit above a route's maximum is clamped to it, not refused.
+    pub fn bad_limit() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_limit",
+            "The limit is not a whole number of at least 1.",
+        )
+    }
+
+    /// 400 `bad_cursor` (FEAT-046): the `after` cursor is not a user_id.
+    pub fn bad_cursor() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_cursor",
+            "The cursor is not one this route gave.",
+        )
+    }
+
+    /// 409 `not_served_by_a_mirror` (FTR-002): a route that is not a lookup, asked of a mirror.
+    pub fn not_served_by_a_mirror() -> Problem {
+        Problem {
+            problem_type: "urn:sigillr:problem:mirror-read-only".to_owned(),
+            ..Problem::new(
+                409,
+                "Not served by a mirror",
+                "not_served_by_a_mirror",
+                "This is a read-only mirror; ask the online service.",
             )
         }
     }
@@ -665,6 +787,7 @@ impl KeyLookup {
             cache_max_age,
             instance: instance.to_owned(),
             mirror: None,
+            memberships: Vec::new(),
         }
     }
 }
@@ -687,6 +810,7 @@ impl IdentityLookup {
             cache_max_age,
             instance: instance.to_owned(),
             mirror: None,
+            memberships: Vec::new(),
         }
     }
 }

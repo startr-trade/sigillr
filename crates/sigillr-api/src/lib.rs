@@ -16,6 +16,7 @@ pub mod health;
 pub mod instance;
 pub mod key_query;
 mod lookup;
+pub mod orgs;
 pub mod ratelimit;
 pub mod registry_git;
 mod source;
@@ -146,6 +147,8 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_key))
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
+        .routes(routes!(orgs::list_members))
+        .routes(routes!(orgs::get_memberships))
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -196,5 +199,7 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/keys/{fingerprint}"),
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
+        (Method::GET, "/v1/orgs/{org}/members"),
+        (Method::GET, "/v1/identities/{user_id}/memberships"),
     ]
 }

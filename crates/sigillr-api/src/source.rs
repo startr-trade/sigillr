@@ -8,12 +8,13 @@
     reason = "Problem is the error the Design names; an error answer is rare and leaves at once"
 )]
 
+use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use sigillr_index::recovery::pending_of;
-use sigillr_index::{IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch};
-use sigillr_model::{Clock, CommitId, Fingerprint, UserId};
+use sigillr_index::{IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch, MemberRef};
+use sigillr_model::{Clock, CommitId, Fingerprint, IdentityStatus, Kind, UserId};
 use sigillr_store::{IdentityDir, Reader, Snapshot, StoreError};
 use time::OffsetDateTime;
 
@@ -35,6 +36,13 @@ pub trait LookupSource: Send + Sync {
     async fn identity(&self, id: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem>;
     /// The mirror block of every answer; `None` online.
     fn mirror(&self) -> Option<MirrorFreshness>;
+    /// The active organisations `member` belongs to, at the commit read; the same commit as the
+    /// lookup it joins (FEAT-046).
+    async fn memberships_of(&self, member: &UserId) -> Result<(Vec<MemberRef>, CommitId), Problem>;
+    /// The index, for the routes that are not lookups; `None` on a mirror (FEAT-046).
+    fn index(&self) -> Option<&Index> {
+        None
+    }
 }
 
 /// The online source: the relational index, caught up to the registry head before each answer.
@@ -94,6 +102,17 @@ impl LookupSource for IndexSource {
     fn mirror(&self) -> Option<MirrorFreshness> {
         None
     }
+
+    async fn memberships_of(&self, member: &UserId) -> Result<(Vec<MemberRef>, CommitId), Problem> {
+        self.index
+            .memberships_of(member)
+            .await
+            .map_err(|e| index_problem(&e))
+    }
+
+    fn index(&self) -> Option<&Index> {
+        Some(&self.index)
+    }
 }
 
 /// What a mirror serves besides the registry: where it syncs from and when it last did
@@ -112,6 +131,39 @@ pub struct SnapshotSource {
     clock: Arc<dyn Clock>,
     served: RwLock<MirrorServed>,
     stale_after: Duration,
+    /// Member → organisations, built from the records once per head (FEAT-046).
+    members: RwLock<Option<(CommitId, Arc<MemberMap>)>>,
+}
+
+/// Every member of an active organisation, with the organisations listing them.
+type MemberMap = HashMap<UserId, Vec<MemberRef>>;
+
+/// The member map of `snap`: active organisations' `members`, `admins` and `member-add` ops.
+fn member_map(snap: &Snapshot) -> Result<MemberMap, StoreError> {
+    let mut map: MemberMap = HashMap::new();
+    for dir in snap.identities() {
+        let dir = dir?;
+        let org = &dir.identity;
+        if org.kind != Kind::Organisation || org.status != IdentityStatus::Active {
+            continue;
+        }
+        let pseudonym = org.pseudonym.as_ref().map_or_else(
+            || org.user_id.as_str().to_owned(),
+            |p| p.as_str().to_owned(),
+        );
+        for m in &org.members {
+            map.entry(m.clone()).or_default().push(MemberRef {
+                org_user_id: org.user_id.clone(),
+                org_pseudonym: pseudonym.clone(),
+                since: sigillr_index::member_since(&dir, m),
+                admin: org.admins.contains(m),
+            });
+        }
+    }
+    for refs in map.values_mut() {
+        refs.sort_by(|a, b| a.org_user_id.cmp(&b.org_user_id));
+    }
+    Ok(map)
 }
 
 impl SnapshotSource {
@@ -128,6 +180,7 @@ impl SnapshotSource {
             clock,
             served: RwLock::new(served),
             stale_after,
+            members: RwLock::new(None),
         }
     }
 
@@ -248,6 +301,30 @@ impl LookupSource for SnapshotSource {
             }))
         })
         .await
+    }
+
+    /// From the registry records at the verified head: the member map is built on the first
+    /// call at a new head and kept for that head.
+    async fn memberships_of(&self, member: &UserId) -> Result<(Vec<MemberRef>, CommitId), Problem> {
+        let head = verified_head(&self.reader)?;
+        let cached = self
+            .members
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(at, _)| *at == head)
+            .map(|(_, m)| Arc::clone(m));
+        let (map, at) = match cached {
+            Some(m) => (m, head),
+            None => {
+                let (map, at) = self.at_head(|snap, _| member_map(snap)).await?;
+                let map = Arc::new(map);
+                *self.members.write().unwrap_or_else(PoisonError::into_inner) =
+                    Some((at, Arc::clone(&map)));
+                (map, at)
+            }
+        };
+        Ok((map.get(member).cloned().unwrap_or_default(), at))
     }
 
     fn mirror(&self) -> Option<MirrorFreshness> {

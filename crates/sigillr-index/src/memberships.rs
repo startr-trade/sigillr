@@ -55,6 +55,13 @@ pub(crate) fn listed_since<'a>(ops: &'a [OpRecord], member: &UserId) -> Option<&
     })
 }
 
+/// When `member` was listed by the organisation `dir`: the time of the latest `member-add` op
+/// naming them, else the organisation's registration. The index and a mirror (FTR-002) both
+/// date a membership with it.
+pub fn member_since(dir: &IdentityDir, member: &UserId) -> OffsetDateTime {
+    listed_since(&dir.ops, member).map_or(dir.identity.created, |o| o.at)
+}
+
 /// Deletes the membership rows of the organisations `ids`.
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
     if ids.is_empty() {

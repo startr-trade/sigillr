@@ -303,3 +303,97 @@ async fn mirror_answer_names_its_instance() {
         assert_eq!(body["instance"], TEST_ORIGIN, "{path}");
     }
 }
+
+/// FEAT-046 R-2: the same registry served by the index and by a mirror's snapshot gives the
+/// same memberships in the lookups, active organisations only, at the same commit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn mirror_memberships_match_online() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let alice = register(reg, "alice", new_key(Alg::P256, now()));
+    register(reg, "bob", new_key(Alg::P256, now()));
+    for org in ["acme", "gone"] {
+        reg.register(
+            Register {
+                user_id: uid(org),
+                kind: Kind::Organisation,
+                pseudonym: if org == "acme" {
+                    Some(Pseudonym::from_registry("Acme").expect("pseudonym"))
+                } else {
+                    None
+                },
+                tags: Vec::new(),
+                key: new_key(Alg::P256, now()),
+                notice_version: None,
+            },
+            now(),
+        )
+        .expect("register organisation");
+        let at = now();
+        reg.commit(&uid(org), at, move |e| {
+            let mut r = e.identity().expect("organisation").clone();
+            r.members = vec![uid("alice"), uid("bob")];
+            r.admins = vec![uid("bob")];
+            e.put_identity(r)?;
+            for m in ["alice", "bob"] {
+                let mut d = Mapping::new();
+                d.insert("member", m);
+                e.push_op(OpKind::new_static("member-add"), By::User, None, d)?;
+            }
+            Ok(())
+        })
+        .expect("members");
+    }
+    // One organisation is disabled: it reports nothing, online or on a mirror.
+    reg.commit(&uid("gone"), now(), |e| {
+        let mut r = e.identity().expect("gone").clone();
+        r.status = sigillr_model::IdentityStatus::Disabled;
+        e.put_identity(r)
+    })
+    .expect("disable");
+
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let online = router(ApiState::new(
+        Arc::new(IndexSource::new(
+            ix,
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let mirror = mirror_app(reg.reader(), FixedClock::new(now()), now());
+
+    for path in [
+        format!("/v1/keys/{alice}"),
+        "/v1/identities/alice".to_owned(),
+        "/v1/identities/bob".to_owned(),
+        "/v1/identities/acme".to_owned(),
+    ] {
+        let (st_on, _, on) = get(&online, &path).await;
+        let (st_mi, _, mi) = get(&mirror, &path).await;
+        assert_eq!((st_on, st_mi), (StatusCode::OK, StatusCode::OK), "{path}");
+        assert_eq!(on["memberships"], mi["memberships"], "{path}");
+        assert_eq!(on["registry_commit"], mi["registry_commit"], "{path}");
+    }
+    let (_, _, bob) = get(&mirror, "/v1/identities/bob").await;
+    let m = bob["memberships"].as_array().expect("memberships");
+    assert_eq!(m.len(), 1, "{bob}");
+    assert_eq!(m[0]["org_user_id"], "acme");
+    assert_eq!(m[0]["org_pseudonym"], "Acme");
+    assert_eq!(m[0]["admin"], true);
+    let (_, _, alice_id) = get(&online, "/v1/identities/alice").await;
+    assert_eq!(alice_id["memberships"][0]["admin"], false);
+    // The organisation routes are not lookups: a mirror does not serve them.
+    let (st, _, body) = get(&mirror, "/v1/identities/bob/memberships").await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "not_served_by_a_mirror");
+    let (st, _, body) = get(&mirror, "/v1/orgs/acme/members").await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "not_served_by_a_mirror");
+}

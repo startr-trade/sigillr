@@ -33,7 +33,7 @@ use sigillr_telemetry::Metrics;
 use time::OffsetDateTime;
 
 pub use dump::IndexDump;
-pub use memberships::{MemberRef, MemberRow, MembersPage};
+pub use memberships::{MemberRef, MemberRow, MembersPage, member_since};
 pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.

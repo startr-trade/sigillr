@@ -572,6 +572,17 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
         "checked_at": pb_time(&k.checked_at),
         "cache_max_age": k.cache_max_age_seconds,
         "instance": k.instance,
+        "memberships": k.memberships.iter().map(pb_membership).collect::<Vec<_>>(),
+    })
+}
+
+/// A membership as the REST answer shows it (FEAT-046).
+fn pb_membership(m: &pb::Membership) -> Value {
+    serde_json::json!({
+        "org_user_id": m.org_user_id,
+        "org_pseudonym": m.org_pseudonym,
+        "since": pb_time(&m.since),
+        "admin": m.admin,
     })
 }
 
@@ -583,6 +594,7 @@ fn pb_identity_lookup(i: &pb::IdentityLookup) -> Value {
         "checked_at": pb_time(&i.checked_at),
         "cache_max_age": i.cache_max_age_seconds,
         "instance": i.instance,
+        "memberships": i.memberships.iter().map(pb_membership).collect::<Vec<_>>(),
     })
 }
 

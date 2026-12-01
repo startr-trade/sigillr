@@ -15,7 +15,9 @@ use sigillr_telemetry::{LookupKey, LookupResult};
 use time::OffsetDateTime;
 
 use crate::ApiState;
-use crate::answer::{CaStatus, IdentityLookup, KeyLookup, MatchedVia, MirrorFreshness, Problem};
+use crate::answer::{
+    CaStatus, IdentityLookup, KeyLookup, MatchedVia, Membership, MirrorFreshness, Problem,
+};
 use crate::ca::CaState;
 use crate::cache::max_age;
 use crate::fresh::fresh;
@@ -34,6 +36,18 @@ pub struct Answer<T> {
     commit: String,
     cache_max_age: u32,
     stale: bool,
+}
+
+impl<T> Answer<T> {
+    /// An online answer (no mirror block): `body`, read at `commit`, cacheable `n` seconds.
+    pub(crate) fn new(commit: String, n: u32, body: T) -> Answer<T> {
+        Answer {
+            body,
+            commit,
+            cache_max_age: n,
+            stale: false,
+        }
+    }
 }
 
 impl<T: Serialize> IntoResponse for Answer<T> {
@@ -146,13 +160,35 @@ async fn find_key(
     })
 }
 
+/// The memberships of `user` read at `commit`, the commit a lookup read its answer at; `None`
+/// when the source has moved on since (the caller asks both once more, FEAT-046).
+async fn memberships_at(
+    s: &ApiState,
+    user: &UserId,
+    commit: CommitId,
+) -> Result<Option<Vec<Membership>>, Problem> {
+    let (refs, at) = s.source.memberships_of(user).await?;
+    Ok((at == commit).then(|| refs.iter().map(Membership::from).collect()))
+}
+
 /// Looks up the key `fp` (any accepted form): the answer and its cache lifetime. Records one
 /// `lookup` when answered (found or not found), none for a 400 or 503. REST, gRPC and the
 /// public pages (FTR-019) share it, so a page cannot differ from its JSON answer.
 pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Problem> {
     let candidates = parse_key_query(fp).map_err(|_| Problem::invalid_fingerprint())?;
     fresh(s).await?;
-    let (answer, commit, via) = find_key(s, &candidates).await?;
+    let mut retried = false;
+    let (answer, commit, via, memberships) = loop {
+        let (answer, commit, via) = find_key(s, &candidates).await?;
+        let Some(user) = answer.as_ref().map(|a| a.identity.record.user_id.clone()) else {
+            break (answer, commit, via, Vec::new());
+        };
+        match memberships_at(s, &user, commit).await? {
+            Some(m) => break (answer, commit, via, m),
+            None if !retried => retried = true,
+            None => return Err(Problem::index_unavailable()),
+        }
+    };
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
@@ -171,6 +207,7 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
             let mut answer = KeyLookup::from_answer(&a, now, n, &inst);
             answer.matched_via = via;
             answer.mirror = mirror;
+            answer.memberships = memberships;
             if let Some(st) = ca_state(s, &a.key).await {
                 (answer.status, answer.ca_status, answer.ca_checked_at) =
                     CaStatus::apply(answer.status, st);
@@ -186,7 +223,18 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
 pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, u32), Problem> {
     let id = UserId::from_registry(&id.to_lowercase()).map_err(|_| Problem::invalid_user_id())?;
     fresh(s).await?;
-    let (answer, commit) = s.source.identity(&id).await?;
+    let mut retried = false;
+    let (answer, commit, memberships) = loop {
+        let (answer, commit) = s.source.identity(&id).await?;
+        if answer.is_none() {
+            break (answer, commit, Vec::new());
+        }
+        match memberships_at(s, &id, commit).await? {
+            Some(m) => break (answer, commit, m),
+            None if !retried => retried = true,
+            None => return Err(Problem::index_unavailable()),
+        }
+    };
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
@@ -203,6 +251,7 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
             s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
             let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);
             answer.mirror = mirror;
+            answer.memberships = memberships;
             for (wire, record) in answer.keys.iter_mut().zip(&a.keys) {
                 if let Some(st) = ca_state(s, record).await {
                     (wire.status, wire.ca_status, wire.ca_checked_at) =

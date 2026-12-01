@@ -7,9 +7,11 @@ use tonic::{Request, Response, Status};
 
 use crate::ApiState;
 use crate::answer::{
-    Identity, IdentityLookup, Issuer, Key, KeyLookup, MirrorFreshness, Problem, Revocation,
+    Identity, IdentityLookup, Issuer, Key, KeyLookup, Member, MembersPage, Membership, Memberships,
+    MirrorFreshness, Problem, Revocation,
 };
 use crate::lookup::{lookup_identity, lookup_key};
+use crate::orgs;
 
 /// The messages and service generated from `proto/sigillr/lookup/v1/lookup.proto`.
 #[allow(
@@ -51,6 +53,28 @@ impl pb::lookup_server::Lookup for GrpcLookup {
             .map_err(status)?;
         Ok(Response::new(identity_lookup(i)))
     }
+
+    async fn list_members(
+        &self,
+        req: Request<pb::ListMembersRequest>,
+    ) -> Result<Response<pb::MembersPage>, Status> {
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (page, _) = orgs::members(&self.state, &r.org, r.after.as_deref(), limit.as_deref())
+            .await
+            .map_err(status)?;
+        Ok(Response::new(members_page(page)))
+    }
+
+    async fn get_memberships(
+        &self,
+        req: Request<pb::GetMembershipsRequest>,
+    ) -> Result<Response<pb::Memberships>, Status> {
+        let (m, _) = orgs::memberships(&self.state, &req.get_ref().user_id)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(memberships(m)))
+    }
 }
 
 /// The gRPC routes, for [`crate::router`] to merge.
@@ -64,6 +88,7 @@ fn status(p: Problem) -> Status {
     let code = match p.status {
         400 => tonic::Code::InvalidArgument,
         404 => tonic::Code::NotFound,
+        409 => tonic::Code::FailedPrecondition,
         503 => tonic::Code::Unavailable,
         _ => tonic::Code::Internal,
     };
@@ -159,6 +184,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         cache_max_age_seconds: k.cache_max_age,
         instance: k.instance,
         mirror: k.mirror.map(mirror),
+        memberships: k.memberships.into_iter().map(membership).collect(),
     }
 }
 
@@ -171,6 +197,39 @@ fn identity_lookup(i: IdentityLookup) -> pb::IdentityLookup {
         cache_max_age_seconds: i.cache_max_age,
         instance: i.instance,
         mirror: i.mirror.map(mirror),
+        memberships: i.memberships.into_iter().map(membership).collect(),
+    }
+}
+
+fn membership(m: Membership) -> pb::Membership {
+    pb::Membership {
+        org_user_id: m.org_user_id,
+        org_pseudonym: m.org_pseudonym,
+        since: Some(ts(m.since)),
+        admin: m.admin,
+    }
+}
+
+fn member(m: Member) -> pb::Member {
+    pb::Member {
+        user_id: m.user_id,
+        since: Some(ts(m.since)),
+        admin: m.admin,
+    }
+}
+
+fn members_page(p: MembersPage) -> pb::MembersPage {
+    pb::MembersPage {
+        members: p.members.into_iter().map(member).collect(),
+        next: p.next,
+        registry_commit: p.registry_commit,
+    }
+}
+
+fn memberships(m: Memberships) -> pb::Memberships {
+    pb::Memberships {
+        memberships: m.memberships.into_iter().map(membership).collect(),
+        registry_commit: m.registry_commit,
     }
 }
 
