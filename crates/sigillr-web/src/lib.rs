@@ -26,6 +26,8 @@ pub mod auth;
 pub mod conn;
 pub mod csrf;
 pub mod host_guard;
+pub mod icons;
+pub mod identicon;
 pub mod pages;
 pub mod public;
 pub mod tls;

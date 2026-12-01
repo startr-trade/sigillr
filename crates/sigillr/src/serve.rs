@@ -550,7 +550,9 @@ pub async fn run(
         .merge(sigillr_web::public_page_routes(PublicState {
             api: api_state(service),
             origins: state.origins.clone(),
-        }));
+        }))
+        // FEAT-047: the generated icons, outside the pages' headers and the directory's limiter
+        .merge(sigillr_web::icons::router());
     let cert_host = sigillr_web::cert_host_routes(state.clone())
         .merge(sigillr_oidc::cert_host_routes(Arc::clone(&provider), state))
         .merge(crate::contract::contract_router());
