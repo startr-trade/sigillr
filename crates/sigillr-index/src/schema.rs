@@ -229,7 +229,6 @@ pub(crate) async fn build(
         return Err(e);
     }
 
-    let _pulse = progress.pulse(opts.pulse_every);
     if !opts.final_step_delay.is_zero() {
         tokio::time::sleep(opts.final_step_delay).await;
     }
