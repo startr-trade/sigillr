@@ -228,7 +228,6 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use sigillr_model::{By, Kind, OpSeq, Pseudonym};
-    use time::macros::datetime;
 
     use super::*;
 
@@ -239,7 +238,7 @@ mod tests {
             Kind::Person,
             Pseudonym::from_registry("Alice").unwrap(),
             vec![],
-            datetime!(2026-01-01 00:00 UTC),
+            OffsetDateTime::from_unix_timestamp(1_767_225_600).unwrap(),
         );
         identity.status = status;
         IdentityDir {
@@ -264,9 +263,9 @@ mod tests {
 
     #[test]
     fn pending_disable_only_while_disabling() {
-        let at = datetime!(2026-11-22 10:00 UTC);
+        let at = OffsetDateTime::from_unix_timestamp(1_795_341_600).unwrap();
         let req = DisableRequested {
-            effective_at: datetime!(2026-11-24 10:00 UTC),
+            effective_at: at + time::Duration::hours(48),
             notice: 2,
         };
         let ops = vec![op(1, DISABLE_REQUESTED, at, req.to_detail())];

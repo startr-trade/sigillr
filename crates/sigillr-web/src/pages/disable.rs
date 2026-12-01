@@ -213,7 +213,7 @@ pub async fn submit(
                 &st,
                 &who,
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Some("Type your user_id exactly as shown."),
+                Some("Type your User ID exactly as shown."),
                 f.notice_version.is_some(),
             )
             .await

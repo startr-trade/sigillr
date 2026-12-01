@@ -339,12 +339,24 @@
           "pseudonym",
           "proofing",
           "status",
-          "pending_recovery"
+          "pending_recovery",
+          "pending_disable"
         ],
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
+          },
+          "pending_disable": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingDisable",
+                "description": "The disable waiting for its deadline; null when none is pending. Until `effective_at`\nthe identity stays `disabling` and its keys stay valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_recovery": {
             "oneOf": [
@@ -744,6 +756,26 @@
           "primary",
           "subkey"
         ]
+      },
+      "PendingDisable": {
+        "type": "object",
+        "description": "A disable waiting for its deadline: when it was asked for and when it takes effect unless\nthe owner cancels it.",
+        "required": [
+          "requested_at",
+          "effective_at"
+        ],
+        "properties": {
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it takes effect unless cancelled."
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was requested."
+          }
+        }
       },
       "PendingRecovery": {
         "type": "object",

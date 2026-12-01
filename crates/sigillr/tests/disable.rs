@@ -342,7 +342,7 @@ async fn disable_requires_typed_user_id() {
     let head = server.head();
     let refused = request(&s1, "dana-30").await;
     assert_eq!(refused.status, 422, "{}", refused.body);
-    assert!(refused.body.contains("Type your user_id exactly as shown"));
+    assert!(refused.body.contains("Type your User ID exactly as shown"));
     assert_eq!(server.head(), head);
     // Case and surrounding spaces are the stored form's.
     assert_eq!(request(&s1, "%20DANA-3%20").await.status, 303);
@@ -630,6 +630,12 @@ async fn disable_completes_revokes_keys_and_deletes_private_data() {
     }
     assert_eq!(d.identity.status, IdentityStatus::Disabled);
     assert_eq!(d.identity.pseudonym, None);
+    // The grant's logout waits for delivery at most SIGILLR_DISABLE_LOGOUT_WAIT (60 s); then the
+    // next run purges, with no further commit.
+    let disabled_in = server.head();
+    server.clock.advance(Duration::seconds(61));
+    server.run_disable_completion().await.expect("run");
+    assert_eq!(server.head(), disabled_in);
     for (table, n) in private_rows(&server, &user).await {
         assert_eq!(n, 0, "{table} still holds rows of the disabled identity");
     }
@@ -785,7 +791,16 @@ async fn completion_resumes_after_crash_between_steps() {
         .expect("grants");
     assert_eq!(live.len(), 1, "the grant is still there");
 
-    // The next run picks it up from the intent row.
+    // The next run picks it up from the intent row: it queues the logout, and once the wait for
+    // its delivery (SIGILLR_DISABLE_LOGOUT_WAIT, 60 s) has passed, a run purges.
+    server.run_disable_completion().await.expect("run");
+    let row = intents
+        .get(&user)
+        .await
+        .expect("get")
+        .expect("waiting for the logout");
+    assert!(row.logout_enqueued_at.is_some());
+    server.clock.advance(Duration::seconds(61));
     server.run_disable_completion().await.expect("run");
     assert_eq!(server.head(), head, "no second commit");
     assert!(intents.get(&user).await.expect("get").is_none());
