@@ -2,10 +2,6 @@
 //! with the upstream gone (R-2), refuses everything else (R-4), follows the state file a sync
 //! writes, and refuses a head that went back.
 
-#[path = "support/forge.rs"]
-#[allow(
-    dead_code,
-    reason = "each test binary uses a part of the shared helpers"
 )]
 mod forge;
 
