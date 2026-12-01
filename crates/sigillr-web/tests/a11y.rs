@@ -1713,7 +1713,13 @@ fn layout_logo_follows_theme() {
         assert!(tag.contains(r#"alt="Sigillr""#), "{file}");
     }
     assert!(!LAYOUT.contains("bg-plate"));
-    assert!(LAYOUT.contains("logo-wide hidden lg:inline") && LAYOUT.contains("logo-narrow lg:hidden"));
+    let span_of = |file: &str| {
+        let at = LAYOUT.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        let open = LAYOUT[..at].rfind("<span").expect(file);
+        &LAYOUT[open..at]
+    };
+    assert!(span_of("sigillr-lockup-light.svg").contains("hidden lg:inline"));
+    assert!(span_of("sigillr-lockup-compact.svg").contains("lg:hidden"));
     let css = without_comments(INPUT);
     // the hook follows the system preference unless the switch says light, and the switch's dark
     assert!(css.contains(":root:not([data-theme=light]) .logo-on-light"));
