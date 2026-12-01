@@ -85,6 +85,9 @@ impl LookupSource for Untouched {
     async fn identity(&self, _: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem> {
         panic!("the resolver read the index before refusing the certificate")
     }
+    fn mirror(&self) -> Option<sigillr_api::answer::MirrorFreshness> {
+        None
+    }
 }
 
 /// The router over a temporary registry and a source that is never read, with `sigstore`.
