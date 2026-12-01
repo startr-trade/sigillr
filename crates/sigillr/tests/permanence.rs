@@ -313,3 +313,21 @@ async fn existing_identity_acknowledges_v2_once() {
     assert_eq!(ops.len(), 1, "{ops:?}");
     assert!(ops[0].contains("op: bind"), "{}", ops[0]);
 }
+
+/// FTR-022 R-11: `/signup` and `GET /notice/permanence` carry the binding-life line, the frozen
+/// text of `notices/binding/1.line.txt`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn signup_shows_binding_life_line() {
+    let server = TestServer::start().await;
+    let line = sigillr_account::notice::BINDING_LINE;
+    let page = server.client(Some("s1")).get("/signup").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(
+        page.body.contains("A key stays bound for about 13 months"),
+        "{}",
+        page.body
+    );
+    let notice = server.client(None).get_json("/notice/permanence").await;
+    assert_eq!(notice.json()["binding_line"], line, "{}", notice.body);
+}

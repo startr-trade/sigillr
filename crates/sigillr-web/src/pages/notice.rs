@@ -25,6 +25,8 @@ pub struct NoticeBody {
     text: &'static str,
     /// The one-line form.
     line: &'static str,
+    /// The binding-life line shown beside the notice (FTR-022).
+    binding_line: &'static str,
 }
 
 /// The notice named in a `notice_required` refusal.
@@ -70,6 +72,7 @@ pub async fn show() -> Json<NoticeBody> {
         sha256: notice::sha256_hex(&CURRENT),
         text: CURRENT.text,
         line: CURRENT.line,
+        binding_line: sigillr_account::notice::BINDING_LINE,
     })
 }
 
