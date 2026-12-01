@@ -1,7 +1,9 @@
-{#- FTR-020: the navigation between a logged-in person's pages, in the layout's nav block. -#}
-<nav aria-label="Your account" class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-<a class="text-seal underline" href="/me">Account</a>
-<a class="text-seal underline" href="/me/2fa">Two-factor</a>
-<a class="text-seal underline" href="/me/passkeys">Passkeys</a>
-<a class="text-seal underline" href="/me/signing-keys">Signing keys</a>
+{#- FTR-020: the navigation between a logged-in person's pages, in the layout's nav block. Needs `current`
+     (set with `{% let current = "…" %}` in the including template's nav block). -#}
+<nav aria-label="Your account" class="ui-nav">
+<a class="ui-nav-link"{% if current == "account" %} aria-current="page"{% endif %} href="/me">Account</a>
+<a class="ui-nav-link"{% if current == "two-factor" %} aria-current="page"{% endif %} href="/me/2fa">Two-factor</a>
+<a class="ui-nav-link"{% if current == "passkeys" %} aria-current="page"{% endif %} href="/me/passkeys">Passkeys</a>
+<a class="ui-nav-link"{% if current == "signing-keys" %} aria-current="page"{% endif %} href="/me/signing-keys">Signing keys</a>
+<a class="ui-nav-link"{% if current == "services" %} aria-current="page"{% endif %} href="/me/authorisations">Authorised services</a>
 </nav>

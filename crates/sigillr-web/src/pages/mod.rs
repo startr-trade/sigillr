@@ -15,6 +15,7 @@ use crate::conn::ConnInfo;
 
 pub mod authorisations;
 pub mod authorize;
+mod dashboard;
 pub mod end_session;
 pub mod home;
 pub mod keys;

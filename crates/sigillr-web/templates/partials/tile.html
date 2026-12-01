@@ -1,0 +1,8 @@
+{#- FTR-027: one "At a glance" tile on the account page. Needs `t` (a dashboard Tile) and `open_csrf`. The state is shown in words and by its icon, never by colour alone. -#}
+<li class="{{ t.state.tile() }}" data-tile="{{ t.id }}">
+<h3 class="ui-tile-title">{{ t.title }}</h3>
+<p class="ui-tile-state">{{ t.state.icon()|safe }}<span>{{ t.state.word() }}</span></p>
+<p class="ui-stat">{{ t.value }}</p>
+{% if !t.detail.is_empty() %}<p class="ui-tile-detail">{{ t.detail }}</p>{% endif %}
+{% if let Some((href, text)) = t.link() %}<p class="mt-auto pt-2"><a class="ui-link font-semibold" href="{{ href }}">{{ text }}</a></p>{% else if t.add_key() %}<form method="post" action="/me/keys/tickets" class="mt-auto pt-2"><input type="hidden" name="csrf" value="{{ open_csrf }}"><button type="submit" class="ui-btn-secondary ui-btn-sm">Add a key</button></form>{% endif %}
+</li>

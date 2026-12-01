@@ -1,14 +1,371 @@
 /* Input of `make css` (Tailwind standalone CLI v4). Every style is a utility class in the
-   templates (ADR-0026); this file adds only the brand theme. The output, assets/app.css, is
-   committed and embedded in the binary, so neither cargo nor `make ci` needs this tool.
-   Colours and fonts follow the brand assets in assets/brand/ (the Sigillr mark and lockups). */
+   templates (ADR-0026); this file declares the design tokens and the shared component classes
+   (`@utility ui-*`), built from the tokens only. The output, assets/app.css, is committed and
+   embedded in the binary, so neither cargo nor `make ci` needs this tool.
+   Colours follow the brand assets in assets/brand/ (the Sigillr mark and lockups). Every colour
+   is a token with a light value (here) and a dark value (the two dark blocks below, which set
+   the same tokens with the same values). The contrast of every pair is checked by tests/a11y.rs. */
 @import "tailwindcss" source(none);
 @source "../templates/**/*.html";
+@source "../src/ui.rs";
+@source "../src/public/view.rs";
 
 @theme {
-  --color-seal: #26317E;    /* lockup navy */
-  --color-saffron: #E8871E; /* lockup arrow */
-  --color-muted: #5F6480;   /* secondary text: 5.80:1 on white, 5.55:1 on #f9fafb (WCAG AA 4.5:1) */
-  --color-field: #6A7282;   /* control borders: 4.84:1 on white (WCAG 1.4.11 3:1) */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --color-*: initial;             /* only the tokens below exist: no default palette */
+  --color-canvas: #F6F7FB;        /* page background */
+  --color-surface: #FFFFFF;       /* header, cards, tiles, inputs */
+  --color-sunken: #EEF0F7;        /* table heads, code wells */
+  --color-line: #DCDFEC;          /* dividers, card edges (decorative) */
+  --color-field: #6A7086;         /* control borders */
+  --color-ink: #1C2033;           /* body text */
+  --color-heading: #141938;       /* headings, tile values */
+  --color-muted: #545A78;         /* secondary text, hints, tile titles */
+  --color-seal: #26317E;          /* links (lockup navy) */
+  --color-seal-hover: #1C2563;    /* link hover */
+  --color-on-seal: #FFFFFF;       /* text on seal */
+  --color-seal-tint: #E7E9F6;     /* neutral badges, pressed switch button */
+  --color-primary: #26317E;       /* primary button */
+  --color-primary-hover: #1C2563; /* primary hover */
+  --color-on-primary: #FFFFFF;    /* text on primary */
+  --color-saffron: #E8871E;       /* header rule (lockup arrow; decorative only) */
+  --color-focus: #26317E;         /* focus ring */
+  --color-plate: #FFFFFF;         /* plate behind the logo */
+  --color-ok: #1D6B3B;            /* state "in order" */
+  --color-ok-bg: #E9F5EE;
+  --color-ok-line: #5E9F77;
+  --color-warn: #8A4500;          /* state "due soon" */
+  --color-warn-bg: #FFF3E2;
+  --color-warn-line: #B87A2E;
+  --color-danger: #A3241C;        /* state "needs action", destructive buttons, errors */
+  --color-danger-bg: #FCEBEA;
+  --color-danger-line: #D9786F;
+
+  /* Noto Sans where installed, else the system sans; no font file is shipped or fetched. */
+  --font-sans: "Noto Sans", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Type scale: base 16 px, ratio 1.25. */
+  --text-sm: 0.875rem;            /* small */
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;              /* body */
+  --text-base--line-height: 1.6;
+  --text-xl: 1.25rem;             /* card title, tile value */
+  --text-xl--line-height: 1.4;
+  --text-2xl: 1.5rem;             /* section */
+  --text-2xl--line-height: 1.3;
+  --text-3xl: 2rem;               /* page title */
+  --text-3xl--line-height: 1.2;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme=light]) {
+      color-scheme: dark;
+      --color-canvas: #0F1117;
+      --color-surface: #171A24;
+      --color-sunken: #1E2230;
+      --color-line: #2C3145;
+      --color-field: #7C82A0;
+      --color-ink: #C9CDE4;
+      --color-heading: #EDEFF9;
+      --color-muted: #9DA3C2;
+      --color-seal: #AEB6E8;
+      --color-seal-hover: #C6CCF0;
+      --color-on-seal: #0F1117;
+      --color-seal-tint: #232842;
+      --color-primary: #AEB6E8;
+      --color-primary-hover: #C6CCF0;
+      --color-on-primary: #0F1117;
+      --color-saffron: #F49D1A;
+      --color-focus: #AEB6E8;
+      --color-plate: #FFFFFF;
+      --color-ok: #7DD39A;
+      --color-ok-bg: #11261A;
+      --color-ok-line: #3E8A5C;
+      --color-warn: #F4B860;
+      --color-warn-bg: #2A1F0C;
+      --color-warn-line: #A0742E;
+      --color-danger: #F2958C;
+      --color-danger-bg: #2E1513;
+      --color-danger-line: #B0574F;
+    }
+  }
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --color-canvas: #0F1117;
+    --color-surface: #171A24;
+    --color-sunken: #1E2230;
+    --color-line: #2C3145;
+    --color-field: #7C82A0;
+    --color-ink: #C9CDE4;
+    --color-heading: #EDEFF9;
+    --color-muted: #9DA3C2;
+    --color-seal: #AEB6E8;
+    --color-seal-hover: #C6CCF0;
+    --color-on-seal: #0F1117;
+    --color-seal-tint: #232842;
+    --color-primary: #AEB6E8;
+    --color-primary-hover: #C6CCF0;
+    --color-on-primary: #0F1117;
+    --color-saffron: #F49D1A;
+    --color-focus: #AEB6E8;
+    --color-plate: #FFFFFF;
+    --color-ok: #7DD39A;
+    --color-ok-bg: #11261A;
+    --color-ok-line: #3E8A5C;
+    --color-warn: #F4B860;
+    --color-warn-bg: #2A1F0C;
+    --color-warn-line: #A0742E;
+    --color-danger: #F2958C;
+    --color-danger-bg: #2E1513;
+    --color-danger-line: #B0574F;
+  }
+
+  html {
+    line-height: 1.6;
+  }
+  h1, h2, h3, h4 {
+    font-weight: 700;
+  }
+  code, kbd, samp, pre {
+    font-size: 0.9375em;
+  }
+  /* One focus indicator for every focusable element; no page removes it. */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Components (the catalogue of the web component document). Each is one class in the markup. */
+
+/* What every button, badge and alert of a kind shares, written once; each `ui-btn-*`,
+   `ui-badge-*` and `ui-alert-*` utility below adds its colours. */
+@layer components {
+  [class*="ui-btn-"] {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-semibold no-underline;
+    @apply motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  [class*="ui-badge-"] {
+    @apply inline-flex items-center gap-1 rounded-full px-2 text-sm font-semibold;
+    & svg {
+      width: 1rem;
+      height: 1rem;
+    }
+  }
+  [class*="ui-alert-"] {
+    @apply flex gap-3 rounded-xl border p-4;
+    & > svg {
+      flex-shrink: 0;
+    }
+  }
+}
+
+@utility ui-page {
+  @apply mx-auto w-full max-w-3xl px-4 py-8;
+}
+@utility ui-page-wide {
+  @apply mx-auto w-full max-w-5xl px-4 py-8;
+}
+@utility ui-h1 {
+  @apply text-3xl font-bold text-heading;
+}
+@utility ui-h2 {
+  @apply text-2xl font-bold text-heading;
+}
+@utility ui-h3 {
+  @apply text-xl font-bold text-heading;
+}
+@utility ui-eyebrow {
+  @apply text-xs font-bold tracking-wider text-muted uppercase;
+}
+@utility ui-lede {
+  @apply mt-2 max-w-prose text-ink;
+}
+
+@utility ui-btn-primary {
+  @apply bg-primary text-on-primary hover:bg-primary-hover;
+}
+@utility ui-btn-secondary {
+  @apply border border-field bg-surface text-seal hover:bg-seal-tint;
+}
+@utility ui-btn-danger {
+  @apply border border-danger bg-surface text-danger hover:bg-danger-bg;
+}
+@utility ui-btn-sm {
+  @apply min-h-8 px-3 text-sm;
+}
+
+@utility ui-link {
+  @apply text-seal underline underline-offset-2 hover:text-seal-hover;
+}
+@utility ui-nav {
+  @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
+}
+@utility ui-nav-link {
+  @apply border-b-2 border-transparent py-1 text-seal no-underline;
+  @apply aria-[current=page]:border-seal aria-[current=page]:font-bold;
+}
+@utility ui-skip {
+  @apply sr-only text-seal;
+  &:focus {
+    position: absolute;
+    width: auto;
+    height: auto;
+    margin: 0.5rem;
+    padding: 0.5rem 1rem;
+    clip-path: none;
+    white-space: normal;
+    border-radius: 0.5rem;
+    background-color: var(--color-surface);
+  }
+}
+
+@utility ui-card {
+  @apply rounded-xl border border-line bg-surface p-4;
+}
+@utility ui-list {
+  @apply divide-y divide-line rounded-xl border border-line bg-surface;
+}
+@utility ui-list-item {
+  @apply px-4 py-3;
+}
+
+@utility ui-tiles {
+  @apply grid gap-4 sm:grid-cols-2 lg:grid-cols-3;
+}
+@utility ui-tile {
+  @apply flex flex-col gap-1 rounded-xl border-x border-t-4 border-b p-4;
+}
+@utility ui-tile-ok {
+  @apply bg-surface;
+  border-color: var(--color-line);
+  border-top-color: var(--color-ok-line);
+  & .ui-tile-state {
+    color: var(--color-ok);
+  }
+}
+@utility ui-tile-warn {
+  @apply bg-warn-bg;
+  border-color: var(--color-line);
+  border-top-color: var(--color-warn-line);
+  & .ui-tile-state {
+    color: var(--color-warn);
+  }
+}
+@utility ui-tile-danger {
+  @apply bg-danger-bg;
+  border-color: var(--color-line);
+  border-top-color: var(--color-danger-line);
+  & .ui-tile-state {
+    color: var(--color-danger);
+  }
+}
+@utility ui-tile-none {
+  @apply bg-surface;
+  border-color: var(--color-line);
+  & .ui-tile-state {
+    color: var(--color-muted);
+  }
+}
+@utility ui-tile-title {
+  @apply text-sm font-semibold text-muted;
+}
+@utility ui-tile-state {
+  @apply flex items-center gap-2 text-sm font-bold;
+  & svg {
+    flex-shrink: 0;
+  }
+}
+@utility ui-stat {
+  @apply text-xl font-bold text-heading;
+}
+@utility ui-tile-detail {
+  @apply text-sm text-ink;
+}
+
+@utility ui-badge-ok {
+  @apply bg-ok-bg text-ok;
+}
+@utility ui-badge-warn {
+  @apply bg-warn-bg text-warn;
+}
+@utility ui-badge-danger {
+  @apply bg-danger-bg text-danger;
+}
+@utility ui-badge-neutral {
+  @apply bg-seal-tint text-seal;
+}
+
+@utility ui-alert-ok {
+  @apply border-ok-line bg-ok-bg text-ink;
+  & > svg {
+    color: var(--color-ok);
+  }
+}
+@utility ui-alert-warn {
+  @apply border-warn-line bg-warn-bg text-ink;
+  & > svg {
+    color: var(--color-warn);
+  }
+}
+@utility ui-alert-danger {
+  @apply border-danger-line bg-danger-bg text-ink;
+  & > svg {
+    color: var(--color-danger);
+  }
+}
+@utility ui-alert-info {
+  @apply border-line bg-seal-tint text-ink;
+  & > svg {
+    color: var(--color-seal);
+  }
+}
+
+@utility ui-field {
+  @apply space-y-1;
+}
+@utility ui-label {
+  @apply block font-semibold text-heading;
+}
+@utility ui-hint {
+  @apply text-sm text-muted;
+}
+@utility ui-control {
+  @apply block min-h-10 w-full max-w-sm rounded-lg border border-field bg-surface px-3 text-ink;
+  @apply aria-[invalid=true]:border-2 aria-[invalid=true]:border-danger;
+}
+@utility ui-check {
+  @apply flex min-h-11 items-center gap-3 [&_input]:size-5 [&_input]:shrink-0 [&_input]:accent-primary;
+}
+
+@utility ui-table-wrap {
+  @apply overflow-x-auto rounded-xl border border-line bg-surface;
+}
+@utility ui-table {
+  @apply w-full text-left text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:bg-sunken [&_th]:px-3 [&_th]:py-2;
+  & tbody > tr + tr {
+    border-top: 1px solid var(--color-line);
+  }
+}
+
+@utility ui-empty {
+  @apply flex flex-col items-center gap-3 rounded-xl border border-dashed border-line bg-surface p-8 text-center;
+}
+@utility ui-footer {
+  @apply border-t border-line bg-surface text-sm text-muted;
+}
+@utility ui-theme-switch {
+  @apply inline-flex overflow-hidden rounded-lg border border-field text-sm;
+  @apply [&_button]:min-h-8 [&_button]:px-3 [&_button]:text-ink;
+  @apply [&_button[aria-pressed=true]]:bg-seal-tint [&_button[aria-pressed=true]]:font-bold;
 }
