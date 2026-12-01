@@ -17,7 +17,7 @@ use sigillr_api::grpc::pb::lookup_client::LookupClient;
 use sigillr_api::ratelimit::{Class, Limit, RateLimitConfig, RateLimiter, SystemMonotonic};
 use sigillr_api::{ApiState, router};
 use sigillr_index::{Index, IndexConfig};
-use sigillr_model::{Kind, Pseudonym, UserId};
+use sigillr_model::{FixedClock, Kind, Pseudonym, UserId};
 use sigillr_store::Register;
 use sigillr_telemetry::Metrics;
 use sigillr_testkit::TempRegistry;
@@ -301,6 +301,33 @@ async fn grpc_directory_matches_rest() {
         .await
         .expect_err("bad_limit");
     assert_eq!(code_of(&e), "bad_limit");
+
+    // A mirror has no index: the routes and the rpcs are not served there.
+    let mirror = router(ApiState::new(
+        Arc::new(sigillr_api::SnapshotSource::for_tests(
+            reg.reader().clone(),
+            FixedClock::new(now()),
+            "https://upstream.example/registry.git",
+            now(),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    for uri in [
+        "/v1/directory/tags",
+        "/v1/directory/tags/rust",
+        "/v1/directory/search?q=al",
+    ] {
+        let (st, body) = get(&mirror, uri).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(body["code"], "not_served_by_a_mirror");
+    }
+    let e = LookupClient::new(mirror)
+        .list_tags(pb::ListTagsRequest { limit: None })
+        .await
+        .expect_err("mirror");
+    assert_eq!(e.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(code_of(&e), "not_served_by_a_mirror");
 
     // The rpcs count against the directory's limit: two allowed, the third refused.
     let limited = router(state.with_limiter(directory_limiter(2)));
