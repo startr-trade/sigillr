@@ -54,7 +54,9 @@ pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
-pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use register::{
+    RegisteredIdentity, SignUp, SignUpError, SignUpProfile, new_key, register, register_with,
+};
 pub use renew::{RenewError, RenewRequest, Renewed, renew};
 pub use renewal::{NewFactors, RenewalConfig, RenewalError};
 pub use second_factor::SecondFactorConfig;

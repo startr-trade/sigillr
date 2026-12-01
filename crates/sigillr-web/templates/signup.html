@@ -23,6 +23,16 @@
 <label for="pseudonym" class="ui-label">Pseudonym <span class="font-normal text-muted">(optional)</span></label>
 <input id="pseudonym" name="pseudonym" value="{{ pseudonym }}" autocomplete="off" class="ui-control">
 </div>
+<fieldset class="ui-field" data-kind>
+<legend class="ui-label">Kind of identity</legend>
+<label class="ui-check"><input type="radio" name="kind" value="person"{% if !organisation %} checked{% endif %}> A person</label>
+<label class="ui-check"><input type="radio" name="kind" value="organisation"{% if organisation %} checked{% endif %}> An organisation</label>
+</fieldset>
+<div class="ui-field">
+<label for="org_code" class="ui-label">Invite code <span class="font-normal text-muted">(organisations only)</span></label>
+<input id="org_code" name="org_code" value="{{ org_code }}" autocomplete="off" spellcheck="false" class="ui-control font-mono" aria-describedby="org-code-hint">
+<p id="org-code-hint" class="ui-hint">Needed to register an organisation; ask an existing identity for one.</p>
+</div>
 {% include "partials/permanence_notice.html" %}
 <button type="submit" class="ui-btn-primary">Register</button>
 </form>

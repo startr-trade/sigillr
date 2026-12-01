@@ -16,6 +16,7 @@ use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, Refusal};
 use crate::moderation::{self, ModerationDeps};
 use crate::notice::{self, NoticeAck, NoticeRequired};
+use crate::orgs::{self, OrgCode, OrgCodeRefusal};
 use crate::publish::{PublishError, publish_new_with};
 
 /// The sign-up form: what the person types.
@@ -27,6 +28,16 @@ pub struct SignUp {
     pub pseudonym: Option<String>,
     /// The permanence notice acknowledgement the form sent back (FEAT-037).
     pub notice: Option<NoticeAck>,
+}
+
+/// What else a sign-up says: the kind of identity and, for an organisation, the invite code it
+/// registers with (FEAT-046). The default registers a person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignUpProfile {
+    /// Person (the default) or organisation.
+    pub kind: Kind,
+    /// The invite code typed, for an organisation; a person's sign-up ignores it.
+    pub org_code: Option<String>,
 }
 
 /// A registered identity.
@@ -62,6 +73,10 @@ pub enum SignUpError {
     /// The registry could not be written; nothing was committed.
     #[error("the registry could not be written: {0}")]
     Store(StoreError),
+    /// An organisation's invite code is missing, not valid, or cannot be checked (FEAT-046);
+    /// nothing was stored or committed.
+    #[error("the organisation's invite code was refused")]
+    OrgCode(OrgCodeRefusal),
 }
 
 /// The registry's `NewKey` for a presented certificate: an X.509 login key with the
@@ -154,6 +169,18 @@ pub async fn register(
     cert: CheckedCert,
     form: SignUp,
 ) -> Result<RegisteredIdentity, SignUpError> {
+    register_with(deps, cert, form, SignUpProfile::default()).await
+}
+
+/// [`register`] for the kind `profile` names. An organisation needs an invite code issued by an
+/// active identity (FEAT-046): it is taken after the names, the key and the notice are checked
+/// and before anything is stored, and released again if the registration then fails.
+pub async fn register_with(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+    profile: SignUpProfile,
+) -> Result<RegisteredIdentity, SignUpError> {
     let mut allow = Allow::default();
     let user_id = match names::check_user_id(&form.user_id) {
         Ok(u) => u,
@@ -178,10 +205,8 @@ pub async fn register(
         }),
         _ => None,
     };
-    let key = new_key(&cert.cert);
-    let fingerprint = key.fingerprint;
-    let issuer_kind = issuer_kind(&key.issuer);
-    match deps.index.key(&key.fingerprint).await {
+    let fingerprint = new_key(&cert.cert).fingerprint;
+    match deps.index.key(&fingerprint).await {
         Ok((Some(answer), _)) => {
             return Err(SignUpError::AlreadyBound {
                 user_id: answer.identity.record.user_id,
@@ -196,6 +221,63 @@ pub async fn register(
     // The acknowledgement is checked before anything is stored or committed (FEAT-037);
     // `publish_new` checks it again at the commit.
     notice::require(None, form.notice.as_ref()).map_err(SignUpError::NoticeRequired)?;
+    // An organisation spends its invite code before anything is stored; on any later error
+    // the code is released so the person can retry.
+    let code = match profile.kind {
+        Kind::Organisation => {
+            let typed = profile.org_code.as_deref().map(str::trim).unwrap_or("");
+            if typed.is_empty() {
+                return Err(SignUpError::OrgCode(OrgCodeRefusal::Required));
+            }
+            let code =
+                OrgCode::parse(typed).ok_or(SignUpError::OrgCode(OrgCodeRefusal::Invalid))?;
+            let issuer = orgs::take_code(deps, &code, &user_id)
+                .await
+                .map_err(SignUpError::OrgCode)?;
+            Some((code, issuer))
+        }
+        Kind::Person => None,
+    };
+    let result = commit_sign_up(deps, &cert, &form, &user_id, pseudonym, allow, profile.kind);
+    let committed = match result.await {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some((code, _)) = &code {
+                orgs::release_code(deps, code).await;
+            }
+            return Err(e);
+        }
+    };
+    if let Some((_, issuer)) = code {
+        deps.audit.emit(AuditEvent {
+            kind: orgs::ORG_CODE_USED,
+            at: deps.clock.now(),
+            actor: Actor::User(user_id.clone()),
+            subjects: vec![
+                Subject::User(user_id.clone()),
+                Subject::Other("issuer", issuer.as_str().to_owned()),
+            ],
+            correlation_id: None,
+        });
+    }
+    Ok(committed)
+}
+
+/// The rest of a sign-up once every check passed: the revocation inputs of a CA-issued key, the
+/// registration commit and its audit events.
+async fn commit_sign_up(
+    deps: &AccountDeps,
+    cert: &CheckedCert,
+    form: &SignUp,
+    user_id: &UserId,
+    pseudonym: Option<sigillr_model::Pseudonym>,
+    allow: Allow,
+    kind: Kind,
+) -> Result<RegisteredIdentity, SignUpError> {
+    let user_id = user_id.clone();
+    let key = new_key(&cert.cert);
+    let fingerprint = key.fingerprint;
+    let issuer_kind = issuer_kind(&key.issuer);
     // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
     // addresses) in the private store only; the key file names just the issuer's DN. It is
     // stored before the commit, so a bound CA-issued key always has its inputs: if the write
@@ -210,7 +292,7 @@ pub async fn register(
     }
     let req = Register {
         user_id: user_id.clone(),
-        kind: Kind::Person,
+        kind,
         pseudonym,
         tags: Vec::new(),
         key,
@@ -229,7 +311,7 @@ pub async fn register(
             PublishError::Store(other) => SignUpError::Store(other),
         })?;
     // An allowance an upheld appeal granted is spent once the commit stands (FEAT-048).
-    spend_allowances(deps, &form, &used).await;
+    spend_allowances(deps, form, &used).await;
     // The audit gate refused the sign-up before this point if the sink did not accept (FTR-001).
     // The events carry the user_id, the fingerprint, the issuer's kind and the commit, and
     // nothing of the certificate's subject or alternative names (B-078).
