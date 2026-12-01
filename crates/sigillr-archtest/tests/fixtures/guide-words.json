@@ -10,8 +10,8 @@
   "pages": {
     "README.md": {
       "words": 479,
-      "allowance": 150,
-      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3)"
+      "allowance": 168,
+      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3); FEAT-039: the place-name list's licence line (18)"
     },
     "auditing.md": {
       "words": 901,

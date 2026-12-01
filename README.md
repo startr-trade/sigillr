@@ -99,4 +99,4 @@ Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](L
 
 The public root bundle in `crates/sigillr-pki/public-roots/` is CCADB data under CDLA-Permissive-2.0; its licence text ships beside it. No crate carries that licence.
 
-The place-name list `crates/sigillr-account/data/places.txt` is derived from GeoNames (`cities15000`, downloaded 2026-12-01) under CC BY 4.0; its attribution, `PLACES-NOTICE.txt`, ships beside it. No crate carries that licence.
+The place-name list in `crates/sigillr-account/data/` is GeoNames data under CC BY 4.0; its attribution, `PLACES-NOTICE.txt`, ships beside it.
