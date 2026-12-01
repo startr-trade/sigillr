@@ -611,7 +611,7 @@ impl Metrics {
     }
 
     /// A full index build is running: `done` identities written of `total`. Both gauges are
-    /// replaced; a finished build records `(0, 0)`.
+    /// replaced; the last values stay after the build ends.
     pub fn index_build_progress(&self, done: u64, total: u64) {
         if let Some(i) = &self.inner {
             i.build_done.record(done, &[]);
