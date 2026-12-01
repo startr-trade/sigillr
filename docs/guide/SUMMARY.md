@@ -34,6 +34,7 @@
 - [Running an instance](running.md)
 - [Sizing and capacity](sizing.md)
 - [Configuration](configuration.md)
+- [Sigstore](sigstore.md)
 - [Auditing](auditing.md)
 - [Backup and restore](backup-and-restore.md)
 - [The observability check](observability-check.md)

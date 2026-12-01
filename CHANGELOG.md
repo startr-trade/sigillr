@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Sigstore signatures made with a sigillr login resolve to the identity that made them: `POST /v1/sigstore/resolve` (and gRPC `ResolveSigstore`) takes a Fulcio signing certificate, checks its chain to the roots in `SIGILLR_SIGSTORE_ROOTS` at its issue time, its issuer and its `username` name, and answers the identity and its status; a guide page shows a Fulcio operator how to add sigillr as an issuer (FEAT-043).
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

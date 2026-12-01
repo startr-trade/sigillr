@@ -27,7 +27,7 @@ const HOST: &str = "sigillr.provr.dev";
 
 /// The pages that may name the host (paths under `docs/guide`, and the README). The landing page
 /// names it only through the snippet's include.
-const HOST_PAGES: [&str; 7] = [
+const HOST_PAGES: [&str; 8] = [
     "client-library.md",
     "instance-document.md",
     "oidc.md",
@@ -36,6 +36,8 @@ const HOST_PAGES: [&str; 7] = [
     // DOC-006's page names the instance in its copyable README paragraph and its sync commands.
     "use-sigillr-in-your-project.md",
     "README.md",
+    // FEAT-043's page shows the public instance's Fulcio entry and cosign commands.
+    "sigstore.md",
 ];
 
 /// The roadmap line, the one Status line that may speak of plans.
