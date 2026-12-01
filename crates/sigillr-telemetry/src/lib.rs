@@ -16,6 +16,7 @@ pub use labels::{
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::REGISTRY_PACK_OBJECTS;
+pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
 pub use progress::{PULSE_MAX, Progress, ProgressSnapshot, Pulse, StartPhase};
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{

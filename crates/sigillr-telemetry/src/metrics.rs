@@ -35,6 +35,12 @@ pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
 /// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_seconds`).
 pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success";
+/// `sigillr.index.build.identities_done` (`sigillr_index_build_identities_done`), FTR-024: the
+/// identities the running full index build has written.
+pub const INDEX_BUILD_DONE: &str = "sigillr.index.build.identities_done";
+/// `sigillr.index.build.identities_total` (`sigillr_index_build_identities_total`), FTR-024: the
+/// identities the running full index build will write.
+pub const INDEX_BUILD_TOTAL: &str = "sigillr.index.build.identities_total";
 /// `sigillr.revocation.checks` (`sigillr_revocation_checks_total`).
 pub const REVOCATION_CHECKS: &str = "sigillr.revocation.checks";
 /// `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`).
@@ -174,6 +180,8 @@ struct Instruments {
     lookups: Counter<u64>,
     rebuild_duration: Gauge<f64>,
     rebuild_last_success: Gauge<f64>,
+    build_done: Gauge<u64>,
+    build_total: Gauge<u64>,
     logout_deliveries: Counter<u64>,
     introspection: Counter<u64>,
     token_revocations: Counter<u64>,
@@ -318,6 +326,16 @@ impl Metrics {
                 .f64_gauge(INDEX_REBUILD_LAST_SUCCESS)
                 .with_unit("s")
                 .with_description("Unix time the last index rebuild finished")
+                .build(),
+            build_done: meter
+                .u64_gauge(INDEX_BUILD_DONE)
+                .with_unit("{identity}")
+                .with_description("Identities the running full index build has written")
+                .build(),
+            build_total: meter
+                .u64_gauge(INDEX_BUILD_TOTAL)
+                .with_unit("{identity}")
+                .with_description("Identities the running full index build will write")
                 .build(),
             logout_deliveries: meter
                 .u64_counter(LOGOUT_DELIVERIES)
@@ -530,6 +548,8 @@ impl Metrics {
         }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
+        i.build_done.record(0, &[]);
+        i.build_total.record(0, &[]);
         i.audit_spool_bytes.record(0.0, &[]);
         i.audit_oldest_age.record(0.0, &[]);
         i.registry_verified.record(1, &[]);
@@ -587,6 +607,15 @@ impl Metrics {
                 .map_or(0.0, |d| d.as_secs_f64());
             i.rebuild_duration.record(took.as_secs_f64(), &[]);
             i.rebuild_last_success.record(at, &[]);
+        }
+    }
+
+    /// A full index build is running: `done` identities written of `total`. Both gauges are
+    /// replaced; a finished build records `(0, 0)`.
+    pub fn index_build_progress(&self, done: u64, total: u64) {
+        if let Some(i) = &self.inner {
+            i.build_done.record(done, &[]);
+            i.build_total.record(total, &[]);
         }
     }
 
@@ -1242,6 +1271,24 @@ mod tests {
         let rm = last(&provider, &exporter);
         assert_eq!(gauge(&rm, INDEX_REBUILD_DURATION), 0.25);
         assert_eq!(gauge(&rm, INDEX_REBUILD_LAST_SUCCESS), 1_800_000_060.0);
+    }
+
+    /// FTR-024 R-5. The build gauges exist from the first export at zero, and the recorder
+    /// replaces both.
+    #[test]
+    fn index_build_progress_gauges_report_and_replace() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 0);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_TOTAL), 0);
+        m.index_build_progress(250, 1000);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 250);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_TOTAL), 1000);
+        m.index_build_progress(0, 0);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 0);
     }
 
     /// DEF-007: the three registry gauges exist from the first export (verified 1, the rehash
