@@ -593,6 +593,7 @@ async fn index_nip05_only_while_enabled() {
     reg.register(req, now()).expect("register");
 
     // Sets the identity's flag, key and status in one commit, then brings the index to it.
+    let ix = &ix;
     let set = |on: bool, key: Option<&str>, status: IdentityStatus| {
         let key = key.map(str::to_owned);
         let alice = alice.clone();
