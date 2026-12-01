@@ -767,3 +767,28 @@ mod tests {
         assert_eq!(StatusClass::of(503).as_str(), "5xx");
     }
 }
+
+/// How a NIP-05 name request ended (FEAT-044); `result` on `sigillr_nip05_requests_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nip05Result {
+    /// The name was answered with its key.
+    Hit,
+    /// The answer named no one (unknown, off, unusable or a bad query).
+    Empty,
+    /// No answer: the index could not answer or the instance does not serve names (503, 409).
+    Unavailable,
+}
+
+impl Nip05Result {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Hit, Self::Empty, Self::Unavailable];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hit => "hit",
+            Self::Empty => "empty",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}

@@ -274,6 +274,12 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "sum",
         ),
+        // FEAT-044: primed at start
+        (
+            sigillr_telemetry::NIP05_REQUESTS.to_owned(),
+            "{request}".to_owned(),
+            "sum",
+        ),
         // DEF-027
         (
             REGISTRY_COMMIT_DURATION.to_owned(),

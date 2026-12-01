@@ -2,8 +2,8 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "1ce7e8b",
   "guide_total": 31661,
-  "guide_growth_max": 1292,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-042 adds 304 for did:web document: what it lists and the routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22)",
+  "guide_growth_max": 1305,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-042 adds 304 for did:web document: what it lists and the routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FEAT-044 adds 13 for NIP-05 name: the section and the metric line (configuration.md 13)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
@@ -35,8 +35,8 @@
     },
     "configuration.md": {
       "words": 3315,
-      "allowance": 40,
-      "reason": "stale notes corrected or removed only; FEAT-042 adds 40: did:web document: what it lists and the routes in the verifier contract (its two metrics)"
+      "allowance": 53,
+      "reason": "stale notes corrected or removed only; FEAT-042 adds 40: did:web document: what it lists and the routes in the verifier contract (its two metrics); FEAT-044 adds 13: NIP-05 name: the section and the metric line (its metric)"
     },
     "contributing.md": {
       "words": 209,

@@ -10,8 +10,8 @@ mod metrics;
 pub use labels::CommitResult;
 pub use labels::{
     CheckResult, CheckSource, DidKeyKind, DidOutcome, HoldEvent, KeyBindOutcome, KmsOperation,
-    LogoutResult, LookupKey, LookupResult, RateClass, RecoveryResult, RegistrationOutcome,
-    RevokedBy, SigningKeyKind, TokenKind,
+    LogoutResult, LookupKey, LookupResult, Nip05Result, RateClass, RecoveryResult,
+    RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
@@ -27,7 +27,7 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
-pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS};
+pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS, NIP05_REQUESTS};
 pub use metrics::{
     REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION, REGISTRY_COMMIT_SYNC_BOUNDARIES,
     REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES, REGISTRY_LOOSE_OBJECTS,
