@@ -760,7 +760,7 @@ async fn index_projects_parked_and_binding_columns() {
     );
     assert_eq!(
         ix.park_candidates(far, 1).await.expect("candidates"),
-        [bob.clone()]
+        std::slice::from_ref(&bob)
     );
     assert!(
         ix.park_candidates(now(), 10)

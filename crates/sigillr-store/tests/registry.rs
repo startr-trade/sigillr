@@ -837,7 +837,7 @@ fn tombstone(e: &sigillr_store::Edit<'_>, now: OffsetDateTime) -> sigillr_model:
 /// `Some`, so a reader that does not know `parked.yaml` sees no identity there.
 #[test]
 fn parked_dir_reads_as_no_identity() {
-    let mut tr = TempRegistry::new();
+    let tr = TempRegistry::new();
     let reg = tr.registry();
     reg.register(register_request(1, NOW), NOW).unwrap();
     reg.register(register_request(2, NOW), NOW).unwrap();
@@ -859,7 +859,7 @@ fn parked_dir_reads_as_no_identity() {
 /// FTR-022: the lifecycle policy is committed once; a second write is `None`.
 #[test]
 fn lifecycle_policy_is_written_once() {
-    let mut tr = TempRegistry::new();
+    let tr = TempRegistry::new();
     let p = sigillr_model::LifecyclePolicy {
         legacy_binding_until: NOW + time::Duration::days(395),
         binding_life_days: 395,

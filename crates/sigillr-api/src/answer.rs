@@ -1074,90 +1074,6 @@ impl IdentityLookup {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// FTR-013 R-1: revoked, then expired, then suspended, then not yet valid, then active; a
-    /// stale held answer reports `unknown` while the key stays `suspended`.
-    #[test]
-    fn suspended_status_wins_over_not_yet_valid() {
-        assert_eq!(
-            KeyStatus::NotYetValid.with_suspension(true),
-            KeyStatus::Suspended
-        );
-        assert_eq!(
-            KeyStatus::Active.with_suspension(true),
-            KeyStatus::Suspended
-        );
-        assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
-        assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
-        assert_eq!(KeyStatus::Lapsed.with_suspension(true), KeyStatus::Lapsed);
-        assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
-        assert_eq!(
-            KeyStatus::NotYetValid.with_suspension(false),
-            KeyStatus::NotYetValid
-        );
-
-        let held = CaState {
-            verdict: CaVerdict::Held,
-            suspended: true,
-        };
-        assert_eq!(
-            CaStatus::apply(KeyStatus::Active, held),
-            (KeyStatus::Suspended, Some(CaStatus::Held), None)
-        );
-        let stale = CaState {
-            verdict: CaVerdict::Unknown,
-            suspended: true,
-        };
-        assert_eq!(
-            CaStatus::apply(KeyStatus::Active, stale),
-            (KeyStatus::Suspended, Some(CaStatus::Unknown), None)
-        );
-        let at = OffsetDateTime::UNIX_EPOCH;
-        let lifted = CaState {
-            verdict: CaVerdict::Good { checked_at: at },
-            suspended: false,
-        };
-        assert_eq!(
-            CaStatus::apply(KeyStatus::Active, lifted),
-            (KeyStatus::Active, Some(CaStatus::Good), Some(at))
-        );
-        assert_eq!(
-            serde_json::to_value(KeyStatus::Suspended).unwrap(),
-            "suspended"
-        );
-        assert_eq!(serde_json::to_value(CaStatus::Held).unwrap(), "held");
-    }
-
-    #[test]
-    fn recovery_factor_passkey_serialises() {
-        assert_eq!(
-            serde_json::to_value(RecoveryFactor::Passkey).unwrap(),
-            serde_json::json!("passkey")
-        );
-        let back: RecoveryFactor = serde_json::from_value(serde_json::json!("passkey")).unwrap();
-        assert_eq!(back, RecoveryFactor::Passkey);
-        for (f, w) in [
-            (RecoveryFactor::Totp, "totp"),
-            (RecoveryFactor::RecoveryCode, "recovery_code"),
-        ] {
-            assert_eq!(serde_json::to_value(f).unwrap(), serde_json::json!(w));
-        }
-        // An index record with the word reads as a pending recovery.
-        let p = super::PendingRecovery::from_index(&serde_json::json!({
-            "recovery_id": "0123456789ABCDEFGHJKMNPQRS",
-            "new_key": "sha256:00",
-            "authorised_by": "passkey",
-            "requested_at": "2026-11-29T00:00:00Z",
-            "effective_after": "2026-12-01T00:00:00Z",
-        }))
-        .expect("reads");
-        assert_eq!(p.authorised_by, RecoveryFactor::Passkey);
-    }
-}
-
 impl KeyLookup {
     /// The answer for a key `k` with `identity`, built the way [`KeyLookup::from_answer`] builds
     /// one.
@@ -1274,5 +1190,89 @@ impl IdentityLookup {
             mirror: None,
             memberships: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FTR-013 R-1: revoked, then expired, then suspended, then not yet valid, then active; a
+    /// stale held answer reports `unknown` while the key stays `suspended`.
+    #[test]
+    fn suspended_status_wins_over_not_yet_valid() {
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(
+            KeyStatus::Active.with_suspension(true),
+            KeyStatus::Suspended
+        );
+        assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
+        assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
+        assert_eq!(KeyStatus::Lapsed.with_suspension(true), KeyStatus::Lapsed);
+        assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
+        assert_eq!(
+            KeyStatus::NotYetValid.with_suspension(false),
+            KeyStatus::NotYetValid
+        );
+
+        let held = CaState {
+            verdict: CaVerdict::Held,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, held),
+            (KeyStatus::Suspended, Some(CaStatus::Held), None)
+        );
+        let stale = CaState {
+            verdict: CaVerdict::Unknown,
+            suspended: true,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, stale),
+            (KeyStatus::Suspended, Some(CaStatus::Unknown), None)
+        );
+        let at = OffsetDateTime::UNIX_EPOCH;
+        let lifted = CaState {
+            verdict: CaVerdict::Good { checked_at: at },
+            suspended: false,
+        };
+        assert_eq!(
+            CaStatus::apply(KeyStatus::Active, lifted),
+            (KeyStatus::Active, Some(CaStatus::Good), Some(at))
+        );
+        assert_eq!(
+            serde_json::to_value(KeyStatus::Suspended).unwrap(),
+            "suspended"
+        );
+        assert_eq!(serde_json::to_value(CaStatus::Held).unwrap(), "held");
+    }
+
+    #[test]
+    fn recovery_factor_passkey_serialises() {
+        assert_eq!(
+            serde_json::to_value(RecoveryFactor::Passkey).unwrap(),
+            serde_json::json!("passkey")
+        );
+        let back: RecoveryFactor = serde_json::from_value(serde_json::json!("passkey")).unwrap();
+        assert_eq!(back, RecoveryFactor::Passkey);
+        for (f, w) in [
+            (RecoveryFactor::Totp, "totp"),
+            (RecoveryFactor::RecoveryCode, "recovery_code"),
+        ] {
+            assert_eq!(serde_json::to_value(f).unwrap(), serde_json::json!(w));
+        }
+        // An index record with the word reads as a pending recovery.
+        let p = super::PendingRecovery::from_index(&serde_json::json!({
+            "recovery_id": "0123456789ABCDEFGHJKMNPQRS",
+            "new_key": "sha256:00",
+            "authorised_by": "passkey",
+            "requested_at": "2026-11-29T00:00:00Z",
+            "effective_after": "2026-12-01T00:00:00Z",
+        }))
+        .expect("reads");
+        assert_eq!(p.authorised_by, RecoveryFactor::Passkey);
     }
 }
