@@ -5,7 +5,8 @@
 //! - [`fixtures::register_n`]: register `n` identities in one go;
 //! - [`pg::TestDb`]: a fresh PostgreSQL database per test;
 //! - [`tamper`]: substitute a registry object's file, as a volume writer would (DEF-007);
-//! - [`webauthn::SoftAuthenticator`]: a software passkey authenticator (FTR-010).
+//! - [`webauthn::SoftAuthenticator`]: a software passkey authenticator (FTR-010);
+//! - [`BenchRegistry`]: a registry filled once and packed, for the packing benchmarks (FTR-025).
 
 use std::path::{Path, PathBuf};
 
@@ -18,10 +19,13 @@ pub const TEST_ORIGIN: &str = "https://sigillr.test";
 /// The committer host every temporary registry uses.
 pub const TEST_HOST: &str = "sigillr.test";
 
+mod bench_registry;
 pub mod pg;
 pub mod tamper;
 pub mod tool;
 pub mod webauthn;
+
+pub use bench_registry::{BENCH_REGISTRY_FILE, BenchRegistry};
 
 /// 32 random bytes from the operating system.
 pub(crate) fn random_32() -> [u8; 32] {

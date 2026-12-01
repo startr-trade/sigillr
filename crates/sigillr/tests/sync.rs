@@ -350,6 +350,40 @@ async fn sync_reads_packed_upstream() {
         .expect("the copy checks");
 }
 
+/// FTR-025 R-3: a registry packed with deltas by the service syncs into an empty copy over the
+/// published files; after 20 more registrations and a merge, a second sync follows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_copies_delta_packed_registry() {
+    let mut fx = Fixture::new(30).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    let r = reg.housekeep().expect("pass");
+    assert!(r.deltas > 0 && r.loose == 0, "{r:?}");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts()).await.expect("first sync");
+    assert_eq!(report.head, head);
+    let now = OffsetDateTime::now_utc();
+    for i in 31..=50 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    let r = reg.housekeep().expect("merging pass");
+    assert!(r.merged >= 2 && r.deltas > 0, "{r:?}");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts()).await.expect("second sync");
+    assert_eq!(report.head, head);
+    LocalCopy::open_or_init(&fx.clone_dir())
+        .expect("copy")
+        .check(&fx.trusted, ORIGIN, head)
+        .expect("the copy checks");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_second_run_exits_4_while_locked() {
     let fx = Fixture::new(1).await;

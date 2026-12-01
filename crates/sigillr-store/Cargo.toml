@@ -31,5 +31,9 @@ time = { workspace = true, features = ["macros"] }
 name = "commit"
 harness = false
 
+[[bench]]
+name = "pack"
+harness = false
+
 [lints]
 workspace = true

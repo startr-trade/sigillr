@@ -31,9 +31,10 @@ pub const MAIN: &str = "refs/heads/main";
 /// the packs found then) and every read fails once more packs exist. The packer bounds the packs
 /// in `objects/pack`: at most 8 young packs after a pass, plus at most 40 batch packs a single
 /// pass makes before its merge (an upgrade of a million loose objects); old packs merge
-/// geometrically, so a registry of `n` objects keeps about `log2(n / 25 000)` of them plus one
-/// per `merge_max_objects` (2 000 000): about 20 at 22 million objects (10^6 identities). With
-/// packs `sigillr sync` copies in, that stays well under 256; superseded packs are outside
+/// geometrically up to `merge_max_objects` (500 000, FTR-025) each, so a registry of 10^6
+/// identities (about 18 million objects) keeps at most 36 old packs: 84 packs in all, and the
+/// slots hold about 5.8 million identities (`index_slots_cover_a_million_identities`). With
+/// packs `sigillr sync` copies in, that stays under 256; superseded packs are outside
 /// `objects/pack` and take no slot.
 const OBJECT_STORE_SLOTS: gix::odb::store::init::Slots = gix::odb::store::init::Slots::Given(256);
 
@@ -641,6 +642,31 @@ mod tests {
     use sigillr_testkit::tamper;
 
     use super::*;
+
+    /// FTR-025 R-4: from the slots, the young-pack bound, the rounds of one pass and the default
+    /// merge cap, the packs of a registry of a million identities (about 18 million objects)
+    /// fit the object store's index slots, and a merged pack's index fits the sync copy's
+    /// 64 MiB index limit.
+    #[test]
+    fn index_slots_cover_a_million_identities() {
+        let gix::odb::store::init::Slots::Given(slots) = OBJECT_STORE_SLOTS else {
+            panic!("the slots are given");
+        };
+        let cap = crate::PackPolicy::default().merge_max_objects;
+        let objects: u64 = 18_000_000;
+        let old = objects.div_ceil(cap);
+        let transient = (crate::pack::MAX_YOUNG_PACKS + crate::pack::MAX_ROUNDS) as u64;
+        let worst = old + transient;
+        assert!(
+            worst <= u64::from(slots),
+            "{worst} packs at 10^6 identities, {slots} slots"
+        );
+        assert_eq!(worst, 84);
+        let identities = (u64::from(slots) - transient) * cap / 18;
+        assert!(identities >= 5_000_000, "{identities}");
+        // 28 bytes per object plus the 1 KiB fan-out, against the 64 MiB index limit
+        assert!(cap * 28 + 1024 < 64 << 20);
+    }
     use crate::registry::tests::{add, fresh};
 
     #[test]
