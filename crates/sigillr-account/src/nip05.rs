@@ -265,6 +265,7 @@ pub async fn set(
         PublishError::NoticeRequired(n) => Nip05Error::Notice(n),
         PublishError::Store(StoreError::PreconditionFailed(_)) => Nip05Error::Conflict,
         PublishError::Store(other) => Nip05Error::Store(other),
+        PublishError::NotPublished => Nip05Error::NotUsable,
     })?;
     d.audit.emit(AuditEvent {
         kind: if enabled {
