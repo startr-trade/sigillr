@@ -175,6 +175,9 @@ pub struct ParkedKeyAnswer {
 pub struct ParkedIdentityAnswer {
     /// The tombstone, its keys sorted by fingerprint.
     pub record: ParkedRecord,
+    /// A recovery waiting for its deadline, as `IdentityView::pending_recovery` (a parked
+    /// identity stays parked while it waits).
+    pub pending_recovery: Option<serde_json::Value>,
     /// The commit the answer was read at.
     pub commit: CommitId,
 }

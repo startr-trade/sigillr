@@ -106,7 +106,13 @@ pub(crate) struct BuildHooks {
     pub progress: Progress,
 }
 
-type Batch = Result<(Vec<IdentityDir>, Vec<ParkedRecord>), StoreError>;
+type Batch = Result<
+    (
+        Vec<IdentityDir>,
+        Vec<(ParkedRecord, Option<serde_json::Value>)>,
+    ),
+    StoreError,
+>;
 
 fn join_error(e: tokio::task::JoinError) -> IndexError {
     IndexError::Corrupt(format!("an index build reader stopped: {e}"))
@@ -289,7 +295,13 @@ fn read_chunks(
             // a directory without identity.yaml may be a parked one (FTR-022)
             let read = snapshot.identity(id).and_then(|d| match d {
                 Some(d) => Ok((Some(d), None)),
-                None => snapshot.parked(id).map(|p| (None, p)),
+                None => snapshot.parked(id).and_then(|p| match p {
+                    Some(p) => Ok((
+                        None,
+                        Some((p, crate::recovery::pending_of(&snapshot.ops_of(id)?))),
+                    )),
+                    None => Ok((None, None)),
+                }),
             });
             match read {
                 Ok((Some(d), _)) => dirs.push(d),

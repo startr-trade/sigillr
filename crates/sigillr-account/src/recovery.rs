@@ -353,7 +353,14 @@ async fn ops_at_head(d: &AccountDeps, user: &UserId) -> Result<Option<Vec<OpReco
     let user = user.clone();
     blocking(move || {
         let snap = reader.snapshot(reader.head()?)?;
-        Ok(snap.identity(&user)?.map(|dir| dir.ops))
+        if let Some(dir) = snap.identity(&user)? {
+            return Ok(Some(dir.ops));
+        }
+        // FTR-022: a parked identity's directory keeps the park op and what came after it.
+        if snap.parked(&user)?.is_some() {
+            return Ok(Some(snap.ops_of(&user)?));
+        }
+        Ok(None)
     })
     .await
 }
@@ -418,32 +425,39 @@ pub async fn request(
     }
     let user =
         UserId::from_registry(req.user_id.trim()).map_err(|_| RecoveryError::NoSuchIdentity)?;
-    let answer = match d.index.identity(&user).await {
-        Ok((Some(a), _)) => a,
-        Ok((None, _)) => return Err(RecoveryError::NoSuchIdentity),
-        Err(e) => {
-            tracing::warn!(error = %e, "index unavailable: recovery refused");
-            return Err(RecoveryError::Refused(Refusal::Unavailable));
-        }
+    let unavailable = |e: sigillr_index::IndexError| {
+        tracing::warn!(error = %e, "index unavailable: recovery refused");
+        RecoveryError::Refused(Refusal::Unavailable)
     };
+    // FTR-022 (decided on 2026-12-01): a parked identity is recovered too; it stays parked while
+    // its recovery waits, and is restored only when the recovery completes.
+    let (answer, parked_pending) = match d.index.identity(&user).await.map_err(unavailable)? {
+        (Some(a), _) => (Some(a), None),
+        (None, _) => match d.index.parked_identity(&user).await.map_err(unavailable)? {
+            (Some(p), _) => (None, p.pending_recovery),
+            (None, _) => return Err(RecoveryError::NoSuchIdentity),
+        },
+    };
+    let parked = answer.is_none();
     let now = d.clock.now();
-    if answer.identity.record.status == IdentityStatus::Disabled {
-        return Err(RecoveryError::IdentityDisabled);
-    }
-    if !recovery_allowed(&answer, now) {
-        return Err(RecoveryError::NotAllowed);
+    if let Some(answer) = &answer {
+        if answer.identity.record.status == IdentityStatus::Disabled {
+            return Err(RecoveryError::IdentityDisabled);
+        }
+        if !recovery_allowed(answer, now) {
+            return Err(RecoveryError::NotAllowed);
+        }
     }
     match second_factor::status(d, &user).await {
         Ok(s) if s.enrolled() => {}
         Ok(_) => return Err(RecoveryError::NoSecondFactor),
         Err(e) => return Err(RecoveryError::Factor(FactorError::Store(e))),
     }
-    if let Some(p) = answer
-        .identity
-        .pending_recovery
-        .as_ref()
-        .and_then(PendingRecovery::from_index)
-    {
+    let pending = match &answer {
+        Some(a) => a.identity.pending_recovery.clone(),
+        None => parked_pending,
+    };
+    if let Some(p) = pending.as_ref().and_then(PendingRecovery::from_index) {
         return Err(RecoveryError::AlreadyPending {
             effective_after: p.effective_after,
         });
@@ -475,7 +489,7 @@ pub async fn request(
     let result = d
         .private
         .with_advisory_lock(&lock, || {
-            commit_pending(d, &user, &key, &id, kind, req.notice.as_ref())
+            commit_pending(d, &user, &key, &id, kind, req.notice.as_ref(), parked)
         })
         .await
         .map_err(|e| RecoveryError::Store(lock_error(&lock, e)))
@@ -517,6 +531,7 @@ async fn commit_pending(
     id: &RecoveryId,
     kind: FactorKind,
     ack: Option<&NoticeAck>,
+    parked: bool,
 ) -> Result<PendingRecovery, RecoveryError> {
     let ops = ops_at_head(d, user)
         .await
@@ -535,12 +550,17 @@ async fn commit_pending(
     detail.insert("requested_at", ts(now));
     detail.insert("effective_after", ts(effective_after));
     let fp = key.fingerprint;
-    publish(d, PublishTarget::Existing(user.clone()), ack, move |edit| {
-        edit.require(&sigillr_store::Precondition::KeyUnbound(fp))?;
-        edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
-    })
-    .await
-    .map_err(|e| match e {
+    let published = if parked {
+        commit_pending_parked(d, user, ack, fp, detail).await
+    } else {
+        publish(d, PublishTarget::Existing(user.clone()), ack, move |edit| {
+            edit.require(&sigillr_store::Precondition::KeyUnbound(fp))?;
+            edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
+        })
+        .await
+        .map(|_| ())
+    };
+    published.map_err(|e| match e {
         PublishError::NoticeRequired(n) => RecoveryError::NoticeRequired(n),
         PublishError::Store(
             StoreError::PreconditionFailed(sigillr_store::Precondition::KeyUnbound(_))
@@ -556,6 +576,37 @@ async fn commit_pending(
         requested_at: now,
         effective_after,
     })
+}
+
+/// The pending op of a parked identity's recovery (FTR-022): committed on its parked directory,
+/// which stays parked; the notice is checked against the version its history acknowledged.
+async fn commit_pending_parked(
+    d: &AccountDeps,
+    user: &UserId,
+    ack: Option<&NoticeAck>,
+    fp: Fingerprint,
+    detail: Mapping,
+) -> Result<(), PublishError> {
+    let (version, head) = crate::park::parked_ack_state(d, user)
+        .await
+        .map_err(PublishError::Store)?;
+    let record = crate::notice::require(version, ack)?;
+    d.commit_and_index(user, move |edit| {
+        if edit.parked().is_none() {
+            return Err(StoreError::UnknownIdentity(edit.user_id().clone()));
+        }
+        edit.require(&sigillr_store::Precondition::OpsHeadIs(head))?;
+        edit.require(&sigillr_store::Precondition::KeyUnbound(fp))?;
+        if let Some(v) = record {
+            let mut ack = Mapping::new();
+            ack.insert("notice_version", v);
+            edit.push_op(OpKind::ACKNOWLEDGE, By::User, None, ack)?;
+        }
+        edit.push_op(RECOVERY, By::User, None, detail).map(|_| ())
+    })
+    .await
+    .map(|_| ())
+    .map_err(PublishError::Store)
 }
 
 /// Cancels the pending recovery `id` of `who`'s identity (R-3), with `who`'s still-valid bound
@@ -708,20 +759,27 @@ pub async fn finalise_if_due(
 async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<CommitId>, StoreError> {
     let reader = d.reader.clone();
     let who = user.clone();
-    let Some(dir) = blocking(move || {
+    // FTR-022: a parked identity's recovery is finalised on its parked directory; `parked_from`
+    // names the commit its records are restored from when the recovery completes.
+    let Some((status, ops, parked_from)) = blocking(move || {
         let snap = reader.snapshot(reader.head()?)?;
-        snap.identity(&who)
+        if let Some(dir) = snap.identity(&who)? {
+            return Ok(Some((Some(dir.identity.status), dir.ops, None)));
+        }
+        match snap.parked(&who)? {
+            Some(p) => Ok(Some((None, snap.ops_of(&who)?, Some(p.parked_from)))),
+            None => Ok(None),
+        }
     })
     .await?
     else {
         return Ok(None);
     };
     // FEAT-036: a disabled identity binds no key ever again; its pending recovery is void.
-    if dir.identity.status == IdentityStatus::Disabled {
+    if status == Some(IdentityStatus::Disabled) {
         tracing::info!(user = %user, "pending recovery of a disabled identity left void");
         return Ok(None);
     }
-    let ops = dir.ops;
     let Some(op) = pending_op(&ops) else {
         return Ok(None);
     };
@@ -758,8 +816,20 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
     let factor = p.authorised_by.as_str();
     let dec = decision.clone();
     let life = d.cfg.lifecycle.binding_life;
+    let reader = d.reader.clone();
     let committed = d
         .commit_and_index(user, move |edit| {
+            // FTR-022: only a recovery that completes with a new valid key restores a parked
+            // identity, in the same commit; a lapsed one leaves it parked.
+            if let Some(from) = parked_from
+                && dec == Decision::Effective
+            {
+                crate::park::unpark_in(edit, &reader.snapshot(from)?)?;
+                let mut detail = Mapping::new();
+                detail.insert("restored_from", from.to_string());
+                detail.insert("by_recovery", id.clone());
+                edit.push_op(OpKind::UNPARK, By::Service, None, detail)?;
+            }
             finalise_edit(edit, &dec, &id, factor, &new_key, life)
         })
         .await?;

@@ -29,7 +29,7 @@ pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<()
 pub(crate) async fn insert(
     tx: &impl GenericClient,
     dirs: &[IdentityDir],
-    parked: &[ParkedRecord],
+    parked: &[(ParkedRecord, Option<serde_json::Value>)],
     policy: Option<&LifecyclePolicy>,
 ) -> Result<(), IndexError> {
     core::insert(tx, dirs, policy).await?;

@@ -229,6 +229,32 @@ pub enum UnparkError {
     Store(StoreError),
 }
 
+/// The notice version a parked identity's history acknowledged (at `parked_from`, or after the
+/// park op on its directory), and its ops head at the registry's head (FTR-022).
+pub(crate) async fn parked_ack_state(
+    d: &AccountDeps,
+    user: &UserId,
+) -> Result<(Option<u32>, Option<sigillr_model::OpSeq>), StoreError> {
+    let reader = d.reader.clone();
+    let u = user.clone();
+    blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        let Some(p) = snap.parked(&u)? else {
+            return Err(StoreError::UnknownIdentity(u));
+        };
+        let mut ops = reader
+            .snapshot(p.parked_from)?
+            .identity(&u)?
+            .map(|dir| dir.ops)
+            .unwrap_or_default();
+        let after = snap.ops_of(&u)?;
+        let head = after.last().map(|o| o.seq);
+        ops.extend(after);
+        Ok((notice::acknowledged_version(&ops), head))
+    })
+    .await
+}
+
 /// The staging half of [`unpark`]: restores the parked identity's records from `from` (the
 /// `parked_from` snapshot) with their stored bytes. Shared with recovery.
 pub fn unpark_in(edit: &mut Edit<'_>, from: &Snapshot) -> Result<(), StoreError> {

@@ -415,12 +415,14 @@ impl LookupSource for SnapshotSource {
     ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), Problem> {
         let id = id.clone();
         self.at_head(move |snap, head| {
-            Ok(snap.parked(&id)?.map(|mut record| {
-                record.keys.sort_by_key(|k| k.fingerprint.to_string());
-                ParkedIdentityAnswer {
-                    record,
-                    commit: head,
-                }
+            let Some(mut record) = snap.parked(&id)? else {
+                return Ok(None);
+            };
+            record.keys.sort_by_key(|k| k.fingerprint.to_string());
+            Ok(Some(ParkedIdentityAnswer {
+                record,
+                pending_recovery: pending_of(&snap.ops_of(&id)?),
+                commit: head,
             }))
         })
         .await

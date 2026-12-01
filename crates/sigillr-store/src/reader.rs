@@ -607,6 +607,19 @@ impl Snapshot {
         }
     }
 
+    /// The ops of `id`'s directory, by seq: all of them for an identity, the park op and what
+    /// came after it for a parked one (FTR-022).
+    pub fn ops_of(&self, id: &UserId) -> Result<Vec<OpRecord>, StoreError> {
+        let mut ops = Vec::new();
+        for (name, bytes) in self.files_under(&layout::ops_dir(id))? {
+            if name.ends_with(".yaml") {
+                ops.push(from_yaml::<OpRecord>(&bytes)?);
+            }
+        }
+        ops.sort_by_key(|o| o.seq);
+        Ok(ops)
+    }
+
     /// The registry's lifecycle policy, `.sigillr/lifecycle.yaml` (FTR-022); `None` on a
     /// registry written without it.
     pub fn lifecycle(&self) -> Result<Option<LifecyclePolicy>, StoreError> {

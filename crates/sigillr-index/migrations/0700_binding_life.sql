@@ -7,7 +7,7 @@ CREATE INDEX identities_park ON identities (valid_until) WHERE status = 'active'
 CREATE TABLE parked (
   user_id text PRIMARY KEY, kind text NOT NULL, proofing text NOT NULL,
   parked_at timestamptz NOT NULL, no_valid_key_since timestamptz NOT NULL, parked_from text NOT NULL,
-  last_op integer NOT NULL);
+  last_op integer NOT NULL, pending_recovery jsonb NULL);
 CREATE TABLE parked_keys (
   fingerprint text PRIMARY KEY, user_id text NOT NULL REFERENCES parked (user_id) ON DELETE CASCADE,
   key_type text NOT NULL, usage text NOT NULL, algorithm text NOT NULL,

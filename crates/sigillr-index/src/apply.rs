@@ -57,7 +57,8 @@ pub(crate) async fn apply_in(
                 if let Some(d) = snapshot.identity(id)? {
                     dirs.push(d);
                 } else if let Some(p) = snapshot.parked(id)? {
-                    parked.push(p);
+                    let pending = crate::recovery::pending_of(&snapshot.ops_of(id)?);
+                    parked.push((p, pending));
                 }
             }
             (dirs, parked, policy)

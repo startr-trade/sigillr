@@ -24,13 +24,17 @@ pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<()
 }
 
 /// Inserts the tombstones `recs` and their keys, one statement each.
+/// Inserts the tombstones `recs`, each with the pending recovery its ops hold (the decision of
+/// 2026-12-01: a parked identity stays parked while its recovery waits), and their keys.
 pub(crate) async fn insert(
     tx: &impl GenericClient,
-    recs: &[ParkedRecord],
+    entries: &[(ParkedRecord, Option<serde_json::Value>)],
 ) -> Result<(), IndexError> {
-    if recs.is_empty() {
+    if entries.is_empty() {
         return Ok(());
     }
+    let recs: Vec<&ParkedRecord> = entries.iter().map(|(r, _)| r).collect();
+    let pending: Vec<Option<serde_json::Value>> = entries.iter().map(|(_, p)| p.clone()).collect();
     let mut uid = Vec::new();
     let mut kind = Vec::new();
     let mut proofing = Vec::new();
@@ -38,7 +42,7 @@ pub(crate) async fn insert(
     let mut since = Vec::new();
     let mut from = Vec::new();
     let mut last_op = Vec::new();
-    for r in recs {
+    for r in &recs {
         uid.push(r.user_id.as_str().to_owned());
         kind.push(word_of(&r.kind)?);
         proofing.push(word_of(&r.proofing)?);
@@ -50,14 +54,16 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
             "INSERT INTO parked (user_id, kind, proofing, parked_at, no_valid_key_since, \
-             parked_from, last_op) \
+             parked_from, last_op, pending_recovery) \
              SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::timestamptz[], \
-             $5::timestamptz[], $6::text[], $7::int4[])",
+             $5::timestamptz[], $6::text[], $7::int4[], $8::jsonb[])",
         )
         .await?;
     tx.execute(
         &st,
-        &[&uid, &kind, &proofing, &parked_at, &since, &from, &last_op],
+        &[
+            &uid, &kind, &proofing, &parked_at, &since, &from, &last_op, &pending,
+        ],
     )
     .await?;
 
@@ -72,7 +78,7 @@ pub(crate) async fn insert(
     let mut issuer = Vec::new();
     let mut status = Vec::new();
     let mut revoked: Vec<Option<serde_json::Value>> = Vec::new();
-    for r in recs {
+    for r in &recs {
         for k in &r.keys {
             fp.push(k.fingerprint.to_string());
             owner.push(r.user_id.as_str().to_owned());
@@ -121,7 +127,7 @@ pub(crate) async fn insert(
 
 const PARKED_COLS: &str = "p.user_id AS p_user_id, p.kind AS p_kind, p.proofing AS p_proofing, \
      p.parked_at AS p_parked_at, p.no_valid_key_since AS p_since, p.parked_from AS p_from, \
-     p.last_op AS p_last_op";
+     p.last_op AS p_last_op, p.pending_recovery AS p_pending_recovery";
 
 const PARKED_KEY_COLS: &str = "pk.fingerprint AS pk_fingerprint, pk.key_type AS pk_key_type, \
      pk.usage AS pk_usage, pk.algorithm AS pk_algorithm, pk.not_before AS pk_not_before, \
@@ -224,7 +230,15 @@ pub(crate) async fn parked_identity(
         }
     }
     let record = parked_from_row(first, keys)?;
-    Ok((Some(ParkedIdentityAnswer { record, commit }), commit))
+    let pending_recovery: Option<serde_json::Value> = first.try_get("p_pending_recovery")?;
+    Ok((
+        Some(ParkedIdentityAnswer {
+            record,
+            pending_recovery,
+            commit,
+        }),
+        commit,
+    ))
 }
 
 /// The active identities whose latest key validity ended at or before `cutoff`, oldest first,
