@@ -10,6 +10,7 @@
 <dt class="font-semibold text-heading">Status</dt><dd>{{ identity.status }}</dd>
 </dl>
 {% if let Some(d) = identity.recovery_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending recovery">{{ crate::ui::ICON_WARN|safe }}<p>A key recovery is pending and takes effect after {{ d }}.</p></div>{% endif %}
+{% if let Some(d) = identity.disable_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending disable">{{ crate::ui::ICON_WARN|safe }}<p>This identity is being disabled. It takes effect after {{ d }}.</p></div>{% endif %}
 <h2 class="ui-h2 mt-8">Keys</h2>
 {% if keys.is_empty() %}<p class="ui-empty mt-4">No key is bound to this identity.</p>{% else %}
 <ul class="ui-list mt-4">

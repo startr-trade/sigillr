@@ -15,6 +15,7 @@ pub(crate) const IDENTITY_COLS: &str = "i.user_id AS i_user_id, i.kind AS i_kind
      i.pseudonym AS i_pseudonym, i.nip05_pubkey AS i_nip05_pubkey, i.tags AS i_tags, \
      i.proofing AS i_proofing, i.status AS i_status, i.nip05 AS i_nip05, \
      i.members AS i_members, i.created AS i_created, i.pending_recovery AS i_pending_recovery, \
+     i.pending_disable AS i_pending_disable, \
      i.profile_retired_at AS i_profile_retired_at";
 
 /// The key columns, aliased `k_*`, of `keys k`.
@@ -190,6 +191,7 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
     Ok(IdentityView {
         record,
         pending_recovery: row.try_get("i_pending_recovery")?,
+        pending_disable: row.try_get("i_pending_disable")?,
         profile_retired_at: row.try_get("i_profile_retired_at")?,
     })
 }

@@ -231,6 +231,18 @@ pub struct RecoverySettings {
     pub max_failures_per_day: u32,
 }
 
+/// Disable (FEAT-036); the waiting window is [`Lifetimes::waiting_window`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisableSettings {
+    /// How often the completion job runs (`SIGILLR_DISABLE_FINALISER_INTERVAL`, 60 s).
+    pub finaliser_interval: Duration,
+    /// How long a completion waits for the logout notices before the purge
+    /// (`SIGILLR_DISABLE_LOGOUT_WAIT`, 60 s).
+    pub logout_wait: Duration,
+    /// How long after a cancelled disable another may start (`SIGILLR_DISABLE_COOLDOWN`, 24 h).
+    pub cooldown: Duration,
+}
+
 /// The CA revocation checks (FEAT-017); the cache bound is [`Lifetimes::revocation_cache_max`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevocationSettings {
@@ -278,6 +290,8 @@ pub struct Config {
     pub revocation: RevocationSettings,
     /// Recovery (FEAT-033).
     pub recovery: RecoverySettings,
+    /// Disable (FEAT-036).
+    pub disable: DisableSettings,
     /// Back-channel logout delivery (FEAT-028).
     pub logout: sigillr_oidc::logout::LogoutConfig,
     /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
@@ -872,6 +886,9 @@ impl Config {
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
         let finaliser = raw.duration("SIGILLR_RECOVERY_FINALISER_INTERVAL");
         let recovery_failures = raw.parse("SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", parse::count);
+        let disable_interval = raw.duration("SIGILLR_DISABLE_FINALISER_INTERVAL");
+        let disable_logout_wait = raw.duration("SIGILLR_DISABLE_LOGOUT_WAIT");
+        let disable_cooldown = raw.duration("SIGILLR_DISABLE_COOLDOWN");
         let auth_code = raw.duration("SIGILLR_AUTH_CODE_LIFETIME");
         let id_token = raw.duration("SIGILLR_ID_TOKEN_LIFETIME");
         let access = raw.duration("SIGILLR_ACCESS_TOKEN_LIFETIME");
@@ -1112,6 +1129,11 @@ impl Config {
             recovery: RecoverySettings {
                 finaliser_interval: finaliser?,
                 max_failures_per_day: recovery_failures?,
+            },
+            disable: DisableSettings {
+                finaliser_interval: disable_interval?,
+                logout_wait: disable_logout_wait?,
+                cooldown: disable_cooldown?,
             },
             audit: audit?,
             logout: sigillr_oidc::logout::LogoutConfig {

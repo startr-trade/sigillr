@@ -163,6 +163,11 @@ pub enum LoginNotice {
     /// The presented certificate renews its key's recorded validity: `/me` offers
     /// `/keys/renew` (FTR-011). Nothing is published until the person confirms it there.
     RenewalAvailable(RenewalOffer),
+    /// A disable waits for its deadline: `/me` shows it with a Cancel button (FEAT-036).
+    PendingDisable {
+        /// When the disable takes effect.
+        effective_at: OffsetDateTime,
+    },
 }
 
 /// A presented certificate over a bound key that would extend the key record's validity
@@ -399,6 +404,17 @@ impl LoginCheck {
             .map(LoginNotice::PendingRecovery)
             .into_iter()
             .collect();
+        // FEAT-036: every login sees a pending disable and its deadline.
+        if let Some(effective_at) = answer
+            .identity
+            .pending_disable
+            .as_ref()
+            .and_then(|v| v.get("effective_at"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| sigillr_model::format::parse_rfc3339(s).ok())
+        {
+            notices.push(LoginNotice::PendingDisable { effective_at });
+        }
         if let Some(offer) = offer {
             notices.push(LoginNotice::RenewalAvailable(offer));
         }
@@ -533,10 +549,10 @@ fn key_and_identity_usable(answer: &KeyAnswer, now: OffsetDateTime) -> Result<()
     {
         return Err(Refusal::KeyExpired { not_after });
     }
-    // Usable: Active, or Disabling (the identity keeps working during FEAT-036's window).
-    match answer.identity.record.status {
-        IdentityStatus::Active | IdentityStatus::Disabling => Ok(()),
-        _ => Err(Refusal::IdentityNotActive),
+    if crate::guard::identity_usable(answer.identity.record.status) {
+        Ok(())
+    } else {
+        Err(Refusal::IdentityNotActive)
     }
 }
 
@@ -615,6 +631,7 @@ mod tests {
                     now,
                 ),
                 pending_recovery: None,
+                pending_disable: None,
                 profile_retired_at: None,
             },
             commit: "0000000000000000000000000000000000000001"
@@ -1016,6 +1033,47 @@ mod tests {
         assert_eq!(
             c.certificate(Some(&chain("ca_revoked")), None).await,
             Err(Refusal::RevokedByCa)
+        );
+    }
+
+    /// FEAT-036 R-4: a disabled identity cannot log in; while disabling it can, and every
+    /// login carries the pending disable's deadline.
+    #[tokio::test]
+    async fn login_refused_for_disabled_identity() {
+        let mut a = answer("s1");
+        a.identity.record.status = IdentityStatus::Disabling;
+        a.identity.pending_disable = Some(serde_json::json!({
+            "requested_at": "2026-03-01T00:00:00Z",
+            "effective_at": "2026-03-03T00:00:00Z",
+        }));
+        let who = check(FakeIndex::Has(Box::new(a.clone())), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await
+            .expect("usable while disabling");
+        assert!(who.notices.contains(&LoginNotice::PendingDisable {
+            effective_at: datetime!(2026-03-03 00:00 UTC)
+        }));
+        a.identity.record.status = IdentityStatus::Disabled;
+        a.identity.pending_disable = None;
+        let r = check(FakeIndex::Has(Box::new(a)), INSIDE)
+            .login(Some(&chain("s1")), None)
+            .await;
+        assert_eq!(r, Err(Refusal::IdentityNotActive));
+    }
+
+    /// FEAT-036 R-4: a refresh re-checks the identity, so a disabled one gets no new token.
+    #[tokio::test]
+    async fn refresh_refused_for_disabled_identity() {
+        let user = UserId::from_registry("alice").unwrap();
+        let mut a = answer("s1");
+        a.identity.record.status = IdentityStatus::Disabling;
+        let c = check(FakeIndex::Has(Box::new(a.clone())), INSIDE);
+        assert_eq!(c.recheck_key(&user, &fp("s1")).await, Ok(()));
+        a.identity.record.status = IdentityStatus::Disabled;
+        let c = check(FakeIndex::Has(Box::new(a)), INSIDE);
+        assert_eq!(
+            c.recheck_key(&user, &fp("s1")).await,
+            Err(Refusal::IdentityNotActive)
         );
     }
 

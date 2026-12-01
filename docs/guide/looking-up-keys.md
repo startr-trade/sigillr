@@ -38,6 +38,7 @@ The fingerprint is `sha256:<64 hex>` for an X.509 certificate's key, `ssh:<hex>`
     "proofing": "self-asserted",
     "status": "active",
     "pending_recovery": null,
+    "pending_disable": null,
     "profile_state": {"state": "active", "retired_at": null}
   },
   "registry_commit": "3f786850e387550fdab836ed7e6dc881de23001b",
@@ -69,6 +70,7 @@ The user_id is folded to lower case, so `ALICE` finds `alice`. The answer holds 
 | `identity.proofing` | `self-asserted` or `verified`. |
 | `identity.status` | `active`, `disabling`, `disabled` or `retired`. A disabled identity has no valid keys. |
 | `identity.pending_recovery` | Null, or the recovery waiting for its deadline: `recovery_id`, `new_key`, `authorised_by` (`totp` or `recovery_code`), `requested_at` and `effective_after`. |
+| `identity.pending_disable` | Null, or the disable waiting for its deadline: `requested_at` and `effective_at`. Until `effective_at` the identity stays `disabling` and its keys stay valid. |
 | `identity.profile_state` | `state` (`active` or `retired`) and `retired_at` (null unless retired). A retired profile has no pseudonym or tags, and stays retired. The identity's `status` is not changed by it. |
 | `registry_commit` | The commit of the registry the answer was read at (40 hex), also in the `Sigillr-Registry-Commit` header. You can check it against the git history, as in [Verifying the registry](verifying-the-registry.md). |
 | `checked_at` | When the statuses were computed. |

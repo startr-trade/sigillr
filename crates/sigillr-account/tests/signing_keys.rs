@@ -513,6 +513,51 @@ async fn bind_refused_for_unusable_identity() {
     assert_eq!(d.registry.head(), head);
 }
 
+/// FEAT-036 R-4: once a disable has taken effect, no key is bound to the identity, with
+/// nothing committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn bind_refused_for_disabled_identity() {
+    use sigillr_account::disable::{plan_complete, plan_request};
+    let env = Env::new().await;
+    let who = signed_up(&env, "s1", "alice").await;
+    let d = deps_with(&env, |_| {});
+    let key = ed25519(16, "");
+    let (id, sig) = signed_challenge(&d, &who, &key).await;
+    let window = time::Duration::hours(48);
+    let fp = who.key_fingerprint;
+    let head_seq = |d: &sigillr_account::AccountDeps| {
+        let r = &d.reader;
+        r.snapshot(r.head().unwrap())
+            .unwrap()
+            .identity(&who.user_id)
+            .unwrap()
+            .unwrap()
+            .ops
+            .last()
+            .map(|o| o.seq)
+    };
+    let seen = head_seq(&d);
+    d.registry
+        .commit(&who.user_id, NOW, move |e| {
+            plan_request(e, seen, NOW, window, &fp)
+        })
+        .expect("requested");
+    let seen = head_seq(&d);
+    let late = NOW + window;
+    d.registry
+        .commit(&who.user_id, late, move |e| {
+            plan_complete(e, seen, late).map(|_| ())
+        })
+        .expect("disabled");
+    let head = d.registry.head();
+    assert!(matches!(
+        bind(&d, &who, id, &line(&key), &sig, None).await,
+        Err(BindError::NotUsable)
+    ));
+    assert_eq!(d.registry.head(), head);
+}
+
 /// The per-identity key cap (`SIGILLR_MAX_KEYS_PER_IDENTITY`) refuses through `bind`, with
 /// nothing committed.
 #[tokio::test(flavor = "multi_thread")]

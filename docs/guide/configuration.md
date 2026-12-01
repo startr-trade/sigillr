@@ -119,6 +119,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| disable finaliser interval | `SIGILLR_DISABLE_FINALISER_INTERVAL` | `60s` | read |
+| wait for logout notices before a disable's purge | `SIGILLR_DISABLE_LOGOUT_WAIT` | `60s` | read |
+| wait after a cancelled disable before another | `SIGILLR_DISABLE_COOLDOWN` | `24h` | read |
 | audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
 | audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
 | audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |
@@ -359,6 +362,14 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.disable.events` (`sigillr_disable_events_total`, `{event}`): label `event` (`requested`,
+  `cancelled`, `completed`), each step of an identity's disable (FEAT-036).
+- `sigillr.disable.pending` (`sigillr_disable_pending`, gauge, `{identity}`): identities in their
+  disable window, set at each finaliser run.
+- `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`, gauge, `s`): how long the oldest
+  disable past its deadline has waited, 0 when none; set at each finaliser run.
+- `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`, `{failure}`): purges of
+  a disabled identity's private data that failed and will be retried.
 - `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
   (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
   bind by challenge (FEAT-041).

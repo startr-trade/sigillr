@@ -305,6 +305,31 @@ impl HoldEvent {
     }
 }
 
+/// A step of an identity's disable (FEAT-036); `event` on `sigillr.disable.events`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisableEvent {
+    /// A disable was asked for.
+    Requested,
+    /// A pending disable was cancelled.
+    Cancelled,
+    /// A disable took effect: every key revoked, the identity disabled.
+    Completed,
+}
+
+impl DisableEvent {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Requested, Self::Cancelled, Self::Completed];
+
+    /// The label value: `"requested"`, `"cancelled"` or `"completed"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Cancelled => "cancelled",
+            Self::Completed => "completed",
+        }
+    }
+}
+
 /// The kind of signing key bound by a challenge (FEAT-041); `kind` on the key metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SigningKeyKind {

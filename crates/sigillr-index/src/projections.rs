@@ -6,10 +6,11 @@ use sigillr_model::UserId;
 use sigillr_pg::GenericClient;
 use sigillr_store::IdentityDir;
 
-use crate::{IndexError, core, key_alias, profile, recovery};
+use crate::{IndexError, core, disable, key_alias, profile, recovery};
 
 /// Deletes every projection's rows for `ids`, last projection first.
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
+    disable::delete(tx, ids).await?;
     key_alias::delete(tx, ids).await?;
     profile::delete(tx, ids).await?;
     recovery::delete(tx, ids).await?;
@@ -26,5 +27,6 @@ pub(crate) async fn insert(
     recovery::insert(tx, dirs).await?;
     profile::insert(tx, dirs).await?;
     key_alias::insert(tx, dirs).await?;
+    disable::insert(tx, dirs).await?;
     Ok(())
 }
