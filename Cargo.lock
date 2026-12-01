@@ -3932,6 +3932,7 @@ dependencies = [
  "hyper-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "proptest",
  "reqwest",
  "rustls",
  "rustls-native-certs",
