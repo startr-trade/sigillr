@@ -10,6 +10,89 @@
     "version": "1"
   },
   "paths": {
+    "/.well-known/nostr.json": {
+      "get": {
+        "tags": [
+          "interop"
+        ],
+        "summary": "The NIP-05 name of a user (Nostr).",
+        "description": "Answers `{\"names\":{\"<name>\":\"<64 hex>\"}}` while the user has turned their name on, and\n`{\"names\":{}}` for every other name, a missing one, or a query that cannot be read. The name\nshows only that this user pointed it at that key: identification, not verification.",
+        "operationId": "get_nostr_json",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The local part of the NIP-05 name: a user_id, any case, at most 64 characters",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The name's key, or an empty `names` object",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at, when the index was read"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NostrNames"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/.well-known/openid-configuration": {
       "get": {
         "tags": [
@@ -2918,6 +3001,25 @@
           "status": {
             "type": "string",
             "description": "`open`, `upheld` or `rejected`."
+          }
+        }
+      },
+      "NostrNames": {
+        "type": "object",
+        "description": "The answer: a map of the name asked about to its 64-hex public key, or empty.",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "type": "object",
+            "description": "The name (lower case) and its Nostr public key (64 lower-case hex), or nothing.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
