@@ -23,6 +23,7 @@ mod script {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const ORDER: &str = "sigillr-model sigillr-telemetry sigillr-client";
 
@@ -95,7 +96,9 @@ fi
 
     /// A scratch folder named by the test, the process and a counter of the process.
     fn scratch_dir(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("sigillr-publish-{name}-{}", std::process::id()))
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("sigillr-publish-{name}-{}-{n}", std::process::id()))
     }
 
     /// `indexed`: crates the stand-in index holds at 0.2.0. `scenarios`: (file name, exit code, text).
