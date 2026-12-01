@@ -1,21 +1,20 @@
 //! FTR-005: reading signed commits with the real `git` and checking their SSH signatures in-process.
 //! Needs `git` and `ssh-keygen`; a missing tool skips the test with a line naming it.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output};
 
 use sigillr::git::commit::{ObjectFormat, read_commit, split_signature};
 use sigillr::git::signature::verify_ssh;
 use sigillr_model::Fingerprint;
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool, run_tool_input};
 use ssh_key::PublicKey;
 
 fn have(tool: &str, arg: &str) -> bool {
-    let ok = Command::new(tool)
-        .arg(arg)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok();
+    let mut c = Command::new(tool);
+    c.arg(arg);
+    let ok = run_tool(&mut c, TOOL_TIMEOUT).is_ok();
     if !ok {
         eprintln!("skipped: {tool} is not on PATH");
     }
@@ -26,32 +25,40 @@ fn tools() -> bool {
     have("git", "--version") && have("ssh-keygen", "-?")
 }
 
-fn run(cmd: &mut Command) -> Vec<u8> {
-    let out = cmd.output().expect("spawn");
+fn succeeded(out: std::io::Result<Output>, what: &str) -> Vec<u8> {
+    let out = out.unwrap_or_else(|e| panic!("{what}: {e}"));
     assert!(
         out.status.success(),
-        "{cmd:?}: {}",
+        "{what}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
 }
 
-/// A git command isolated from the person's own configuration.
-fn git(dir: &Path) -> Command {
+/// `git <args>` in `dir`, isolated from the person's own configuration, with `env` set.
+fn git_env(dir: &Path, env: &[(&str, &str)], args: &[&OsStr]) -> Vec<u8> {
     let mut c = Command::new("git");
     c.current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", dir.join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", dir);
-    c
+        .env("HOME", dir)
+        .envs(env.iter().copied())
+        .args(args);
+    succeeded(run_tool(&mut c, TOOL_TIMEOUT), "git")
+}
+
+fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    git_env(dir, &[], &args)
 }
 
 fn keygen(dir: &Path, name: &str, kind: &[&str]) -> PathBuf {
     let path = dir.join(name);
-    run(Command::new("ssh-keygen")
-        .args(["-q", "-N", "", "-C", "", "-f"])
+    let mut c = Command::new("ssh-keygen");
+    c.args(["-q", "-N", "", "-C", "", "-f"])
         .arg(&path)
-        .args(kind));
+        .args(kind);
+    succeeded(run_tool(&mut c, TOOL_TIMEOUT), "ssh-keygen");
     path
 }
 
@@ -59,25 +66,39 @@ fn keygen(dir: &Path, name: &str, kind: &[&str]) -> PathBuf {
 fn repo(dir: &Path, format: &str, key: &Path) -> PathBuf {
     let r = dir.join(format!("repo-{format}"));
     std::fs::create_dir_all(&r).unwrap();
-    run(git(&r).args(["init", "-q", &format!("--object-format={format}")]));
+    git(&r, &["init", "-q", &format!("--object-format={format}")]);
     for (k, v) in [
         ("user.name", "t"),
         ("user.email", "t@example.invalid"),
         ("gpg.format", "ssh"),
     ] {
-        run(git(&r).args(["config", k, v]));
+        git(&r, &["config", k, v]);
     }
-    run(git(&r).args(["config", "user.signingkey"]).arg(key));
+    git_env(
+        &r,
+        &[],
+        &[
+            OsStr::new("config"),
+            OsStr::new("user.signingkey"),
+            key.as_os_str(),
+        ],
+    );
     r
 }
 
 fn signed_commit(r: &Path, msg: &str) {
     std::fs::write(r.join("f"), msg).unwrap();
-    run(git(r).args(["add", "f"]));
-    run(git(r)
-        .env("GIT_COMMITTER_DATE", "2026-11-20T08:00:00Z")
-        .env("GIT_AUTHOR_DATE", "2026-11-20T08:00:00Z")
-        .args(["commit", "-q", "-S", "-m", msg]));
+    git(r, &["add", "f"]);
+    let date = "2026-11-20T08:00:00Z";
+    let args: Vec<&OsStr> = ["commit", "-q", "-S", "-m", msg]
+        .iter()
+        .map(OsStr::new)
+        .collect();
+    git_env(
+        r,
+        &[("GIT_COMMITTER_DATE", date), ("GIT_AUTHOR_DATE", date)],
+        &args,
+    );
 }
 
 fn fp_of_file(pub_path: &Path) -> String {
@@ -123,7 +144,7 @@ fn split_signature_matches_git() {
     ] {
         let r = repo(tmp.path(), format, &key);
         signed_commit(&r, "first");
-        let raw = run(git(&r).args(["cat-file", "commit", "HEAD"]));
+        let raw = git(&r, &["cat-file", "commit", "HEAD"]);
         let commit = read_commit(&r, "HEAD").unwrap();
         let sig = commit.signature.clone().expect("signed");
         assert_eq!(commit.payload, without_signature(&raw, header), "{format}");
@@ -135,22 +156,10 @@ fn split_signature_matches_git() {
         // ssh-keygen accepts the split signature over the payload.
         let sig_path = tmp.path().join(format!("{format}.sig"));
         std::fs::write(&sig_path, &sig).unwrap();
-        let mut child = Command::new("ssh-keygen")
-            .args(["-Y", "check-novalidate", "-n", "git", "-s"])
-            .arg(&sig_path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        use std::io::Write as _;
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&commit.payload)
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+        let mut c = Command::new("ssh-keygen");
+        c.args(["-Y", "check-novalidate", "-n", "git", "-s"])
+            .arg(&sig_path);
+        let out = run_tool_input(&mut c, &commit.payload, TOOL_TIMEOUT).expect("ssh-keygen");
         assert!(
             out.status.success(),
             "{format}: {}",

@@ -4,7 +4,7 @@
 //! A missing `git` or `ssh-keygen` skips the test with a line naming the tool.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::Arc;
 
 use sigillr_account::signing_keys::DEFAULT_KEY_POLICY;
@@ -17,6 +17,7 @@ use sigillr_model::{By, Fingerprint, FixedClock, Kind, Pseudonym, UserId};
 use sigillr_store::Register;
 use sigillr_testkit::TempRegistry;
 use sigillr_testkit::keys::{Alg, new_key};
+use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool};
 use time::OffsetDateTime;
 
 /// The instance origin of `TempRegistry`, and the host part of every principal.
@@ -26,29 +27,22 @@ const UPSTREAM: &str = "https://sigillr.test/registry.git";
 /// True when `git` and `ssh-keygen` are on PATH; prints their versions to the test log, or the
 /// missing tool's name.
 pub fn tools() -> bool {
-    for (tool, arg) in [("git", "--version"), ("ssh", "-V")] {
-        match Command::new(tool).arg(arg).output() {
-            Ok(o) => eprintln!(
+    for (tool, arg) in [("git", "--version"), ("ssh", "-V"), ("ssh-keygen", "-?")] {
+        let mut c = Command::new(tool);
+        c.arg(arg);
+        match run_tool(&mut c, TOOL_TIMEOUT) {
+            Ok(o) if tool != "ssh-keygen" => eprintln!(
                 "{tool}: {}{}",
                 String::from_utf8_lossy(&o.stdout).trim(),
                 String::from_utf8_lossy(&o.stderr).trim()
             ),
+            Ok(_) => {}
             Err(_) if tool == "ssh" => {}
             Err(_) => {
                 eprintln!("skipped: {tool} is not on PATH");
                 return false;
             }
         }
-    }
-    if Command::new("ssh-keygen")
-        .arg("-?")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_err()
-    {
-        eprintln!("skipped: ssh-keygen is not on PATH");
-        return false;
     }
     true
 }
@@ -81,23 +75,22 @@ pub struct SshKey {
     pub fingerprint: Fingerprint,
 }
 
-/// A command with the person's own git configuration and the client's variables kept out.
-pub fn isolated(program: impl AsRef<std::ffi::OsStr>, home: &Path) -> Command {
-    let mut c = Command::new(program);
+/// Keeps the person's own git configuration and the client's variables out of `c`.
+pub fn isolate<'a>(c: &'a mut Command, home: &Path) -> &'a mut Command {
     c.env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", home)
         .env_remove("SIGILLR_CLIENT_INSTANCE")
         .env_remove("SIGILLR_CLIENT_ONLINE")
-        .env_remove("SIGILLR_CLIENT_MIRROR");
-    c
+        .env_remove("SIGILLR_CLIENT_MIRROR")
 }
 
-pub fn run(cmd: &mut Command) -> Output {
-    let out = cmd.output().expect("spawn");
+/// The output of a run that must succeed.
+pub fn succeeded(out: std::io::Result<Output>, what: &str) -> Output {
+    let out = out.unwrap_or_else(|e| panic!("{what}: {e}"));
     assert!(
         out.status.success(),
-        "{cmd:?}: {}",
+        "{what}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     out
@@ -153,10 +146,11 @@ impl GitFixture {
     /// A new key pair: `kind` as `ssh-keygen` takes it (`["-t", "ed25519"]`).
     pub fn keygen(&self, name: &str, kind: &[&str]) -> SshKey {
         let path = self.home().join(name);
-        run(Command::new("ssh-keygen")
-            .args(["-q", "-N", "", "-C", "", "-f"])
+        let mut c = Command::new("ssh-keygen");
+        c.args(["-q", "-N", "", "-C", "", "-f"])
             .arg(&path)
-            .args(kind));
+            .args(kind);
+        succeeded(run_tool(&mut c, TOOL_TIMEOUT), "ssh-keygen");
         let line = std::fs::read_to_string(path.with_extension("pub")).expect("public key");
         let parsed = parse_ssh(line.trim(), &DEFAULT_KEY_POLICY).expect("parse_ssh");
         SshKey {
@@ -272,7 +266,9 @@ impl GitFixture {
     }
 
     pub fn git(&self, repo: &Path, args: &[&str]) -> Output {
-        run(isolated("git", self.home()).current_dir(repo).args(args))
+        let mut c = Command::new("git");
+        isolate(&mut c, self.home()).current_dir(repo).args(args);
+        succeeded(run_tool(&mut c, TOOL_TIMEOUT), "git")
     }
 
     /// A commit dated `at` (author and committer), signed with `key` (unsigned when `None`);
@@ -287,8 +283,9 @@ impl GitFixture {
         std::fs::write(repo.join("f"), msg).expect("write");
         self.git(repo, &["add", "f"]);
         let date = git_date(at);
-        let mut c = isolated("git", self.home());
-        c.current_dir(repo)
+        let mut c = Command::new("git");
+        isolate(&mut c, self.home())
+            .current_dir(repo)
             .env("GIT_COMMITTER_DATE", &date)
             .env("GIT_AUTHOR_DATE", &date);
         match key {
@@ -301,7 +298,7 @@ impl GitFixture {
                 c.args(["commit", "-q", "--no-gpg-sign", "-m", msg]);
             }
         }
-        run(&mut c);
+        succeeded(run_tool(&mut c, TOOL_TIMEOUT), "git commit");
         let out = self.git(repo, &["rev-parse", "HEAD"]);
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
@@ -315,15 +312,17 @@ impl GitFixture {
         signers: &Path,
         revoked: Option<&Path>,
     ) -> (i32, String) {
-        let mut c = isolated("git", self.home());
-        c.current_dir(repo)
+        let mut c = Command::new("git");
+        isolate(&mut c, self.home())
+            .current_dir(repo)
             .arg("-c")
             .arg(format!("gpg.ssh.allowedSignersFile={}", signers.display()));
         if let Some(r) = revoked {
             c.arg("-c")
                 .arg(format!("gpg.ssh.revocationFile={}", r.display()));
         }
-        let out = c.args(["verify-commit", id]).output().expect("git");
+        c.args(["verify-commit", id]);
+        let out = run_tool(&mut c, TOOL_TIMEOUT).expect("git verify-commit");
         (
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -332,8 +331,8 @@ impl GitFixture {
 
     /// The built binary, isolated, run in `cwd`.
     pub fn sigillr(&self, cwd: &Path) -> Command {
-        let mut c = isolated(env!("CARGO_BIN_EXE_sigillr"), self.home());
-        c.current_dir(cwd);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sigillr"));
+        isolate(&mut c, self.home()).current_dir(cwd);
         c
     }
 

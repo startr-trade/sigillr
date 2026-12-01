@@ -7,6 +7,14 @@ use std::path::{Path, PathBuf};
 
 use sigillr_archtest::repo_root;
 
+/// Product sources that run `git` on the person's own machine, never in the service, with the
+/// reason: (repository path, reason).
+const CLIENT_SIDE: &[(&str, &str)] = &[(
+    "crates/sigillr/src/git/commit.rs",
+    "FTR-005: `sigillr verify-commit` and `sigillr allowed-signers` read the person's own repository \
+     and git config with the git they verify with; no service code path calls them",
+)];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -44,11 +52,26 @@ fn store_runs_no_external_git() {
             let text = std::fs::read_to_string(&file).expect("read source");
             let product = text.split("#[cfg(test)]").next().unwrap_or("");
             checked += 1;
-            if product.contains("Command::new(\"git\")") {
+            let rel = file
+                .strip_prefix(repo_root())
+                .unwrap_or(&file)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if product.contains("Command::new(\"git\")")
+                && !CLIENT_SIDE.iter().any(|(p, _)| *p == rel)
+            {
                 found.push(file.display().to_string());
             }
         }
     }
     assert!(checked > 50, "only {checked} source files were checked");
     assert!(found.is_empty(), "product sources that run git: {found:?}");
+    for (path, reason) in CLIENT_SIDE {
+        assert!(!reason.is_empty());
+        let text = std::fs::read_to_string(repo_root().join(path)).expect(path);
+        assert!(
+            text.contains("Command::new(\"git\")"),
+            "{path} no longer needs its exemption"
+        );
+    }
 }

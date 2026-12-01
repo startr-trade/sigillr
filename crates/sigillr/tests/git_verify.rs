@@ -383,17 +383,15 @@ fn counter() -> Counter {
 
 /// Writes `raw` as a commit object with `git hash-object` and returns its id.
 fn write_commit(f: &GitFixture, repo: &Path, raw: &[u8]) -> String {
-    use std::io::Write as _;
-    let mut child = support::git_fixture::isolated("git", f.home())
+    use sigillr_testkit::tool::{TOOL_TIMEOUT, run_tool_input};
+    let mut c = std::process::Command::new("git");
+    support::git_fixture::isolate(&mut c, f.home())
         .current_dir(repo)
-        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(raw).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success());
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"]);
+    let out = support::git_fixture::succeeded(
+        run_tool_input(&mut c, raw, TOOL_TIMEOUT),
+        "git hash-object",
+    );
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
