@@ -4330,6 +4330,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "percent-encoding",
+ "pulldown-cmark",
  "rustls",
  "secrecy",
  "serde",
