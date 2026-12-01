@@ -6,7 +6,9 @@ use time::OffsetDateTime;
 use tonic::{Request, Response, Status};
 
 use crate::ApiState;
-use crate::answer::{Identity, IdentityLookup, Issuer, Key, KeyLookup, Problem, Revocation};
+use crate::answer::{
+    Identity, IdentityLookup, Issuer, Key, KeyLookup, MirrorFreshness, Problem, Revocation,
+};
 use crate::lookup::{lookup_identity, lookup_key};
 
 /// The messages and service generated from `proto/sigillr/lookup/v1/lookup.proto`.
@@ -164,6 +166,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         checked_at: Some(ts(k.checked_at)),
         cache_max_age_seconds: k.cache_max_age,
         instance: k.instance,
+        mirror: k.mirror.map(mirror),
     }
 }
 
@@ -175,5 +178,15 @@ fn identity_lookup(i: IdentityLookup) -> pb::IdentityLookup {
         checked_at: Some(ts(i.checked_at)),
         cache_max_age_seconds: i.cache_max_age,
         instance: i.instance,
+        mirror: i.mirror.map(mirror),
+    }
+}
+
+fn mirror(m: MirrorFreshness) -> pb::MirrorFreshness {
+    pb::MirrorFreshness {
+        upstream: m.upstream,
+        synced_at: Some(ts(m.synced_at)),
+        stale: m.stale,
+        stale_after_seconds: m.stale_after_seconds,
     }
 }

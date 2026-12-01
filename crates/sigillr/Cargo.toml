@@ -87,5 +87,9 @@ x509-cert = { workspace = true }
 name = "sync"
 harness = false
 
+[[bench]]
+name = "mirror"
+harness = false
+
 [lints]
 workspace = true

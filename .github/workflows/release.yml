@@ -402,7 +402,8 @@ jobs:
           test "$(find . -maxdepth 1 -name '*.cdx.json' | wc -l)" -eq 1 || { echo "expected one SBOM"; exit 1; }
       # B-015, B-016, MNT-003, DEF-022: every crate the server needs is published from the tag's commit,
       # after one dry run of the crates not yet on crates.io (cargo packages unpublished workspace
-      # dependencies locally for it).
+      # dependencies locally for it). MNT-010: the dry run packages the crates without building them, then
+      # checks each crate's library and binaries alone.
       - name: cargo publish --dry-run
         run: scripts/publish-crates.sh dry-run
       # scripts/publish-crates.sh publishes one crate at a time, in PUBLISH_ORDER. A crate whose exact
@@ -414,8 +415,8 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-          # MNT-007: a dry run of this commit already built every package, so the tag run does not
-          # build them again; with no dry run to reuse, cargo verifies as before.
+          # MNT-007: a dry run of this commit already packaged and checked every crate, so the tag run
+          # does not build them again; with no dry run to reuse, cargo verifies as before.
           SKIP_VERIFY: ${{ needs.reuse.outputs.run_id != '' && '1' || '' }}
         run: scripts/publish-crates.sh publish
       # MNT-007: the archives are attested below by this run whether it built or reused them; say which.

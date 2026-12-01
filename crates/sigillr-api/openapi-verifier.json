@@ -100,6 +100,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -207,6 +213,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -339,24 +351,12 @@
           "pseudonym",
           "proofing",
           "status",
-          "pending_recovery",
-          "pending_disable"
+          "pending_recovery"
         ],
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
-          },
-          "pending_disable": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PendingDisable",
-                "description": "The disable waiting for its deadline; null when none is pending. Until `effective_at`\nthe identity stays `disabling` and its keys stay valid."
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "pending_recovery": {
             "oneOf": [
@@ -435,6 +435,17 @@
               "$ref": "#/components/schemas/Key"
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
+          },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "registry_commit": {
             "type": "string",
@@ -679,6 +690,17 @@
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "not_after": {
             "type": [
               "string",
@@ -757,23 +779,34 @@
           "subkey"
         ]
       },
-      "PendingDisable": {
+      "MirrorFreshness": {
         "type": "object",
-        "description": "A disable waiting for its deadline: when it was asked for and when it takes effect unless\nthe owner cancels it.",
+        "description": "How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a\nmirror. A stale answer is still served, with `Warning: 110` and a cache lifetime of at most\n60 s.",
         "required": [
-          "requested_at",
-          "effective_at"
+          "upstream",
+          "synced_at",
+          "stale",
+          "stale_after_seconds"
         ],
         "properties": {
-          "effective_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it takes effect unless cancelled."
+          "stale": {
+            "type": "boolean",
+            "description": "True when the last sync is older than `stale_after_seconds`."
           },
-          "requested_at": {
+          "stale_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The mirror's staleness limit, in seconds.",
+            "minimum": 0
+          },
+          "synced_at": {
             "type": "string",
             "format": "date-time",
-            "description": "When it was requested."
+            "description": "When the mirror last synced."
+          },
+          "upstream": {
+            "type": "string",
+            "description": "The upstream registry address the mirror syncs from."
           }
         }
       },

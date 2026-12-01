@@ -1004,3 +1004,33 @@ fn limit_spec_parses() {
         "{text}"
     );
 }
+
+/// FTR-002: `SIGILLR_MODE` is `service` (the default) or `mirror`; `--mirror` picks the mirror;
+/// any other value refuses to start (exit 78).
+#[test]
+fn mode_setting_refuses_unknown_value() {
+    use sigillr::mirror::{MirrorMode, mode_from};
+    assert_eq!(mode_from(false, None).ok(), Some(MirrorMode::Service));
+    assert_eq!(
+        mode_from(false, Some("service")).ok(),
+        Some(MirrorMode::Service)
+    );
+    assert_eq!(
+        mode_from(false, Some("mirror")).ok(),
+        Some(MirrorMode::Mirror)
+    );
+    assert_eq!(mode_from(true, None).ok(), Some(MirrorMode::Mirror));
+    for bad in ["replica", "Mirror", "mirror2"] {
+        for flag in [false, true] {
+            let err = mode_from(flag, Some(bad)).expect_err(bad);
+            assert_eq!(err.exit_code(), 78, "{bad}");
+            assert!(err.to_string().contains("SIGILLR_MODE"), "{err}");
+        }
+    }
+    assert_eq!(default_text("SIGILLR_MODE"), "service");
+    assert_eq!(dur(default_text("SIGILLR_MIRROR_STALE_AFTER")), dur("24h"));
+    assert_eq!(
+        dur(default_text("SIGILLR_MIRROR_SYNC_INTERVAL")),
+        dur("15m")
+    );
+}

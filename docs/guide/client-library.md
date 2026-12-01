@@ -57,16 +57,17 @@ every lookup with `ServerKeyNotPinned`; there is no fallback. An empty list is r
 A private instance behind a private CA works: add its root with `add_root_certificates_pem`,
 on top of the operating system's trust store.
 
-## Online, and mirrors later
+## Online, or a mirror
 
 By default the client asks the instance origin itself. `online(url)` sends the lookups to
 another address of the same instance (for example an internal address).
 
 Plain `http` is refused except on a loopback address.
 
-A mirror, a read-only copy of the registry that answers lookups, is planned (FTR-002) and
-does not exist yet: no released program serves one. The builder already has `mirror(url)` and
-`accept_stale_mirror(bool)` for it; do not use them before a mirror is released.
+`mirror(url)` sends every lookup to a mirror instead (see
+[Running a mirror](running-a-mirror.md)); the online service is then never contacted, not even
+as a fallback. A stale mirror's answer is returned marked `mirror.stale`, or refused with
+`MirrorStale` after `accept_stale_mirror(false)`.
 
 To keep a verified local copy of the registry today, use `sigillr sync` (see
 [Verifying the registry](verifying-the-registry.md)). The client does not read it: it only
@@ -92,8 +93,8 @@ with `Stale`. A stale answer is never returned. `clear_cache` drops every cached
 | `Unavailable` | The server answered 503, and no cached answer to speak of. |
 | `Stale` | The registry could not answer, and the cached answer is past its lifetime. |
 | `WrongInstance` | The answer names another instance than the pinned one. |
-| `NotAMirror` | Mirror mode, and the answer has no `mirror` block. Only in mirror mode, which has no server yet. |
-| `MirrorStale` | The mirror is stale and `accept_stale_mirror` is set to false. Only in mirror mode, which has no server yet. |
+| `NotAMirror` | Mirror mode, and the answer has no `mirror` block. Only in mirror mode. |
+| `MirrorStale` | The mirror is stale and `accept_stale_mirror` is set to false. Only in mirror mode. |
 | `ServerKeyNotPinned` | Server keys are pinned and the server's TLS key is not one of them. |
 | `Protocol` | Bad JSON, a bad commit id, or an unexpected status, a redirect included: no redirect is followed. |
 
