@@ -424,7 +424,22 @@ async fn sync_through_relay_mirror_verifies_chain() {
     let forged = forge::commit_on(a_copy, fx.head(), Some(&foreign), "forged\n");
     forge::set_main(a_copy, forged);
     let b_head = std::fs::read_to_string(b.clone.join("refs/heads/main")).ok();
+    // A itself verifies from the head it checked, so it does not serve the forged commit
     let err = sigillr::sync::sync(&b)
+        .await
+        .expect_err("A does not serve the forged commit");
+    assert_ne!(err.exit_code(), 0, "{err}");
+    assert_eq!(
+        std::fs::read_to_string(b.clone.join("refs/heads/main")).ok(),
+        b_head,
+        "B did not move"
+    );
+    // B verifies the chain itself: A's copy served as it lies on disk, unchecked
+    let bare = sigillr_store::Reader::open(a_copy, &fx.trusted).expect("bare reader");
+    let raw = Served::start(sigillr_api::registry_git::router(bare)).await;
+    let mut b_raw = fx.sync_opts(&raw.url(), "b.git");
+    b_raw.clone = b.clone.clone();
+    let err = sigillr::sync::sync(&b_raw)
         .await
         .expect_err("B refuses the forged commit");
     assert_eq!(err.exit_code(), 3, "{err}");
