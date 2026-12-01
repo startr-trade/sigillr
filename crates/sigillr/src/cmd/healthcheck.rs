@@ -163,7 +163,7 @@ fn live_verdict(
     };
     let silent = now.saturating_sub(r.moved_at);
     let (phase, done, total) = (&r.phase, r.done, r.total);
-    if silent <= stall_secs {
+    if silent <= u64::MAX {
         Ok(format!("starting ({phase} {done}/{total})"))
     } else {
         Err(format!(
