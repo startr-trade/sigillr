@@ -53,40 +53,44 @@ impl BenchRegistry {
 
     /// The merge cap the `pack` bench fills with, so that one pass at the shipped cap
     /// (500,000) has packs to merge: an eighth of the registry's objects (18 per identity),
-    /// between 1,000 and 100,000. At 10^6 identities that is 100,000: about 180 packs, within
-    /// the object store's slots.
+    /// between 1,000 and 100,000. At 10^6 identities that is 100,000: about 180 packs of equal
+    /// size, within the object store's slots.
     pub fn merge_cap_for(n: usize) -> u64 {
         (n as u64 * 18 / 8).clamp(1_000, 100_000)
     }
 
-    /// As [`BenchRegistry::fill`], packing with `merge_cap` as the merge cap and the batch size
-    /// (at most the shipped batch) and with or without deltas; for the benchmarks and the
-    /// measurement fills only. The registry opened afterwards packs with the shipped defaults.
+    /// As [`BenchRegistry::fill`], packing with `merge_cap` as the merge cap and with or without
+    /// deltas; for the benchmarks and the measurement fills only. The identities are registered
+    /// in equal chunks of about `merge_cap` objects (18 per identity), each packed into one pack
+    /// at once, so no two packs merge during the fill and a later pass at the shipped cap finds
+    /// packs of equal size to merge. The registry opened afterwards packs with the shipped
+    /// defaults.
     pub fn fill_with(dir: &Path, n: usize, merge_cap: u64, deltas: bool) -> BenchRegistry {
         std::fs::create_dir_all(dir).expect("create the bench directory");
         let mut cfg = BenchRegistry::config(dir);
         cfg.pack.merge_max_objects = merge_cap;
-        cfg.pack.batch_objects = cfg
-            .pack
-            .batch_objects
-            .min(usize::try_from(merge_cap).unwrap_or(usize::MAX));
+        cfg.pack.batch_objects = usize::MAX;
         cfg.pack.deltas = deltas;
         write_ed25519_key(&cfg.signing_key);
         Registry::init(&cfg).expect("Registry::init");
-        // commits start packing passes as the service's do, so loose objects stay bounded
-        cfg.gc_every = 1000;
         let reg = Registry::open(&cfg).expect("Registry::open");
         let now = OffsetDateTime::from_unix_timestamp(1_795_000_000).expect("time");
-        fixtures::register_n(&reg, n, now);
-        reg.wait_for_housekeeping();
-        loop {
-            let r = reg.housekeep().expect("packing pass");
-            if r.busy {
-                reg.wait_for_housekeeping();
-                continue;
+        let per_chunk = usize::try_from(merge_cap / 18).unwrap_or(usize::MAX).max(1);
+        let chunks = n.div_ceil(per_chunk).max(1);
+        let size = n.div_ceil(chunks);
+        let mut next = 1;
+        while next <= n {
+            let last = (next + size - 1).min(n);
+            for i in next..=last {
+                reg.register(fixtures::register_request(i, now), now)
+                    .expect("register");
             }
-            if r.loose == 0 && r.merged == 0 {
-                break;
+            next = last + 1;
+            loop {
+                let r = reg.housekeep().expect("packing pass");
+                if r.loose == 0 && r.merged == 0 {
+                    break;
+                }
             }
         }
         let head = reg.reader().head().expect("head").to_string();

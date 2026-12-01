@@ -3,10 +3,11 @@
 //!
 //! Registers `n` identities in `<dir>/registry.git`, packs it, and records the head in
 //! `<dir>/bench-registry.json`; `SIGILLR_BENCH_REGISTRY=<dir>` then points a bench at it.
-//! `--merge-cap` packs the fill with a smaller merge cap (and batch) than the shipped 500,000,
-//! so that the `pack` bench's merge has packs to merge: the measurement fills use the cap the
-//! bench uses for `n` (`BenchRegistry::merge_cap_for`, 100,000 at 10^6). `--plain` writes no
-//! deltas. Without them the fill packs with the shipped defaults.
+//! `--merge-cap` fills in equal chunks of about that many objects, one pack each, with that
+//! merge cap, so that the `pack` bench's merge at the shipped cap has packs to merge: the
+//! measurement fills use the cap the bench uses for `n` (`BenchRegistry::merge_cap_for`,
+//! 100,000 at 10^6). `--plain` writes no deltas. Without them the fill packs with the shipped
+//! cap.
 
 use std::path::Path;
 use std::process::ExitCode;
