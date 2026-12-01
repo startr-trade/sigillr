@@ -189,6 +189,53 @@ impl GitFixture {
             .expect("revoke");
     }
 
+    /// A holder's revoke as FEAT-030 writes it: a `revoke` op `by: user` whose detail holds the
+    /// holder's code (`user` or `key_compromise`) and the login key that authorised it. FEAT-030's
+    /// `apply_user_revoke` is `revoke_in`, the body of `Registry::revoke_key`
+    /// (`revoke_in_matches_registry_revoke_key`), so this writes the same records.
+    pub fn revoke_as_holder(&self, user: &str, key: &SshKey, reason: &str, at: OffsetDateTime) {
+        let login = self.logins[user];
+        self.tr
+            .registry()
+            .revoke_key(
+                &uid(user),
+                &key.fingerprint,
+                By::User,
+                reason,
+                Some(&login),
+                at,
+            )
+            .expect("revoke");
+    }
+
+    /// A holder's later mark of a key revoked as `user` as compromised, as FEAT-030's `apply_mark`
+    /// writes it: a `mark_compromised` op (`reason: key_compromise`, `authorised_by`, `revoke_op`)
+    /// and the key record's `revoked.reason` rewritten; the revocation's time, author and op stay.
+    pub fn mark_compromised(&self, user: &str, key: &SshKey, at: OffsetDateTime) {
+        let login = self.logins[user];
+        let fp = key.fingerprint;
+        self.tr
+            .registry()
+            .commit(&uid(user), at, move |e| {
+                let mut k = e.key(&fp).cloned().expect("the key");
+                let r = k.revoked.as_mut().expect("revoked");
+                assert_eq!(r.reason, "user", "only a key revoked as user is marked");
+                let mut detail = sigillr_model::Mapping::new();
+                detail.insert("reason", "key_compromise");
+                detail.insert("authorised_by", login.to_string());
+                detail.insert("revoke_op", u64::from(r.op.get()));
+                "key_compromise".clone_into(&mut r.reason);
+                e.push_op(
+                    sigillr_model::OpKind::new_static("mark_compromised"),
+                    By::User,
+                    Some(fp),
+                    detail,
+                )?;
+                e.put_key(k)
+            })
+            .expect("mark");
+    }
+
     /// The registry at its head, served as a mirror synced `synced_at`, judged at `clock`.
     pub fn serve_at(&self, clock: OffsetDateTime, synced_at: OffsetDateTime) -> LookupServer {
         let reader = self.tr.registry().reader().clone();
