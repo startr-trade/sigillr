@@ -334,3 +334,340 @@ fn no_instance_configured_exits_78() {
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     assert!(!f.home().join("x").exists());
 }
+
+/// `sigillr verify-commit <rev> --instance … --mirror <url> [extra]`, run in `repo`.
+fn verify_commit(
+    f: &GitFixture,
+    repo: &Path,
+    url: &str,
+    rev: &str,
+    extra: &[&str],
+) -> std::process::Output {
+    f.sigillr(repo)
+        .args([
+            "verify-commit",
+            rev,
+            "--instance",
+            INSTANCE,
+            "--mirror",
+            url,
+        ])
+        .args(extra)
+        .output()
+        .expect("sigillr")
+}
+
+fn stdout(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// A listener that counts connections and closes each at once.
+struct Counter {
+    url: String,
+    count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+fn counter() -> Counter {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = count.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(s);
+        }
+    });
+    Counter { url, count }
+}
+
+/// Writes `raw` as a commit object with `git hash-object` and returns its id.
+fn write_commit(f: &GitFixture, repo: &Path, raw: &[u8]) -> String {
+    use std::io::Write as _;
+    let mut child = support::git_fixture::isolated("git", f.home())
+        .current_dir(repo)
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(raw).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// `id`'s object with its message changed and its signature kept.
+fn tampered(f: &GitFixture, repo: &Path, id: &str) -> String {
+    let raw = f.git(repo, &["cat-file", "commit", id]).stdout;
+    let text = String::from_utf8(raw).unwrap();
+    let (head, msg) = text.split_once("\n\n").unwrap();
+    write_commit(f, repo, format!("{head}\n\n{msg}amended\n").as_bytes())
+}
+
+/// R-3: on alice's commit, verify-commit exits 0 and prints her user_id, the key's status, how it was
+/// judged, the registry commit the answer was read at and `verified`; `--json` gives the same values.
+#[test]
+fn verify_commit_reports_identity_and_status() {
+    if !tools() {
+        return;
+    }
+    let mut f = GitFixture::new(now() - Duration::hours(3));
+    f.register("alice");
+    let k = f.keygen("k", ED);
+    f.bind("alice", &k);
+    let head = f.tr.registry().head().to_string();
+    let server = f.serve();
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
+
+    let started = std::time::Instant::now();
+    let o = verify_commit(&f, &repo, &server.url, "HEAD", &[]);
+    eprintln!("verify-commit took {:?}", started.elapsed());
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    for want in [
+        format!("commit     {c}\n"),
+        "signature  ssh, valid\n".to_owned(),
+        format!("key        {} (ssh-ed25519)\n", k.fingerprint),
+        "user_id    alice\n".to_owned(),
+        format!("instance   {INSTANCE}\n"),
+        "status     active (at the commit date ".to_owned(),
+        "judged     now\n".to_owned(),
+        "proofing   self-asserted\n".to_owned(),
+        format!("registry   {head} read "),
+        format!("source     mirror {} synced ", server.url),
+        "result     verified\n".to_owned(),
+    ] {
+        assert!(text.contains(&want), "{want:?} in\n{text}");
+    }
+
+    let o = verify_commit(&f, &repo, &server.url, &c, &["--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("one JSON object");
+    assert_eq!(v["commit"], c.as_str());
+    assert_eq!(v["user_id"], "alice");
+    assert_eq!(v["status"], "active");
+    assert_eq!(v["status_at_commit"], "active");
+    assert_eq!(v["judged"], "now");
+    assert_eq!(v["registry_commit"], head.as_str());
+    assert_eq!(v["key"], k.fingerprint.to_string());
+    assert_eq!(v["algorithm"], "ssh-ed25519");
+    assert_eq!(v["signature"]["kind"], "ssh");
+    assert_eq!(v["signature"]["valid"], true);
+    assert_eq!(v["source"], "mirror");
+    assert_eq!(v["mirror"]["stale"], false);
+    assert_eq!(v["listed_revoked"], false);
+    assert_eq!(v["result"], "verified");
+    assert_eq!(v["reason"], serde_json::Value::Null);
+}
+
+/// R-4: unsigned, unbound, revoked as `user` (by default; valid at the commit date before the
+/// revocation), revoked as `key_compromise` (in both modes, with the record and the warning) and a
+/// tampered payload each exit non-zero.
+#[test]
+fn verify_commit_unbound_key_exits_nonzero() {
+    if !tools() {
+        return;
+    }
+    let t = now() - Duration::minutes(10);
+    let mut f = GitFixture::new(t - Duration::hours(3));
+    f.register("alice");
+    f.register("dave");
+    let user = f.keygen("user", ED);
+    let comp = f.keygen("comp", ED);
+    let stranger = f.keygen("stranger", ED);
+    f.bind("alice", &user);
+    f.bind("dave", &comp);
+    f.revoke("alice", &user, By::User, "user", t);
+    f.revoke("dave", &comp, By::User, "key_compromise", t);
+    let server = f.serve();
+    let repo = f.repo("r", "sha1");
+    let before = t - Duration::hours(1);
+
+    let unsigned = f.commit(&repo, None, before, "unsigned");
+    let o = verify_commit(&f, &repo, &server.url, &unsigned, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stdout(&o).contains("result     unsigned"), "{}", stdout(&o));
+    assert!(
+        stderr(&o).starts_with("error: unsigned: "),
+        "{}",
+        stderr(&o)
+    );
+
+    let c = f.commit(&repo, Some(&stranger), before, "stranger");
+    let o = verify_commit(&f, &repo, &server.url, &c, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("not bound to any identity"),
+        "{}",
+        stdout(&o)
+    );
+
+    let c = f.commit(&repo, Some(&user), before, "user");
+    let o = verify_commit(&f, &repo, &server.url, &c, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("result     not_valid: revoked at "),
+        "{}",
+        stdout(&o)
+    );
+    let o = verify_commit(&f, &repo, &server.url, &c, &["--at-commit-date"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("judged     at the commit date\n"),
+        "{}",
+        stdout(&o)
+    );
+
+    let c = f.commit(&repo, Some(&comp), before, "compromised");
+    for extra in [&[][..], &["--at-commit-date"][..]] {
+        let o = verify_commit(&f, &repo, &server.url, &c, extra);
+        assert_eq!(o.status.code(), Some(1), "{extra:?}: {}", stderr(&o));
+        let text = stdout(&o);
+        assert!(
+            text.contains("revoked    dave's key, at ") && text.contains("reason key_compromise\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("warning    the key's revocation (key_compromise) means no signature made with it can be trusted, whatever its date\n"),
+            "{text}"
+        );
+    }
+
+    let good = f.commit(&repo, Some(&comp), before, "to tamper");
+    let bad = tampered(&f, &repo, &good);
+    let o = verify_commit(&f, &repo, &server.url, &bad, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("result     bad_signature"),
+        "{}",
+        stdout(&o)
+    );
+}
+
+/// A bad signature and a GPG signature are refused without any lookup: the mirror URL is a listener
+/// that counts connections, and it sees none.
+#[test]
+fn verify_commit_makes_no_lookup_for_bad_or_unsupported_signature() {
+    if !tools() {
+        return;
+    }
+    let mut f = GitFixture::new(now() - Duration::hours(3));
+    f.register("alice");
+    let k = f.keygen("k", ED);
+    f.bind("alice", &k);
+    let repo = f.repo("r", "sha1");
+    let good = f.commit(&repo, Some(&k), now() - Duration::hours(1), "signed");
+    let bad = tampered(&f, &repo, &good);
+
+    let unsigned = f.commit(&repo, None, now() - Duration::hours(1), "plain");
+    let raw = String::from_utf8(f.git(&repo, &["cat-file", "commit", &unsigned]).stdout).unwrap();
+    let (head, msg) = raw.split_once("\n\n").unwrap();
+    let pgp = write_commit(
+        &f,
+        &repo,
+        format!(
+            "{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\n{msg}"
+        )
+        .as_bytes(),
+    );
+
+    let c = counter();
+    let o = verify_commit(&f, &repo, &c.url, &bad, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("result     bad_signature"),
+        "{}",
+        stdout(&o)
+    );
+    let o = verify_commit(&f, &repo, &c.url, &pgp, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains("result     unsupported_signature: only SSH signatures are checked"),
+        "{text}"
+    );
+    assert!(text.contains("signature  pgp, not checked\n"), "{text}");
+    assert_eq!(c.count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // The counter does count: a good signature makes a lookup (it then fails, exit 3).
+    let o = verify_commit(&f, &repo, &c.url, &good, &[]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(c.count.load(std::sync::atomic::Ordering::SeqCst) > 0);
+}
+
+/// `--json` prints the object for a failing result (an unsigned commit has every field null but
+/// `commit`, `committer_time`, `judged`, `result` and `reason`); a registry that does not answer is
+/// exit 3 with nothing on stdout.
+#[test]
+fn verify_commit_json_for_failing_results() {
+    if !tools() {
+        return;
+    }
+    let mut f = GitFixture::new(now() - Duration::hours(3));
+    f.register("alice");
+    let k = f.keygen("k", ED);
+    f.bind("alice", &k);
+    let server = f.serve();
+    let repo = f.repo("r", "sha1");
+    let unsigned = f.commit(&repo, None, now() - Duration::hours(1), "plain");
+    let o = verify_commit(&f, &repo, &server.url, &unsigned, &["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("one JSON object");
+    let obj = v.as_object().unwrap();
+    for (name, value) in obj {
+        let set =
+            ["commit", "committer_time", "judged", "result", "reason"].contains(&name.as_str());
+        assert_eq!(!value.is_null(), set, "{name}: {value}");
+    }
+    assert_eq!(v["result"], "unsigned");
+    assert_eq!(v["commit"], unsigned.as_str());
+
+    let signed = f.commit(&repo, Some(&k), now() - Duration::hours(1), "signed");
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    let o = verify_commit(&f, &repo, &closed, &signed, &["--json"]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(o.stdout.is_empty(), "{}", stdout(&o));
+    assert!(stderr(&o).starts_with("error: "), "{}", stderr(&o));
+}
+
+/// An annotated tag is peeled to its commit, and a SHA-256 repository's signed commit verifies.
+#[test]
+fn verify_commit_peels_tag_and_reads_sha256_repository() {
+    if !tools() {
+        return;
+    }
+    let mut f = GitFixture::new(now() - Duration::hours(3));
+    f.register("alice");
+    let k = f.keygen("k", ED);
+    f.bind("alice", &k);
+    let server = f.serve();
+
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "tagged");
+    f.git(&repo, &["tag", "-a", "v1", "-m", "v1", &c]);
+    let o = verify_commit(&f, &repo, &server.url, "v1", &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains(&format!("commit     {c}\n")),
+        "{}",
+        stdout(&o)
+    );
+
+    let repo = f.repo("r256", "sha256");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "sha256");
+    assert_eq!(c.len(), 64);
+    let o = f
+        .sigillr(f.home())
+        .args(["verify-commit", "--repo"])
+        .arg(&repo)
+        .args(["--instance", INSTANCE, "--mirror", &server.url, "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).contains("result     verified"), "{}", stdout(&o));
+}
