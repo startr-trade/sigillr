@@ -1,31 +1,32 @@
 {% extends "layout.html" %}
 {% block title %}Signing keys{% endblock %}
 {% block notices %}{% include "partials/notices.html" %}{% endblock %}
-{% block nav %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block nav %}{% let current = "signing-keys" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
-<h1 class="border-b border-gray-200 pb-2 text-2xl font-semibold">Signing keys</h1>
-<p class="mt-4">Signing keys sign your commits and files. Verifiers such as koshr look them up here to find your identity. You add one by signing a challenge with it: sigillr never sees a private key.</p>
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Signing keys</h1>
+<p class="ui-lede">Signing keys sign your commits and files. Verifiers such as koshr look them up here to find your identity. You add one by signing a challenge with it: sigillr never sees a private key.</p>
 {% if keys.is_empty() %}
-<p class="mt-4 text-muted">No signing key is bound to this identity yet.</p>
+<p class="ui-empty mt-4">No signing key is bound to this identity yet.</p>
 {% else %}
-<ul class="mt-4 divide-y divide-gray-200 rounded-md border border-gray-200">
+<ul class="ui-list mt-4">
 {% for k in keys %}
-<li class="px-4 py-3">
+<li class="ui-list-item">
 <code class="font-mono break-all">{{ k.fingerprint }}</code>
-<span class="ml-2 rounded-full border border-gray-300 px-2 text-sm">{{ k.status }}</span>
-<p class="mt-1 text-sm text-muted">{{ k.algorithm }} · bound {{ k.bound }}</p>
+<span class="ui-badge-neutral ml-2">{{ k.status }}</span>
+<p class="ui-hint mt-1">{{ k.algorithm }} · bound {{ k.bound }}</p>
 </li>
 {% endfor %}
 </ul>
 {% endif %}
-<div class="mt-6 rounded-md border border-gray-200 p-4">
-<h2 class="text-xl font-semibold">Add an SSH key</h2>
+<section class="ui-card mt-6">
+<h2 class="ui-h3">Add an SSH key</h2>
 <p class="mt-2">Ed25519, ECDSA (P-256, P-384, P-521) and RSA keys are accepted. Security-key (<code class="font-mono">sk-</code>) keys, SSH certificates and DSA keys are not.</p>
 <form method="post" action="/me/signing-keys/challenge" class="mt-4">
 <input type="hidden" name="csrf" value="{{ challenge_csrf }}">
 <input type="hidden" name="kind" value="ssh">
-<button type="submit" class="rounded-md bg-seal px-4 py-1.5 font-semibold text-white">Get a challenge</button>
+<button type="submit" class="ui-btn-primary">Get a challenge</button>
 </form>
-</div>
-<p class="mt-6"><a class="text-seal underline" href="/me">Back to your account</a></p>
+</section>
+<p class="mt-6"><a class="ui-link" href="/me">Back to your account</a></p>
 {% endblock %}

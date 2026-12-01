@@ -70,3 +70,18 @@ fingerprint OpenSSH prints (`ssh-keygen -lf ~/.ssh/id_ed25519.pub` gives `SHA256
 or without its `=` padding, and by its hex form, `ssh:<64 hex>` or bare 64 hex. The answer
 carries the user_id, the key's status, `key_type: ssh`, the `algorithm`, and
 `matched_via: primary`. Short key ids (8 or 16 hex) are refused, as they do not name one key.
+
+## Your account at a glance
+
+The account page, `/me`, opens with four tiles. Each shows its state in words and with an icon:
+In order, Due soon, Needs action or None.
+
+| Tile | What it says | What fixes it |
+|---|---|---|
+| Two-factor | Whether a second factor is set up | Set up two-factor |
+| Certificate | When your latest login certificate ends; due soon within 60 days | Add a key from a new certificate |
+| Bound keys | How many login and signing keys are bound | Add a key |
+| Authorised services | How many services can log you in | Review them, and revoke any you no longer use |
+
+A certificate that has ended but is not revoked is named in the certificate tile; revoke it when
+you no longer need it.
