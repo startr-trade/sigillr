@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
+### Fixed
+
+- A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
+- The architecture and audit tests no longer fail when two runs share the OpenTofu plugin cache or run in parallel threads, and every outside program they start has a timeout (DEF-029).
 
 ## [0.2.1] - 2026-12-01
 

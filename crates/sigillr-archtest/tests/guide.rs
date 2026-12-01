@@ -73,13 +73,14 @@ fn mdbook_builds_without_broken_links() {
 
     // The book builds, when mdbook is available (required in CI).
     let dest = std::env::temp_dir().join(format!("sigillr-guide-{}", std::process::id()));
-    match Command::new("mdbook")
-        .arg("build")
-        .arg(&guide)
-        .arg("--dest-dir")
-        .arg(&dest)
-        .output()
-    {
+    match sigillr_testkit::tool::run_tool(
+        Command::new("mdbook")
+            .arg("build")
+            .arg(&guide)
+            .arg("--dest-dir")
+            .arg(&dest),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
         Ok(out) => {
             let _ = std::fs::remove_dir_all(&dest);
             assert!(

@@ -51,6 +51,18 @@ fn log_text() -> String {
     String::from_utf8_lossy(&logs().0.lock().expect("lock")).into_owned()
 }
 
+/// Waits until the captured log holds `needle`: the server logs its start lines inside its own
+/// task, which may run after the harness has returned.
+async fn wait_for_log(needle: &str) {
+    for _ in 0..400 {
+        if log_text().contains(needle) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the log never held {needle:?}");
+}
+
 /// A server with the fixture public root as its public set and, when `operator`, the operator's
 /// test root as its accepted issuers; the public responders are served.
 async fn server_with(operator: bool, opts: Options) -> TestServer {
@@ -292,6 +304,23 @@ async fn signup_warns_about_public_ca_certificate() {
     assert_eq!(res.status, 201, "{}", res.body);
 }
 
+/// R-1 (DEF-034): the start line is logged inside the server task; on a single-threaded runtime
+/// that task cannot run until the test yields, so only a test that waits for the line sees it.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn start_line_is_waited_for() {
+    let _s = server_with(
+        true,
+        Options {
+            public_roots: Some(false),
+            start: Some(TestCa::pub_epoch() + Duration::minutes(1)),
+            ..Options::default()
+        },
+    )
+    .await;
+    wait_for_log("accepted issuers: operator=1 public=0").await;
+}
+
 /// R-5: with the public roots off only self-signed certificates and the operator's CAs are
 /// accepted; a key bound under the public root fails login, and its sweep still runs.
 #[tokio::test(flavor = "multi_thread")]
@@ -306,10 +335,7 @@ async fn public_roots_can_be_turned_off() {
         },
     )
     .await;
-    assert!(
-        log_text().contains("accepted issuers: operator=1 public=0"),
-        "the start log says public=0"
-    );
+    wait_for_log("accepted issuers: operator=1 public=0").await;
     let head = s.head();
     let res = sign_up(&s.client(Some("pub_person")), "petra-off").await;
     assert_eq!(res.status, 403, "{}", res.body);

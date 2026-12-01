@@ -879,6 +879,192 @@ const TOFU_ROOTS: &[&str] = &[
     "tofu/envs/example",
 ];
 
+/// DEF-029 R-1. The OpenTofu tests share one provider cache; every `tofu` command of a test runs
+/// under an exclusive file lock on that cache, so runs on one cache go one after the other.
+mod tofu_cache {
+    use std::path::{Path, PathBuf};
+    use std::process::Output;
+
+    /// `$TF_PLUGIN_CACHE_DIR`, or `~/.cache/sigillr-tofu-plugins`; the folder is created.
+    pub fn plugin_cache() -> PathBuf {
+        let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            format!("{home}/.cache/sigillr-tofu-plugins")
+        });
+        std::fs::create_dir_all(&cache).expect("plugin cache dir");
+        PathBuf::from(cache)
+    }
+
+    /// Holds the cache lock until dropped (or until the process ends).
+    pub struct CacheLock(#[allow(dead_code)] std::fs::File);
+
+    /// Takes the exclusive lock on `<cache>/.sigillr-archtest.lock`, waiting for its holder.
+    pub fn lock_cache(cache: &Path) -> CacheLock {
+        let path = cache.join(".sigillr-archtest.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("cannot create the lock file in {}: {e}", cache.display()));
+        file.lock().expect("lock the plugin cache");
+        CacheLock(file)
+    }
+
+    /// The one place `tofu` is started by these tests; the caller holds the cache lock.
+    pub fn run_tofu(
+        tofu: &str,
+        cache: &Path,
+        dir: &Path,
+        args: &[&str],
+        _lock: &CacheLock,
+    ) -> Output {
+        // `init` may download providers; the other commands are bounded as well, so a hung
+        // `tofu` ends its run, releases the lock and fails the test naming the program
+        let timeout = if args.first() == Some(&"init") {
+            sigillr_testkit::tool::PULL_TIMEOUT
+        } else {
+            std::time::Duration::from_secs(300)
+        };
+        sigillr_testkit::tool::run_tool(
+            std::process::Command::new(tofu)
+                .arg(format!("-chdir={}", dir.display()))
+                .args(args)
+                .env("TF_PLUGIN_CACHE_DIR", cache)
+                .env("TF_IN_AUTOMATION", "1"),
+            timeout,
+        )
+        .expect("run tofu")
+    }
+}
+
+/// DEF-029 R-1. Two threads, each taking the lock and running a stand-in program three times on
+/// one cache folder, never have a run of the program start while the other's is going.
+#[cfg(unix)]
+#[test]
+fn tofu_runs_on_one_cache_never_overlap() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("sigillr-tofu-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cache = base.join("cache");
+    std::fs::create_dir_all(&cache).expect("scratch cache");
+    let program = base.join("fake-tofu");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nL=\"$(dirname \"$0\")/log\"\necho start >>\"$L\"\nsleep 0.3\necho end >>\"$L\"\n",
+    )
+    .expect("write stand-in");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let program = program.display().to_string();
+    let threads: Vec<_> = (0..2)
+        .map(|_| {
+            let (program, cache, base) = (program.clone(), cache.clone(), base.clone());
+            std::thread::spawn(move || {
+                let lock = tofu_cache::lock_cache(&cache);
+                for _ in 0..3 {
+                    let out = tofu_cache::run_tofu(&program, &cache, &base, &["init"], &lock);
+                    assert!(out.status.success(), "stand-in failed");
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().expect("thread");
+    }
+    let log = std::fs::read_to_string(base.join("log")).expect("log");
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 12, "log: {lines:?}");
+    for pair in lines.chunks(2) {
+        assert_eq!(pair, ["start", "end"], "runs overlapped: {lines:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// DEF-029 R-1. What is wrong with how `text` (the source of this file) starts `tofu`: a test of
+/// the two that run OpenTofu without `lock_cache(` before its first `run_tofu(`, or a `tofu` start
+/// outside `run_tofu` that is not the `version` probe.
+fn tofu_lock_gaps(text: &str) -> Vec<String> {
+    let mut gaps = Vec::new();
+    for name in [
+        "tofu_module_validates",
+        "module_refuses_high_value_keys_without_state_encryption",
+    ] {
+        let Some(start) = text.find(&format!("\nfn {name}(")) else {
+            gaps.push(format!("{name}: not found"));
+            continue;
+        };
+        let body = &text[start + 1..];
+        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+        match (body.find("lock_cache("), body.find("run_tofu(")) {
+            (Some(l), Some(r)) if l < r => {}
+            _ => gaps.push(format!("{name}: no lock_cache( before its first run_tofu(")),
+        }
+    }
+    let inner = text
+        .find("pub fn run_tofu(")
+        .map(|s| s..text[s..].find("\n    }\n").map_or(text.len(), |e| s + e));
+    // Kept apart from the paren so that this scan does not match its own patterns.
+    const NEW: &str = "Command::new";
+    for pat in [format!("{NEW}(&tofu)"), format!("{NEW}(\"tofu\")")] {
+        for (at, _) in text.match_indices(pat.as_str()) {
+            if inner.as_ref().is_some_and(|r| r.contains(&at)) {
+                continue;
+            }
+            let after: String = text[at..].chars().take(80).collect();
+            if !after.contains(".arg(\"version\")") {
+                gaps.push(format!("a tofu start outside run_tofu: {after:?}"));
+            }
+        }
+    }
+    gaps
+}
+
+/// DEF-029 R-1. Both tests that run OpenTofu take the cache lock before their first `tofu`
+/// command, and no other `tofu` start but the `version` probes exists.
+#[test]
+fn tofu_tests_take_the_cache_lock() {
+    // `§` keeps the samples from matching the scan of this file; it is removed here.
+    let sample = |s: &str| s.replace('§', "");
+    let good = sample(
+        "\nfn tofu_module§_validates() {\n    let lock = lock_cache(&c);\n    run_tofu(a);\n}\n\
+         fn module_refuses_high_value_keys_without_state_encryption() {\n    lock_cache(&c);\n    run_tofu(a);\n}\n",
+    );
+    assert!(
+        tofu_lock_gaps(&good).is_empty(),
+        "{:?}",
+        tofu_lock_gaps(&good)
+    );
+    let unlocked = good.replace(
+        "lock_cache(&c);\n    run_tofu(a);\n}\nfn module",
+        "run_tofu(a);\n}\nfn module",
+    );
+    assert!(
+        tofu_lock_gaps(&unlocked)
+            .iter()
+            .any(|g| g.contains("tofu_module_validates")),
+        "a test body without the lock call was not found: {:?}",
+        tofu_lock_gaps(&unlocked)
+    );
+    let stray = format!("{good}\nfn x() {{ std::process::Command::new§(&tofu).arg(\"init\"); }}\n");
+    let stray = sample(&stray);
+    assert!(
+        tofu_lock_gaps(&stray)
+            .iter()
+            .any(|g| g.contains("outside run_tofu")),
+        "a start outside run_tofu was not found: {:?}",
+        tofu_lock_gaps(&stray)
+    );
+    let text = std::fs::read_to_string(
+        sigillr_archtest::repo_root().join("crates/sigillr-archtest/tests/image.rs"),
+    )
+    .expect("read image.rs");
+    let gaps = tofu_lock_gaps(&text);
+    assert!(
+        gaps.is_empty(),
+        "image.rs does not take the cache lock: {gaps:?}"
+    );
+}
+
 /// Pending Q-15, R-1 supporting (B-012). `tofu validate` passes for the module and each env. Runs
 /// only when `tofu` is on PATH (set `$TOFU` to use another binary), on a copy of `deploy/` so no
 /// `.terraform` or lock file lands in the repository; providers are cached in
@@ -886,10 +1072,11 @@ const TOFU_ROOTS: &[&str] = &[
 #[test]
 fn tofu_module_validates() {
     let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
-    if std::process::Command::new(&tofu)
-        .arg("version")
-        .output()
-        .is_err()
+    if sigillr_testkit::tool::run_tool(
+        std::process::Command::new(&tofu).arg("version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
     {
         println!("tofu_module_validates: skipped, `{tofu}` is not on PATH");
         return;
@@ -897,24 +1084,15 @@ fn tofu_module_validates() {
     let work = std::env::temp_dir().join(format!("sigillr-tofu-validate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
-    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        format!("{home}/.cache/sigillr-tofu-plugins")
-    });
-    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    let cache = tofu_cache::plugin_cache();
+    let lock = tofu_cache::lock_cache(&cache);
     for root in TOFU_ROOTS {
         let dir = work.join(root);
         for args in [
             &["init", "-backend=false", "-input=false", "-no-color"][..],
             &["validate", "-no-color"][..],
         ] {
-            let out = std::process::Command::new(&tofu)
-                .arg(format!("-chdir={}", dir.display()))
-                .args(args)
-                .env("TF_PLUGIN_CACHE_DIR", &cache)
-                .env("TF_IN_AUTOMATION", "1")
-                .output()
-                .expect("run tofu");
+            let out = tofu_cache::run_tofu(&tofu, &cache, &dir, args, &lock);
             assert!(
                 out.status.success(),
                 "tofu {} failed in deploy/{root}:\n{}{}",
@@ -1827,10 +2005,11 @@ fn example_env_ties_state_encryption_to_the_module_assertion() {
 #[test]
 fn module_refuses_high_value_keys_without_state_encryption() {
     let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
-    if std::process::Command::new(&tofu)
-        .arg("version")
-        .output()
-        .is_err()
+    if sigillr_testkit::tool::run_tool(
+        std::process::Command::new(&tofu).arg("version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
     {
         println!(
             "module_refuses_high_value_keys_without_state_encryption: skipped, `{tofu}` is not on PATH"
@@ -1840,37 +2019,10 @@ fn module_refuses_high_value_keys_without_state_encryption() {
     let work = std::env::temp_dir().join(format!("sigillr-tofu-refuse-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
-    let cache = std::env::var("TF_PLUGIN_CACHE_DIR").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        format!("{home}/.cache/sigillr-tofu-plugins")
-    });
-    std::fs::create_dir_all(&cache).expect("plugin cache dir");
+    let cache = tofu_cache::plugin_cache();
+    let lock = tofu_cache::lock_cache(&cache);
     let dir = work.join("tofu/envs/example");
-    // The plugin cache is shared with the other tofu tests, which run at the same time: a provider
-    // binary still being written is "text file busy"; try again.
-    let run = |args: &[&str]| {
-        let mut out;
-        let mut tries = 0;
-        loop {
-            out = std::process::Command::new(&tofu)
-                .arg(format!("-chdir={}", dir.display()))
-                .args(args)
-                .env("TF_PLUGIN_CACHE_DIR", &cache)
-                .env("TF_IN_AUTOMATION", "1")
-                .output()
-                .expect("run tofu");
-            tries += 1;
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            if out.status.success() || !text.contains("text file busy") || tries >= 5 {
-                return out;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }
-    };
+    let run = |args: &[&str]| tofu_cache::run_tofu(&tofu, &cache, &dir, args, &lock);
     let init = run(&["init", "-backend=false", "-input=false", "-no-color"]);
     assert!(init.status.success(), "tofu init failed");
     let plan = |target: &str, vars: &[&str]| {

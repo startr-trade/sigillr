@@ -23,10 +23,11 @@ fn workspace_builds_and_tests_on_pinned_toolchain() {
     );
 
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-    let out = std::process::Command::new(rustc)
-        .arg("--version")
-        .output()
-        .expect("run rustc --version");
+    let out = sigillr_testkit::tool::run_tool(
+        std::process::Command::new(rustc).arg("--version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .expect("run rustc --version");
     let version = String::from_utf8(out.stdout).expect("utf-8 version");
     assert!(
         version.starts_with(&format!("rustc {channel}")),

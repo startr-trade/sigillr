@@ -223,11 +223,26 @@ impl<'a> RefreshTokens<'a> {
         let hash = TokenHash::of(presented);
         let mut c = self.pool.get().await?;
         let tx = c.transaction().await?;
+        let hash_bytes: &[u8] = &hash.as_bytes()[..];
+        // DEF-034: lock the grant's row before the token's, as every revoke does (`end_grants`
+        // updates the grant, then deletes its tokens), so a rotation and a revoke never wait on
+        // each other. 1. the token's grant, unlocked; 2. that grant, locked; 3. both, locked.
+        let st = tx
+            .prepare_cached("SELECT grant_id FROM refresh_tokens WHERE hash = $1")
+            .await?;
+        let Some(row) = tx.query(&st, &[&hash_bytes]).await?.into_iter().next() else {
+            return Ok(RotateOutcome::Unknown);
+        };
+        let grant_id: uuid::Uuid = col(&row, "grant_id")?;
+        let st = tx
+            .prepare_cached("SELECT 1 FROM grants WHERE id = $1 FOR UPDATE")
+            .await?;
+        tx.query(&st, &[&grant_id]).await?;
         let sql = format!(
             "SELECT t.used_at AS token_used_at, {GRANT_COLUMNS} FROM refresh_tokens t \
              JOIN grants g ON g.id = t.grant_id WHERE t.hash = $1 FOR UPDATE OF t, g"
         );
-        let hash_bytes: &[u8] = &hash.as_bytes()[..];
+        // A revoke that committed while step 2 waited has deleted the token: `Unknown`.
         let Some(row) = tx
             .query(sql.as_str(), &[&hash_bytes])
             .await?
