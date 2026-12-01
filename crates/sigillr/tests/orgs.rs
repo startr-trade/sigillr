@@ -736,6 +736,18 @@ async fn admin_rights_read_from_registry_head() {
     assert_eq!(res.error(), "not_admin");
 }
 
+/// The invitations open for `who`.
+async fn pending(server: &TestServer, who: &str) -> Vec<sigillr_private::Invite> {
+    server
+        .service
+        .account
+        .private
+        .org_invites()
+        .pending_for(&user(who), server.clock.now())
+        .await
+        .expect("pending")
+}
+
 /// R-1: what accept answers for each failure, and whether it puts the invitation back.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
@@ -743,14 +755,6 @@ async fn accept_failure_mapping() {
     let server = TestServer::start().await;
     org_with_people(&server, "map-org", &[("s3", "map-alice")]).await;
     let account = &server.service.account;
-    let pending = |who: &'static str| async move {
-        account
-            .private
-            .org_invites()
-            .pending_for(&user(who), server.clock.now())
-            .await
-            .expect("pending")
-    };
 
     // The notice not acknowledged: 422, the invitation is back. An identity registered before
     // any acknowledgement (straight through the registry) has none.
@@ -797,7 +801,7 @@ async fn accept_failure_mapping() {
         422,
         "{err:?}"
     );
-    assert_eq!(pending("map-noack").await.len(), 1, "restored");
+    assert_eq!(pending(&server, "map-noack").await.len(), 1, "restored");
 
     // The member has no identity.yaml at head: 403 identity_not_active, the invitation is back.
     let ghost = account
@@ -823,7 +827,7 @@ async fn accept_failure_mapping() {
         sigillr_web::api::orgs::org_error(&err).status().as_u16(),
         403
     );
-    assert_eq!(pending("map-ghost").await.len(), 1, "restored");
+    assert_eq!(pending(&server, "map-ghost").await.len(), 1, "restored");
 
     // A second accept of one invitation at once: one of them gets 404 from the take.
     let id = invite(&server, "s2", "map-org", "map-alice").await;
@@ -853,7 +857,10 @@ async fn accept_failure_mapping() {
         sigillr_web::api::orgs::org_error(&err).status().as_u16(),
         404
     );
-    assert!(pending("map-noack").await.is_empty(), "not restored");
+    assert!(
+        pending(&server, "map-noack").await.is_empty(),
+        "not restored"
+    );
 }
 
 /// R-2: after acceptance, a lookup of the member's key lists the organisation.
