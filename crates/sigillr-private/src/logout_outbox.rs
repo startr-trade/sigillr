@@ -134,6 +134,24 @@ impl<'a> LogoutOutbox<'a> {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
+    /// The attempt counts of the user's rows that are neither delivered nor given up, oldest
+    /// first. Read-only; the tests use it to see that an attempt's outcome is recorded.
+    pub async fn attempts_for_user(&self, user: &UserId) -> Result<Vec<i32>, PrivateError> {
+        let c = self.pool.get().await?;
+        let st = c
+            .prepare_cached(
+                "SELECT attempts FROM logout_outbox \
+                 WHERE user_id = $1 AND delivered_at IS NULL AND failed_at IS NULL \
+                 ORDER BY created_at",
+            )
+            .await?;
+        c.query(&st, &[&user.as_str()])
+            .await?
+            .iter()
+            .map(|r| col(r, 0))
+            .collect()
+    }
+
     /// The receiver accepted the logout with `status`.
     pub async fn mark_delivered(
         &self,
@@ -319,6 +337,47 @@ mod tests {
                 .expect("delivered");
         }
         assert_eq!(enqueue(&s, &ended[..1], RevokeReason::User, t).await, 1);
+    }
+
+    /// DEF-034 R-3 support: only the rows neither delivered nor given up are listed, with
+    /// their attempt counts.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn attempts_for_user_lists_pending_rows_only() {
+        let db = TestDb::new();
+        let s = store(&db).await;
+        let t = now();
+        let lease = Duration::seconds(60);
+        let out = s.logout_outbox();
+        let user = UserId::from_registry("outbox-dora").expect("a user id");
+        enqueue(
+            &s,
+            &[
+                grant("outbox-dora", "client-a", t),
+                grant("outbox-dora", "client-b", t),
+                grant("outbox-dora", "client-c", t),
+            ],
+            RevokeReason::User,
+            t,
+        )
+        .await;
+        let mut rows = out.claim_due(t, 10, lease).await.expect("claim");
+        rows.sort_by(|a, b| a.client_id.cmp(&b.client_id));
+        assert_eq!(rows.len(), 3);
+        out.mark_retry(rows[0].id, Some(503), t + Duration::seconds(10))
+            .await
+            .expect("retry");
+        out.mark_delivered(rows[1].id, 200, t)
+            .await
+            .expect("delivered");
+        out.mark_failed(rows[2].id, Some(400), t)
+            .await
+            .expect("failed");
+        assert_eq!(
+            out.attempts_for_user(&user).await.expect("attempts"),
+            vec![1],
+            "only the pending row, after its one attempt"
+        );
     }
 
     /// R-1 support: a claimed row whose worker died comes back after the lease, and a row
