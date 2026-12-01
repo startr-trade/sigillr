@@ -54,8 +54,11 @@ fn log_text() -> String {
 /// Waits until the captured log holds `needle`: the server logs its start lines inside its own
 /// task, which may run after the harness has returned.
 async fn wait_for_log(needle: &str) {
-    if log_text().contains(needle) {
-        return;
+    for _ in 0..400 {
+        if log_text().contains(needle) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     panic!("the log never held {needle:?}");
 }
