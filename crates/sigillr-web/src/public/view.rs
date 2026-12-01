@@ -3,7 +3,7 @@
 
 use sigillr_api::answer::{
     CaStatus, Identity, IdentityKind, IdentityLookup, IdentityStatus, Issuer, Key, KeyLookup,
-    KeyStatus, KeyType, KeyUsage, MatchedVia, Proofing, RevokedBy,
+    KeyStatus, KeyType, KeyUsage, MatchedVia, Membership, Proofing, RevokedBy,
 };
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -210,6 +210,26 @@ impl IdentityFacts {
                 .pending_recovery
                 .as_ref()
                 .map(|p| moment(p.effective_after)),
+        }
+    }
+}
+
+/// One organisation an identity is a member of, as the lookup pages show it (FEAT-046).
+pub(crate) struct MembershipBadge {
+    /// The organisation's user_id.
+    pub(crate) org: String,
+    /// Its pseudonym, or its user_id.
+    pub(crate) name: String,
+    /// The member holds the admin role.
+    pub(crate) admin: bool,
+}
+
+impl MembershipBadge {
+    pub(crate) fn from_membership(m: &Membership) -> MembershipBadge {
+        MembershipBadge {
+            org: m.org_user_id.clone(),
+            name: m.org_pseudonym.clone(),
+            admin: m.admin,
         }
     }
 }
