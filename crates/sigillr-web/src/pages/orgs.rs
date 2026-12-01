@@ -68,6 +68,7 @@ struct AdminPage {
     notice: Option<NoticeView>,
     permanence_line: &'static str,
     error: Option<String>,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 /// One invitation the person received.
@@ -87,6 +88,7 @@ struct InvitesPage {
     accept_line: &'static str,
     notice: Option<NoticeView>,
     permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 /// One code issued, never the code.
@@ -105,6 +107,7 @@ struct CodesPage {
     issued: Option<String>,
     issued_expires: String,
     error: Option<String>,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
 /// The invite form.
@@ -284,6 +287,7 @@ async fn admin_page(
             notice: shown,
             permanence_line: notice::line(),
             error,
+            recovery: crate::pages::recover::notice(st, who),
         },
     )
 }
@@ -460,6 +464,7 @@ pub async fn invites(State(st): State<AppState>, who: LoggedIn) -> Response {
             accept_line: ACCEPT_LINE,
             notice: shown,
             permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(&st, &who),
         },
     )
 }
@@ -559,6 +564,7 @@ async fn codes_page(
             issued,
             issued_expires,
             error,
+            recovery: crate::pages::recover::notice(st, who),
         },
     )
 }
@@ -640,6 +646,7 @@ mod tests {
             notice: notice.then(|| NoticeView::current(false)),
             permanence_line: notice::line(),
             error: None,
+            recovery: None,
         }
         .render()
         .unwrap()
@@ -686,6 +693,7 @@ mod tests {
             accept_line: ACCEPT_LINE,
             notice: Some(NoticeView::current(false)),
             permanence_line: notice::line(),
+            recovery: None,
         }
         .render()
         .unwrap();
@@ -716,6 +724,7 @@ mod tests {
             issued: Some(code.to_owned()),
             issued_expires: "2026-12-15".to_owned(),
             error: None,
+            recovery: None,
         }
         .render()
         .unwrap();
@@ -736,6 +745,7 @@ mod tests {
             issued: None,
             issued_expires: String::new(),
             error: None,
+            recovery: None,
         }
         .render()
         .unwrap();
