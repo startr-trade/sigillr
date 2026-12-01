@@ -138,7 +138,8 @@ tTeFaiSVQhfkwHigIi8As=
             Err(SigError::WrongNamespace("file".into()))
         );
         let mut changed = MESSAGE.to_vec();
-        changed[changed.len() - 2] ^= 1;
+        let i = changed.len() - 2;
+        changed[i] ^= 1;
         assert_eq!(verify_ssh(SIG_GIT, &changed), Err(SigError::Invalid));
         assert_eq!(
             verify_ssh("not a signature", MESSAGE),
