@@ -58,7 +58,7 @@ fn main() {
             now,
         )),
         reader.clone(),
-        Arc::new(sigillr::mirror::MirrorReadiness::new(reader)),
+        Arc::new(sigillr::mirror::MirrorReadiness::new(reader.clone())),
     ));
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let step = (n / lookups.max(1)).max(1);
