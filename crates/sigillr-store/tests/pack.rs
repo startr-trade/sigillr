@@ -343,25 +343,32 @@ fn pack_stores_path_deltas() {
         "{delta_bytes} of {tree_bytes} tree bytes are deltas"
     );
     // Every replaced version of the `identities` and `fingerprints` trees, once they hold ten
-    // entries, is a delta against the version that replaced it.
+    // entries, is a delta against the version that replaced it, unless that one ends a chain
+    // 50 deep.
     let commits = chain(&repo, head);
-    for (i, (_, root)) in commits.iter().enumerate().skip(1) {
+    let mut newer: std::collections::HashMap<String, ObjectId> = std::collections::HashMap::new();
+    for (i, (_, root)) in commits.iter().enumerate() {
         if i + 12 > commits.len() {
             break;
         }
         for e in repo.find_tree(*root).unwrap().iter() {
             let e = e.unwrap();
-            if e.filename() == "identities" || e.filename() == "fingerprints" {
-                let s = shapes.get(&e.oid().to_owned()).expect("in the pack");
+            let name = e.filename().to_string();
+            if name != "identities" && name != "fingerprints" {
+                continue;
+            }
+            let id = e.oid().to_owned();
+            let s = shapes.get(&id).expect("in the pack");
+            if let Some(n) = newer.get(&name).filter(|n| **n != id) {
+                let base_depth = shapes[n].depth;
                 assert!(
-                    s.delta,
-                    "{} of commit {i} from the head is full",
-                    e.filename()
+                    s.delta || base_depth >= 50,
+                    "{name} of commit {i} from the head is full; the newer version is {base_depth} deep"
                 );
             }
+            newer.insert(name, id);
         }
     }
-    let root = repo.find_commit(head).unwrap().tree_id().unwrap().detach();
     let identities = repo
         .find_tree(root)
         .unwrap()
