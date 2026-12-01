@@ -206,6 +206,7 @@ async fn lookup_answer_carries_public_key() {
                 tags: Vec::new(),
                 key: login,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )
@@ -231,6 +232,7 @@ async fn lookup_answer_carries_public_key() {
                 issuer: Issuer::SelfSigned,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: Vec::new(),
             })
