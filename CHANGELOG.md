@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The guide page Running a mirror; the client library guide describes `mirror(url)` as usable (FTR-002).
 ### Changed
 
+- A full index build reads the registry on up to four threads while it writes, reports its progress as gauges and a log line, and is no longer killed while it makes progress: `sigillr serve` writes a start file and the startup and liveness probes run `sigillr healthcheck --live`; the OpenTofu module waits for the migration Job for `migrate_timeout` (60 minutes by default) (FTR-024).
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
 
 ### Fixed
