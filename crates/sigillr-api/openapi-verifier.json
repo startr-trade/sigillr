@@ -351,12 +351,25 @@
           "pseudonym",
           "proofing",
           "status",
-          "pending_recovery"
+          "pending_recovery",
+          "pending_disable",
+          "profile_state"
         ],
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/IdentityKind",
             "description": "Person or organisation."
+          },
+          "pending_disable": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingDisable",
+                "description": "The disable waiting for its deadline; null when none is pending. Until `effective_at`\nthe identity stays `disabling` and its keys stay valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_recovery": {
             "oneOf": [
@@ -368,6 +381,10 @@
                 "type": "null"
               }
             ]
+          },
+          "profile_state": {
+            "$ref": "#/components/schemas/IdentityProfileState",
+            "description": "Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves\n`status` alone."
           },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
@@ -450,6 +467,28 @@
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
+      "IdentityProfileState": {
+        "type": "object",
+        "description": "The public profile's state: `active`, or `retired` (blanked and frozen for good) since\n`retired_at`.",
+        "required": [
+          "state",
+          "retired_at"
+        ],
+        "properties": {
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the profile was retired; null while it is active."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProfileStateKind",
+            "description": "`active` or `retired`."
           }
         }
       },
@@ -810,6 +849,26 @@
           }
         }
       },
+      "PendingDisable": {
+        "type": "object",
+        "description": "A disable waiting for its deadline: when it was asked for and when it takes effect unless\nthe owner cancels it.",
+        "required": [
+          "requested_at",
+          "effective_at"
+        ],
+        "properties": {
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it takes effect unless cancelled."
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was requested."
+          }
+        }
+      },
       "PendingRecovery": {
         "type": "object",
         "description": "A recovery waiting for its deadline: the key it will bind, the second factor that\nauthorised it, and when it takes effect unless one of the identity's bound keys cancels it.",
@@ -902,6 +961,14 @@
             "description": "Always `about:blank`: `code` tells the problems apart."
           }
         }
+      },
+      "ProfileStateKind": {
+        "type": "string",
+        "description": "Whether the profile is active or retired.",
+        "enum": [
+          "active",
+          "retired"
+        ]
       },
       "Proofing": {
         "type": "string",

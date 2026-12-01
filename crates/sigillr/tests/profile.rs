@@ -553,3 +553,46 @@ async fn place_name_tag_needs_confirmation() {
         ["london", "rust"]
     );
 }
+
+/// R-1 supporting: a saved edit and a retire each emit one audit event naming the identity, the
+/// commit and the changed parts, never their values.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn profile_events_emit_audit_without_values() {
+    use sigillr_model::{AuditSink, MemoryAuditSink, Subject};
+    let sink = std::sync::Arc::new(MemoryAuditSink::new());
+    let server = TestServer::start_with(support::server::Options {
+        audit: Some(std::sync::Arc::clone(&sink) as std::sync::Arc<dyn AuditSink>),
+        ..Default::default()
+    })
+    .await;
+    let alice = identity(&server, "s1", "alice-1", None, &[], true).await;
+    let c = server.client(Some("s1"));
+    let res = save(&c, &form(&c).await, "Secret Heron", "cryptography", &[], "").await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let edited_at = server.head();
+    let res = retire(&c).await;
+    assert_eq!(res.status, 303, "{}", res.body);
+
+    let events: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|e| e.kind.starts_with("profile."))
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0].kind, "profile.edited");
+    assert!(events[0].subjects.contains(&Subject::User(alice.clone())));
+    assert!(events[0].subjects.contains(&Subject::Commit(edited_at)));
+    assert!(
+        events[0]
+            .subjects
+            .contains(&Subject::Other("fields", "pseudonym,tags".to_owned())),
+        "{events:?}"
+    );
+    assert_eq!(events[1].kind, "profile.retired");
+    assert!(events[1].subjects.contains(&Subject::Commit(server.head())));
+    let text = format!("{events:?}");
+    for value in ["Secret Heron", "cryptography"] {
+        assert!(!text.contains(value), "{value} in {text}");
+    }
+}
