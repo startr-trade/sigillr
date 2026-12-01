@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lookup answers from a mirror carry a `mirror` block (upstream, sync time, staleness) over REST and gRPC; a stale one carries `Warning: 110` and is cached at most 60 seconds (FTR-002).
+
 ## [0.2.1] - 2026-12-01
 
 ### Added
