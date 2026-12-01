@@ -135,6 +135,7 @@ impl GitFixture {
                     tags: Vec::new(),
                     key,
                     notice_version: None,
+                    binding_until: None,
                 },
                 self.t0,
             )
