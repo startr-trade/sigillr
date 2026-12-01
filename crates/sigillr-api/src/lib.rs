@@ -17,6 +17,7 @@ pub mod health;
 pub mod instance;
 pub mod key_query;
 mod lookup;
+pub mod nip05;
 pub mod ratelimit;
 pub mod registry_git;
 mod source;
@@ -62,6 +63,9 @@ pub struct ApiState {
     pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
     /// Where the instance document comes from (FTR-006).
     pub instance: std::sync::Arc<dyn instance::InstanceSource>,
+    /// Where NIP-05 names are read (FEAT-044): the index online; `None` on a mirror, which
+    /// answers `/.well-known/nostr.json` with 409.
+    pub nip05_source: Option<sigillr_index::Index>,
 }
 
 impl ApiState {
@@ -83,6 +87,7 @@ impl ApiState {
             ca_status: None,
             limiter: ratelimit::RateLimiter::unlimited(),
             instance: std::sync::Arc::new(instance::NoInstance),
+            nip05_source: None,
         }
     }
 
@@ -123,6 +128,13 @@ impl ApiState {
         self.instance = instance;
         self
     }
+
+    /// Where NIP-05 names are read (FEAT-044): the index.
+    #[must_use]
+    pub fn with_nip05_source(mut self, index: sigillr_index::Index) -> ApiState {
+        self.nip05_source = Some(index);
+        self
+    }
 }
 
 /// The contract's fixed part: its title and version.
@@ -149,6 +161,7 @@ fn api() -> OpenApiRouter<ApiState> {
         .routes(routes!(lookup::get_identity))
         .routes(routes!(instance::get_instance))
         .routes(routes!(did::get_did_document))
+        .routes(routes!(nip05::get_nostr_json))
 }
 
 /// The REST API: the lookup routes, any origin without credentials, logged by route template;
@@ -200,5 +213,6 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/identities/{user_id}"),
         (Method::GET, instance::INSTANCE_PATH),
         (Method::GET, did::DID_PATH),
+        (Method::GET, nip05::NOSTR_PATH),
     ]
 }

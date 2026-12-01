@@ -522,6 +522,7 @@ pub fn api_state(service: &Service) -> sigillr_api::ApiState {
     .with_instance(Arc::new(crate::instance::FileInstanceSource::new(
         service.config.clone(),
     )))
+    .with_nip05_source(service.index.clone())
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
