@@ -32,6 +32,8 @@ pub const STATUS: &str = "status";
 pub const DATABASE: &str = "database";
 /// The attribute key of a pool connection's state: `"in_use"` or `"idle"` (MNT-008).
 pub const STATE: &str = "state";
+/// The attribute key of [`PackStored`] (FTR-025).
+pub const STORED: &str = "stored";
 
 /// The label value of an introspection's `active`.
 pub const fn active_as_str(active: bool) -> &'static str {
@@ -428,6 +430,73 @@ impl RateClass {
     }
 }
 
+/// How a did:web document request ended (FEAT-042); `outcome` on `sigillr_did_requests_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DidOutcome {
+    /// The document was served.
+    Ok,
+    /// The client's copy is current (304).
+    NotModified,
+    /// The user_id is outside the registry grammar (400).
+    Invalid,
+    /// No such identity (404).
+    NotFound,
+    /// The identity is disabled or retired (410).
+    Deactivated,
+    /// The index or the registry could not answer (503).
+    Unavailable,
+}
+
+impl DidOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Ok,
+        Self::NotModified,
+        Self::Invalid,
+        Self::NotFound,
+        Self::Deactivated,
+        Self::Unavailable,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::NotModified => "not_modified",
+            Self::Invalid => "invalid",
+            Self::NotFound => "not_found",
+            Self::Deactivated => "deactivated",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// The kind of a key left out of a did:web document because its stored text did not parse
+/// (FEAT-042); `kind` on `sigillr_did_key_skipped_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DidKeyKind {
+    /// An X.509 key.
+    X509,
+    /// An SSH key.
+    Ssh,
+    /// Any other key type.
+    Other,
+}
+
+impl DidKeyKind {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 3] = [Self::X509, Self::Ssh, Self::Other];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X509 => "x509",
+            Self::Ssh => "ssh",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// Which listener answered a request (MNT-008): the public host or the certificate host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostKind {
@@ -625,6 +694,28 @@ impl RouteGroup {
             Self::Assets => "assets",
             Self::Pages => "pages",
             Self::Other => "other",
+        }
+    }
+}
+
+/// How a packing pass stored an object it wrote (FTR-025).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackStored {
+    /// As a git offset delta against an earlier object of the same pack.
+    Delta,
+    /// As a full object.
+    Full,
+}
+
+impl PackStored {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Delta, Self::Full];
+
+    /// The label value: `"delta"` or `"full"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delta => "delta",
+            Self::Full => "full",
         }
     }
 }

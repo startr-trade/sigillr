@@ -382,5 +382,10 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   bind by challenge (FEAT-041).
 - `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
   signing-key challenge issued (FEAT-041).
+- `sigillr.did.requests` (`sigillr_did_requests_total`, `{request}`): label `outcome` (`ok`,
+  `not_modified`, `invalid`, `not_found`, `deactivated`, `unavailable`), each did:web document
+  request (FEAT-042).
+- `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`, `{key}`): label `kind` (`x509`, `ssh`,
+  `other`), each key left out of a did:web document because its stored text did not parse (FEAT-042).
 - `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
   label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

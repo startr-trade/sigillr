@@ -3,7 +3,8 @@
 This client was generated from Sigillr's verifier contract (`openapi-verifier.json`) by
 OpenAPI Generator. It makes the two lookups, `GET /v1/keys/{fingerprint}` and
 `GET /v1/identities/{user_id}`, fetches the instance document,
-`GET /.well-known/sigillr-instance.json`, and decodes the answers. Nothing more.
+`GET /.well-known/sigillr-instance.json`, and the interoperability routes (the did:web document,
+`GET /u/{user_id}/did.json`), and decodes the answers. Nothing more.
 
 It does **not** implement the rules a verifier needs:
 

@@ -128,7 +128,8 @@ async fn openapi_matches_routes() {
 }
 
 /// The verifier contract: the committed `openapi-verifier.json` is this crate's own contract
-/// (the lookups only), the file the transport clients for other languages are generated from.
+/// (the lookups, the instance document and the interoperability routes such as the did:web
+/// document), the file the transport clients for other languages are generated from.
 #[test]
 fn verifier_contract_is_committed() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi-verifier.json");

@@ -169,7 +169,10 @@ fn guide_has_disable_page() {
     let targets = link_targets(use_part);
     let at = |t: &str| targets.iter().position(|x| x == t);
     let (recovery, disable) = (at("recovery.md"), at("disable.md"));
-    assert!(disable.is_some(), "the \"Use\" part of SUMMARY.md does not link disable.md");
+    assert!(
+        disable.is_some(),
+        "the \"Use\" part of SUMMARY.md does not link disable.md"
+    );
     assert!(recovery < disable, "disable.md comes after recovery.md");
     let page = read("docs/guide/disable.md");
     assert!(page.starts_with("# Disabling your identity"));
@@ -183,6 +186,32 @@ fn guide_has_disable_page() {
         "recovery codes",
     ] {
         assert!(page.contains(must), "disable.md does not say {must:?}");
+    }
+}
+
+/// FEAT-042 R-1. The guide page Interoperability has a section `did:web` and `SUMMARY.md` links
+/// the page once.
+#[test]
+fn guide_has_did_web_section() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let links = link_targets(&summary)
+        .into_iter()
+        .filter(|t| t == "interoperability.md")
+        .count();
+    assert_eq!(
+        links, 1,
+        "SUMMARY.md links interoperability.md {links} times"
+    );
+    let page = read("docs/guide/interoperability.md");
+    assert!(
+        page.lines().any(|l| l.trim() == "## did:web"),
+        "interoperability.md has no heading did:web"
+    );
+    for must in ["did:web:", "/did.json", "JsonWebKey2020", "assertionMethod"] {
+        assert!(
+            page.contains(must),
+            "interoperability.md does not mention {must}"
+        );
     }
 }
 

@@ -22,6 +22,8 @@ const ALLOWED_KEYS: &[&str] = &[
     "status",
     "database",
     "state",
+    // FTR-025: how a packing pass stored an object (delta or full).
+    "stored",
 ];
 
 /// Types that could carry free text into a metric.

@@ -19,6 +19,7 @@
 - [Your profile](profile.md)
 - [Adding SSH signing keys](keys.md)
 - [Looking up keys](looking-up-keys.md)
+- [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
 - [OpenID Connect](oidc.md)
 
