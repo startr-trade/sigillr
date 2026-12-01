@@ -166,6 +166,18 @@ fn comparable(mut v: Value) -> Value {
 async fn mirror_answers_match_online_for_same_commit() {
     let tr = TempRegistry::new();
     let reg = tr.registry();
+    // FTR-022: the lifecycle policy gives every key without its own end the legacy one.
+    reg.write_lifecycle_policy(
+        &sigillr_model::LifecyclePolicy {
+            legacy_binding_until: now() + time::Duration::days(395),
+            binding_life_days: 395,
+            confirm_window_days: 60,
+            park_after_days: 365,
+            written: now(),
+        },
+        now(),
+    )
+    .expect("policy");
     let login = register(reg, "alice", new_key(Alg::P256, now()));
     let ssh = ssh_key(now());
     let ssh_fp = ssh.fingerprint;
@@ -193,6 +205,24 @@ async fn mirror_answers_match_online_for_same_commit() {
     pending_recovery(reg, "alice", new_key(Alg::P256, now()).fingerprint);
     let bob_key = register(reg, "bob", new_key(Alg::P256, now()));
     disabling_and_retired(reg, "bob", bob_key);
+    // FTR-022: a key with its own binding end, and a parked identity.
+    let carol_key = new_key(Alg::P256, now());
+    let carol = carol_key.fingerprint;
+    reg.register(
+        Register {
+            user_id: uid("carol"),
+            kind: Kind::Person,
+            pseudonym: None,
+            tags: Vec::new(),
+            key: carol_key,
+            notice_version: None,
+            binding_until: Some(now() + time::Duration::days(30)),
+        },
+        now(),
+    )
+    .expect("register carol");
+    let dave = register(reg, "dave", new_key(Alg::P256, now()));
+    park(reg, "dave");
 
     let db = TestDb::new();
     let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
@@ -217,6 +247,9 @@ async fn mirror_answers_match_online_for_same_commit() {
         format!("/v1/keys/ssh:{}", ssh_fp.hex()),
         "/v1/identities/alice".to_owned(),
         "/v1/identities/bob".to_owned(),
+        format!("/v1/keys/{carol}"),
+        format!("/v1/keys/{dave}"),
+        "/v1/identities/dave".to_owned(),
         format!("/v1/keys/{unknown}"),
         "/v1/identities/nobody".to_owned(),
     ] {
@@ -233,6 +266,10 @@ async fn mirror_answers_match_online_for_same_commit() {
     let (_, _, alice) = get(&mirror, "/v1/identities/alice").await;
     assert!(alice["identity"]["pending_recovery"].is_object(), "{alice}");
     assert_eq!(alice["keys"].as_array().map(Vec::len), Some(3), "{alice}");
+    let (_, _, c) = get(&mirror, &format!("/v1/keys/{carol}")).await;
+    assert!(c["binding_until"].is_string(), "{c}");
+    let (_, _, d) = get(&mirror, "/v1/identities/dave").await;
+    assert_eq!(d["identity"]["status"], "parked", "{d}");
     let (_, _, bob) = get(&mirror, "/v1/identities/bob").await;
     assert!(bob["identity"]["pending_disable"].is_object(), "{bob}");
     assert_eq!(
@@ -444,4 +481,39 @@ async fn mirror_memberships_match_online() {
     let (st, _, body) = get(&mirror, "/v1/orgs/acme/members").await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(body["code"], "not_served_by_a_mirror");
+}
+
+/// FTR-022: parks `id` as the park job does, with its keys `lapsed`.
+fn park(reg: &Registry, id: &str) {
+    let t = now();
+    reg.commit(&uid(id), t, move |ed| {
+        let r = ed.identity().cloned().expect("identity");
+        let keys = ed
+            .keys()
+            .map(|k| sigillr_model::ParkedKey {
+                fingerprint: k.fingerprint,
+                key_type: k.key_type,
+                usage: k.usage,
+                algorithm: k.algorithm.clone(),
+                not_before: k.not_before,
+                not_after: k.not_after,
+                binding_until: k.binding_until,
+                issuer: k.issuer.clone(),
+                status: sigillr_model::EffectiveKeyStatus::Lapsed,
+                revoked: None,
+            })
+            .collect();
+        ed.park(sigillr_model::ParkedRecord {
+            user_id: r.user_id,
+            kind: r.kind,
+            proofing: r.proofing,
+            parked_at: t,
+            no_valid_key_since: t,
+            parked_from: ed.snapshot().commit,
+            last_op: sigillr_model::OpSeq::FIRST,
+            keys,
+        })
+        .map(|_| ())
+    })
+    .expect("park");
 }
