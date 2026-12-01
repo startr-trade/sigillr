@@ -2,7 +2,7 @@
 //! with the upstream gone (R-2), refuses everything else (R-4), follows the state file a sync
 //! writes, and refuses a head that went back.
 
-)]
+#[path = "support/forge.rs"]
 mod forge;
 
 use std::net::SocketAddr;
