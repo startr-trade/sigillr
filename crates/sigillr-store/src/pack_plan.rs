@@ -519,7 +519,7 @@ impl Emitter<'_> {
                 kind: output::entry::Kind::DeltaRef {
                     object_index: base.position as usize,
                 },
-                decompressed_size: d.len(),
+                decompressed_size: d.len() + 1,
                 compressed_data: deflate(d)?,
             },
             None => output::Entry::from_data(
