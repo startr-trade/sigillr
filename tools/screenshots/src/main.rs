@@ -441,15 +441,14 @@ async fn capture_flow(
     Ok(entries)
 }
 
-/// Ticks the permanence acknowledgement of a publishing form, presses `button` and waits until the
+/// Ticks the permanence acknowledgement of a publishing form when it asks for one, presses `button` and waits until the
 /// page answers: its title changes, or a status line appears. A refusal (an alert) fails the run.
 async fn submit_publishing(driver: &WebDriver, button: &str) -> Result<()> {
     let before = driver.title().await?;
-    driver
-        .find(By::Css("input[name=notice_ack]"))
-        .await?
-        .click()
-        .await?;
+    // The full notice (and its box) shows only while the current version is not acknowledged.
+    if let Ok(ack) = driver.find(By::Css("input[name=notice_ack]")).await {
+        ack.click().await?;
+    }
     driver.find(By::Css(button)).await?.click().await?;
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(250)).await;
