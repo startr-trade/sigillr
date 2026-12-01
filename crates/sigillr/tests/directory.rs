@@ -3,7 +3,7 @@
 
 mod support;
 
-use sigillr_model::{Clock as _, Kind, Pseudonym, UserId};
+use sigillr_model::{By, Clock as _, IdentityStatus, Kind, Mapping, OpKind, Pseudonym, UserId};
 use sigillr_store::Register;
 use sigillr_testkit::keys::{Alg, new_key};
 use support::TestServer;
@@ -192,4 +192,261 @@ async fn directory_route_errors() {
         "{:?}",
         res.headers
     );
+}
+
+// ---- T6 ----
+
+/// A fixture commit setting `id`'s tags and status, with a `profile_edit` op as the profile
+/// page writes one.
+fn edit(server: &TestServer, id: &str, tags: Option<&[&str]>, status: Option<IdentityStatus>) {
+    let tags: Option<Vec<String>> = tags.map(|t| t.iter().map(|s| (*s).to_owned()).collect());
+    server
+        .service
+        .account
+        .registry
+        .commit(&user(id), server.clock.now(), move |e| {
+            let mut r = e.identity().expect("identity").clone();
+            if let Some(t) = tags {
+                r.tags = t;
+            }
+            if let Some(s) = status {
+                r.status = s;
+            }
+            e.put_identity(r)?;
+            e.push_op(
+                OpKind::new_static("profile_edit"),
+                By::User,
+                None,
+                Mapping::new(),
+            )
+        })
+        .expect("fixture commit");
+}
+
+/// R-1: browsing a tag lists the active identities carrying it, by user_id, a page at a time;
+/// one set to `disabled` leaves the list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn browse_by_tag_lists_active_identities() {
+    let server = TestServer::start().await;
+    register(
+        &server,
+        "tag-carol",
+        Kind::Person,
+        Some("Carol"),
+        &["Rust", "maths"],
+    );
+    register(&server, "tag-alice", Kind::Person, Some("Alice"), &["rust"]);
+    register(
+        &server,
+        "tag-bob",
+        Kind::Organisation,
+        Some("Bob Works"),
+        &["RUST"],
+    );
+    register(&server, "tag-dave", Kind::Person, Some("Dave"), &["go"]);
+
+    let res = get(&server, "/v1/directory/tags/rust").await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(ids(&res), vec!["tag-alice", "tag-bob", "tag-carol"]);
+    let alice = &res.json()["items"][0];
+    assert_eq!(alice["pseudonym"], "Alice");
+    assert_eq!(alice["kind"], "person");
+    assert_eq!(alice["tags"], serde_json::json!(["rust"]));
+    assert_eq!(alice["proofing"], "self-asserted");
+    assert_eq!(alice["icon"], "/icons/v1/tag-alice.svg");
+
+    // One is disabled by a fixture commit: the next answer lists the two active ones.
+    edit(&server, "tag-bob", None, Some(IdentityStatus::Disabled));
+    let res = get(&server, "/v1/directory/tags/rust").await;
+    assert_eq!(ids(&res), vec!["tag-alice", "tag-carol"]);
+    assert_eq!(
+        res.header("sigillr-registry-commit"),
+        Some(server.service.account.registry.head().to_string().as_str())
+    );
+
+    // The cursor pages through them, one at a time.
+    let p1 = get(&server, "/v1/directory/tags/rust?limit=1").await;
+    assert_eq!(ids(&p1), vec!["tag-alice"]);
+    let next = p1.json()["next"].as_str().expect("a cursor").to_owned();
+    let p2 = get(
+        &server,
+        &format!("/v1/directory/tags/rust?limit=1&after={next}"),
+    )
+    .await;
+    assert_eq!(ids(&p2), vec!["tag-carol"]);
+    let next = p2.json()["next"].as_str().expect("a cursor").to_owned();
+    let p3 = get(
+        &server,
+        &format!("/v1/directory/tags/rust?limit=1&after={next}"),
+    )
+    .await;
+    assert!(ids(&p3).is_empty());
+    assert!(p3.json()["next"].is_null());
+
+    // A kind filter, and the pages show the same list.
+    let res = get(&server, "/v1/directory/tags/maths?kind=person").await;
+    assert_eq!(ids(&res), vec!["tag-carol"]);
+    let page = get(&server, "/tags/rust").await;
+    assert_eq!(page.status, 200);
+    assert!(
+        page.body.contains(r#"href="/id/tag-alice""#),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("tag-bob"), "{}", page.body);
+}
+
+/// R-1: a change of tags (as the profile page commits it) moves the identity from the old tag
+/// to the new one on the next answer, and the counts follow.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn browse_by_tag_follows_tag_changes() {
+    let server = TestServer::start().await;
+    register(
+        &server,
+        "chg-ann",
+        Kind::Person,
+        Some("Ann"),
+        &["chess", "lang:en"],
+    );
+    register(&server, "chg-ben", Kind::Person, Some("Ben"), &["chess"]);
+    let tags = get(&server, "/v1/directory/tags").await.json();
+    assert!(
+        tags["tags"]
+            .as_array()
+            .expect("tags")
+            .contains(&serde_json::json!({"tag": "chess", "count": 2})),
+        "{tags}"
+    );
+
+    edit(&server, "chg-ann", Some(&["go", "lang:en"]), None);
+    assert_eq!(
+        ids(&get(&server, "/v1/directory/tags/chess").await),
+        vec!["chg-ben"]
+    );
+    assert_eq!(
+        ids(&get(&server, "/v1/directory/tags/go").await),
+        vec!["chg-ann"]
+    );
+    assert_eq!(
+        ids(&get(&server, "/v1/directory/tags/lang:en").await),
+        vec!["chg-ann"]
+    );
+    let tags = get(&server, "/v1/directory/tags").await.json();
+    let list = tags["tags"].as_array().expect("tags");
+    assert!(
+        list.contains(&serde_json::json!({"tag": "chess", "count": 1})),
+        "{tags}"
+    );
+    assert!(
+        list.contains(&serde_json::json!({"tag": "go", "count": 1})),
+        "{tags}"
+    );
+
+    // Every tag removed: the identity is listed under none, and an empty tag leaves the counts.
+    edit(&server, "chg-ann", Some(&[]), None);
+    assert!(ids(&get(&server, "/v1/directory/tags/go").await).is_empty());
+    let tags = get(&server, "/v1/directory/tags").await.json();
+    assert!(
+        !tags["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|t| t["tag"] == "go" || t["tag"] == "lang:en"),
+        "{tags}"
+    );
+}
+
+/// R-2: a search lists the active identities with a pseudonym word starting with each word
+/// searched: a prefix, a second word, accented and unaccented spellings; not a disabled one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn search_by_pseudonym() {
+    let server = TestServer::start().await;
+    register(&server, "srch-jose", Kind::Person, Some("José Núñez"), &[]);
+    register(
+        &server,
+        "srch-josie",
+        Kind::Person,
+        Some("Josie Grant"),
+        &[],
+    );
+    register(&server, "srch-mojo", Kind::Person, Some("Mojo Jojo"), &[]);
+    register(&server, "srch-gone", Kind::Person, Some("Jose Gone"), &[]);
+    edit(&server, "srch-gone", None, Some(IdentityStatus::Disabled));
+
+    let find = |q: &'static str| {
+        let server = &server;
+        async move {
+            let res = get(server, &format!("/v1/directory/search?q={q}")).await;
+            assert_eq!(res.status, 200, "{q}: {}", res.body);
+            ids(&res)
+        }
+    };
+    // A prefix of a word (not the middle of one: Mojo is found by its second word only).
+    assert_eq!(find("jos").await, vec!["srch-jose", "srch-josie"]);
+    assert_eq!(
+        find("jo").await,
+        vec!["srch-jose", "srch-josie", "srch-mojo"]
+    );
+    // A second word narrows it.
+    assert_eq!(find("jos+nu").await, vec!["srch-jose"]);
+    assert_eq!(find("gra+jo").await, vec!["srch-josie"]);
+    // Accented and unaccented spellings, any case.
+    assert_eq!(find("NUNEZ").await, vec!["srch-jose"]);
+    assert_eq!(find("n%C3%BA%C3%B1ez").await, vec!["srch-jose"]);
+    assert_eq!(find("jos%C3%A9").await, vec!["srch-jose"]);
+    // The disabled one is not found, and a word nobody has finds nothing.
+    assert!(find("gone").await.is_empty());
+    assert!(find("zz").await.is_empty());
+
+    // The search page shows the same rows.
+    let page = get(&server, "/search?q=nunez").await;
+    assert_eq!(page.status, 200);
+    assert!(
+        page.body.contains(r#"href="/id/srch-jose""#),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("Words match from their start"));
+}
+
+/// R-2: `%`, `_` and `\` are never wildcards: a search made of them finds nobody, and one that
+/// holds them finds only what the words before and after them start.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn search_escapes_like_metacharacters() {
+    let server = TestServer::start().await;
+    register(&server, "esc-sure", Kind::Person, Some("100% sure"), &[]);
+    register(&server, "esc-ab", Kind::Person, Some("a_b"), &[]);
+    register(&server, "esc-back", Kind::Person, Some("back\\slash"), &[]);
+    register(
+        &server,
+        "esc-plain",
+        Kind::Person,
+        Some("Plain Person"),
+        &[],
+    );
+
+    // Made only of the three: nothing is searched, and nobody is listed.
+    for q in ["%25", "%25%25", "_", "__", "%5C", "%5C%5C", "%25_%5C"] {
+        let res = get(&server, &format!("/v1/directory/search?q={q}")).await;
+        assert_eq!(res.status, 400, "{q}: {}", res.body);
+        assert_eq!(code(&res), "query_too_short", "{q}");
+        assert!(res.json()["items"].is_null());
+    }
+    // Next to a word, they are separators: only the word's start counts.
+    for (q, want) in [
+        ("10%25", vec!["esc-sure"]),
+        ("%25su", vec!["esc-sure"]),
+        ("ba%5C", vec!["esc-back"]),
+        ("sl%25", vec!["esc-back"]),
+        ("pl_pe", vec!["esc-plain"]),
+        ("%25lain", vec![]),
+    ] {
+        let res = get(&server, &format!("/v1/directory/search?q={q}")).await;
+        assert_eq!(res.status, 200, "{q}: {}", res.body);
+        assert_eq!(ids(&res), want, "{q}");
+    }
 }
