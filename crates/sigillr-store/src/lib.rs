@@ -5,6 +5,7 @@
 
 mod checked;
 pub mod clone;
+mod delta;
 mod edit;
 mod error;
 pub mod layout;
