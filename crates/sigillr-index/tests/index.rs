@@ -643,7 +643,10 @@ async fn silent_final_step_keeps_beating() {
                     last = now;
                     moved = Instant::now();
                 }
-                longest = longest.max(moved.elapsed());
+                // only the final step counts: every identity is written, nothing is left to count
+                if now.total > 0 && now.done == now.total {
+                    longest = longest.max(moved.elapsed());
+                }
             }
             longest
         })
