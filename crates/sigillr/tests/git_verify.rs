@@ -671,3 +671,127 @@ fn verify_commit_peels_tag_and_reads_sha256_repository() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("result     verified"), "{}", stdout(&o));
 }
+
+/// R-5: one registry, with a compromised key, served online (`IndexSource` over PostgreSQL) and as a
+/// mirror (`SnapshotSource`). With the online server stopped and a listener counting connections on
+/// its port, the export through `--mirror` equals the online export byte for byte in both files with
+/// no connection, and `verify-commit --json` gives the same object but for `source` and `mirror`.
+#[test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+fn allowed_signers_from_mirror_offline() {
+    use secrecy::SecretString;
+    use sigillr_index::{Index, IndexConfig};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if !tools() {
+        return;
+    }
+    let t = now() - Duration::minutes(10);
+    let mut f = GitFixture::new(t - Duration::hours(3));
+    f.register("alice");
+    f.register("dave");
+    let ka = f.keygen("ka", ED);
+    let kd = f.keygen("kd", ED);
+    f.bind("alice", &ka);
+    f.bind("dave", &kd);
+    f.revoke("dave", &kd, By::User, "key_compromise", t);
+    let reader = f.tr.registry().reader().clone();
+
+    // The online service: the index in PostgreSQL, its connections driven by their own runtime.
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let db = sigillr_testkit::pg::TestDb::new();
+    let ix = rt
+        .block_on(Index::connect(IndexConfig::new(
+            SecretString::from(db.url()),
+            db.tls(),
+        )))
+        .expect("connect");
+    rt.block_on(ix.ensure(&reader, f.tr.registry().head()))
+        .expect("ensure");
+    let online = sigillr_api::testing::LookupServer::start(sigillr_api::ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix,
+            reader.clone(),
+            std::time::Duration::from_secs(2),
+        )),
+        reader.clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let online_url = online.url.clone();
+
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&ka), t - Duration::hours(1), "by alice");
+    let export = |dir: &str, registry: &[&str]| {
+        let d = f.home().join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        let out = d.join("allowed");
+        let o = f
+            .sigillr(f.home())
+            .args(["allowed-signers", "--instance", INSTANCE])
+            .args(registry)
+            .args(["--user", "alice", "--user", "dave", "-o"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+        (read(&out), read(&d.join("allowed.revoked")))
+    };
+    let verify_json = |registry: &[&str]| {
+        let o = f
+            .sigillr(&repo)
+            .args(["verify-commit", &c, "--json", "--instance", INSTANCE])
+            .args(registry)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("JSON")
+    };
+    let on_files = export("online", &["--online", &online_url]);
+    let on_json = verify_json(&["--online", &online_url]);
+    assert_eq!(on_files.1, format!("{}\n", kd.public));
+    assert_eq!(on_json["source"], "online");
+
+    // The online server stops; a listener counting connections takes its port.
+    drop(online);
+    let port_listener = std::net::TcpListener::bind(online_url.trim_start_matches("http://"))
+        .expect("the online port again");
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        for s in port_listener.incoming() {
+            seen.fetch_add(1, Ordering::SeqCst);
+            drop(s);
+        }
+    });
+
+    // The mirror, judged at the online answer's own time, so the two answers can be compared whole.
+    let checked_at = time::OffsetDateTime::parse(
+        on_json["checked_at"].as_str().expect("checked_at"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("rfc3339");
+    let mirror = f.serve_at(checked_at, checked_at);
+    let mi_files = export(
+        "mirror",
+        &["--online", &online_url, "--mirror", &mirror.url],
+    );
+    let mi_json = verify_json(&["--online", &online_url, "--mirror", &mirror.url]);
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "the online port was contacted"
+    );
+    assert_eq!(mi_files.0, on_files.0, "allowed-signers file");
+    assert_eq!(mi_files.1, on_files.1, "revocation file");
+    assert_eq!(mi_json["source"], "mirror");
+    assert!(mi_json["mirror"].is_object(), "{mi_json}");
+    let strip = |mut v: serde_json::Value| {
+        let o = v.as_object_mut().unwrap();
+        o.remove("source");
+        o.remove("mirror");
+        v
+    };
+    assert_eq!(strip(mi_json), strip(on_json));
+    drop(rt);
+}
