@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `POST /signup` answers `201` with `{"user_id", "status": "provisional", "confirmable_at", "expires_at"}`: the field `commit` is gone, since nothing is committed until the registration is published (FTR-022).
+- A full index build reads the registry on up to four threads while it writes, reports its progress as gauges and a log line, and is no longer killed while it makes progress: `sigillr serve` writes a start file and the startup and liveness probes run `sigillr healthcheck --live`; the OpenTofu module waits for the migration Job for `migrate_timeout` (60 minutes by default) (FTR-024).
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
 - The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
 
