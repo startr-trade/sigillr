@@ -18,7 +18,7 @@ pub(crate) async fn pubkey(
     let st = c
         .prepare_cached(
             "SELECT m.commit AS commit, i.nip05_pubkey AS pubkey FROM index_meta m \
-             LEFT JOIN identities i ON i.user_id = $1 AND i.nip05 \
+             LEFT JOIN identities i ON i.user_id = $1 \
              AND i.nip05_pubkey IS NOT NULL AND i.status IN ('active', 'disabling')",
         )
         .await?;
