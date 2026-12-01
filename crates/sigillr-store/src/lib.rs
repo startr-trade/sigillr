@@ -24,6 +24,7 @@ pub use pack::{PackPolicy, PackReport, SUPERSEDED_DIR};
 pub use reader::{IdentityDir, MAIN, Reader, Snapshot};
 pub use registry::{
     Allow, Committed, LOCK_FILE, NewKey, Register, Registry, RegistryConfig, VERIFIED_MARKER,
+    revoke_in,
 };
 pub use sign::{
     AllowedSigner, AllowedSigners, PublishedSigner, Signer, SignerRole, published_signers,
