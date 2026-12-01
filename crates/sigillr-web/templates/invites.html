@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block title %}Organisation invitations{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Organisation invitations</h1>
+<p class="ui-lede">An organisation lists you as a member only once you accept its invitation.</p>
+{% if invites.is_empty() %}
+<p class="ui-empty mt-4">No invitation is waiting for you.</p>
+{% else %}
+<ul class="ui-list mt-4">
+{% for i in invites %}
+<li class="ui-list-item">
+<h2 class="ui-h3">{{ i.org_name }} <code class="font-mono text-sm">{{ i.org }}</code></h2>
+<p class="ui-hint mt-1">Open until {{ i.expires }}</p>
+<form method="post" action="/me/invites/{{ i.id }}/accept" class="mt-4 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p data-accept-line>{{ accept_line }}</p>
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-primary">Accept</button>
+</form>
+<form method="post" action="/me/invites/{{ i.id }}/decline" class="mt-2">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit" class="ui-btn-secondary">Decline</button>
+</form>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<h2 class="ui-h2 mt-8">Organisations you administer</h2>
+{% if administered.is_empty() %}
+<p class="ui-empty mt-4">You do not administer an organisation.</p>
+{% else %}
+<ul class="ui-list mt-4">
+{% for o in administered %}
+<li class="ui-list-item"><a class="ui-link font-mono" href="/o/{{ o }}/admin">{{ o }}</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+<p class="mt-8"><a class="ui-link" href="/me">Back to your identity</a></p>
+{% endblock %}

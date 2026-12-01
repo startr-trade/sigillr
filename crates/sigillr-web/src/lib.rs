@@ -192,6 +192,26 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/me/org-codes",
             get(api::orgs::codes).post(api::orgs::issue_code),
         )
+        .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
+        .route(
+            "/o/{org}/admin/members/{member}/remove",
+            get(pages::orgs::remove_confirm).post(pages::orgs::remove),
+        )
+        .route(
+            "/o/{org}/admin/members/{member}/role",
+            post(pages::orgs::role),
+        )
+        .route("/me/invites", get(pages::orgs::invites))
+        .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))
+        .route(
+            "/me/invites/{invite_id}/decline",
+            post(pages::orgs::decline),
+        )
+        .route(
+            "/me/org-codes",
+            get(pages::orgs::codes).post(pages::orgs::issue_code),
+        )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))

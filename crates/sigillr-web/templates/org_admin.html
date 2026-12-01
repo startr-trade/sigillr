@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% block title %}Members of {{ org }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Organisation</p>
+<h1 class="ui-h1 font-mono break-all">{{ org }}</h1>
+<p class="ui-lede">Invite people, remove members and give or take the admin role. Members are listed publicly once they accept.</p>
+{% if let Some(e) = error %}<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>{% endif %}
+{% if let Some(m) = confirm_remove %}
+<section class="ui-card mt-6" data-confirm-remove>
+<h2 class="ui-h3">Remove {{ m }}?</h2>
+<p class="mt-2">The removal is published. The earlier listing stays in the public history.</p>
+<form method="post" action="/o/{{ org }}/admin/members/{{ m }}/remove" class="mt-4 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ member_csrf }}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-danger">Remove {{ m }}</button>
+<a class="ui-link ml-2" href="/o/{{ org }}/admin">Cancel</a>
+</form>
+</section>
+{% endif %}
+<section class="ui-card mt-6">
+<h2 class="ui-h3">Invite a person</h2>
+<form method="post" action="/o/{{ org }}/admin/invites" class="mt-4 space-y-4">
+<input type="hidden" name="csrf" value="{{ invite_csrf }}">
+<div class="ui-field">
+<label for="member" class="ui-label">Their User ID</label>
+<input id="member" name="member" required maxlength="32" autocomplete="off" spellcheck="false" class="ui-control font-mono" aria-describedby="member-hint">
+<p id="member-hint" class="ui-hint">The invitation stays private until they accept it.</p>
+</div>
+<button type="submit" class="ui-btn-primary">Invite</button>
+</form>
+</section>
+<h2 class="ui-h2 mt-8">Pending invitations</h2>
+{% if pending.is_empty() %}
+<p class="ui-empty mt-4">No invitation is waiting.</p>
+{% else %}
+<ul class="ui-list mt-4">
+{% for p in pending %}
+<li class="ui-list-item"><code class="font-mono break-all">{{ p.member }}</code><p class="ui-hint mt-1">until {{ p.expires }}</p></li>
+{% endfor %}
+</ul>
+{% endif %}
+<h2 class="ui-h2 mt-8">Members</h2>
+{% if members.is_empty() %}
+<p class="ui-empty mt-4">No member yet.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Members">
+<table class="ui-table">
+<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+<tbody>
+{% for m in members %}
+<tr>
+<td><code class="font-mono break-all">{{ m.user_id }}</code></td>
+<td>{% if m.admin %}<span class="ui-badge-ok">admin</span>{% else %}<span class="ui-badge-neutral">member</span>{% endif %}</td>
+<td>
+<form method="post" action="/o/{{ org }}/admin/members/{{ m.user_id }}/role" class="space-y-2" data-publishes>
+<input type="hidden" name="csrf" value="{{ member_csrf }}">
+<input type="hidden" name="admin" value="{% if m.admin %}false{% else %}true{% endif %}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-secondary ui-btn-sm">{% if m.admin %}Take the admin role{% else %}Make admin{% endif %}</button>
+</form>
+<a class="ui-btn-danger ui-btn-sm mt-2" href="/o/{{ org }}/admin/members/{{ m.user_id }}/remove">Remove</a>
+</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+<p class="mt-8"><a class="ui-link" href="/me">Back to your identity</a></p>
+{% endblock %}

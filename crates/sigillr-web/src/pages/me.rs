@@ -59,6 +59,8 @@ struct MePage {
     permanence_line: &'static str,
     /// The identity's public page (FTR-019): how others see it.
     public_page: String,
+    /// The identity is an organisation: `/me` links to its members (FEAT-046).
+    is_organisation: bool,
 }
 
 fn day(t: OffsetDateTime) -> String {
@@ -175,6 +177,7 @@ pub(crate) async fn render(
             notice: shown,
             permanence_line: notice::line(),
             public_page: format!("{}/id/{}", st.origins.public, record.user_id.as_str()),
+            is_organisation: record.kind == sigillr_model::Kind::Organisation,
         },
     )
 }

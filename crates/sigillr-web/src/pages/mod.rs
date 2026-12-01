@@ -22,6 +22,7 @@ pub mod keys;
 pub mod me;
 pub mod moderation;
 pub mod notice;
+pub mod orgs;
 pub mod passkeys;
 pub mod recover;
 pub mod signing_keys;
