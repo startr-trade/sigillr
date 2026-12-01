@@ -708,7 +708,7 @@
             }
           },
           "422": {
-            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or for an organisation `org_code_required` or `org_code_invalid`; nothing is published",
+            "description": "The user_id or pseudonym is refused (the reason is the code), or `notice_required`: the current permanence notice was not acknowledged (`notice_version` and `notice_sha256` missing or not those of `GET /notice/permanence`), or `invalid_kind`, or `invalid_tags` (every error in `errors`), or for an organisation `org_code_required` or `org_code_invalid`; nothing is published",
             "content": {
               "application/json": {
                 "schema": {
@@ -5281,6 +5281,13 @@
             ],
             "description": "An optional display pseudonym, checked like the user_id."
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional tags, one per entry: interests, `lang:` and a language code, `geo:` and a\ncountry code. Public and permanent; a refused tag is `422 invalid_tags` with every\nerror in `errors`, and nothing is published."
+          },
           "user_id": {
             "type": "string",
             "description": "The pseudonymous user_id to register; never an email address."
@@ -5296,6 +5303,10 @@
           {
             "$ref": "#/components/schemas/NoticeRequiredBody",
             "description": "The current permanence notice was not acknowledged."
+          },
+          {
+            "$ref": "#/components/schemas/TagsRefusedBody",
+            "description": "A tag is refused (FEAT-047)."
           }
         ],
         "description": "The `422` body of a refused JSON sign-up: a refused name ([`ErrorBody`]) or the notice to\nacknowledge ([`NoticeRequiredBody`], FEAT-037)."
@@ -5338,6 +5349,32 @@
               "$ref": "#/components/schemas/TagCount"
             },
             "description": "The tags, most used first, then by tag."
+          }
+        }
+      },
+      "TagsRefusedBody": {
+        "type": "object",
+        "description": "The `422` body of a sign-up whose tags are refused (FEAT-047).",
+        "required": [
+          "error",
+          "message",
+          "errors"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`invalid_tags`."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every error, one per entry."
+          },
+          "message": {
+            "type": "string",
+            "description": "Every error, in one sentence each, joined."
           }
         }
       },
