@@ -11,6 +11,7 @@ mod error;
 pub mod layout;
 pub mod notice;
 mod pack;
+mod pack_plan;
 pub mod publish;
 mod reader;
 mod registry;
