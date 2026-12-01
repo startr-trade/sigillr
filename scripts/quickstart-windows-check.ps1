@@ -11,7 +11,7 @@
 # of a curl --version line; and, on Windows, each curl found (OpenSSL: PEM certificate and key;
 # Schannel: the PKCS#12 file the script exports) presents a client certificate to a local
 # `openssl s_server` that requires one. Prints
-# ok powershell_quickstart_windows_preflight. Exit 1 on the first failed check.
+# ok powershell_quickstart_windows_preflight. Exit 0 when every check passes, 1 on the first failed one.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
@@ -198,3 +198,4 @@ if ($onWindows -and (Test-Path -LiteralPath $gitUsr)) {
 }
 
 [Console]::Out.WriteLine('ok powershell_quickstart_windows_preflight')
+exit 0

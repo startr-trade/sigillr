@@ -1019,3 +1019,97 @@ fn release_reuses_each_platforms_image_binary() {
         "the upload takes the folder target/image-bin/"
     );
 }
+
+/// Whether a source file uses time's macros before its first `#[cfg(test)]` line, that is in
+/// library code rather than in a test module at the end of the file.
+fn uses_time_macros_outside_tests(text: &str) -> bool {
+    const MACROS: [&str; 6] = [
+        "time::macros",
+        "format_description!",
+        "datetime!",
+        "date!(",
+        "time!(",
+        "offset!(",
+    ];
+    text.lines()
+        .take_while(|l| l.trim() != "#[cfg(test)]")
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .any(|l| MACROS.iter().any(|m| l.contains(m)))
+}
+
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// DEF-033 R-2. A crate is verified on its own when it is packaged, without the features other
+/// workspace crates turn on, so a crate whose library code uses time's macros declares `macros`
+/// on its normal `time` dependency (as `cargo metadata` resolves it, the workspace's features
+/// included). A `[dev-dependencies]` line covers only its tests.
+#[test]
+fn time_macros_declared_where_used() {
+    let out = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
+        .current_dir(sigillr_archtest::repo_root())
+        .output()
+        .expect("cannot run cargo metadata");
+    assert!(out.status.success(), "cargo metadata failed");
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata JSON");
+    let mut missing = vec![];
+    for p in meta["packages"].as_array().expect("packages") {
+        let name = p["name"].as_str().expect("name");
+        let manifest =
+            std::path::PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
+        let mut files = vec![];
+        rust_files(
+            &manifest.parent().expect("crate dir").join("src"),
+            &mut files,
+        );
+        let users: Vec<_> = files
+            .iter()
+            .filter(|f| {
+                uses_time_macros_outside_tests(&std::fs::read_to_string(f).unwrap_or_default())
+            })
+            .collect();
+        if users.is_empty() {
+            continue;
+        }
+        let declared = p["dependencies"]
+            .as_array()
+            .expect("dependencies")
+            .iter()
+            .any(|d| {
+                d["name"] == "time"
+                    && d["kind"].is_null()
+                    && d["features"]
+                        .as_array()
+                        .is_some_and(|f| f.iter().any(|x| x == "macros"))
+            });
+        if !declared {
+            missing.push(format!("{name} (uses them in {})", users[0].display()));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "crates that use time's macros in library code without `macros` on their normal time dependency: {missing:?}"
+    );
+}
+
+#[test]
+fn time_macros_check_skips_test_modules() {
+    assert!(uses_time_macros_outside_tests(
+        "use time::macros::format_description;\n"
+    ));
+    assert!(!uses_time_macros_outside_tests(
+        "fn f() {}\n#[cfg(test)]\nmod tests {\n    use time::macros::datetime;\n}\n"
+    ));
+}

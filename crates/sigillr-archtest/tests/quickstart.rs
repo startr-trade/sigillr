@@ -631,4 +631,21 @@ mod archtest {
         assert!(ignore_problems("/target\n# deploy/quickstart/state/\n").len() == 1);
         assert!(ignore_problems("/target\ndeploy/quickstart/\n").len() == 1);
     }
+
+    /// DEF-033 R-3. GitHub's PowerShell steps exit with `$LASTEXITCODE` when it is set, so the
+    /// preflight ends with `exit 0`: the exit code of its last external command (curl's Schannel
+    /// handshake, reported but not asserted) does not become the step's result.
+    #[test]
+    fn windows_preflight_ends_with_exit_zero() {
+        let script = read("scripts/quickstart-windows-check.ps1");
+        let last = script
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty() && !l.starts_with('#'))
+            .expect("a statement");
+        assert_eq!(
+            last, "exit 0",
+            "the preflight's last statement is `{last}`, not `exit 0`"
+        );
+    }
 }

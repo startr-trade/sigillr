@@ -78,6 +78,28 @@ fn instructions(text: &str) -> Vec<String> {
     out
 }
 
+/// The `--from` stage of a `COPY` instruction, whatever the order of its flags.
+fn copy_from(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("COPY") {
+        return None;
+    }
+    words
+        .take_while(|w| w.starts_with("--"))
+        .find_map(|w| w.strip_prefix("--from="))
+}
+
+#[test]
+fn copy_from_reads_the_flag_in_any_order() {
+    assert_eq!(copy_from("COPY --from=bin /out/a /a"), Some("bin"));
+    assert_eq!(
+        copy_from("COPY --chmod=0755 --from=builder /out/a /a"),
+        Some("builder")
+    );
+    assert_eq!(copy_from("COPY . ."), None);
+    assert_eq!(copy_from("RUN --from=bin x"), None);
+}
+
 fn is_sha256_pin(image: &str) -> bool {
     image.split_once("@sha256:").is_some_and(|(_, d)| {
         d.len() == 64 && d.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
@@ -1447,9 +1469,11 @@ fn image_copies_the_prebuilt_binary() {
         ins.iter().any(|l| l == "FROM ${BIN} AS bin"),
         "a `bin` stage names the chosen source, as `COPY --from` takes no variable"
     );
+    // DEF-033: flags may come in any order (`COPY --chmod=0755 --from=bin …`).
     let from_bin: Vec<&String> = runtime
         .iter()
-        .filter(|l| l.starts_with("COPY --from=bin /out/"))
+        .filter(|l| copy_from(l) == Some("bin"))
+        .filter(|l| l.split_whitespace().any(|w| w.starts_with("/out/")))
         .collect();
     assert_eq!(
         from_bin.len(),
@@ -1457,7 +1481,7 @@ fn image_copies_the_prebuilt_binary() {
         "three runtime COPYs take from the bin stage: {from_bin:?}"
     );
     assert!(
-        !runtime.iter().any(|l| l.starts_with("COPY --from=builder")),
+        !runtime.iter().any(|l| copy_from(l) == Some("builder")),
         "no runtime COPY names the builder directly"
     );
     let release = read(".github/workflows/release.yml");
@@ -2114,5 +2138,31 @@ fn tofu_module_wires_transit() {
     assert!(
         secret.contains("  token: \"\""),
         "Secret sigillr-transit must show key token with no value"
+    );
+}
+
+/// DEF-033 R-1. The artifact download that brings the release binary to the image build does not
+/// keep its execute bit, so the runtime stage sets the mode itself on the line that copies
+/// `/sigillr`; the library copies do not count.
+#[test]
+fn runtime_copies_the_binary_executable() {
+    let ins = instructions(&read("Dockerfile"));
+    let last_from = ins
+        .iter()
+        .rposition(|l| l.starts_with("FROM "))
+        .expect("a FROM");
+    let binary: Vec<&String> = ins[last_from..]
+        .iter()
+        .filter(|l| l.starts_with("COPY ") && l.split_whitespace().last() == Some("/sigillr"))
+        .collect();
+    assert_eq!(
+        binary.len(),
+        1,
+        "one runtime COPY puts the binary at /sigillr: {binary:?}"
+    );
+    assert!(
+        binary[0].split_whitespace().any(|w| w == "--chmod=0755"),
+        "the runtime COPY of /sigillr does not set --chmod=0755: `{}`",
+        binary[0]
     );
 }

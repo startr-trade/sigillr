@@ -62,7 +62,7 @@ LABEL org.opencontainers.image.title="sigillr" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.created="${CREATED}"
-COPY --from=bin /out/sigillr /sigillr
+COPY --chmod=0755 --from=bin /out/sigillr /sigillr
 COPY --from=bin /out/lib/ /lib/
 COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
