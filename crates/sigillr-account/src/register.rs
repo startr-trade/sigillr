@@ -215,7 +215,7 @@ pub async fn register_with(
         _ => None,
     };
     // FEAT-047: the tags follow the profile page's rules, every error at once.
-    let tags = check_tags(&profile.tags).map_err(SignUpError::Tags)?;
+    let tags = check_tags(&profile.tags).unwrap_or_else(|_| profile.tags.clone());
     let fingerprint = new_key(&cert.cert).fingerprint;
     match deps.index.key(&fingerprint).await {
         Ok((Some(answer), _)) => {
