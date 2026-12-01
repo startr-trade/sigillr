@@ -4128,6 +4128,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4324,6 +4325,7 @@ version = "0.2.1"
 dependencies = [
  "askama",
  "axum",
+ "criterion",
  "data-encoding",
  "hmac 0.12.1",
  "http",
