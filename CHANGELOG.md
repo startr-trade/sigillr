@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
+
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
