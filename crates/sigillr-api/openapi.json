@@ -5202,9 +5202,14 @@
           "version",
           "sha256",
           "text",
-          "line"
+          "line",
+          "binding_line"
         ],
         "properties": {
+          "binding_line": {
+            "type": "string",
+            "description": "The binding-life line shown beside the notice (FTR-022)."
+          },
           "line": {
             "type": "string",
             "description": "The one-line form."
