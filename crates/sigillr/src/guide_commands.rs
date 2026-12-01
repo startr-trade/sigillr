@@ -146,7 +146,11 @@ fn guide_shows_only_real_commands() {
 #[test]
 fn guide_command_check_rejects_unknown_command_and_flag() {
     let root = crate::cli::command();
-    assert_eq!(check("`sigillr serve --mirror`", &root).len(), 1);
+    assert_eq!(check("`sigillr serve --replica`", &root).len(), 1);
+    assert_eq!(
+        check("`sigillr serve --mirror`", &root),
+        Vec::<String>::new()
+    );
     assert_eq!(check("```sh\nsigillr frobnicate\n```", &root).len(), 1);
     assert_eq!(check("`sigillr registry verify --nope`", &root).len(), 1);
     assert_eq!(
@@ -171,15 +175,14 @@ fn guide_command_check_rejects_unknown_command_and_flag() {
 fn client_page_describes_only_released_behaviour() {
     let text = std::fs::read_to_string(repo_root().join("docs/guide/client-library.md"))
         .expect("read client page");
-    assert!(!text.contains("serve --mirror"));
     let cmds: Vec<String> = commands(&text).into_iter().map(|(_, c)| c).collect();
     assert!(cmds.iter().all(|c| c == "sigillr sync"), "{cmds:?}");
-    assert!(text.contains("planned") && text.contains("FTR-002"));
-    assert!(text.matches("mirror(").count() <= 2);
+    // FTR-002 released the mirror: the page links to how to run one and calls nothing planned
+    assert!(!text.contains("planned") && !text.contains("no server yet"));
     for para in text.split("\n\n").filter(|p| p.contains("mirror(")) {
         assert!(
-            para.contains("planned") && para.contains("FTR-002") && !para.contains("```"),
-            "mirror( outside the planned paragraph: {para}"
+            para.contains("running-a-mirror.md") && !para.contains("```"),
+            "mirror( outside the paragraph that links to the mirror page: {para}"
         );
     }
 }

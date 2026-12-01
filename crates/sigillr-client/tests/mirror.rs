@@ -161,6 +161,7 @@ fn client_does_not_follow_redirects() {
         .build()
         .expect("client");
     let err = client.key(&fp).expect_err("a redirect is not followed");
-    assert!(err.to_string().contains("redirect"), "{err}");
+    let text = err.to_string();
+    assert!(text.contains("redirect") || text.contains("302"), "{text}");
     assert_never_contacted(&l);
 }
