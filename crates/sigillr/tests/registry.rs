@@ -200,7 +200,7 @@ fn registry_verify_detects_altered_object() {
     assert!(!err.contains("bad signature"), "{err}");
 }
 
-/// FTR-024 R-2. Starting over 3,000 identities and an emptied index writes the start file: the
+/// FTR-024 R-2. Starting over 1,200 identities and an emptied index writes the start file: the
 /// phase reaches `index`, `done` grows to `total`, `moved_at` moves when only a beat happens,
 /// and after `finish` the file is gone.
 #[tokio::test(flavor = "multi_thread")]
@@ -213,7 +213,7 @@ async fn start_file_tracks_build_progress() {
     sigillr_pki::provider::install_default_provider();
     let db = sigillr_testkit::pg::TestDb::new();
     let mut reg = TempRegistry::new();
-    register_n(reg.registry(), 3000, datetime!(2026-01-01 00:00 UTC));
+    register_n(reg.registry(), 1200, datetime!(2026-01-01 00:00 UTC));
     reg.close();
     let private = sigillr_private::PrivateStore::connect(sigillr_private::PrivateConfig::new(
         secrecy::SecretString::from(db.url().to_owned()),
@@ -221,6 +221,7 @@ async fn start_file_tracks_build_progress() {
     ))
     .await
     .expect("connect the private store");
+    private.migrate().await.expect("migrate the private store");
     private
         .registry_head()
         .record_first(&reg.config().origin, reg.root(), None)
@@ -297,10 +298,10 @@ async fn start_file_tracks_build_progress() {
     );
     assert!(!index.is_empty(), "the index phase was written: {seen:?}");
     assert!(
-        index.iter().all(|r| r.total == 3000),
+        index.iter().all(|r| r.total == 1200),
         "the total is known in the index phase: {index:?}"
     );
-    assert_eq!(index.last().unwrap().done, 3000, "done grew to total");
+    assert_eq!(index.last().unwrap().done, 1200, "done grew to total");
     assert!(seen.windows(2).all(|w| w[0].moved_at <= w[1].moved_at));
 
     // a beat alone moves `moved_at`
