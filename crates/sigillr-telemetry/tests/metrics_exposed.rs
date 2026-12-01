@@ -297,6 +297,12 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "sum",
         ),
+        // FEAT-043: primed at start, one point per outcome
+        (
+            sigillr_telemetry::SIGSTORE_RESOLVE.to_owned(),
+            "{resolution}".to_owned(),
+            "sum",
+        ),
         // DEF-027
         (
             REGISTRY_COMMIT_DURATION.to_owned(),
