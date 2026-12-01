@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
+- An optional NIP-05 name per identity: a user may point `user_id@<host>` at their Nostr public key on the new account page `/me/nostr`, and `/.well-known/nostr.json?name=<user_id>` answers the key while the name is on (FEAT-044).
 
 ## [0.2.1] - 2026-12-01
 

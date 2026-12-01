@@ -12,7 +12,7 @@ GET /v1/identities/{user_id}
 Accept: application/json
 ```
 
-Send them to the instance's origin, for example `https://sigillr.provr.dev`. Follow no redirect: a 3xx is an error (rule R7). The machine-readable contract of these two calls, and of the [instance document](instance-document.md) (`GET /.well-known/sigillr-instance.json`, where the pins come from), is `crates/sigillr-api/openapi-verifier.json` in the source; `sigillr openapi-verifier` prints it. The contract also holds the interoperability routes, such as the [did:web document](interoperability.md), which a verifier does not need. [Looking up keys](looking-up-keys.md) shows the calls with `curl`.
+Send them to the instance's origin, for example `https://sigillr.provr.dev`. Follow no redirect: a 3xx is an error (rule R7). The machine-readable contract of these two calls, and of the [instance document](instance-document.md) (`GET /.well-known/sigillr-instance.json`, where the pins come from), is `crates/sigillr-api/openapi-verifier.json` in the source; `sigillr openapi-verifier` prints it. The contract also holds the interoperability routes, such as the [did:web document](interoperability.md) and the NIP-05 name route (`GET /.well-known/nostr.json`), which a verifier does not need. [Looking up keys](looking-up-keys.md) shows the calls with `curl`.
 
 ### The key answer
 

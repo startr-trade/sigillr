@@ -4,7 +4,8 @@ This client was generated from Sigillr's verifier contract (`openapi-verifier.js
 OpenAPI Generator. It makes the two lookups, `GET /v1/keys/{fingerprint}` and
 `GET /v1/identities/{user_id}`, fetches the instance document,
 `GET /.well-known/sigillr-instance.json`, and the interoperability routes (the did:web document,
-`GET /u/{user_id}/did.json`), and decodes the answers. Nothing more.
+`GET /u/{user_id}/did.json`; the NIP-05 names, `GET /.well-known/nostr.json?name={user_id}`),
+and decodes the answers. Nothing more.
 
 It does **not** implement the rules a verifier needs:
 
