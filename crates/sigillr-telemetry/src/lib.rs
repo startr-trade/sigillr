@@ -8,12 +8,14 @@ pub mod labels;
 mod metrics;
 
 pub use labels::CommitResult;
+pub use labels::ResolveOutcome;
 pub use labels::{
     CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
     LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
     TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
+pub use metrics::SIGSTORE_RESOLVE;
 pub use metrics::{APPEALS, RATELIMIT_REFUSED, REPORTS, REPORTS_OPEN};
 pub use metrics::{
     AUDIT_OLDEST_UNUPLOADED_AGE, AUDIT_SPOOL_BYTES, CA_HELD_KEYS, CA_HOLD_EVENTS,

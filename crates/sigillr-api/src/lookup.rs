@@ -76,7 +76,7 @@ impl IntoResponse for Problem {
 }
 
 /// The instance origin recorded in the registry at `commit`.
-fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
+pub(crate) fn instance(s: &ApiState, commit: CommitId) -> Result<String, Problem> {
     s.reader
         .snapshot(commit)
         .and_then(|snap| snap.origin())

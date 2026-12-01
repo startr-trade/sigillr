@@ -254,7 +254,90 @@ impl TrustAnchors {
     }
 }
 
-/// The answer when both attempts failed: `ServerCertificate` (only the public attempt gives it),
+/// Anchors and intermediates for building a path to a leaf the caller does not present with its
+/// chain (FEAT-043: a Sigstore signing certificate arrives alone). A certificate whose issuer name
+/// equals its subject name is an anchor; every other one is an intermediate.
+#[derive(Debug, Clone, Default)]
+pub struct PathRoots {
+    anchors: AnchorSet,
+    intermediates: Vec<CertificateDer<'static>>,
+}
+
+impl PathRoots {
+    /// Reads a PEM bundle. A bundle with no anchor is [`TrustError::NoAnchors`]; an unreadable file
+    /// or a block that is not a certificate is [`TrustError::Malformed`].
+    pub fn from_pem_file(path: &Path) -> Result<PathRoots, TrustError> {
+        let certs = CertificateDer::pem_file_iter(path).map_err(|_| TrustError::Malformed)?;
+        let mut anchors = Vec::new();
+        let mut intermediates = Vec::new();
+        for cert in certs {
+            let cert = cert.map_err(|_| TrustError::Malformed)?;
+            let parsed = Certificate::from_der(cert.as_ref()).map_err(|_| TrustError::Malformed)?;
+            if parsed.tbs_certificate.issuer == parsed.tbs_certificate.subject {
+                anchors.push(Ok::<_, TrustError>(cert));
+            } else {
+                intermediates.push(cert);
+            }
+        }
+        Ok(PathRoots {
+            anchors: AnchorSet::from_certs(anchors)?,
+            intermediates,
+        })
+    }
+
+    /// The DER of every anchor, in the bundle's order.
+    pub fn anchors_der(&self) -> &[Vec<u8>] {
+        &self.anchors.certs
+    }
+
+    /// How many intermediates the bundle holds.
+    pub fn intermediate_count(&self) -> usize {
+        self.intermediates.len()
+    }
+}
+
+/// One path from `leaf_der` to an anchor of `roots` at `at`, with `required_eku` (the DER content
+/// octets of an EKU OID) required of every certificate on the path that has an EKU extension
+/// (`KeyUsage::required_if_present`). Returns the DER of the path above the leaf, the leaf's
+/// issuer first and the anchor last (as [`VerifiedIssuer::path_der`] is built).
+pub fn verify_path(
+    leaf_der: &[u8],
+    roots: &PathRoots,
+    at: OffsetDateTime,
+    required_eku: &'static [u8],
+) -> Result<Vec<Vec<u8>>, TrustError> {
+    if roots.anchors.is_empty() {
+        return Err(TrustError::NoAnchors);
+    }
+    let leaf = CertificateDer::from(leaf_der);
+    let ee = EndEntityCert::try_from(&leaf).map_err(|_| TrustError::Malformed)?;
+    let secs = u64::try_from(at.unix_timestamp()).map_err(|_| TrustError::NotAccepted)?;
+    let time = UnixTime::since_unix_epoch(Duration::from_secs(secs));
+    let path = ee
+        .verify_for_usage(
+            crypto::webpki_algorithms().all,
+            &roots.anchors.anchors,
+            &roots.intermediates,
+            time,
+            KeyUsage::required_if_present(required_eku),
+            None,
+            None,
+        )
+        .map_err(map_error)?;
+    let mut path_der: Vec<Vec<u8>> = path
+        .intermediate_certificates()
+        .map(|c| c.der().as_ref().to_vec())
+        .collect();
+    path_der.push(
+        roots
+            .anchors
+            .der_of(path.anchor())
+            .ok_or(TrustError::NotAccepted)?,
+    );
+    Ok(path_der)
+}
+
+/// The answer when both attempts failed:`ServerCertificate` (only the public attempt gives it),
 /// then `WrongUsage`, then `Malformed`, then `NotAccepted`.
 fn worst(e_op: Option<TrustError>, e_pub: TrustError) -> TrustError {
     let either = |e: TrustError| e_op == Some(e) || e_pub == e;
@@ -539,6 +622,97 @@ mod tests {
             TrustAnchors::empty()
                 .with_public_roots_from(&fixture("s1.test-key.pem"))
                 .unwrap_err(),
+            TrustError::NoAnchors
+        );
+    }
+
+    // FEAT-043: paths for a leaf that arrives alone (the Sigstore fixtures).
+
+    /// id-kp-codeSigning, the DER content octets.
+    const CODE_SIGNING: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03];
+    /// Inside the fixture leaves' ten-minute window.
+    const SIGNED_AT: OffsetDateTime = datetime!(2026-06-01 10:05 UTC);
+
+    fn sigstore(name: &str) -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../sigillr/tests/fixtures/sigstore")
+            .join(name)
+    }
+
+    fn sigstore_der(name: &str) -> Vec<u8> {
+        CertificateDer::from_pem_file(sigstore(&format!("{name}.pem")))
+            .expect("fixture")
+            .as_ref()
+            .to_vec()
+    }
+
+    #[test]
+    fn verify_path_at_a_given_time() {
+        let roots = PathRoots::from_pem_file(&sigstore("roots.pem")).unwrap();
+        assert_eq!(roots.anchors_der().len(), 1);
+        assert_eq!(roots.intermediate_count(), 1);
+        let path = verify_path(&sigstore_der("alice"), &roots, SIGNED_AT, CODE_SIGNING).unwrap();
+        assert_eq!(
+            path,
+            vec![sigstore_der("intermediate"), sigstore_der("root")]
+        );
+        // The same leaf a year later is past its window.
+        assert_eq!(
+            verify_path(
+                &sigstore_der("alice"),
+                &roots,
+                datetime!(2027-06-01 10:05 UTC),
+                CODE_SIGNING
+            ),
+            Err(TrustError::NotAccepted)
+        );
+    }
+
+    #[test]
+    fn verify_path_wrong_eku_on_the_path() {
+        let roots = PathRoots::from_pem_file(&sigstore("roots_wrong_eku.pem")).unwrap();
+        assert_eq!(
+            verify_path(
+                &sigstore_der("wrong_eku_path"),
+                &roots,
+                SIGNED_AT,
+                CODE_SIGNING
+            ),
+            Err(TrustError::WrongUsage)
+        );
+    }
+
+    #[test]
+    fn verify_path_expired_intermediate() {
+        let roots = PathRoots::from_pem_file(&sigstore("roots_expired_intermediate.pem")).unwrap();
+        assert_eq!(
+            verify_path(
+                &sigstore_der("expired_intermediate_leaf"),
+                &roots,
+                SIGNED_AT,
+                CODE_SIGNING
+            ),
+            Err(TrustError::NotAccepted)
+        );
+    }
+
+    #[test]
+    fn verify_path_leaf_with_no_path() {
+        let roots = PathRoots::from_pem_file(&sigstore("roots.pem")).unwrap();
+        assert_eq!(
+            verify_path(&sigstore_der("untrusted"), &roots, SIGNED_AT, CODE_SIGNING),
+            Err(TrustError::NotAccepted)
+        );
+    }
+
+    #[test]
+    fn verify_path_bundle_without_anchor_refused() {
+        assert_eq!(
+            PathRoots::from_pem_file(&sigstore("intermediate.pem")).unwrap_err(),
+            TrustError::NoAnchors
+        );
+        assert_eq!(
+            PathRoots::from_pem_file(&fixture("s1.test-key.pem")).unwrap_err(),
             TrustError::NoAnchors
         );
     }
