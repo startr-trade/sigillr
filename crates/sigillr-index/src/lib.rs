@@ -18,6 +18,7 @@ pub mod directory;
 pub mod disable;
 mod dump;
 mod key_alias;
+mod nip05;
 mod memberships;
 mod parked;
 pub mod profile;
@@ -750,6 +751,16 @@ impl Index {
         id: &UserId,
     ) -> Result<(Option<IdentityAnswer>, CommitId), IndexError> {
         query::identity(&self.pool(), id).await
+    }
+
+    /// The Nostr key `user` serves as a NIP-05 name (FEAT-044), and the commit read at (also
+    /// when there is none): only while the name is on, a key is set and the identity is
+    /// `active` or `disabling`.
+    pub async fn nip05_pubkey(
+        &self,
+        user: &UserId,
+    ) -> Result<(Option<String>, CommitId), IndexError> {
+        nip05::pubkey(&self.pool(), user).await
     }
 
     /// The parked key `fp` with its tombstone's fields, and the commit read at (also when

@@ -76,5 +76,9 @@ harness = false
 name = "did"
 harness = false
 
+[[bench]]
+name = "nip05"
+harness = false
+
 [lints]
 workspace = true

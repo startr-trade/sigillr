@@ -10,7 +10,7 @@ use crate::labels::ResolveOutcome;
 use crate::labels::{
     ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
     DisableEvent, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult,
-    LookupKey, LookupResult, OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult,
+    LookupKey, LookupResult, Nip05Result, OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult,
     RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind, active_as_str,
 };
 use crate::labels::{
@@ -116,6 +116,8 @@ pub const REPORTS_OPEN: &str = "sigillr.reports.open";
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
 pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
+/// `sigillr.nip05.requests` (`sigillr_nip05_requests_total`), FEAT-044.
+pub const NIP05_REQUESTS: &str = "sigillr.nip05.requests";
 /// `sigillr.lifecycle.parked` (`sigillr_lifecycle_parked_total`), FTR-022.
 pub const LIFECYCLE_PARKED: &str = "sigillr.lifecycle.parked";
 /// `sigillr.lifecycle.park_backlog` (`sigillr_lifecycle_park_backlog`), FTR-022.
@@ -242,6 +244,7 @@ struct Instruments {
     reports_open: Gauge<u64>,
     did_requests: Counter<u64>,
     did_key_skipped: Counter<u64>,
+    nip05_requests: Counter<u64>,
     lifecycle_parked: Counter<u64>,
     lifecycle_park_backlog: Gauge<u64>,
     provisional_held: Gauge<u64>,
@@ -344,6 +347,10 @@ fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
 
 fn did_key_kind_attrs(kind: DidKeyKind) -> [KeyValue; 1] {
     [KeyValue::new(KIND, kind.as_str())]
+}
+
+fn nip05_result_attrs(result: Nip05Result) -> [KeyValue; 1] {
+    [KeyValue::new(RESULT, result.as_str())]
 }
 
 impl Metrics {
@@ -578,6 +585,11 @@ impl Metrics {
                     "Keys left out of a did:web document because they did not parse, by kind",
                 )
                 .build(),
+            nip05_requests: meter
+                .u64_counter(NIP05_REQUESTS)
+                .with_unit("{request}")
+                .with_description("NIP-05 name requests, by result")
+                .build(),
             lifecycle_parked: meter
                 .u64_counter(LIFECYCLE_PARKED)
                 .with_unit("{identity}")
@@ -690,6 +702,9 @@ impl Metrics {
         }
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
+        }
+        for r in Nip05Result::ALL {
+            i.nip05_requests.add(0, &nip05_result_attrs(r));
         }
         i.lifecycle_parked.add(0, &[]);
         i.lifecycle_park_backlog.record(0, &[]);
@@ -1025,6 +1040,13 @@ impl Metrics {
         }
     }
 
+    /// A NIP-05 name request ended with `result` (FEAT-044).
+    pub fn nip05_request(&self, result: Nip05Result) {
+        if let Some(i) = &self.inner {
+            i.nip05_requests.add(1, &nip05_result_attrs(result));
+        }
+    }
+
     /// A request was answered (MNT-008): `took` from its arrival to its response (not primed:
     /// the series appear at the first request).
     pub fn http_request(
@@ -1233,6 +1255,9 @@ mod tests {
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
+        for r in Nip05Result::ALL {
+            m.nip05_request(r);
+        }
         m.identity_parked();
         m.park_backlog(3);
         m.provisional_counts(2, 1);
@@ -1258,6 +1283,7 @@ mod tests {
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
+            .chain(Nip05Result::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -1698,6 +1724,7 @@ mod tests {
         m.registry_commit_sync(Duration::ZERO);
         m.did_request(DidOutcome::Ok);
         m.did_key_skipped(DidKeyKind::Ssh);
+        m.nip05_request(Nip05Result::Hit);
         m.identity_parked();
         m.park_backlog(0);
         m.provisional_counts(0, 0);

@@ -579,6 +579,7 @@ pub fn api_state(
     .with_instance(Arc::new(crate::instance::FileInstanceSource::new(
         service.config.clone(),
     )))
+    .with_nip05_source(service.index.clone())
     .with_directory(service.config.directory)
     // FTR-022: provisional registrations answer lookups; a mirror never sets this.
     .with_provisional(Arc::new(

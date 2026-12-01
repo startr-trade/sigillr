@@ -5,7 +5,7 @@ OpenAPI Generator. It makes the two lookups, `GET /v1/keys/{fingerprint}` and
 `GET /v1/identities/{user_id}`, fetches the instance document,
 `GET /.well-known/sigillr-instance.json`, posts a Sigstore signing certificate to
 `POST /v1/sigstore/resolve`, the interoperability routes (the did:web document,
-`GET /u/{user_id}/did.json`), lists an organisation's members and an identity's memberships
+`GET /u/{user_id}/did.json`; the NIP-05 names, `GET /.well-known/nostr.json?name={user_id}`), lists an organisation's members and an identity's memberships
 (`GET /v1/orgs/{org}/members`, `GET /v1/identities/{user_id}/memberships`), and decodes the
 answers. Nothing more.
 

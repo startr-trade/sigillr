@@ -297,6 +297,12 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "sum",
         ),
+        // FEAT-044: primed at start
+        (
+            sigillr_telemetry::NIP05_REQUESTS.to_owned(),
+            "{request}".to_owned(),
+            "sum",
+        ),
         // FTR-022: parking and provisional sign-ups, primed at start
         (
             sigillr_telemetry::LIFECYCLE_PARKED.to_owned(),

@@ -574,6 +574,82 @@ async fn ensure_on_current_index_applies_without_rebuild() {
     );
 }
 
+/// FEAT-044 R-2 (supporting): the NIP-05 key is returned while the name is on, a key is set
+/// and the identity is `active` or `disabling`; never when off, keyless, `disabled` or
+/// `retired`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn index_nip05_only_while_enabled() {
+    use sigillr_model::{IdentityStatus, Mapping, OpKind};
+    const HEX: &str = "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e";
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+    let req = register_request(1, now());
+    let alice = req.user_id.clone();
+    let c = reg.register(req, now()).expect("register");
+    ix.apply(reader, c.commit).await.expect("apply");
+
+    // Sets the identity's flag, key and status in one commit, then brings the index to it.
+    let ix = &ix;
+    let set = |on: bool, key: Option<&str>, status: IdentityStatus| {
+        let key = key.map(str::to_owned);
+        let alice = alice.clone();
+        async move {
+            let c = reg
+                .commit(&alice, now(), move |e| {
+                    let mut r = e.identity().cloned().expect("identity");
+                    r.nip05 = on;
+                    r.nip05_pubkey = key;
+                    r.status = status;
+                    e.put_identity(r)?;
+                    e.push_op(
+                        OpKind::new_static("nip05_set"),
+                        By::User,
+                        None,
+                        Mapping::new(),
+                    )?;
+                    Ok(())
+                })
+                .expect("commit");
+            ix.apply(reader, c.commit).await.expect("apply");
+            c.commit
+        }
+    };
+
+    // Off by default.
+    let (key, commit) = ix.nip05_pubkey(&alice).await.expect("query");
+    assert_eq!((key, commit), (None, reg.head()));
+    // On with a key, active and disabling.
+    let c = set(true, Some(HEX), IdentityStatus::Active).await;
+    assert_eq!(
+        ix.nip05_pubkey(&alice).await.expect("query"),
+        (Some(HEX.to_owned()), c)
+    );
+    set(true, Some(HEX), IdentityStatus::Disabling).await;
+    assert_eq!(
+        ix.nip05_pubkey(&alice).await.expect("query").0.as_deref(),
+        Some(HEX)
+    );
+    // On, but no key.
+    set(true, None, IdentityStatus::Active).await;
+    assert_eq!(ix.nip05_pubkey(&alice).await.expect("query").0, None);
+    // Off with a key left in the record.
+    set(false, Some(HEX), IdentityStatus::Active).await;
+    assert_eq!(ix.nip05_pubkey(&alice).await.expect("query").0, None);
+    // Disabled, then retired, with the flag and key still set.
+    set(true, Some(HEX), IdentityStatus::Disabled).await;
+    assert_eq!(ix.nip05_pubkey(&alice).await.expect("query").0, None);
+    set(true, Some(HEX), IdentityStatus::Retired).await;
+    assert_eq!(ix.nip05_pubkey(&alice).await.expect("query").0, None);
+    // An unknown user: none, with the commit.
+    let (key, commit) = ix.nip05_pubkey(&user_id(9)).await.expect("query");
+    assert_eq!((key, commit), (None, reg.head()));
+}
+
 /// FTR-024 R-1: a build on four reader threads writes the same rows as a build on one, over
 /// 2,500 identities of which some keys are revoked.
 #[tokio::test(flavor = "multi_thread")]

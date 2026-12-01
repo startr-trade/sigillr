@@ -247,12 +247,12 @@ fn unreleased_hits(text: &str, list: &Unreleased) -> Vec<String> {
 fn guide_names_no_unreleased_term_outside_its_pages() {
     let list = unreleased();
 
-    // The fault, once: a guide page naming `nip-05` outside the plan pages (did:web shipped with
-    // FEAT-042, so it is no longer the example).
-    let fault = "# Looking up keys\n\nEach identity has a NIP-05 name.\n";
+    // The fault, once: a guide page naming `gpg key` outside the plan pages (did:web shipped with
+    // FEAT-042 and NIP-05 names with FEAT-044, so neither is the example).
+    let fault = "# Looking up keys\n\nEach identity has a GPG key.\n";
     assert!(
         !unreleased_hits(fault, &list).is_empty(),
-        "the guard misses `nip-05` on a page"
+        "the guard misses `gpg key` on a page"
     );
     let allowed = "| GPG keys | not planned until an OpenPGP library passes (FTR-018) |\n";
     assert!(unreleased_hits(allowed, &list).is_empty());

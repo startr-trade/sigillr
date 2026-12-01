@@ -25,6 +25,7 @@ pub mod key_revocation;
 pub mod key_ticket;
 pub mod login;
 pub mod moderation;
+pub mod nip05;
 pub mod notice;
 pub mod orgs;
 pub mod park;

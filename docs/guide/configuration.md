@@ -416,5 +416,7 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   request (FEAT-042).
 - `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`, `{key}`): label `kind` (`x509`, `ssh`,
   `other`), each key left out of a did:web document because its stored text did not parse (FEAT-042).
+- `sigillr.nip05.requests` (`sigillr_nip05_requests_total`, `{request}`): label `result` (`hit`,
+  `empty`, `unavailable`), each NIP-05 name request (FEAT-044).
 - `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
   label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

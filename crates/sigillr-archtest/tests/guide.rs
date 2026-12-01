@@ -215,6 +215,29 @@ fn guide_has_did_web_section() {
     }
 }
 
+/// FEAT-044 R-1. The guide page Interoperability has a section "Your Nostr name" that names the
+/// route, says the name is identification, not verification, and repeats the permanence.
+#[test]
+fn guide_has_nostr_section() {
+    let page = read("docs/guide/interoperability.md");
+    assert!(
+        page.lines().any(|l| l.trim() == "## Your Nostr name"),
+        "interoperability.md has no heading Your Nostr name"
+    );
+    for must in [
+        "/.well-known/nostr.json?name=",
+        "npub",
+        "identification, not verification",
+        "history",
+        "off until you turn it on",
+    ] {
+        assert!(
+            page.contains(must),
+            "interoperability.md does not mention {must}"
+        );
+    }
+}
+
 /// DEF-027 R-9. The running page says what a deployment on Kubernetes must provide (a table that
 /// names PostgreSQL, the registry volume, the TLS certificates, the load balancer, the Transit
 /// engine, the audit bucket and the OTLP collector), what the Transit engine needs (a derived

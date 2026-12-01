@@ -18,6 +18,7 @@ pub mod health;
 pub mod instance;
 pub mod key_query;
 mod lookup;
+pub mod nip05;
 pub mod orgs;
 pub mod provisional;
 pub mod ratelimit;
@@ -67,6 +68,9 @@ pub struct ApiState {
     pub limiter: std::sync::Arc<ratelimit::RateLimiter>,
     /// Where the instance document comes from (FTR-006).
     pub instance: std::sync::Arc<dyn instance::InstanceSource>,
+    /// Where NIP-05 names are read (FEAT-044): the index online; `None` on a mirror, which
+    /// answers `/.well-known/nostr.json` with 409.
+    pub nip05_source: Option<sigillr_index::Index>,
     /// The directory's page sizes (FEAT-047).
     pub directory: directory::DirectoryConfig,
     /// The Sigstore resolver's roots and limits (FEAT-043); `None`: it answers 501.
@@ -95,6 +99,7 @@ impl ApiState {
             ca_status: None,
             limiter: ratelimit::RateLimiter::unlimited(),
             instance: std::sync::Arc::new(instance::NoInstance),
+            nip05_source: None,
             directory: directory::DirectoryConfig::default(),
             sigstore: None,
             provisional: None,
@@ -136,6 +141,13 @@ impl ApiState {
         instance: std::sync::Arc<dyn instance::InstanceSource>,
     ) -> ApiState {
         self.instance = instance;
+        self
+    }
+
+    /// Where NIP-05 names are read (FEAT-044): the index.
+    #[must_use]
+    pub fn with_nip05_source(mut self, index: sigillr_index::Index) -> ApiState {
+        self.nip05_source = Some(index);
         self
     }
 
@@ -193,6 +205,7 @@ fn lookup_api() -> OpenApiRouter<ApiState> {
         .routes(routes!(instance::get_instance))
         .routes(routes!(sigstore::resolve::resolve_sigstore))
         .routes(routes!(did::get_did_document))
+        .routes(routes!(nip05::get_nostr_json))
         .routes(routes!(orgs::list_members))
         .routes(routes!(orgs::get_memberships))
 }
@@ -258,6 +271,7 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, instance::INSTANCE_PATH),
         (Method::POST, sigstore::RESOLVE_PATH),
         (Method::GET, did::DID_PATH),
+        (Method::GET, nip05::NOSTR_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),
         (Method::GET, "/v1/directory/tags"),

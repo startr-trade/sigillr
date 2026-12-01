@@ -16,6 +16,7 @@ data-encoding.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+k256.workspace = true
 http.workspace = true
 qrcode.workspace = true
 serde.workspace = true
