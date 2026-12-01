@@ -48,8 +48,29 @@ impl BenchRegistry {
     /// a pass leaves no loose object and merges nothing, and records the result in
     /// `dir/bench-registry.json`. Panics on any failure (a test and bench helper).
     pub fn fill(dir: &Path, n: usize) -> BenchRegistry {
+        BenchRegistry::fill_with(dir, n, PackPolicy::default().merge_max_objects, true)
+    }
+
+    /// The merge cap the `pack` bench fills with, so that one pass at the shipped cap
+    /// (500,000) has packs to merge: an eighth of the registry's objects (18 per identity),
+    /// between 1,000 and 100,000. At 10^6 identities that is 100,000: about 180 packs, within
+    /// the object store's slots.
+    pub fn merge_cap_for(n: usize) -> u64 {
+        (n as u64 * 18 / 8).clamp(1_000, 100_000)
+    }
+
+    /// As [`BenchRegistry::fill`], packing with `merge_cap` as the merge cap and the batch size
+    /// (at most the shipped batch) and with or without deltas; for the benchmarks and the
+    /// measurement fills only. The registry opened afterwards packs with the shipped defaults.
+    pub fn fill_with(dir: &Path, n: usize, merge_cap: u64, deltas: bool) -> BenchRegistry {
         std::fs::create_dir_all(dir).expect("create the bench directory");
         let mut cfg = BenchRegistry::config(dir);
+        cfg.pack.merge_max_objects = merge_cap;
+        cfg.pack.batch_objects = cfg
+            .pack
+            .batch_objects
+            .min(usize::try_from(merge_cap).unwrap_or(usize::MAX));
+        cfg.pack.deltas = deltas;
         write_ed25519_key(&cfg.signing_key);
         Registry::init(&cfg).expect("Registry::init");
         // commits start packing passes as the service's do, so loose objects stay bounded
@@ -69,7 +90,12 @@ impl BenchRegistry {
             }
         }
         let head = reg.reader().head().expect("head").to_string();
-        let meta = serde_json::json!({ "identities": n, "head": head });
+        let meta = serde_json::json!({
+            "identities": n,
+            "head": head,
+            "merge_cap": merge_cap,
+            "deltas": deltas,
+        });
         std::fs::write(dir.join(BENCH_REGISTRY_FILE), meta.to_string())
             .expect("write the bench registry record");
         BenchRegistry {
