@@ -20,7 +20,6 @@ http = "1"
 # FEAT-043: the Sigstore resolver reads a Fulcio certificate and checks its path with sigillr-pki.
 pem-rfc7468.workspace = true
 sigillr-pki.workspace = true
-x509-cert.workspace = true
 prost = "0.14"
 prost-types = "0.14"
 serde.workspace = true
