@@ -88,13 +88,12 @@ spec:
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: ["/sigillr", "healthcheck"]
-            initialDelaySeconds: 30
+              command: ["/sigillr", "healthcheck", "--live"]
             periodSeconds: 10
             failureThreshold: 3
           startupProbe:
             exec:
-              command: ["/sigillr", "healthcheck"]
+              command: ["/sigillr", "healthcheck", "--live"]
             periodSeconds: 10
             failureThreshold: 30
           volumeMounts:
