@@ -233,15 +233,21 @@ impl CertClient {
     /// `POST path` with an urlencoded form body (already encoded) and the headers a browser
     /// sends with a same-origin form post: `Sec-Fetch-Site: same-origin` and `Origin: origin`.
     pub async fn post_form_from(&self, path: &str, form: &str, origin: &str) -> Answer {
-        self.send(
-            self.http
-                .post(self.url(path))
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("sec-fetch-site", "same-origin")
-                .header("origin", origin)
-                .body(form.to_owned()),
-        )
-        .await
+        let res = self
+            .send(
+                self.http
+                    .post(self.url(path))
+                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("origin", origin)
+                    .body(form.to_owned()),
+            )
+            .await;
+        // FTR-022: an accepted sign-up form is published by the next login.
+        if path == "/signup" && res.status == 303 {
+            let _ = self.get_json("/v1/me/keys").await;
+        }
+        res
     }
 }
 
