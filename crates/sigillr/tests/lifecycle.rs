@@ -37,15 +37,36 @@ fn confirm_ops(server: &TestServer, user: &str) -> usize {
         .count()
 }
 
+/// Sets `identity`'s key's binding end to `end`, as a confirmation writes it, and brings the
+/// index up to it. Lookups compute statuses at the real time, so the end is set relative to it.
+async fn set_binding_end(
+    server: &TestServer,
+    user: &str,
+    identity: &str,
+    end: time::OffsetDateTime,
+) {
+    let fp = TestCa::fingerprint(identity);
+    let account = &server.service.account;
+    account
+        .commit_and_index(&UserId::from_registry(user).unwrap(), move |e| {
+            let mut k = e.key(&fp).cloned().expect("key");
+            k.binding_until = Some(end);
+            e.put_key(k)
+        })
+        .await
+        .expect("commit");
+}
+
 /// R-1: past its binding end a key looks up `lapsed`, with `binding_until`; before it, the
 /// answer is never cached past the end.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn lookup_reports_lapsed_key() {
     let server = TestServer::start().await;
-    let end = published(&server, "s1", "lapse-one").await;
+    published(&server, "s1", "lapse-one").await;
     let fp = TestCa::fingerprint("s1");
-    server.clock.set(end - Duration::seconds(30));
+    let real = time::OffsetDateTime::now_utc();
+    set_binding_end(&server, "lapse-one", "s1", real + Duration::seconds(30)).await;
     let res = server.public().get_json(&format!("/v1/keys/{fp}")).await;
     assert_eq!(res.json()["status"], "active", "{}", res.body);
     let cache = res
@@ -58,7 +79,7 @@ async fn lookup_reports_lapsed_key() {
         .and_then(|n| n.parse().ok())
         .expect("max-age");
     assert!(age <= 30, "{cache}");
-    server.clock.set(end + Duration::days(1));
+    set_binding_end(&server, "lapse-one", "s1", real - Duration::days(1)).await;
     let res = server.public().get_json(&format!("/v1/keys/{fp}")).await;
     assert_eq!(res.json()["status"], "lapsed", "{}", res.body);
     assert!(res.json()["binding_until"].is_string(), "{}", res.body);
