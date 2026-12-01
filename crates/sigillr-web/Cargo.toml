@@ -19,7 +19,7 @@ sigillr-account.workspace = true
 sigillr-api.workspace = true
 sigillr-telemetry.workspace = true
 sigillr-model.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["macros"] }
 axum.workspace = true
 http.workspace = true
 hyper.workspace = true
