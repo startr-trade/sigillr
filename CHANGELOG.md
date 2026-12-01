@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Sigstore signatures made with a sigillr login resolve to the identity that made them: `POST /v1/sigstore/resolve` (and gRPC `ResolveSigstore`) takes a Fulcio signing certificate, checks its chain to the roots in `SIGILLR_SIGSTORE_ROOTS` at its issue time, its issuer and its `username` name, and answers the identity and its status; a guide page shows a Fulcio operator how to add sigillr as an issuer (FEAT-043).
+### Fixed
+
+- A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
+- The architecture and audit tests no longer fail when two runs share the OpenTofu plugin cache or run in parallel threads, and every outside program they start has a timeout (DEF-029).
 
 ## [0.2.1] - 2026-12-01
 

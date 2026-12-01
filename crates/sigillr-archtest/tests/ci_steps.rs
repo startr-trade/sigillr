@@ -197,15 +197,16 @@ fn archtest_actions_pinned_to_sha() {
 #[test]
 fn actionlint_passes() {
     let bin = std::env::var("ACTIONLINT").unwrap_or_else(|_| "actionlint".into());
-    let out = Command::new(&bin)
-        .current_dir(repo_root())
-        .output()
-        .unwrap_or_else(|e| {
-            panic!(
-                "cannot run `{bin}`: {e}. Install it from the rhysd/actionlint release tarball \
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new(&bin).current_dir(repo_root()),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .unwrap_or_else(|e| {
+        panic!(
+            "cannot run `{bin}`: {e}. Install it from the rhysd/actionlint release tarball \
                  (verify the checksums file) into ~/.local/bin, or set ACTIONLINT"
-            )
-        });
+        )
+    });
     assert!(
         out.status.success(),
         "actionlint failed:\n{}{}",
@@ -366,17 +367,17 @@ fn no_c_runs_once_per_dependency_change() {
 /// than skipping it (`make -n` prints the recursive targets' commands without running them).
 #[test]
 fn make_ci_runs_no_c_without_base() {
-    let out = Command::new("make")
-        .current_dir(repo_root())
-        .args([
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new("make").current_dir(repo_root()).args([
             "-n",
             "ci",
             "BASE=refs/heads/does-not-exist",
             "BASE_FALLBACK=refs/heads/does-not-exist-either",
             "HEAVY=",
-        ])
-        .output()
-        .expect("run make");
+        ]),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .expect("run make");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("CC=/bin/false"),

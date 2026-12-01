@@ -502,11 +502,13 @@ fn board_releases() -> Option<BTreeMap<String, Option<String>>> {
     if !present {
         return None;
     }
-    let out = Command::new("kanbanr")
-        .args(["feature", "list", "--json"])
-        .current_dir(&root)
-        .output()
-        .ok()?;
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new("kanbanr")
+            .args(["feature", "list", "--json"])
+            .current_dir(&root),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }
