@@ -72,6 +72,7 @@ pub(crate) async fn insert(
     let mut key_type = Vec::new();
     let mut usage = Vec::new();
     let mut algorithm = Vec::new();
+    let mut public_key = Vec::new();
     let mut not_before = Vec::new();
     let mut not_after: Vec<Option<OffsetDateTime>> = Vec::new();
     let mut binding_until: Vec<Option<OffsetDateTime>> = Vec::new();
@@ -85,6 +86,7 @@ pub(crate) async fn insert(
             key_type.push(word_of(&k.key_type)?);
             usage.push(word_of(&k.usage)?);
             algorithm.push(k.algorithm.clone());
+            public_key.push(k.public_key.clone());
             not_before.push(k.not_before);
             not_after.push(k.not_after);
             binding_until.push(k.binding_until);
@@ -99,10 +101,10 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
             "INSERT INTO parked_keys (fingerprint, user_id, key_type, usage, algorithm, \
-             not_before, not_after, binding_until, issuer, status, revoked) \
+             not_before, not_after, binding_until, issuer, status, revoked, public_key) \
              SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], \
              $6::timestamptz[], $7::timestamptz[], $8::timestamptz[], $9::jsonb[], $10::text[], \
-             $11::jsonb[])",
+             $11::jsonb[], $12::text[])",
         )
         .await?;
     tx.execute(
@@ -119,6 +121,7 @@ pub(crate) async fn insert(
             &issuer,
             &status,
             &revoked,
+            &public_key,
         ],
     )
     .await?;
@@ -132,7 +135,7 @@ const PARKED_COLS: &str = "p.user_id AS p_user_id, p.kind AS p_kind, p.proofing 
 const PARKED_KEY_COLS: &str = "pk.fingerprint AS pk_fingerprint, pk.key_type AS pk_key_type, \
      pk.usage AS pk_usage, pk.algorithm AS pk_algorithm, pk.not_before AS pk_not_before, \
      pk.not_after AS pk_not_after, pk.binding_until AS pk_binding_until, pk.issuer AS pk_issuer, \
-     pk.status AS pk_status, pk.revoked AS pk_revoked";
+     pk.status AS pk_status, pk.revoked AS pk_revoked, pk.public_key AS pk_public_key";
 
 fn parked_key_from_row(row: &Row) -> Result<ParkedKey, IndexError> {
     let revoked: Option<serde_json::Value> = row.try_get("pk_revoked")?;
@@ -141,6 +144,7 @@ fn parked_key_from_row(row: &Row) -> Result<ParkedKey, IndexError> {
         key_type: word(row.try_get("pk_key_type")?)?,
         usage: word(row.try_get("pk_usage")?)?,
         algorithm: row.try_get("pk_algorithm")?,
+        public_key: row.try_get("pk_public_key")?,
         not_before: row.try_get("pk_not_before")?,
         not_after: row.try_get("pk_not_after")?,
         binding_until: row.try_get("pk_binding_until")?,

@@ -1532,6 +1532,7 @@ mod tests {
                 key_type: KeyType::X509,
                 usage: KeyUsage::Login,
                 algorithm: "ecdsa-p256".into(),
+                public_key: a.key.public_key.clone(),
                 not_before: a.key.not_before,
                 not_after: a.key.not_after,
                 binding_until: Some(parked_at),

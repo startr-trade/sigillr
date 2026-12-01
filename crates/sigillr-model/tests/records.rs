@@ -371,6 +371,7 @@ fn parked_record_round_trips() {
             key_type: k.key_type,
             usage: k.usage,
             algorithm: k.algorithm.clone(),
+            public_key: k.public_key.clone(),
             not_before: k.not_before,
             not_after: k.not_after,
             binding_until: Some(datetime!(2027-01-30 10:12:00 UTC)),

@@ -519,8 +519,8 @@ impl Serialize for LifecyclePolicy {
     }
 }
 
-/// One key of a parked identity, as it was when the identity was parked (FTR-022). It carries
-/// no public key: that stays in history.
+/// One key of a parked identity, as it was when the identity was parked (FTR-022), public key
+/// included, so a commit signed while the key was valid still verifies.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ParkedKey {
     /// The fingerprint.
@@ -532,6 +532,9 @@ pub struct ParkedKey {
     pub usage: KeyUsage,
     /// The algorithm, as in the key record.
     pub algorithm: String,
+    /// The public key, as in the key record (decided on 2026-12-01: the key is public and
+    /// already in the registry's history).
+    pub public_key: String,
     /// Start of validity.
     #[serde(with = "ts")]
     pub not_before: OffsetDateTime,
@@ -552,11 +555,12 @@ pub struct ParkedKey {
 
 impl Serialize for ParkedKey {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("ParkedKey", 10)?;
+        let mut st = s.serialize_struct("ParkedKey", 11)?;
         st.serialize_field("fingerprint", &self.fingerprint)?;
         st.serialize_field("type", &self.key_type)?;
         st.serialize_field("usage", &self.usage)?;
         st.serialize_field("algorithm", &self.algorithm)?;
+        st.serialize_field("public_key", &self.public_key)?;
         st.serialize_field("not_before", &Ts(&self.not_before))?;
         match &self.not_after {
             Some(t) => st.serialize_field("not_after", &Ts(t))?,
