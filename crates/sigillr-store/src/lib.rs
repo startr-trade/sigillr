@@ -5,11 +5,13 @@
 
 mod checked;
 pub mod clone;
+mod delta;
 mod edit;
 mod error;
 pub mod layout;
 pub mod notice;
 mod pack;
+mod pack_plan;
 pub mod publish;
 mod reader;
 mod registry;
