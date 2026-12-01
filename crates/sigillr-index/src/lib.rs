@@ -110,6 +110,8 @@ pub struct IdentityView {
     pub record: IdentityRecord,
     /// A pending recovery (FEAT-033's projection); `None` until then.
     pub pending_recovery: Option<serde_json::Value>,
+    /// A pending disable, `{requested_at, effective_at}` (FEAT-036); `None` when none.
+    pub pending_disable: Option<serde_json::Value>,
 }
 
 /// The answer to a key lookup.

@@ -205,6 +205,7 @@ async fn lookup_by_fingerprint_returns_binding_and_commit() {
     assert_eq!(body["identity"]["proofing"], "self-asserted");
     assert_eq!(body["identity"]["status"], "active");
     assert_eq!(body["identity"]["pending_recovery"], Value::Null);
+    assert_eq!(body["identity"]["pending_disable"], Value::Null);
     assert_eq!(body["registry_commit"], head);
     assert_eq!(hdr(&h, "sigillr-registry-commit"), head);
 
@@ -523,6 +524,13 @@ fn pb_identity(i: &pb::Identity) -> Value {
         "proofing": i.proofing,
         "status": i.status,
         "pending_recovery": if i.pending_recovery.is_some() { Value::Bool(true) } else { Value::Null },
+        "pending_disable": match &i.pending_disable {
+            None => Value::Null,
+            Some(p) => serde_json::json!({
+                "requested_at": pb_time(&p.requested_at),
+                "effective_at": pb_time(&p.effective_at),
+            }),
+        },
     })
 }
 

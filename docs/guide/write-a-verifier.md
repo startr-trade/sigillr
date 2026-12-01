@@ -39,7 +39,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `cache_max_age` | integer | How many seconds the answer may be cached (R2). |
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
 
-The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`) and `pending_recovery` (null, or the recovery waiting for its deadline).
+The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled` or `retired`), `pending_recovery` (null, or the recovery waiting for its deadline) and `pending_disable` (null, or the disable waiting for its deadline).
 
 ### The identity answer
 

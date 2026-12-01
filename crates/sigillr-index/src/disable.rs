@@ -6,8 +6,13 @@
 //! the index folds them and cannot depend on the account crate, which re-exports them.
 
 use sigillr_model::format::{Mapping, Value, parse_rfc3339, rfc3339};
-use sigillr_model::{Fingerprint, OpKind, OpRecord};
+use sigillr_model::{Fingerprint, IdentityStatus, OpKind, OpRecord, UserId};
+use sigillr_pg::{GenericClient, Pool};
+use sigillr_store::IdentityDir;
 use time::OffsetDateTime;
+
+use crate::core::user_id;
+use crate::{Index, IndexError};
 
 /// A disable was asked for; the identity is `disabling` until `effective_at`.
 pub const DISABLE_REQUESTED: OpKind = OpKind::new_static("disable_requested");
@@ -113,4 +118,148 @@ fn text<'a>(d: &'a Mapping, k: &str) -> Option<&'a str> {
 /// The last `disable_requested` op of `ops`.
 pub fn last_request(ops: &[OpRecord]) -> Option<&OpRecord> {
     ops.iter().rev().find(|o| o.op == DISABLE_REQUESTED)
+}
+
+/// The pending disable of an identity, as the index stores it and every lookup answers it:
+/// for an identity whose status is `disabling`, its last `disable_requested` op as
+/// `{"requested_at": <RFC 3339>, "effective_at": <RFC 3339>}`; `None` otherwise. Pure, so a
+/// lookup source that reads the registry's records fills the field the same way.
+pub fn pending_disable(dir: &IdentityDir) -> Option<serde_json::Value> {
+    if dir.identity.status != IdentityStatus::Disabling {
+        return None;
+    }
+    let op = last_request(&dir.ops)?;
+    let d = DisableRequested::from_detail(&op.detail)?;
+    Some(serde_json::json!({
+        "requested_at": rfc3339(op.at).ok()?,
+        "effective_at": rfc3339(d.effective_at).ok()?,
+    }))
+}
+
+/// Clears `pending_disable` of `ids` (their rows are deleted next by the core projection).
+pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = ids.iter().map(UserId::as_str).collect();
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities SET pending_disable = NULL WHERE user_id = ANY($1::text[])",
+        )
+        .await?;
+    tx.execute(&st, &[&ids]).await?;
+    Ok(())
+}
+
+/// Sets `pending_disable` for each of `dirs` that has one.
+pub(crate) async fn insert(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
+    let mut users = Vec::new();
+    let mut values = Vec::new();
+    for d in dirs {
+        if let Some(v) = pending_disable(d) {
+            users.push(d.identity.user_id.as_str().to_owned());
+            values.push(v);
+        }
+    }
+    if users.is_empty() {
+        return Ok(());
+    }
+    let st = tx
+        .prepare_cached(
+            "UPDATE identities i SET pending_disable = x.p \
+             FROM UNNEST($1::text[], $2::jsonb[]) AS x(u, p) WHERE i.user_id = x.u",
+        )
+        .await?;
+    tx.execute(&st, &[&users, &values]).await?;
+    Ok(())
+}
+
+async fn due(pool: &Pool, now: OffsetDateTime) -> Result<Vec<UserId>, IndexError> {
+    let c = pool.get().await?;
+    let st = c
+        .prepare_cached(
+            "SELECT user_id FROM identities WHERE pending_disable IS NOT NULL \
+             AND (pending_disable->>'effective_at')::timestamptz <= $1 ORDER BY user_id",
+        )
+        .await?;
+    let rows = c.query(&st, &[&now]).await?;
+    rows.iter()
+        .map(|r| user_id(r.try_get("user_id")?))
+        .collect()
+}
+
+impl Index {
+    /// Every identity whose pending disable's `effective_at` is at or before `now` (FEAT-036's
+    /// completion job), ordered by user_id.
+    pub async fn disable_due(&self, now: OffsetDateTime) -> Result<Vec<UserId>, IndexError> {
+        due(&self.pool(), now).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sigillr_model::{By, Kind, OpSeq, Pseudonym};
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn dir(status: IdentityStatus, ops: Vec<OpRecord>) -> IdentityDir {
+        let user = UserId::from_registry("alice").unwrap();
+        let mut identity = sigillr_model::IdentityRecord::new(
+            user,
+            Kind::Person,
+            Pseudonym::from_registry("Alice").unwrap(),
+            vec![],
+            datetime!(2026-01-01 00:00 UTC),
+        );
+        identity.status = status;
+        IdentityDir {
+            identity,
+            keys: vec![],
+            ops,
+        }
+    }
+
+    fn op(seq: u32, kind: OpKind, at: OffsetDateTime, detail: Mapping) -> OpRecord {
+        OpRecord {
+            seq: OpSeq::new(seq),
+            op: kind,
+            at,
+            user_id: UserId::from_registry("alice").unwrap(),
+            by: By::User,
+            key: None,
+            detail,
+            prev: None,
+        }
+    }
+
+    #[test]
+    fn pending_disable_only_while_disabling() {
+        let at = datetime!(2026-11-22 10:00 UTC);
+        let req = DisableRequested {
+            effective_at: datetime!(2026-11-24 10:00 UTC),
+            notice: 2,
+        };
+        let ops = vec![op(1, DISABLE_REQUESTED, at, req.to_detail())];
+        let v = pending_disable(&dir(IdentityStatus::Disabling, ops.clone())).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "requested_at": "2026-11-22T10:00:00Z",
+                "effective_at": "2026-11-24T10:00:00Z",
+            })
+        );
+        assert_eq!(
+            pending_disable(&dir(IdentityStatus::Active, ops.clone())),
+            None
+        );
+        assert_eq!(pending_disable(&dir(IdentityStatus::Disabled, ops)), None);
+        assert_eq!(
+            pending_disable(&dir(IdentityStatus::Disabling, vec![])),
+            None
+        );
+    }
 }

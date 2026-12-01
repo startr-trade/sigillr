@@ -185,6 +185,8 @@ pub(crate) struct IdentityFacts {
     pub(crate) status: &'static str,
     /// When a pending key recovery takes effect.
     pub(crate) recovery_after: Option<String>,
+    /// When a pending disable takes effect, in UTC (FEAT-036).
+    pub(crate) disable_after: Option<String>,
 }
 
 impl IdentityFacts {
@@ -210,6 +212,7 @@ impl IdentityFacts {
                 .pending_recovery
                 .as_ref()
                 .map(|p| moment(p.effective_after)),
+            disable_after: i.pending_disable.as_ref().map(|p| moment(p.effective_at)),
         }
     }
 }

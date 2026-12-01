@@ -218,6 +218,34 @@ pub struct Identity {
     /// The recovery waiting for its deadline; null when none is pending.
     #[schema(required = true)]
     pub pending_recovery: Option<PendingRecovery>,
+    /// The disable waiting for its deadline; null when none is pending. Until `effective_at`
+    /// the identity stays `disabling` and its keys stay valid.
+    #[schema(required = true)]
+    pub pending_disable: Option<PendingDisable>,
+}
+
+/// A disable waiting for its deadline: when it was asked for and when it takes effect unless
+/// the owner cancels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PendingDisable {
+    /// When it was requested.
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: OffsetDateTime,
+    /// When it takes effect unless cancelled.
+    #[serde(with = "time::serde::rfc3339")]
+    pub effective_at: OffsetDateTime,
+}
+
+impl PendingDisable {
+    /// The pending disable in the index's `pending_disable` JSON; `None` (logged) when it does
+    /// not read.
+    fn from_index(v: &serde_json::Value) -> Option<PendingDisable> {
+        let p = serde_json::from_value(v.clone());
+        if let Err(e) = &p {
+            tracing::warn!(error = %e, "unreadable pending disable in the index");
+        }
+        p.ok()
+    }
 }
 
 /// The second factor that authorised a recovery.
@@ -551,7 +579,11 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
+fn identity_record(
+    r: &IdentityRecord,
+    pending_recovery: Option<PendingRecovery>,
+    pending_disable: Option<PendingDisable>,
+) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -570,6 +602,7 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>
             ModelIdentityStatus::Retired => IdentityStatus::Retired,
         },
         pending_recovery,
+        pending_disable,
     }
 }
 
@@ -580,6 +613,9 @@ impl From<&IdentityView> for Identity {
             v.pending_recovery
                 .as_ref()
                 .and_then(PendingRecovery::from_index),
+            v.pending_disable
+                .as_ref()
+                .and_then(PendingDisable::from_index),
         )
     }
 }
