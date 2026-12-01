@@ -15,8 +15,8 @@ use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMete
 use serde_json::{Value, json};
 use sigillr_account::new_key;
 use sigillr_model::{
-    AuditEvent, AuditSink, Bound, By, Clock as _, Fingerprint, KeyRecord, KeyStatus, Kind, Mapping,
-    OpKind, OpSeq, UserId,
+    AuditEvent, AuditSink, Bound, By, Fingerprint, KeyRecord, KeyStatus, Kind, Mapping, OpKind,
+    OpSeq, UserId,
 };
 use sigillr_pki::PresentedChain;
 use sigillr_private::{NewAccessToken, NewGrant, RefreshPolicy, RevokeReason, RotateOutcome};
