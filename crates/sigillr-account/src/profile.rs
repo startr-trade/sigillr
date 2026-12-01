@@ -538,6 +538,7 @@ pub async fn current(d: &AccountDeps, user: &UserId) -> Result<CurrentProfile, P
 fn publish_error(e: PublishError) -> Result<(), ProfileError> {
     match e {
         PublishError::NoticeRequired(n) => Err(ProfileError::Notice(n)),
+        PublishError::NotPublished => Err(ProfileError::NotUsable),
         PublishError::Store(StoreError::PreconditionFailed(_)) => Ok(()),
         PublishError::Store(StoreError::UnknownIdentity(_)) => Err(ProfileError::NotUsable),
         PublishError::Store(other) => Err(ProfileError::Store(other)),

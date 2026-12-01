@@ -532,6 +532,7 @@ impl Service {
                 signing_keys: signing_keys_config(&config.web, &config.public_origin),
                 moderation: config.moderation.clone(),
                 orgs: config.orgs.clone(),
+                lifecycle: config.lifecycle.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,

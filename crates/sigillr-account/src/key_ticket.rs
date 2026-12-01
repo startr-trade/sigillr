@@ -124,6 +124,9 @@ pub enum TicketError {
     /// The registry could not be written; nothing was committed.
     #[error("the registry could not be written: {0}")]
     Store(StoreError),
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    #[error("the identity is not published yet")]
+    NotPublished,
 }
 
 impl From<PrivateError> for TicketError {
@@ -296,6 +299,24 @@ pub async fn confirm(
         }
         None => return Err(TicketError::NotFound),
     };
+    // FTR-022: a provisional identity is published by its second key, first, in a commit of
+    // its own; the bind below is then the second commit.
+    if who
+        .notices
+        .iter()
+        .any(|n| matches!(n, crate::login::LoginNotice::Provisional { .. }))
+    {
+        match crate::provisional::publish_now(deps, &who.key_fingerprint).await {
+            Ok(_) => {}
+            Err(crate::provisional::PublishProvisionalError::NoticeRequired(n)) => {
+                return Err(TicketError::NoticeRequired(n));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "provisional registration not published by its second key");
+                return Err(TicketError::Refused(Refusal::Unavailable));
+            }
+        }
+    }
     // `bound` is set inside the commit, once the bind op has its seq.
     let Some(mut record) = stored.record(deps.clock.now(), OpSeq::FIRST) else {
         tracing::error!(ticket = %ticket, "unreadable claimed key");
@@ -305,6 +326,7 @@ pub async fn confirm(
         return Err(TicketError::NotFound);
     }
     let authorised_by = who.key_fingerprint;
+    let life = deps.cfg.lifecycle.binding_life;
     let result = publish(
         deps,
         PublishTarget::Existing(who.user_id.clone()),
@@ -317,6 +339,8 @@ pub async fn confirm(
                 at: edit.now(),
                 op: seq,
             };
+            // FTR-022: a claimed key's binding starts now.
+            record.binding_until = Some(edit.now() + life);
             edit.put_key(record)
         },
     )
@@ -333,6 +357,7 @@ pub async fn confirm(
                     TicketError::AlreadyBound
                 }
                 PublishError::Store(other) => TicketError::Store(other),
+                PublishError::NotPublished => TicketError::NotPublished,
             })
         }
     }

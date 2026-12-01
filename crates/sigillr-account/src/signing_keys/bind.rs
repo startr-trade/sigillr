@@ -69,6 +69,9 @@ pub enum BindError {
     /// The registry could not be read or written.
     #[error("the registry failed: {0}")]
     Store(StoreError),
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    #[error("the identity is not published yet")]
+    NotPublished,
 }
 
 impl BindError {
@@ -255,11 +258,19 @@ async fn bind_inner(
     let login_key = who.key_fingerprint;
     let max_keys = cfg.max_keys;
     let now = d.clock.now();
+    let life = d.cfg.lifecycle.binding_life;
     let committed = publish(
         d,
         PublishTarget::Existing(who.user_id.clone()),
         ack,
-        move |edit| plan_bind(edit, seen, &login_key, &key, challenge_id, now, max_keys),
+        move |edit| {
+            plan_bind(edit, seen, &login_key, &key, challenge_id, now, max_keys)?;
+            // FTR-022: a bound signing key's binding starts now.
+            let fp = key.fingerprint();
+            let mut record = edit.key(&fp).cloned().ok_or(StoreError::UnknownKey(fp))?;
+            record.binding_until = Some(now + life);
+            edit.put_key(record)
+        },
     )
     .await
     .map_err(|e| match e {
@@ -269,6 +280,7 @@ async fn bind_inner(
             | StoreError::KeyAlreadyBound { .. },
         ) => BindError::AlreadyBound,
         PublishError::Store(other) => BindError::Store(other),
+        PublishError::NotPublished => BindError::NotPublished,
     })?;
     Ok((committed.commit, key_fp))
 }

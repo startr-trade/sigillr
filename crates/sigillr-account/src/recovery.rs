@@ -214,6 +214,9 @@ pub enum RecoveryError {
     /// The registry could not be written.
     #[error("the registry failed: {0}")]
     Store(StoreError),
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    #[error("the identity is not published yet")]
+    NotPublished,
 }
 
 /// Whether `identity` may be recovered at `now`: every identity whose status is not disabled
@@ -544,6 +547,7 @@ async fn commit_pending(
             | StoreError::KeyAlreadyBound { .. },
         ) => RecoveryError::AlreadyBound,
         PublishError::Store(other) => RecoveryError::Store(other),
+        PublishError::NotPublished => RecoveryError::NotPublished,
     })?;
     Ok(PendingRecovery {
         recovery_id: id.clone(),
@@ -653,6 +657,7 @@ fn finalise_edit(
     id: &str,
     authorised_by: &str,
     new_key: &Mapping,
+    binding_life: time::Duration,
 ) -> Result<(), StoreError> {
     match decision {
         Decision::Wait => Ok(()),
@@ -677,6 +682,8 @@ fn finalise_edit(
                 at: edit.now(),
                 op: seq,
             };
+            // FTR-022: the key a recovery binds starts its binding now.
+            record.binding_until = Some(edit.now() + binding_life);
             edit.put_key(record)
         }
     }
@@ -750,9 +757,10 @@ async fn finalise_locked(d: &AccountDeps, user: &UserId) -> Result<Option<Commit
     let id = p.recovery_id.to_string();
     let factor = p.authorised_by.as_str();
     let dec = decision.clone();
+    let life = d.cfg.lifecycle.binding_life;
     let committed = d
         .commit_and_index(user, move |edit| {
-            finalise_edit(edit, &dec, &id, factor, &new_key)
+            finalise_edit(edit, &dec, &id, factor, &new_key, life)
         })
         .await?;
     match decision {

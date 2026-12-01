@@ -158,6 +158,9 @@ pub enum DisableError {
     /// The private store failed.
     #[error("the private store failed: {0}")]
     Private(PrivateError),
+    /// The identity is a provisional registration, not published yet (FTR-022).
+    #[error("the identity is not published yet")]
+    NotPublished,
 }
 
 /// Folds the record and its ops: status `disabling` with a readable last `disable_requested` op
@@ -385,6 +388,7 @@ pub async fn request(
             Ok(c) => Attempt::Done(Ok(Ok(c.commit))),
             Err(PublishError::NoticeRequired(n)) => Attempt::Done(Err(DisableError::Notice(n))),
             Err(PublishError::Store(e)) => store_attempt(e, "disable request"),
+            Err(PublishError::NotPublished) => Attempt::Done(Err(DisableError::NotPublished)),
         }
     })
     .await?;

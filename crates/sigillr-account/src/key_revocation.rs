@@ -173,6 +173,7 @@ fn lock_name(key: &Fingerprint) -> String {
 fn publish_refusal(e: PublishError) -> Option<KeyRevokeError> {
     match e {
         PublishError::NoticeRequired(n) => Some(KeyRevokeError::NoticeRequired(n)),
+        PublishError::NotPublished => Some(KeyRevokeError::NotYours),
         PublishError::Store(StoreError::UnknownKey(_) | StoreError::UnknownIdentity(_)) => {
             Some(KeyRevokeError::NotYours)
         }

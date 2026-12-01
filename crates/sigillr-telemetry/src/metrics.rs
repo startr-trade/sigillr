@@ -116,6 +116,14 @@ pub const REPORTS_OPEN: &str = "sigillr.reports.open";
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
 pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
+/// `sigillr.lifecycle.parked` (`sigillr_lifecycle_parked_total`), FTR-022.
+pub const LIFECYCLE_PARKED: &str = "sigillr.lifecycle.parked";
+/// `sigillr.lifecycle.park_backlog` (`sigillr_lifecycle_park_backlog`), FTR-022.
+pub const LIFECYCLE_PARK_BACKLOG: &str = "sigillr.lifecycle.park_backlog";
+/// `sigillr.provisional.held` (`sigillr_provisional_held`), FTR-022.
+pub const PROVISIONAL_HELD: &str = "sigillr.provisional.held";
+/// `sigillr.provisional.reserved_names` (`sigillr_provisional_reserved_names`), FTR-022.
+pub const PROVISIONAL_RESERVED_NAMES: &str = "sigillr.provisional.reserved_names";
 /// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
 /// DEF-027: the time a registry commit holds the writer.
 pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
@@ -234,6 +242,10 @@ struct Instruments {
     reports_open: Gauge<u64>,
     did_requests: Counter<u64>,
     did_key_skipped: Counter<u64>,
+    lifecycle_parked: Counter<u64>,
+    lifecycle_park_backlog: Gauge<u64>,
+    provisional_held: Gauge<u64>,
+    provisional_reserved_names: Gauge<u64>,
     registry_commit: Histogram<f64>,
     http_duration: Histogram<f64>,
     meter: Meter,
@@ -566,6 +578,26 @@ impl Metrics {
                     "Keys left out of a did:web document because they did not parse, by kind",
                 )
                 .build(),
+            lifecycle_parked: meter
+                .u64_counter(LIFECYCLE_PARKED)
+                .with_unit("{identity}")
+                .with_description("Identities parked for having no valid key for the park period")
+                .build(),
+            lifecycle_park_backlog: meter
+                .u64_gauge(LIFECYCLE_PARK_BACKLOG)
+                .with_unit("{identity}")
+                .with_description("Identities due to be parked that a park run left for the next")
+                .build(),
+            provisional_held: meter
+                .u64_gauge(PROVISIONAL_HELD)
+                .with_unit("{registration}")
+                .with_description("Provisional registrations held, not published yet")
+                .build(),
+            provisional_reserved_names: meter
+                .u64_gauge(PROVISIONAL_RESERVED_NAMES)
+                .with_unit("{name}")
+                .with_description("Names reserved after a used provisional registration expired")
+                .build(),
             registry_commit: meter
                 .f64_histogram(REGISTRY_COMMIT_DURATION)
                 .with_unit("s")
@@ -659,6 +691,10 @@ impl Metrics {
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
         }
+        i.lifecycle_parked.add(0, &[]);
+        i.lifecycle_park_backlog.record(0, &[]);
+        i.provisional_held.record(0, &[]);
+        i.provisional_reserved_names.record(0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -958,6 +994,30 @@ impl Metrics {
         }
     }
 
+    /// An identity was parked (FTR-022).
+    pub fn identity_parked(&self) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_parked.add(1, &[]);
+        }
+    }
+
+    /// The identities due to be parked that a park run left for the next; set at each run
+    /// (FTR-022).
+    pub fn park_backlog(&self, left: u64) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_park_backlog.record(left, &[]);
+        }
+    }
+
+    /// The provisional registrations held and the names reserved; set at each purge run
+    /// (FTR-022).
+    pub fn provisional_counts(&self, held: u64, reserved_names: u64) {
+        if let Some(i) = &self.inner {
+            i.provisional_held.record(held, &[]);
+            i.provisional_reserved_names.record(reserved_names, &[]);
+        }
+    }
+
     /// A key of `kind` was left out of a did:web document because it did not parse (FEAT-042).
     pub fn did_key_skipped(&self, kind: DidKeyKind) {
         if let Some(i) = &self.inner {
@@ -1173,6 +1233,9 @@ mod tests {
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
+        m.identity_parked();
+        m.park_backlog(3);
+        m.provisional_counts(2, 1);
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -1635,5 +1698,8 @@ mod tests {
         m.registry_commit_sync(Duration::ZERO);
         m.did_request(DidOutcome::Ok);
         m.did_key_skipped(DidKeyKind::Ssh);
+        m.identity_parked();
+        m.park_backlog(0);
+        m.provisional_counts(0, 0);
     }
 }

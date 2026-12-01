@@ -19,6 +19,7 @@ pub mod instance;
 pub mod key_query;
 mod lookup;
 pub mod orgs;
+pub mod provisional;
 pub mod ratelimit;
 pub mod registry_git;
 pub mod sigstore;
@@ -40,6 +41,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use lookup::{Answer, COMMIT_HEADER, lookup_identity, lookup_key};
+pub use provisional::{ProvisionalHit, ProvisionalSource};
 pub use source::{IndexSource, LookupSource, MirrorServed, SnapshotSource};
 
 /// What the handlers share. Cheap to clone.
@@ -69,6 +71,9 @@ pub struct ApiState {
     pub directory: directory::DirectoryConfig,
     /// The Sigstore resolver's roots and limits (FEAT-043); `None`: it answers 501.
     pub sigstore: Option<std::sync::Arc<sigstore::SigstoreCfg>>,
+    /// Where provisional registrations are found (FTR-022); `None` (a mirror, a registry
+    /// copy): none is.
+    pub provisional: Option<std::sync::Arc<dyn ProvisionalSource>>,
 }
 
 impl ApiState {
@@ -92,6 +97,7 @@ impl ApiState {
             instance: std::sync::Arc::new(instance::NoInstance),
             directory: directory::DirectoryConfig::default(),
             sigstore: None,
+            provisional: None,
         }
     }
 
@@ -138,6 +144,16 @@ impl ApiState {
     #[must_use]
     pub fn with_directory(mut self, directory: directory::DirectoryConfig) -> ApiState {
         self.directory = directory;
+        self
+    }
+
+    /// Where provisional registrations are found (FTR-022); only the service sets it.
+    #[must_use]
+    pub fn with_provisional(
+        mut self,
+        provisional: std::sync::Arc<dyn ProvisionalSource>,
+    ) -> ApiState {
+        self.provisional = Some(provisional);
         self
     }
 
