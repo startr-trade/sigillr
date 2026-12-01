@@ -22,12 +22,14 @@ pub struct Gauge {
     pub healthy: f64,
 }
 
-/// What [`run`] moves: sign-ups, lookups, and the index rebuild `Service::start` runs.
+/// What [`run`] moves: sign-ups, lookups, and the index rebuild and packing pass `Service::start`
+/// runs.
 pub const DRIVEN: Driven = Driven {
     metrics: &[
         "sigillr_registrations_total",
         "sigillr_lookups_total",
         "sigillr_index_rebuild_duration_seconds",
+        "sigillr_registry_pack_last_success_timestamp_seconds",
     ],
     gauges: &[Gauge {
         metric: "sigillr_registry_verified",

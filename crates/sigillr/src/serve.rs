@@ -48,6 +48,8 @@ pub enum ServeError {
     Io(std::io::Error),
     /// A provider setting was refused (the sealing key or a key lifetime).
     Oidc(String),
+    /// `SIGILLR_SIGSTORE_ROOTS` names a bundle that cannot be read or holds no root (FEAT-043).
+    Sigstore(String),
 }
 
 impl fmt::Display for ServeError {
@@ -63,6 +65,7 @@ impl fmt::Display for ServeError {
             ServeError::Bind(addr, e) => write!(f, "cannot listen on {addr}: {e}"),
             ServeError::Io(e) => write!(f, "the listener stopped: {e}"),
             ServeError::Oidc(e) => write!(f, "{e}"),
+            ServeError::Sigstore(e) => write!(f, "invalid setting SIGILLR_SIGSTORE_ROOTS: {e}"),
         }
     }
 }
@@ -73,7 +76,10 @@ impl std::error::Error for ServeError {}
 /// anything else 1.
 pub fn exit_code(e: &ServeError) -> u8 {
     match e {
-        ServeError::AcceptedIssuers(_) | ServeError::PublicRoots(_) | ServeError::Oidc(_) => 78,
+        ServeError::AcceptedIssuers(_)
+        | ServeError::PublicRoots(_)
+        | ServeError::Oidc(_)
+        | ServeError::Sigstore(_) => 78,
         ServeError::Bind(..) | ServeError::Io(_) => 1,
     }
 }
@@ -504,15 +510,21 @@ pub async fn bind(config: &Config) -> Result<TcpListener, ServeError> {
 ///
 /// The CA status source stays unset until the revocation item (FEAT-017) provides it.
 // The read-only `/registry.git` route (the store item) is merged in here.
-pub fn public_routes(service: &Service) -> axum::Router {
-    let api = sigillr_api::router(api_state(service));
+pub fn public_routes(
+    service: &Service,
+    sigstore: Option<Arc<sigillr_api::sigstore::SigstoreCfg>>,
+) -> axum::Router {
+    let api = sigillr_api::router(api_state(service, sigstore));
     crate::contract::contract_router().fallback_service(api)
 }
 
 /// The lookup API's state over the service; the public pages (FTR-019) share it, so a page
 /// answers as its JSON does.
-pub fn api_state(service: &Service) -> sigillr_api::ApiState {
-    sigillr_api::ApiState::new(
+pub fn api_state(
+    service: &Service,
+    sigstore: Option<Arc<sigillr_api::sigstore::SigstoreCfg>>,
+) -> sigillr_api::ApiState {
+    let state = sigillr_api::ApiState::new(
         Arc::new(sigillr_api::IndexSource::new(
             service.index.clone(),
             service.registry.reader().clone(),
@@ -527,7 +539,38 @@ pub fn api_state(service: &Service) -> sigillr_api::ApiState {
     .with_limiter(service.limiter.clone())
     .with_instance(Arc::new(crate::instance::FileInstanceSource::new(
         service.config.clone(),
-    )))
+    )));
+    match sigstore {
+        Some(cfg) => state.with_sigstore(cfg),
+        None => state,
+    }
+}
+
+/// The Sigstore resolver's roots and limits (FEAT-043), loaded once at start:
+/// `SIGILLR_SIGSTORE_ROOTS` unset is `None` (the resolver answers 501); a bundle that cannot be
+/// read or holds no root is [`ServeError::Sigstore`]. Each root's subject and SHA-256 are logged.
+pub fn sigstore_cfg(
+    service: &Service,
+) -> Result<Option<Arc<sigillr_api::sigstore::SigstoreCfg>>, ServeError> {
+    let settings = &service.config.sigstore;
+    let Some(path) = &settings.roots else {
+        return Ok(None);
+    };
+    let roots = sigillr_api::sigstore::TrustRoots::load(path)
+        .map_err(|e| ServeError::Sigstore(e.to_string()))?;
+    for der in roots.anchors_der() {
+        let subject = sigillr_pki::cert::subject_dn(der).unwrap_or_default();
+        let sha256: String = sigillr_model::id::sha256(der)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        tracing::info!(subject = %subject, sha256 = %sha256, "sigstore trust root");
+    }
+    Ok(Some(Arc::new(sigillr_api::sigstore::SigstoreCfg {
+        roots,
+        max_cert_bytes: settings.max_cert_bytes,
+        max_chain_depth: settings.max_chain_depth,
+    })))
 }
 
 /// Serves both hosts on `listener` until `shutdown` completes, then gives requests in flight
@@ -545,10 +588,11 @@ pub async fn run(
     let tls = tls_settings(&service.config);
     let provider = oidc_provider(service, &person, &client)?;
     bootstrap_keys(service, &provider).await;
-    let public = public_routes(service)
+    let sigstore = sigstore_cfg(service)?;
+    let public = public_routes(service, sigstore.clone())
         .merge(sigillr_oidc::public_routes(Arc::clone(&provider)))
         .merge(sigillr_web::public_page_routes(PublicState {
-            api: api_state(service),
+            api: api_state(service, sigstore),
             origins: state.origins.clone(),
         }));
     let cert_host = sigillr_web::cert_host_routes(state.clone())

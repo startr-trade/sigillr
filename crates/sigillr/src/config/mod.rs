@@ -249,6 +249,18 @@ pub struct RevocationSettings {
     pub allow_private_addresses: bool,
 }
 
+/// The Sigstore resolver's settings (FEAT-043).
+#[derive(Debug, Clone)]
+pub struct SigstoreSettings {
+    /// The Fulcio roots and intermediates (`SIGILLR_SIGSTORE_ROOTS`); `None`: the resolver
+    /// answers 501.
+    pub roots: Option<PathBuf>,
+    /// The largest certificate accepted, in bytes (`SIGILLR_SIGSTORE_MAX_CERT_BYTES`).
+    pub max_cert_bytes: usize,
+    /// The most certificates above the leaf (`SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH`).
+    pub max_chain_depth: usize,
+}
+
 /// The whole configuration.
 #[derive(Debug)]
 pub struct Config {
@@ -272,6 +284,8 @@ pub struct Config {
     pub lookup_cache_max_age: Duration,
     /// The OpenID Connect provider (FEAT-018).
     pub oidc: OidcSettings,
+    /// The Sigstore resolver (FEAT-043).
+    pub sigstore: SigstoreSettings,
     /// The second factor (FEAT-032).
     pub second_factor: SecondFactorSettings,
     /// The CA revocation checks (FEAT-017).
@@ -986,6 +1000,9 @@ impl Config {
             }
             Ok(n)
         });
+        let sigstore_roots = raw.text("SIGILLR_SIGSTORE_ROOTS").map(PathBuf::from);
+        let sigstore_max_cert_bytes = raw.parse("SIGILLR_SIGSTORE_MAX_CERT_BYTES", parse::count);
+        let sigstore_max_chain_depth = raw.parse("SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH", parse::count);
         let second_factor = second_factor(raw);
         let rev_skew = raw.duration("SIGILLR_REVOCATION_SKEW");
         let rev_fetch = raw.duration("SIGILLR_REVOCATION_FETCH_TIMEOUT");
@@ -1101,6 +1118,11 @@ impl Config {
                 client_rps: client_rps?,
             },
             second_factor: second_factor?,
+            sigstore: SigstoreSettings {
+                roots: sigstore_roots,
+                max_cert_bytes: usize::try_from(sigstore_max_cert_bytes?).unwrap_or(usize::MAX),
+                max_chain_depth: usize::try_from(sigstore_max_chain_depth?).unwrap_or(usize::MAX),
+            },
             revocation: RevocationSettings {
                 skew: rev_skew?,
                 fetch_timeout: rev_fetch?,
