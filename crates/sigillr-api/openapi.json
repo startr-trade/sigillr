@@ -916,6 +916,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -1023,6 +1029,12 @@
                   "type": "string"
                 },
                 "description": "The registry commit read at"
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`110 - \"Response is stale\"`, only from a mirror whose last sync is older than its limit"
               }
             },
             "content": {
@@ -1971,6 +1983,17 @@
             },
             "description": "Its keys, sorted by fingerprint, revoked and expired ones included."
           },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
@@ -2367,6 +2390,17 @@
             "$ref": "#/components/schemas/MatchedVia",
             "description": "Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`)."
           },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002): where it syncs from, when it last synced,\nand whether that is older than its staleness limit. Absent from the online service."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "not_after": {
             "type": [
               "string",
@@ -2469,6 +2503,37 @@
           "primary",
           "subkey"
         ]
+      },
+      "MirrorFreshness": {
+        "type": "object",
+        "description": "How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a\nmirror. A stale answer is still served, with `Warning: 110` and a cache lifetime of at most\n60 s.",
+        "required": [
+          "upstream",
+          "synced_at",
+          "stale",
+          "stale_after_seconds"
+        ],
+        "properties": {
+          "stale": {
+            "type": "boolean",
+            "description": "True when the last sync is older than `stale_after_seconds`."
+          },
+          "stale_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The mirror's staleness limit, in seconds.",
+            "minimum": 0
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the mirror last synced."
+          },
+          "upstream": {
+            "type": "string",
+            "description": "The upstream registry address the mirror syncs from."
+          }
+        }
       },
       "MtlsAliases": {
         "type": "object",
