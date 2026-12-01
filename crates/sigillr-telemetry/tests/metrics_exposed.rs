@@ -297,6 +297,27 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "sum",
         ),
+        // FTR-022: parking and provisional sign-ups, primed at start
+        (
+            sigillr_telemetry::LIFECYCLE_PARKED.to_owned(),
+            "{identity}".to_owned(),
+            "sum",
+        ),
+        (
+            sigillr_telemetry::LIFECYCLE_PARK_BACKLOG.to_owned(),
+            "{identity}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::PROVISIONAL_HELD.to_owned(),
+            "{registration}".to_owned(),
+            "gauge",
+        ),
+        (
+            sigillr_telemetry::PROVISIONAL_RESERVED_NAMES.to_owned(),
+            "{name}".to_owned(),
+            "gauge",
+        ),
         // FEAT-043: primed at start, one point per outcome
         (
             sigillr_telemetry::SIGSTORE_RESOLVE.to_owned(),
