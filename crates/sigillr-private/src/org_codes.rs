@@ -140,7 +140,7 @@ impl<'a> OrgCodes<'a> {
         let st = c
             .prepare_cached(
                 "UPDATE org_codes SET used_at = $3, used_by = $2 \
-                 WHERE code_hash = $1 AND expires_at > $3 RETURNING user_id",
+                 WHERE code_hash = $1 AND used_at IS NULL AND expires_at > $3 RETURNING user_id",
             )
             .await?;
         let hash: &[u8] = &code_hash;

@@ -324,8 +324,7 @@ impl LookupSource for SnapshotSource {
                 (map, at)
             }
         };
-        let _ = map.get(member);
-        Ok((Vec::new(), at))
+        Ok((map.get(member).cloned().unwrap_or_default(), at))
     }
 
     fn mirror(&self) -> Option<MirrorFreshness> {
