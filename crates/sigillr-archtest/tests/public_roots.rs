@@ -155,3 +155,33 @@ fn public_roots_licence_ships() {
         "the Dockerfile copies SOURCE with it"
     );
 }
+
+/// FEAT-039 R-5 supporting. The place-name list's attribution (CC BY 4.0) ships where the list
+/// ships, as the public roots' licence does: in both release archives, in the image, and the
+/// image smoke test checks it is there.
+#[test]
+fn places_notice_ships() {
+    const NOTICE: &str = "crates/sigillr-account/data/PLACES-NOTICE.txt";
+    let notice = read(NOTICE);
+    assert!(
+        notice.contains("GeoNames") && notice.contains("CC BY 4.0"),
+        "{NOTICE} does not name the source and the licence"
+    );
+    let release = read(".github/workflows/release.yml");
+    let copies = release.lines().filter(|l| l.contains(NOTICE)).count();
+    assert!(
+        copies >= 2,
+        "both release archive steps copy the place-name notice ({copies} found)"
+    );
+    let dockerfile = read("Dockerfile");
+    assert!(
+        dockerfile.lines().any(|l| l.starts_with("COPY")
+            && l.contains(NOTICE)
+            && l.contains("/usr/share/doc/sigillr/")),
+        "the Dockerfile copies the place-name notice into /usr/share/doc/sigillr/"
+    );
+    assert!(
+        read("scripts/image-smoke.sh").contains("/usr/share/doc/sigillr/places/PLACES-NOTICE.txt"),
+        "the image smoke test checks the place-name notice"
+    );
+}
