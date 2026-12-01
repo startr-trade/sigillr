@@ -254,6 +254,9 @@ fn commit_order(commits: &HashMap<ObjectId, CommitInfo>) -> Vec<ObjectId> {
     order
 }
 
+/// One entry of a tree as the diff reads it: name, id, and whether it is a tree.
+type TreeEntry = (String, ObjectId, bool);
+
 /// An object still able to serve as a base.
 #[derive(Clone, Copy, Debug)]
 struct Written {
@@ -440,10 +443,7 @@ impl Emitter<'_> {
 
     /// The entries of tree `id` (name, id, is a tree), gitlinks left out; `None` when it does
     /// not read or parse.
-    fn tree_entries(
-        &mut self,
-        id: ObjectId,
-    ) -> Result<Option<Vec<(String, ObjectId, bool)>>, StoreError> {
+    fn tree_entries(&mut self, id: ObjectId) -> Result<Option<Vec<TreeEntry>>, StoreError> {
         let data = match self.trees.get(&id).or_else(|| self.bases.get(&id)) {
             Some(d) => d,
             None => match checked::find_unrecorded(self.repo, id, self.integrity) {
@@ -500,14 +500,15 @@ impl Emitter<'_> {
             .map(|p| (kind_code(kind), layout::path_class(p)));
         let succ_base = self.succ.remove(&id);
         let mut delta_of: Option<(Written, Vec<u8>)> = None;
-        if self.opts.deltas && data.len() >= MIN_DELTA_OBJECT {
-            if let Some(key) = &key {
-                let candidates = [succ_base, self.last.get(key).copied()];
-                for cand in candidates.into_iter().flatten() {
-                    if let Some(found) = self.try_delta(id, kind, &data, cand)? {
-                        delta_of = Some(found);
-                        break;
-                    }
+        if self.opts.deltas
+            && data.len() >= MIN_DELTA_OBJECT
+            && let Some(key) = &key
+        {
+            let candidates = [succ_base, self.last.get(key).copied()];
+            for cand in candidates.into_iter().flatten() {
+                if let Some(found) = self.try_delta(id, kind, &data, cand)? {
+                    delta_of = Some(found);
+                    break;
                 }
             }
         }
