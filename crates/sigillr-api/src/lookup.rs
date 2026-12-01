@@ -18,7 +18,7 @@ use crate::ApiState;
 use crate::answer::{CaStatus, IdentityLookup, KeyLookup, MatchedVia, Problem};
 use crate::ca::CaState;
 use crate::cache::max_age;
-use crate::fresh::{fresh, index_problem};
+use crate::fresh::fresh;
 use crate::key_query::parse_key_query;
 
 /// The header that names the registry commit an answer was read at.
@@ -111,11 +111,7 @@ async fn find_key(
         return Err(Problem::invalid_fingerprint());
     }
     // DEF-027: every form, as key and as subkey, in one statement.
-    let (found, commit) = s
-        .index
-        .key_by_any(candidates)
-        .await
-        .map_err(|e| index_problem(&e))?;
+    let (found, commit) = s.source.key_by_any(candidates).await?;
     Ok(match found {
         Some((answer, how)) => {
             let via = match how {
@@ -167,7 +163,7 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
 pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, u32), Problem> {
     let id = UserId::from_registry(&id.to_lowercase()).map_err(|_| Problem::invalid_user_id())?;
     fresh(s).await?;
-    let (answer, commit) = s.index.identity(&id).await.map_err(|e| index_problem(&e))?;
+    let (answer, commit) = s.source.identity(&id).await?;
     let now = OffsetDateTime::now_utc();
     match answer {
         None => {
