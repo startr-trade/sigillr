@@ -133,7 +133,7 @@ pub fn verdict(key: &KeyLookup, committer_time: OffsetDateTime, judged: Judged) 
             Verdict::Verified
         }
         Judged::CommitDate => {
-            if let Some(r) = key.revoked.as_ref().filter(|r| listed_revoked(&r.reason) && false) { // FAULT (red-first)
+            if let Some(r) = key.revoked.as_ref().filter(|r| listed_revoked(&r.reason)) {
                 return not(format!("listed revoked for git: {}", clean(&r.reason)));
             }
             if let Some(r) = status_reason(key, key.status_at(committer_time)) {

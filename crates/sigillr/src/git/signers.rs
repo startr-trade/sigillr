@@ -70,7 +70,7 @@ pub fn principal(user_id: &str, instance_host: &str) -> String {
 /// `identity_disabled`; true for every other code (`key_compromise`, any `ca:*`, and any code this client
 /// does not know), failing closed.
 pub fn listed_revoked(reason: &str) -> bool {
-    !matches!(reason, "user" | "identity_disabled" | "key_compromise") // FAULT (red-first)
+    !matches!(reason, "user" | "identity_disabled")
 }
 
 /// The public key text of an answer's key, as the service sends it.
