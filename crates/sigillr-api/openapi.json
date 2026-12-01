@@ -1301,6 +1301,231 @@
         }
       }
     },
+    "/v1/me/keys": {
+      "get": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "`GET /v1/me/keys`: the logged-in identity's keys, each with the status `/me` shows.",
+        "operationId": "list_my_keys",
+        "responses": {
+          "200": {
+            "description": "The identity's keys, sorted by fingerprint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeKeysAnswer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`service_unavailable`: the index cannot be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/keys/{fingerprint}/compromised": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "`POST /v1/me/keys/{fingerprint}/compromised`: marks a key its holder revoked as no longer\nused as compromised, in one registry commit; the revocation keeps its time. It cannot be\nundone.",
+        "operationId": "mark_my_key_compromised",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "The key's fingerprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkCompromisedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Marked: lookups report the reason `key_compromise` at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedKeyAnswer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_yours`: no such key among the identity's keys",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_revoked`, `already_compromised`, `not_markable` (revoked by its CA or by a disable) or `conflict`; nothing was committed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`service_unavailable`, or `audit_unavailable`; nothing was changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/keys/{fingerprint}/revoke": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "`POST /v1/me/keys/{fingerprint}/revoke`: revokes one of the identity's keys with the\nholder's reason, in one registry commit, then ends every grant made with it.",
+        "operationId": "revoke_my_key",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "The key's fingerprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked: lookups report it at once; `grants_pending` when its grants end shortly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedKeyAnswer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No login with a bound, valid certificate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_yours`: no such key among the identity's keys",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_revoked` (a client retrying may treat it as success), `last_key` (send `confirm_last_key`) or `conflict` (try again); nothing was committed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`bad_reason`: `reason` is missing or neither `user` nor `key_compromise`; or `notice_required`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`service_unavailable`, or `audit_unavailable`; nothing was changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/reports": {
       "post": {
         "tags": [
@@ -2462,6 +2687,28 @@
           "signing"
         ]
       },
+      "MarkCompromisedBody": {
+        "type": "object",
+        "description": "The body of `POST /v1/me/keys/{fingerprint}/compromised`.",
+        "properties": {
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
+          }
+        }
+      },
       "MatchedVia": {
         "type": "string",
         "description": "Whether a key lookup matched the key itself or one of its subkeys (FEAT-041).",
@@ -2469,6 +2716,74 @@
           "primary",
           "subkey"
         ]
+      },
+      "MeKeyEntry": {
+        "type": "object",
+        "description": "One key of the logged-in identity.",
+        "required": [
+          "fingerprint",
+          "type",
+          "usage",
+          "status",
+          "valid_from",
+          "this_one"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "The key's fingerprint (`sha256:<hex>` or `ssh:<hex>`)."
+          },
+          "revoked_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The revocation's code (`user`, `key_compromise`, `ca:<reason>`, `identity_disabled`),\nonce revoked."
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `revoked`, `expired` or `not yet valid`, as `/me` shows it."
+          },
+          "this_one": {
+            "type": "boolean",
+            "description": "The key this request logged in with."
+          },
+          "type": {
+            "type": "string",
+            "description": "`x509` or `ssh`."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`login` or `signing`."
+          },
+          "valid_from": {
+            "type": "string",
+            "description": "The start of validity (RFC 3339)."
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The end of validity (RFC 3339), if the key has one."
+          }
+        }
+      },
+      "MeKeysAnswer": {
+        "type": "object",
+        "description": "The `200` body of `GET /v1/me/keys`.",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeKeyEntry"
+            },
+            "description": "The identity's keys, sorted by fingerprint."
+          }
+        }
       },
       "MtlsAliases": {
         "type": "object",
@@ -3049,6 +3364,36 @@
           }
         }
       },
+      "RevokeKeyBody": {
+        "type": "object",
+        "description": "The body of `POST /v1/me/keys/{fingerprint}/revoke`.",
+        "properties": {
+          "confirm_last_key": {
+            "type": "boolean",
+            "description": "Revoke the identity's last active login key anyway: nothing then logs in to it."
+          },
+          "notice_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sha256` of the acknowledged notice's text."
+          },
+          "notice_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the permanence notice acknowledged (`GET /notice/permanence`), when the\nidentity has not acknowledged the current one; with `notice_sha256`.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why: `user` (the key is no longer used) or `key_compromise` (it may be compromised; its\nsignatures are then distrusted whatever their date). Published with the revocation."
+          }
+        }
+      },
       "RevokedBy": {
         "type": "string",
         "description": "Who revoked a key.",
@@ -3057,6 +3402,45 @@
           "ca",
           "service"
         ]
+      },
+      "RevokedKeyAnswer": {
+        "type": "object",
+        "description": "The `200` body of a revoke or a mark.",
+        "required": [
+          "fingerprint",
+          "status",
+          "reason",
+          "commit",
+          "grants_revoked",
+          "grants_pending"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The registry commit that holds the revocation."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The key's fingerprint."
+          },
+          "grants_pending": {
+            "type": "boolean",
+            "description": "The grants are not ended yet; they are within 30 seconds. The key is revoked already:\nit no longer logs in, refreshes or introspects."
+          },
+          "grants_revoked": {
+            "type": "integer",
+            "description": "The grants (signed-in services) ended with the key.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "The revocation's code: `user` or `key_compromise`."
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `revoked`."
+          }
+        }
       },
       "SelfSigned": {
         "type": "string",
