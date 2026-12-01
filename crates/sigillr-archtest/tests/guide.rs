@@ -156,6 +156,32 @@ fn guide_lists_reporting_page() {
     }
 }
 
+/// FEAT-042 R-1. The guide page Interoperability has a section `did:web` and `SUMMARY.md` links
+/// the page once.
+#[test]
+fn guide_has_did_web_section() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let links = link_targets(&summary)
+        .into_iter()
+        .filter(|t| t == "interoperability.md")
+        .count();
+    assert_eq!(
+        links, 1,
+        "SUMMARY.md links interoperability.md {links} times"
+    );
+    let page = read("docs/guide/interoperability.md");
+    assert!(
+        page.lines().any(|l| l.trim() == "## did:web"),
+        "interoperability.md has no heading did:web"
+    );
+    for must in ["did:web:", "/did.json", "JsonWebKey2020", "assertionMethod"] {
+        assert!(
+            page.contains(must),
+            "interoperability.md does not mention {must}"
+        );
+    }
+}
+
 /// DEF-027 R-9. The running page says what a deployment on Kubernetes must provide (a table that
 /// names PostgreSQL, the registry volume, the TLS certificates, the load balancer, the Transit
 /// engine, the audit bucket and the OTLP collector), what the Transit engine needs (a derived
