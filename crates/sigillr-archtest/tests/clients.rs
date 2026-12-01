@@ -252,10 +252,11 @@ fn client_generation_adds_nothing_to_the_product_build() {
 }
 
 fn run(script: &str, dir: &Path) -> std::process::Output {
-    Command::new(repo_root().join("scripts/clients").join(script))
-        .arg(dir)
-        .output()
-        .unwrap_or_else(|e| panic!("run {script}: {e}"))
+    sigillr_testkit::tool::run_tool(
+        Command::new(repo_root().join("scripts/clients").join(script)).arg(dir),
+        sigillr_testkit::tool::PULL_TIMEOUT,
+    )
+    .unwrap_or_else(|e| panic!("run {script}: {e}"))
 }
 
 /// R-5: the three clients generate and build, each is labelled transport only, and generating
@@ -268,7 +269,12 @@ fn generated_clients_build_for_go_typescript_python() {
         eprintln!("skipped: set SIGILLR_TEST_CLIENTS=1 to generate the clients (needs Docker)");
         return;
     }
-    if Command::new("docker").arg("--version").output().is_err() {
+    if sigillr_testkit::tool::run_tool(
+        Command::new("docker").arg("--version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
+    {
         eprintln!("skipped: docker is not installed");
         return;
     }
@@ -297,12 +303,11 @@ fn generated_clients_build_for_go_typescript_python() {
         );
     }
     check(run("generate.sh", &b), "generate.sh again");
-    let diff = Command::new("diff")
-        .arg("-r")
-        .arg(&a)
-        .arg(&b)
-        .output()
-        .expect("run diff");
+    let diff = sigillr_testkit::tool::run_tool(
+        Command::new("diff").arg("-r").arg(&a).arg(&b),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .expect("run diff");
     let _ = std::fs::remove_dir_all(&base);
     assert!(
         diff.status.success(),
