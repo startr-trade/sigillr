@@ -376,7 +376,7 @@ mod tests {
         );
         let yaml = String::from_utf8(to_yaml(&ops[0])).unwrap();
         assert!(
-            yaml.contains("effective_at: 2026-11-24T10:00:00Z"),
+            yaml.contains("effective_at: \"2026-11-24T10:00:00Z\""),
             "{yaml}"
         );
         assert!(yaml.contains("notice: 2"), "{yaml}");
