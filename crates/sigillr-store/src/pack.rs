@@ -1,7 +1,9 @@
 //! In-process packing of the registry (DEF-026): no external program.
 //!
-//! One pass, serialised by `pass_lock`: remove leftover temporary files; pack loose objects in
-//! batches into new packs, each made durable through the registry's sync; after the grace, remove
+//! One pass, serialised by `pass_lock`: remove leftover temporary files, staging folders and
+//! packs a crash left unfinished; pack loose objects in batches into new packs, with git deltas
+//! chosen by the planner (`pack_plan`, FTR-025), each staged, checked and made durable through the
+//! registry's sync before it takes its final name; after the grace, remove
 //! the loose copies a settled pack holds, under the write lock a chunk at a time; merge old small
 //! packs geometrically, moving the packs a merge replaced to [`SUPERSEDED_DIR`], where they stay
 //! served for the grace; delete superseded packs older than the grace; record the metrics.
@@ -9,6 +11,7 @@
 //! Nothing in the history, the refs or the objects changes: only where objects are stored.
 //! Objects not reachable from the head are packed like any other and never deleted.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufReader, Write as _};
@@ -21,8 +24,8 @@ use std::time::{Duration, Instant, SystemTime};
 use gix::ObjectId;
 use gix_pack::data::output;
 
-use crate::checked;
 use crate::error::{StoreError, git};
+use crate::pack_plan::{Corrupt, Plan, PlanCounts, PlanOptions};
 use crate::reader::Reader;
 use crate::registry::{STOPPED, SharedSync, WriteState};
 
@@ -30,13 +33,13 @@ use crate::registry::{STOPPED, SharedSync, WriteState};
 pub const SUPERSEDED_DIR: &str = "sigillr-superseded";
 /// The prefix of the pack stream being written in `objects/pack`.
 const TMP_PREFIX: &str = "sigillr-tmp-";
+/// The prefix of the folder in `objects/pack` a new pack is indexed and checked in (FTR-025).
+const STAGE_PREFIX: &str = "sigillr-stage-";
 /// Packing rounds in one pass, at most (a million objects at the default batch).
 const MAX_ROUNDS: usize = 40;
 /// Packs younger than `merge_min_age` kept after a pass, at most: more are merged among
 /// themselves, so the object store's index slots stay bounded (see `reader.rs`).
 pub(crate) const MAX_YOUNG_PACKS: usize = 8;
-/// Entries handed to the pack writer at a time.
-const CHUNK_ENTRIES: usize = 1_000;
 
 /// How the registry is packed. Only `grace` is a setting; the rest are the defaults below.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +53,12 @@ pub struct PackPolicy {
     pub prune_chunk: usize,
     /// A pack younger than this is never merged (default 7 days).
     pub merge_min_age: Duration,
-    /// A merge never makes a pack of more objects than this (default 2 000 000).
+    /// A merge never makes a pack of more objects than this (default 500 000, FTR-025).
     pub merge_max_objects: u64,
+    /// Whether new packs carry git deltas (default true; false writes full objects only).
+    pub deltas: bool,
+    /// The longest delta chain a new pack holds (default 50).
+    pub delta_depth: u8,
 }
 
 impl Default for PackPolicy {
@@ -61,7 +68,9 @@ impl Default for PackPolicy {
             batch_objects: 25_000,
             prune_chunk: 256,
             merge_min_age: Duration::from_secs(7 * 24 * 3600),
-            merge_max_objects: 2_000_000,
+            merge_max_objects: 500_000,
+            deltas: true,
+            delta_depth: 50,
         }
     }
 }
@@ -89,6 +98,10 @@ pub struct PackReport {
     pub disk_bytes: u64,
     /// The pass's wall time.
     pub took: Duration,
+    /// Objects the pass's new packs hold as offset deltas (FTR-025).
+    pub deltas: u64,
+    /// Objects the pass's new packs hold in full (FTR-025).
+    pub full: u64,
 }
 
 /// The packer of one registry: shares the writer's lock, sync and stop flag.
@@ -104,6 +117,9 @@ pub(crate) struct Packer {
     every: u32,
     since: AtomicU32,
     running: Mutex<Option<JoinHandle<()>>>,
+    /// The fault each pass's planner injects into its deltas: `Corrupt::No` unless a unit test
+    /// sets it on its own packer.
+    pub(crate) corrupt: Mutex<Corrupt>,
     /// Files removed per hold of the write lock, for tests.
     #[cfg(test)]
     pub(crate) prune_holds: Mutex<Vec<usize>>,
@@ -234,6 +250,40 @@ fn disk_bytes(p: &Path) -> u64 {
     total
 }
 
+/// Removes what an earlier pass left in `pack_dir`: pack streams and temporary files, staging
+/// folders, every `pack-*.pack` without its `.idx`, and every pack whose `.keep` file exists (a
+/// pack written but not yet made durable when its process stopped). Passes are serialised and
+/// only a pass installs packs, so none of these belongs to a running pass.
+fn sweep(pack_dir: &Path) -> Result<(), StoreError> {
+    for e in fs::read_dir(pack_dir)?.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        if n.starts_with(STAGE_PREFIX) {
+            if let Err(err) = fs::remove_dir_all(&p)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %p.display(), error = %err, "registry packing could not remove a staging folder");
+            }
+        } else if n.starts_with(TMP_PREFIX) || n.starts_with(".tmp") {
+            remove_quietly(&p);
+        } else if n.starts_with("pack-") && n.ends_with(".keep") {
+            tracing::warn!(path = %p.display(), "registry packing removed a pack an earlier pass left unfinished");
+            remove_quietly(&p.with_extension("idx"));
+            remove_quietly(&p.with_extension("pack"));
+            remove_quietly(&p);
+        }
+    }
+    // after the `.keep` packs are gone: packs without their index
+    for e in fs::read_dir(pack_dir)?.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        if n.starts_with("pack-") && n.ends_with(".pack") && !p.with_extension("idx").exists() {
+            remove_quietly(&p);
+        }
+    }
+    Ok(())
+}
+
 /// A pack made durable by [`Packer::install`].
 struct Installed {
     pack: PathBuf,
@@ -262,6 +312,7 @@ impl Packer {
             every,
             since: AtomicU32::new(0),
             running: Mutex::new(None),
+            corrupt: Mutex::new(Corrupt::No),
             #[cfg(test)]
             prune_holds: Mutex::new(Vec::new()),
         }
@@ -339,15 +390,13 @@ impl Packer {
         let start = Instant::now();
         match self.run(start) {
             Ok(r) => {
-                self.metrics().registry_pack_finished(
-                    r.took,
-                    SystemTime::now(),
-                    r.loose,
-                    r.packs,
-                    r.disk_bytes,
-                );
+                let m = self.metrics();
+                m.registry_pack_finished(r.took, SystemTime::now(), r.loose, r.packs, r.disk_bytes);
+                m.registry_pack_objects(r.deltas, r.full);
                 tracing::info!(
                     packed = r.packed,
+                    deltas = r.deltas,
+                    full = r.full,
                     skipped = r.skipped,
                     pruned = r.pruned,
                     merged = r.merged,
@@ -388,12 +437,7 @@ impl Packer {
         let pack_dir = objects.join("pack");
         fs::create_dir_all(&pack_dir)?;
         // 2. leftovers of an earlier pass
-        for e in fs::read_dir(&pack_dir)?.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n.starts_with(TMP_PREFIX) || n.starts_with(".tmp") {
-                remove_quietly(&e.path());
-            }
-        }
+        sweep(&pack_dir)?;
         let mut rep = PackReport::default();
         // 3. pack
         for _ in 0..MAX_ROUNDS {
@@ -406,9 +450,11 @@ impl Packer {
                 break;
             }
             let take = unpacked.len().min(self.policy.batch_objects.max(1));
-            let (packed, skipped) = self.pack_loose(&pack_dir, &unpacked[..take])?;
+            let (packed, skipped, counts) = self.pack_loose(&pack_dir, &unpacked[..take])?;
             rep.packed += packed;
             rep.skipped += skipped;
+            rep.deltas += counts.deltas;
+            rep.full += counts.full;
             if unpacked.len() - take < self.policy.batch_objects.max(1) {
                 break;
             }
@@ -416,7 +462,10 @@ impl Packer {
         // 4. prune
         rep.pruned = self.prune(&objects, &pack_dir)?;
         // 5. merge
-        rep.merged = self.merge(&pack_dir)?;
+        let (merged, counts) = self.merge(&pack_dir)?;
+        rep.merged = merged;
+        rep.deltas += counts.deltas;
+        rep.full += counts.full;
         // 6. delete superseded packs past the grace
         rep.superseded_deleted = self.delete_superseded()?;
         // 7. count
@@ -427,50 +476,49 @@ impl Packer {
         Ok(rep)
     }
 
-    /// Packs `ids` (loose, in no pack): each read and checked; one that does not read is left
-    /// loose and counted as skipped. Returns (packed, skipped).
-    fn pack_loose(&self, pack_dir: &Path, ids: &[ObjectId]) -> Result<(u64, u64), StoreError> {
-        let repo = self.reader.write_repo();
-        let integrity = self.reader.integrity();
-        let mut entries = Vec::with_capacity(ids.len());
-        let mut taken = Vec::with_capacity(ids.len());
-        let mut skipped = 0;
-        for id in ids {
-            match checked::find_unrecorded(&repo, *id, integrity) {
-                Ok(obj) => {
-                    let count = output::Count::from_data(*id, None);
-                    let data = gix::objs::Data::new(&obj.data, obj.kind, gix::hash::Kind::Sha1);
-                    let entry =
-                        output::Entry::from_data(&count, &data, gix::zlib::Compression::DEFAULT)
-                            .map_err(git)?;
-                    entries.push(entry);
-                    taken.push(*id);
-                }
-                Err(StoreError::NotVerified { fault }) => {
-                    return Err(StoreError::NotVerified { fault });
-                }
-                Err(e) => {
-                    tracing::warn!(id = %id, error = %e, "registry packing left an unreadable loose object loose");
-                    skipped += 1;
-                }
-            }
+    /// The planner's options for one pack of this pass.
+    fn plan_options(&self) -> PlanOptions {
+        PlanOptions {
+            deltas: self.policy.deltas,
+            max_depth: self.policy.delta_depth,
+            corrupt: *self.corrupt.lock().unwrap_or_else(|p| p.into_inner()),
         }
-        if taken.is_empty() {
-            return Ok((0, skipped));
-        }
-        let n = taken.len();
-        let mut it = entries.into_iter();
-        let chunks = std::iter::from_fn(move || {
-            let c: Vec<output::Entry> = it.by_ref().take(CHUNK_ENTRIES).collect();
-            (!c.is_empty()).then_some(c)
-        });
-        self.install(pack_dir, n, chunks, &|| false, &mut taken)?;
-        Ok((n as u64, skipped))
     }
 
-    /// Writes `count` entries from `chunks` as a pack stream, installs it with an index in
-    /// `pack_dir`, checks the index lists exactly `expected`, and makes both durable. Before the
-    /// install, `abandoned()` true drops the stream. A write failure deletes what it made.
+    /// Packs `ids` (loose, in no pack) through the planner: each read and checked; one that
+    /// does not read is left loose and counted as skipped. Returns (packed, skipped, counts).
+    fn pack_loose(
+        &self,
+        pack_dir: &Path,
+        ids: &[ObjectId],
+    ) -> Result<(u64, u64, PlanCounts), StoreError> {
+        let repo = self.reader.write_repo();
+        let integrity = self.reader.integrity();
+        let plan = Plan::new(&repo, integrity, ids, self.plan_options())?;
+        let skipped = plan.skipped();
+        let mut chosen = plan.chosen();
+        if chosen.is_empty() {
+            return Ok((0, skipped, PlanCounts::default()));
+        }
+        let counts = plan.counts();
+        let failed = Cell::new(false);
+        let chunks = plan.chunks().map_while(|r| match r {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(error = %e, "registry pack abandoned: an object does not read");
+                failed.set(true);
+                None
+            }
+        });
+        let n = chosen.len();
+        self.install(pack_dir, n, chunks, &|| failed.get(), &mut chosen)?;
+        Ok((n as u64, skipped, counts.get()))
+    }
+
+    /// Writes `count` entries from `chunks` as a pack stream, indexes it in a staging folder,
+    /// checks the index lists exactly `expected`, makes both files durable there, and only then
+    /// moves them into `pack_dir` (pack, then index). Before the index, `abandoned()` true drops
+    /// the stream. A failure before the move deletes everything it made.
     fn install(
         &self,
         pack_dir: &Path,
@@ -483,6 +531,16 @@ impl Packer {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let tmp = pack_dir.join(format!("{TMP_PREFIX}{stamp}.pack"));
+        let stage = pack_dir.join(format!("{STAGE_PREFIX}{stamp}"));
+        let cleanup = || {
+            remove_quietly(&tmp);
+            if let Err(e) = fs::remove_dir_all(&stage)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %stage.display(), error = %e, "registry packing could not remove a staging folder");
+            }
+        };
+        // 1. the stream
         let written = (|| -> Result<(), StoreError> {
             let file = fs::File::create(&tmp)?;
             let mut w = io::BufWriter::new(file);
@@ -503,18 +561,20 @@ impl Packer {
             Ok(())
         })();
         if let Err(e) = written {
-            remove_quietly(&tmp);
+            cleanup();
             return Err(e);
         }
         if abandoned() {
-            remove_quietly(&tmp);
+            cleanup();
             return Err(StoreError::Git("pack abandoned".into()));
         }
+        // 2. indexed into a fresh staging folder, which nothing reads or serves
         let outcome = (|| -> Result<gix_pack::bundle::write::Outcome, StoreError> {
+            fs::create_dir(&stage)?;
             let mut input = BufReader::new(fs::File::open(&tmp)?);
             gix_pack::Bundle::write_to_directory(
                 &mut input,
-                Some(pack_dir),
+                Some(&stage),
                 &mut gix::progress::Discard,
                 &AtomicBool::new(false),
                 None::<gix::objs::find::Never>,
@@ -529,51 +589,63 @@ impl Packer {
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
-                remove_quietly(&tmp);
+                cleanup();
                 return Err(e);
             }
         };
-        let fresh = outcome.keep_path.is_some();
-        let (Some(pack), Some(idx)) = (outcome.data_path.clone(), outcome.index_path.clone())
-        else {
-            remove_quietly(&tmp);
+        let (Some(staged_pack), Some(staged_idx)) = (outcome.data_path, outcome.index_path) else {
+            cleanup();
             return Err(StoreError::Git("the pack was not installed".into()));
         };
-        let discard = |why: String| {
-            if fresh {
-                remove_quietly(&pack);
-                remove_quietly(&idx);
-            }
-            if let Some(k) = &outcome.keep_path {
-                remove_quietly(k);
-            }
-            remove_quietly(&tmp);
-            StoreError::Git(why)
+        let (Some(pack_name), Some(idx_name)) = (staged_pack.file_name(), staged_idx.file_name())
+        else {
+            cleanup();
+            return Err(StoreError::Git("the pack was not installed".into()));
         };
-        // the index must list exactly the ids taken
-        let listed: Vec<ObjectId> = match gix_pack::index::File::at(&idx, gix::hash::Kind::Sha1) {
-            Ok(f) => f.iter().map(|e| e.oid).collect(),
-            Err(e) => return Err(discard(format!("new pack index unreadable: {e}"))),
-        };
+        let pack = pack_dir.join(pack_name);
+        let idx = pack_dir.join(idx_name);
+        // 3. the index must list exactly the ids taken
+        let listed: Vec<ObjectId> =
+            match gix_pack::index::File::at(&staged_idx, gix::hash::Kind::Sha1) {
+                Ok(f) => f.iter().map(|e| e.oid).collect(),
+                Err(e) => {
+                    cleanup();
+                    return Err(StoreError::Git(format!("new pack index unreadable: {e}")));
+                }
+            };
         let mut listed = listed;
         listed.sort_unstable();
         expected.sort_unstable();
         if listed != expected {
-            return Err(discard(format!(
+            cleanup();
+            return Err(StoreError::Git(format!(
                 "new pack {} lists {} objects, {} were written",
                 pack.display(),
                 listed.len(),
                 expected.len()
             )));
         }
-        // durable: the pack, its index, the directory
-        self.sync(&pack)?;
-        self.sync(&idx)?;
-        self.sync(pack_dir)?;
-        if let Some(k) = &outcome.keep_path {
-            remove_quietly(k);
+        // durable where it is staged: the pack, its index, the folder
+        let synced = self
+            .sync(&staged_pack)
+            .and_then(|()| self.sync(&staged_idx))
+            .and_then(|()| self.sync(&stage));
+        if let Err(e) = synced {
+            cleanup();
+            return Err(e);
         }
-        remove_quietly(&tmp);
+        // 4. the final names: pack, then index; then the directory
+        if let Err(e) = fs::rename(&staged_pack, &pack) {
+            cleanup();
+            return Err(e.into());
+        }
+        if let Err(e) = fs::rename(&staged_idx, &idx) {
+            // the next pass's sweep removes the pack without its index
+            cleanup();
+            return Err(e.into());
+        }
+        self.sync(pack_dir)?;
+        cleanup();
         Ok(Installed { pack, idx })
     }
 
@@ -632,8 +704,10 @@ impl Packer {
 
     /// Step 5: at most one merge: of young packs (younger than `merge_min_age`) when there are
     /// more than [`MAX_YOUNG_PACKS`], else a geometric merge of packs at least `merge_min_age`
-    /// old. Returns how many packs were merged (0 when none, or when the merge was abandoned).
-    fn merge(&self, pack_dir: &Path) -> Result<u32, StoreError> {
+    /// old. Returns how many packs were merged (0 when none, or when the merge was abandoned:
+    /// an object of a source that does not read writes no pack and moves no source) and the
+    /// new pack's counts.
+    fn merge(&self, pack_dir: &Path) -> Result<(u32, PlanCounts), StoreError> {
         let now = SystemTime::now();
         let (mut old, mut young): (Vec<PackIdx>, Vec<PackIdx>) =
             packs_in(pack_dir)?.into_iter().partition(|p| {
@@ -670,7 +744,7 @@ impl Packer {
             chosen = old.drain(..k).collect();
         }
         if chosen.len() < 2 {
-            return Ok(0);
+            return Ok((0, PlanCounts::default()));
         }
         let ids: Vec<ObjectId> = chosen
             .iter()
@@ -679,47 +753,43 @@ impl Packer {
             .into_iter()
             .collect();
         let repo = self.reader.write_repo();
-        let integrity = self.reader.integrity().clone();
-        let failed = std::cell::Cell::new(false);
-        let mut pos = 0usize;
-        let chunks = std::iter::from_fn(|| {
-            if failed.get() || pos >= ids.len() {
-                return None;
+        let integrity = self.reader.integrity();
+        let plan = Plan::new(&repo, integrity, &ids, self.plan_options())?;
+        if plan.skipped() > 0 {
+            tracing::warn!(
+                skipped = plan.skipped(),
+                "registry pack merge abandoned: an object does not read"
+            );
+            return Ok((0, PlanCounts::default()));
+        }
+        let mut expected = plan.chosen();
+        let counts = plan.counts();
+        let failed = Cell::new(false);
+        let chunks = plan.chunks().map_while(|r| match r {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(error = %e, "registry pack abandoned: an object does not read");
+                failed.set(true);
+                None
             }
-            let end = (pos + CHUNK_ENTRIES).min(ids.len());
-            let mut c = Vec::with_capacity(end - pos);
-            for id in &ids[pos..end] {
-                let entry = checked::find_unrecorded(&repo, *id, &integrity).and_then(|obj| {
-                    let count = output::Count::from_data(*id, None);
-                    let data = gix::objs::Data::new(&obj.data, obj.kind, gix::hash::Kind::Sha1);
-                    output::Entry::from_data(&count, &data, gix::zlib::Compression::DEFAULT)
-                        .map_err(git)
-                });
-                match entry {
-                    Ok(e) => c.push(e),
-                    Err(e) => {
-                        tracing::warn!(id = %id, error = %e, "registry pack merge abandoned: an object does not read");
-                        failed.set(true);
-                        return None;
-                    }
-                }
-            }
-            pos = end;
-            Some(c)
         });
-        let mut expected = ids.clone();
-        let installed =
-            match self.install(pack_dir, ids.len(), chunks, &|| failed.get(), &mut expected) {
-                Ok(i) => i,
-                Err(StoreError::Io(e)) if self.stopped.load(Ordering::SeqCst) => {
-                    return Err(StoreError::Io(e));
-                }
-                Err(e) if failed.get() => {
-                    let _ = e;
-                    return Ok(0);
-                }
-                Err(e) => return Err(e),
-            };
+        let installed = match self.install(
+            pack_dir,
+            expected.len(),
+            chunks,
+            &|| failed.get(),
+            &mut expected,
+        ) {
+            Ok(i) => i,
+            Err(StoreError::Io(e)) if self.stopped.load(Ordering::SeqCst) => {
+                return Err(StoreError::Io(e));
+            }
+            Err(e) if failed.get() => {
+                let _ = e;
+                return Ok((0, PlanCounts::default()));
+            }
+            Err(e) => return Err(e),
+        };
         // move the sources aside: index first, then data; the index's time starts the grace
         let aside = self.path.join(SUPERSEDED_DIR);
         fs::create_dir_all(&aside)?;
@@ -739,7 +809,7 @@ impl Packer {
             }
         }
         let _ = installed.pack;
-        Ok(chosen.len() as u32)
+        Ok((chosen.len() as u32, counts.get()))
     }
 
     /// How many of `sorted` (ascending by object count), from the smallest, a geometric merge
@@ -790,6 +860,7 @@ mod tests {
     use gix::objs::Write as _;
 
     use super::*;
+    use crate::checked;
     use crate::registry::tests::{add, failing, fresh};
     use crate::{Registry, RegistryConfig};
 
@@ -896,5 +967,327 @@ mod tests {
         assert!(loose_path(&cfg.path.join("objects"), &torn).is_file());
         assert_eq!(reg.reader().integrity().not_verified(), None);
         add(&reg, "bob-2").expect("writes go on");
+    }
+
+    /// The packs in `objects/pack` and what else is there, by file name.
+    fn pack_dir_names(cfg: &RegistryConfig) -> BTreeSet<String> {
+        fs::read_dir(cfg.path.join("objects/pack"))
+            .expect("pack dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn no_grace() -> PackPolicy {
+        PackPolicy {
+            grace: Duration::ZERO,
+            ..PackPolicy::default()
+        }
+    }
+
+    /// FTR-025 R-2: a delta that does not rebuild its object (the last byte flipped, then the
+    /// delta truncated, each injected after the planner's own check) fails the pass and leaves
+    /// no new file, no staging folder and every loose object; a pass without the fault packs.
+    #[test]
+    fn bad_delta_is_never_installed() {
+        let (_dir, cfg, reg) = fresh();
+        let reg = reopen(&cfg, reg, no_grace());
+        for (round, fault) in [Corrupt::FlipLastByte, Corrupt::Truncate]
+            .into_iter()
+            .enumerate()
+        {
+            for i in 0..50 {
+                add(&reg, &format!("user-{round}-{i:03}")).expect("register");
+            }
+            let before_pack = pack_dir_names(&cfg);
+            let before_loose = loose_ids(&cfg.path.join("objects")).expect("loose");
+            *reg.packer_for_tests()
+                .corrupt
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = fault;
+            let r = reg.housekeep();
+            assert!(r.is_err(), "{fault:?}: the pass must fail, got {r:?}");
+            assert_eq!(pack_dir_names(&cfg), before_pack, "{fault:?}: no new file");
+            assert!(
+                !pack_dir_names(&cfg)
+                    .iter()
+                    .any(|n| n.starts_with(STAGE_PREFIX) || n.starts_with(TMP_PREFIX)),
+                "{fault:?}: no staging folder"
+            );
+            assert_eq!(
+                loose_ids(&cfg.path.join("objects")).expect("loose"),
+                before_loose,
+                "{fault:?}: every loose object stays"
+            );
+            *reg.packer_for_tests()
+                .corrupt
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Corrupt::No;
+            let r = reg.housekeep().expect("a pass without the fault");
+            assert!(r.packed > 0 && r.deltas > 0, "{r:?}");
+            assert_eq!(r.loose, 0, "{r:?}");
+        }
+        assert_eq!(reg.reader().integrity().not_verified(), None);
+    }
+
+    /// Writes a blob of `n` bytes no commit refers to; its id.
+    fn unreferenced_blob(cfg: &RegistryConfig, seed: u64, n: usize) -> ObjectId {
+        let repo = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
+        let mut x = seed | 1;
+        let data: Vec<u8> = (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        repo.objects
+            .write_buf(gix::object::Kind::Blob, &data)
+            .expect("blob")
+    }
+
+    /// FTR-025 R-2: three old packs, one object of one of them overwritten in place: the pass
+    /// writes no merged pack, keeps all three sources and moves nothing aside.
+    #[test]
+    fn merge_abandons_when_an_object_does_not_read() {
+        let (_dir, cfg, reg) = fresh();
+        let keep_young = PackPolicy {
+            merge_min_age: Duration::from_secs(24 * 3600),
+            ..no_grace()
+        };
+        let mut reg = reopen(&cfg, reg, keep_young.clone());
+        let mut torn = None;
+        for round in 0..3 {
+            for i in 0..20 {
+                add(&reg, &format!("user-{round}-{i:03}")).expect("register");
+            }
+            if round == 0 {
+                torn = Some(unreferenced_blob(&cfg, 7, 4096));
+            }
+            let r = reg.housekeep().expect("pass");
+            assert_eq!(r.merged, 0, "{r:?}");
+            reg = reopen(&cfg, reg, keep_young.clone());
+        }
+        let torn = torn.expect("blob");
+        let pack_dir = cfg.path.join("objects/pack");
+        let packs = packs_in(&pack_dir).expect("packs");
+        assert_eq!(packs.len(), 3);
+        drop(reg);
+        // overwrite the blob's compressed bytes inside its pack
+        let (pack, offset) = packs
+            .iter()
+            .find_map(|p| {
+                p.index
+                    .lookup(torn)
+                    .map(|i| (p.pack(), p.index.pack_offset_at_index(i)))
+            })
+            .expect("the blob is packed");
+        let mut bytes = fs::read(&pack).expect("pack");
+        let at = usize::try_from(offset).expect("offset") + 8;
+        for b in &mut bytes[at..at + 64] {
+            *b ^= 0x5a;
+        }
+        fs::write(&pack, &bytes).expect("overwrite");
+        let before = pack_dir_names(&cfg);
+        drop(packs);
+        let reg = Registry::open(&RegistryConfig {
+            pack: PackPolicy {
+                merge_min_age: Duration::ZERO,
+                ..no_grace()
+            },
+            ..cfg.clone()
+        })
+        .expect("reopen");
+        let r = reg.housekeep().expect("pass");
+        assert_eq!(r.merged, 0, "{r:?}");
+        assert_eq!(
+            pack_dir_names(&cfg),
+            before,
+            "no merged pack, every source stays"
+        );
+        let aside = cfg.path.join(SUPERSEDED_DIR);
+        assert!(
+            !aside.exists() || fs::read_dir(&aside).expect("aside").next().is_none(),
+            "nothing moved aside"
+        );
+    }
+
+    /// FTR-025 R-2: a pack a v0.2.1 pass left between writing and syncing (truncated, with its
+    /// index and `.keep`) and a staging folder are removed by the next pass, which packs the
+    /// loose objects the planted index lists before any loose copy goes; every object reads.
+    #[test]
+    fn crash_between_write_and_sync_leaves_loose_objects() {
+        let (_dir, cfg, reg) = fresh();
+        let blobs: Vec<ObjectId> = (0..40)
+            .map(|i| unreferenced_blob(&cfg, 100 + i, 300))
+            .collect();
+        drop(reg);
+        // a pack of the 40 blobs, written elsewhere, then planted torn
+        let work = tempfile::tempdir().expect("tempdir");
+        let repo = gix::open_opts(&cfg.path, gix::open::Options::isolated()).expect("open");
+        let entries: Vec<output::Entry> = blobs
+            .iter()
+            .map(|id| {
+                let obj = checked::find_unrecorded(&repo, *id, &crate::Integrity::default())
+                    .expect("read");
+                output::Entry::from_data(
+                    &output::Count::from_data(*id, None),
+                    &gix::objs::Data::new(&obj.data, obj.kind, gix::hash::Kind::Sha1),
+                    gix::zlib::Compression::DEFAULT,
+                )
+                .expect("entry")
+            })
+            .collect();
+        let stream = work.path().join("stream.pack");
+        {
+            let mut f = fs::File::create(&stream).expect("stream");
+            let it = output::bytes::FromEntriesIter::new(
+                std::iter::once(Ok(entries)),
+                &mut f,
+                40,
+                gix_pack::data::Version::V2,
+                gix::hash::Kind::Sha1,
+            );
+            for r in it {
+                r.expect("write");
+            }
+        }
+        let out = gix_pack::Bundle::write_to_directory(
+            &mut BufReader::new(fs::File::open(&stream).expect("open")),
+            Some(work.path()),
+            &mut gix::progress::Discard,
+            &AtomicBool::new(false),
+            None::<gix::objs::find::Never>,
+            gix::hash::Kind::Sha1,
+            gix_pack::bundle::write::Options::default(),
+        )
+        .expect("index");
+        let pack_dir = cfg.path.join("objects/pack");
+        fs::create_dir_all(&pack_dir).expect("pack dir");
+        let pack = out.data_path.expect("pack");
+        let idx = out.index_path.expect("idx");
+        let planted = pack_dir.join(pack.file_name().expect("name"));
+        let data = fs::read(&pack).expect("pack");
+        fs::write(&planted, &data[..data.len() / 2]).expect("torn pack");
+        fs::copy(&idx, planted.with_extension("idx")).expect("idx");
+        fs::write(planted.with_extension("keep"), b"").expect("keep");
+        fs::create_dir(pack_dir.join(format!("{STAGE_PREFIX}1"))).expect("stage");
+        fs::write(pack_dir.join(format!("{STAGE_PREFIX}1/x.pack")), b"x").expect("staged");
+        let reg = Registry::open(&RegistryConfig {
+            pack: no_grace(),
+            ..cfg.clone()
+        })
+        .expect("reopen");
+        let r = reg.housekeep().expect("pass");
+        let names = pack_dir_names(&cfg);
+        assert!(!planted.exists() && !planted.with_extension("idx").exists());
+        assert!(!planted.with_extension("keep").exists());
+        assert!(
+            !names.iter().any(|n| n.starts_with(STAGE_PREFIX)),
+            "{names:?}"
+        );
+        assert!(r.packed >= 40, "{r:?}");
+        let packs = packs_in(&pack_dir).expect("packs");
+        let repo = reg.reader().write_repo();
+        for id in &blobs {
+            assert!(
+                loose_path(&cfg.path.join("objects"), id).is_file()
+                    || packs.iter().any(|p| p.index.lookup(id).is_some()),
+                "{id} is in no pack of this pass and not loose"
+            );
+            checked::find_unrecorded(&repo, *id, reg.reader().integrity())
+                .unwrap_or_else(|e| panic!("{id} does not read: {e}"));
+        }
+    }
+
+    /// FTR-025 R-4: with a cap of 1,000 and old packs of about 400, 400 and 300 objects, the
+    /// merged pack lists at most 1,000; the default cap is 500,000.
+    #[test]
+    fn merge_never_exceeds_object_cap() {
+        assert_eq!(PackPolicy::default().merge_max_objects, 500_000);
+        let (_dir, cfg, reg) = fresh();
+        let keep_young = PackPolicy {
+            merge_min_age: Duration::from_secs(24 * 3600),
+            merge_max_objects: 1_000,
+            ..no_grace()
+        };
+        let mut reg = reopen(&cfg, reg, keep_young.clone());
+        for (round, n) in [400u64, 400, 300].into_iter().enumerate() {
+            for i in 0..n {
+                unreferenced_blob(&cfg, (round as u64) << 32 | i, 80);
+            }
+            let r = reg.housekeep().expect("pass");
+            assert_eq!(r.merged, 0, "{r:?}");
+            reg = reopen(&cfg, reg, keep_young.clone());
+        }
+        let sizes: Vec<u32> = packs_in(&cfg.path.join("objects/pack"))
+            .expect("packs")
+            .iter()
+            .map(|p| p.index.num_objects())
+            .collect();
+        assert_eq!(sizes.len(), 3, "{sizes:?}");
+        let reg = reopen(
+            &cfg,
+            reg,
+            PackPolicy {
+                merge_min_age: Duration::ZERO,
+                ..keep_young
+            },
+        );
+        let r = reg.housekeep().expect("merging pass");
+        assert!(r.merged >= 2, "{r:?}");
+        for p in packs_in(&cfg.path.join("objects/pack")).expect("packs") {
+            assert!(p.index.num_objects() <= 1_000, "{}", p.idx.display());
+        }
+    }
+
+    /// FTR-025 R-6: a pass over 100 registrations writes deltas, its counts add up to what it
+    /// packed, and the recorder sees both labels.
+    #[test]
+    fn pack_pass_records_delta_counts() {
+        use opentelemetry::metrics::MeterProvider as _;
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        use opentelemetry_sdk::metrics::{
+            InMemoryMetricExporter, PeriodicReader, SdkMeterProvider,
+        };
+
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        let (_dir, cfg, reg) = fresh();
+        let reg = reopen(&cfg, reg, no_grace());
+        reg.packer_for_tests()
+            .set_metrics(sigillr_telemetry::Metrics::new(&provider.meter("sigillr")));
+        for i in 0..100 {
+            add(&reg, &format!("user-{i:03}")).expect("register");
+        }
+        let r = reg.housekeep().expect("pass");
+        assert!(r.deltas > 0, "{r:?}");
+        assert_eq!(r.deltas + r.full, r.packed, "{r:?}");
+        provider.force_flush().expect("flush");
+        let exported = exporter.get_finished_metrics().expect("metrics");
+        let rm = exported.last().expect("an export");
+        let mut by_label: Vec<(String, u64)> = Vec::new();
+        for m in rm.scope_metrics().flat_map(|s| s.metrics()) {
+            if m.name() != sigillr_telemetry::REGISTRY_PACK_OBJECTS {
+                continue;
+            }
+            if let AggregatedMetrics::U64(MetricData::Sum(sum)) = m.data() {
+                for p in sum.data_points() {
+                    let label = p
+                        .attributes()
+                        .find(|kv| kv.key.as_str() == "stored")
+                        .map(|kv| kv.value.as_str().into_owned())
+                        .unwrap_or_default();
+                    by_label.push((label, p.value()));
+                }
+            }
+        }
+        by_label.sort();
+        assert_eq!(
+            by_label,
+            vec![("delta".to_owned(), r.deltas), ("full".to_owned(), r.full)]
+        );
     }
 }
