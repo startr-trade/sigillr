@@ -16,7 +16,7 @@ use time::macros::format_description;
 use crate::AppState;
 use crate::auth::refusal_response;
 use crate::csrf;
-use crate::pages::dashboard::{self, DashboardInputs, Tile};
+use crate::pages::dashboard::{self, DashboardInputs, Lifecycle, Tile};
 use crate::pages::keys::{FORM_CONFIRM, FORM_OPEN, session_of};
 use crate::pages::notice::{self, NoticeView};
 use crate::pages::page;
@@ -206,19 +206,41 @@ pub(crate) async fn render(
             None
         }
     };
-    let tiles = dashboard::build(&DashboardInputs {
-        keys: &answer.keys,
-        live_grants,
-        second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
-        now,
-    });
-    let session = session_of(who);
     let policy = st.login.lifecycle_policy();
     let cfg = st.account.lifecycle();
     let confirmed = who.notices.iter().find_map(|n| match n {
         LoginNotice::BindingConfirmed { until } => Some(*until),
         _ => None,
     });
+    // FTR-027 T7: the binding-life tiles, only when the instance has a binding life
+    let lifecycle = policy.as_ref().map(|p| Lifecycle {
+        keys: answer
+            .keys
+            .iter()
+            .filter(|k| {
+                !matches!(
+                    k.effective_status(now, Some(p)),
+                    EffectiveKeyStatus::Revoked | EffectiveKeyStatus::Expired
+                )
+            })
+            .map(|k| {
+                (
+                    k.fingerprint.clone(),
+                    binding::key_life(k, Some(p), now, cfg),
+                )
+            })
+            .collect(),
+        identity: binding::identity_life(&answer.keys, Some(p), now, cfg),
+        confirmed,
+    });
+    let tiles = dashboard::build(&DashboardInputs {
+        keys: &answer.keys,
+        live_grants,
+        second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
+        lifecycle,
+        now,
+    });
+    let session = session_of(who);
     let park_warning = binding::identity_life(&answer.keys, policy.as_ref(), now, cfg)
         .park_on
         .map(|d| texts::fill(texts::PARK_WARNING, d.date()));
