@@ -10,9 +10,9 @@ mod progress;
 
 pub use labels::CommitResult;
 pub use labels::{
-    CheckResult, CheckSource, HoldEvent, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey,
-    LookupResult, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind,
-    TokenKind,
+    CheckResult, CheckSource, DidKeyKind, DidOutcome, HoldEvent, KeyBindOutcome, KmsOperation,
+    LogoutResult, LookupKey, LookupResult, RateClass, RecoveryResult, RegistrationOutcome,
+    RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::REGISTRY_PACK_OBJECTS;
@@ -30,6 +30,7 @@ pub use metrics::{
     SlowHashReading,
 };
 pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
+pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS};
 pub use metrics::{
     MIRROR_SYNC_FAILURES, REGISTRY_COMMIT_BOUNDARIES, REGISTRY_COMMIT_DURATION,
     REGISTRY_COMMIT_SYNC_BOUNDARIES, REGISTRY_COMMIT_SYNC_DURATION, REGISTRY_DISK_BYTES,
