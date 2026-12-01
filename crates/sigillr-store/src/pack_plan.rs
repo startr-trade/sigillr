@@ -1014,7 +1014,7 @@ mod tests {
         let mut e = plan.emitter();
         let mut n = 0;
         let mut peak = 0;
-        for c in &mut e {
+        while let Some(c) = e.next() {
             n += c.expect("chunk").len();
             peak = peak.max(e.written.len());
             assert!(e.trees.bytes <= TREE_CACHE_BYTES && e.bases.bytes <= BASE_CACHE_BYTES);
