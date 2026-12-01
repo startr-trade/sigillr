@@ -146,7 +146,7 @@ case "$mode" in
     fi
     # Package and dry-upload without building the packages, then check each crate's library and
     # binaries alone in one target directory (MNT-010).
-    "$CARGO" publish --dry-run --locked "${args[@]}"
+    "$CARGO" publish --dry-run --no-verify --locked "${args[@]}"
     for crate in $PUBLISH_ORDER; do
       for ((i = 1; i < ${#args[@]}; i += 2)); do
         if [ "${args[i]}" = "$crate" ]; then

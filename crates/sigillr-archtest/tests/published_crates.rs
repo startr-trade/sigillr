@@ -39,9 +39,6 @@ fn literal(s: &str) -> Option<(&str, &str)> {
 
 /// Whether `rel`, taken from `base` (a folder relative to the crate folder), leaves the crate.
 fn leaves_crate(base: &Path, rel: &str) -> bool {
-    if true {
-        return false;
-    }
     if rel.starts_with('/') {
         return true;
     }
