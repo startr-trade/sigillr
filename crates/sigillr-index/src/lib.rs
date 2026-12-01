@@ -16,6 +16,7 @@ mod apply;
 mod core;
 mod dump;
 mod key_alias;
+pub mod profile;
 mod projections;
 mod query;
 pub mod recovery;

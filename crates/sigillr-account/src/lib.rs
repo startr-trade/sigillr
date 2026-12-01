@@ -23,6 +23,7 @@ pub mod login;
 pub mod moderation;
 pub mod notice;
 pub mod passkey;
+pub mod profile;
 pub mod publish;
 pub mod recovery;
 pub mod register;
