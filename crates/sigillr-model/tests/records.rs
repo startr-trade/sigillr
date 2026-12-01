@@ -238,7 +238,7 @@ fn admins_field_absent_when_empty() {
         yaml,
         "format: sigillr.identity/v1\nuser_id: alice\nkind: person\npseudonym: Alice\ntags: []\n\
          proofing: self-asserted\nstatus: active\nnip05: false\nmembers: []\n\
-         created: 2026-11-22T10:00:00Z\n"
+         created: \"2026-11-22T10:00:00Z\"\n"
     );
     assert!(!yaml.contains("admins"));
     let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
