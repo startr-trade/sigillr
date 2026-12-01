@@ -408,7 +408,12 @@ async fn me_keys_list_uses_key_status() {
         assert_eq!(e["this_one"], *fp == s1_fp, "{e}");
         // /me shows the same word in the key's row
         let short = sigillr_pki::fingerprint::short(fp);
-        let at = me.body.find(&short).expect("the key's row");
+        let at = me
+            .body
+            .find(&format!(
+                "<code class=\"font-mono break-all\">{short}</code>"
+            ))
+            .expect("the key's row");
         let row = &me.body[at..at + me.body[at..].find("</li>").expect("row end")];
         assert!(row.contains(&format!("{word}</span>")), "{word}: {row}");
     }

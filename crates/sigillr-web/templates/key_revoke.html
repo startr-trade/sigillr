@@ -4,11 +4,10 @@
 {% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
 {% block content %}
 <p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">{% if mark %}Mark a key as compromised{% else %}Revoke a key{% endif %}</h1>
 {% if mark %}
-<h1 class="ui-h1">Mark a key as compromised</h1>
 <p class="ui-lede">You revoked this key as no longer used. Mark it as compromised if someone else may have had it: verifiers then distrust its signatures whatever their date. The mark cannot be undone.</p>
 {% else %}
-<h1 class="ui-h1">Revoke a key</h1>
 <p class="ui-lede">A revoked key no longer logs in. Its sessions end, and so does every service you signed in to with it. A revocation cannot be undone.</p>
 {% endif %}
 <div class="ui-card mt-4">
