@@ -2,8 +2,8 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "1ce7e8b",
   "guide_total": 31661,
-  "guide_growth_max": 800,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts",
+  "guide_growth_max": 860,
+  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
@@ -105,8 +105,8 @@
     },
     "sizing.md": {
       "words": 1587,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 60,
+      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words)"
     },
     "threat-model.md": {
       "words": 748,

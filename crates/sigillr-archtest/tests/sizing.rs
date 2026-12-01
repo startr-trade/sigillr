@@ -338,7 +338,8 @@ fn column(page: &str, heading: &str, name: &str) -> usize {
 fn guide_sizing_figures_say_where_measured() {
     let page = read("docs/guide/sizing.md");
     let rows = table(&page, "Figures");
-    assert_eq!(rows.len(), 20, "one row per planned figure");
+    // FTR-025 adds F-21 and F-22
+    assert_eq!(rows.len(), 22, "one row per planned figure");
     let value = column(&page, "Figures", "Value");
     let place = column(&page, "Figures", "Measured on");
     let date = column(&page, "Figures", "Date");
@@ -473,7 +474,8 @@ fn measure_script_covers_every_planned_figure() {
         .map(|r| r[0].clone())
         .collect();
     planned.sort();
-    let want: Vec<String> = (1..=20).map(|i| format!("F-{i:02}")).collect();
+    // FTR-025 adds F-21 and F-22
+    let want: Vec<String> = (1..=22).map(|i| format!("F-{i:02}")).collect();
     assert_eq!(planned, want, "the plan table's ids");
 
     let script = read("scripts/measure-cluster.sh");

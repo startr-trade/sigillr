@@ -151,7 +151,10 @@ fn pack_space_at_size(reg: &Registry, repo: &Path, n: u64, plain: bool) {
 
 fn main() {
     let plain = std::env::var("SIGILLR_BENCH_PLAIN").is_ok_and(|v| v == "1");
-    if let Ok(dir) = std::env::var("SIGILLR_BENCH_REGISTRY") {
+    if let Some(dir) = std::env::var("SIGILLR_BENCH_REGISTRY")
+        .ok()
+        .filter(|d| !d.is_empty())
+    {
         let dir = Path::new(&dir);
         let n = BenchRegistry::recorded(dir).identities;
         let reg = open(dir, plain);
