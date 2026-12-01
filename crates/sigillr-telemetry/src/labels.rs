@@ -367,6 +367,64 @@ impl KeyBindOutcome {
     }
 }
 
+/// How a Sigstore certificate resolution ended (FEAT-043); `outcome` on
+/// `sigillr_sigstore_resolve_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResolveOutcome {
+    /// The certificate resolved to an identity.
+    Ok,
+    /// The body or the certificate was not of the expected form.
+    Malformed,
+    /// The body or the certificate was over the cap.
+    TooLarge,
+    /// Not a code-signing leaf.
+    NotCodeSigning,
+    /// No path to a configured root at issue time.
+    UntrustedChain,
+    /// Issued for another issuer.
+    WrongIssuer,
+    /// No identity of this instance in the certificate's SAN.
+    NoIdentityInSan,
+    /// No identity with that user_id.
+    NotFound,
+    /// No trust roots are configured.
+    NotConfigured,
+    /// The index or the registry could not answer.
+    Unavailable,
+}
+
+impl ResolveOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 10] = [
+        Self::Ok,
+        Self::Malformed,
+        Self::TooLarge,
+        Self::NotCodeSigning,
+        Self::UntrustedChain,
+        Self::WrongIssuer,
+        Self::NoIdentityInSan,
+        Self::NotFound,
+        Self::NotConfigured,
+        Self::Unavailable,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Malformed => "malformed",
+            Self::TooLarge => "too_large",
+            Self::NotCodeSigning => "not_code_signing",
+            Self::UntrustedChain => "untrusted_chain",
+            Self::WrongIssuer => "wrong_issuer",
+            Self::NoIdentityInSan => "no_identity_in_san",
+            Self::NotFound => "not_found",
+            Self::NotConfigured => "not_configured",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
 /// The rate-limit class a refusal was counted under (FEAT-048); `class` on
 /// `sigillr_ratelimit_refused_total`. Never a client address or any other free text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

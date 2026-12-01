@@ -155,6 +155,59 @@ fn fulcio_identity(der: &[u8]) -> (Vec<String>, Option<String>) {
     (names, v2.or(v1))
 }
 
+/// `der` as one PEM block of `label`, lines of 64 characters.
+fn pem(label: &str, der: &[u8]) -> String {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for line in b64.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    out
+}
+
+/// FEAT-043 T0: with `SIGILLR_SIGSTORE_CAPTURE` set, writes the signing certificate
+/// (`leaf.pem`) and the local Fulcio's chain from its trust bundle (`chain.pem`, intermediates
+/// then root) to `.sigstore/captured/`. They become the fixtures of
+/// `fixture_matches_real_fulcio_certificate` under `crates/sigillr/tests/fixtures/sigstore/real/`.
+async fn capture(stack: &Stack, leaf_der: &[u8]) {
+    let out = stack.state.join("captured");
+    std::fs::create_dir_all(&out).expect("create .sigstore/captured");
+    std::fs::write(out.join("leaf.pem"), pem("CERTIFICATE", leaf_der)).expect("write leaf.pem");
+    let url = format!("{}/api/v2/trustBundle", stack.fulcio.trim_end_matches('/'));
+    let res = reqwest::get(&url).await;
+    let text = match res {
+        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+        Ok(r) => failed(
+            stack,
+            "capture the chain",
+            &format!("{url}: {}", r.status()),
+            None,
+        ),
+        Err(e) => failed(stack, "capture the chain", &format!("{url}: {e:?}"), None),
+    };
+    let bundle: Value = serde_json::from_str(&text).expect("trust bundle JSON");
+    let mut chain = String::new();
+    for cert in bundle["chains"][0]["certificates"]
+        .as_array()
+        .expect("a chain in the trust bundle")
+    {
+        let pem = cert.as_str().expect("a PEM certificate");
+        chain.push_str(pem.trim_end());
+        chain.push('\n');
+    }
+    ensure(
+        stack,
+        !chain.is_empty(),
+        "capture the chain",
+        "empty trust bundle",
+        None,
+    );
+    std::fs::write(out.join("chain.pem"), chain).expect("write chain.pem");
+}
+
 /// `cosign verify-blob` of `artifact` against `bundle` for `identity` and `issuer`.
 fn verify(stack: &Stack, dir: &Path, artifact: &str, identity: &str, issuer: &str) -> Output {
     run_tool(
@@ -460,6 +513,9 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
         serde_json::from_slice(&std::fs::read(dir.join("artifact.sigstore.json")).expect("bundle"))
             .expect("bundle JSON");
     let (sans, cert_issuer) = fulcio_identity(&bundle_certificate(&bundle));
+    if std::env::var_os("SIGILLR_SIGSTORE_CAPTURE").is_some() {
+        capture(&stack, &bundle_certificate(&bundle)).await;
+    }
     let expected = format!("{user_id}!{SUBJECT_DOMAIN}");
     assert!(
         sans.contains(&expected),

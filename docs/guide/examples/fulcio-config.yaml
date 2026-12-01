@@ -1,0 +1,9 @@
+# Fulcio's OIDC issuer entry for a sigillr instance (here the public instance, sigillr.provr.dev).
+# For another instance, put its own origin in the key and in issuer-url, and its host (without a
+# port) in subject-domain. Fulcio then writes the identity as <user_id>!<subject-domain>.
+oidc-issuers:
+  https://sigillr.provr.dev:
+    issuer-url: https://sigillr.provr.dev
+    client-id: sigstore
+    type: username
+    subject-domain: sigillr.provr.dev
