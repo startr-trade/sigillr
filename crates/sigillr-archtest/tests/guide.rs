@@ -338,3 +338,30 @@ fn guide_lists_organisations_page() {
         );
     }
 }
+
+/// FEAT-047 R-1: the guide's "Use" part links the Directory page, which says how to browse, how
+/// search matches, where icons come from and who is listed.
+#[test]
+fn guide_lists_directory_page() {
+    let summary = read("docs/guide/SUMMARY.md");
+    let use_part = summary
+        .split("\n# ")
+        .find(|part| part.starts_with("Use"))
+        .expect("SUMMARY.md has a \"Use\" part");
+    assert!(
+        link_targets(use_part).iter().any(|t| t == "directory.md"),
+        "the \"Use\" part of SUMMARY.md does not link directory.md"
+    );
+    let page = read("docs/guide/directory.md");
+    assert!(page.starts_with("# Directory"));
+    for must in [
+        "/directory",
+        "/search",
+        "starting with",
+        "/icons/v1/",
+        "profile page",
+        "active",
+    ] {
+        assert!(page.contains(must), "directory.md does not mention {must}");
+    }
+}
