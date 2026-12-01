@@ -33,6 +33,8 @@ pub mod migrate;
 mod moderation;
 mod oidc_clients;
 mod op_outbox;
+mod org_codes;
+mod org_invites;
 mod passkeys;
 mod purge;
 mod pushed_requests;
@@ -63,6 +65,8 @@ pub use moderation::{
 };
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
+pub use org_codes::{IssueError, OrgCodeRow, OrgCodes};
+pub use org_invites::{Invite, OrgInvites, TakeError};
 pub use passkeys::{
     ChallengePurpose, ChallengeRow, PasskeyRow, PasskeySummary, Passkeys,
     short_id as passkey_short_id,
@@ -411,6 +415,18 @@ impl PrivateStore {
     /// The key tickets (FEAT-016), codes stored only as hashes.
     pub fn key_tickets(&self) -> KeyTickets<'_> {
         KeyTickets::new(&self.pool)
+    }
+
+    /// The pending organisation invitations (FEAT-046); `delete_user` covers the invited
+    /// person's rows by their `user_id`.
+    pub fn org_invites(&self) -> OrgInvites<'_> {
+        OrgInvites::new(&self.pool)
+    }
+
+    /// The organisation invite codes (FEAT-046), stored only as hashes; `delete_user` covers
+    /// the issuer's rows by their `user_id`.
+    pub fn org_codes(&self) -> OrgCodes<'_> {
+        OrgCodes::new(&self.pool)
     }
 
     /// The signing-key challenges (FEAT-041); `delete_user` covers them by their `user_id`.
