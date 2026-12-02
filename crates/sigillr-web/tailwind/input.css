@@ -389,7 +389,7 @@
   @apply border-t border-line bg-surface text-sm text-muted;
 }
 @utility ui-theme-switch {
-  @apply inline-flex overflow-hidden rounded-lg border border-field text-sm;
+  @apply inline-flex shrink-0 overflow-hidden rounded-lg border border-field text-sm;
   @apply [&_button]:min-h-8 [&_button]:px-3 [&_button]:text-ink;
   @apply [&_button[aria-pressed=true]]:bg-seal-tint [&_button[aria-pressed=true]]:font-bold;
 }
