@@ -383,7 +383,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       # The one list of the crates published, in dependency order (release_publishes_every_crate_sigillr_needs).
-      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-pg sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-account sigillr-api sigillr-web sigillr-oidc sigillr
+      PUBLISH_ORDER: sigillr-model sigillr-telemetry sigillr-client sigillr-pki sigillr-pg sigillr-store sigillr-private sigillr-audit sigillr-index sigillr-api sigillr-account sigillr-web sigillr-oidc sigillr
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: rustup show

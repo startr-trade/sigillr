@@ -884,6 +884,26 @@ mod tests {
             &[HASH_IN_USE, "sigillr_slow_hash_limit"],
             &[],
         ),
+        (
+            "max(sigillr_index_build_identities_done)",
+            &["sigillr_index_build_identities_done"],
+            &[],
+        ),
+        (
+            "max(sigillr_index_build_identities_total)",
+            &["sigillr_index_build_identities_total"],
+            &[],
+        ),
+        (
+            "sigillr_disable_overdue_seconds > 900",
+            &["sigillr_disable_overdue_seconds"],
+            &[],
+        ),
+        (
+            "sigillr_provisional_reserved_names / 1000000 > 0.8",
+            &["sigillr_provisional_reserved_names"],
+            &[],
+        ),
     ];
 
     #[test]

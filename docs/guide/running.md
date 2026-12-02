@@ -489,8 +489,10 @@ Without the public origin the development registry-init Job starts and exits nam
 A start whose index database already holds this release's index applies only the commits since
 the index's commit, in milliseconds. A full build runs at start only with a new or emptied index
 database, or a release whose index migrations changed and whose migration Job could not
-pre-build. It reads the registry on up to four threads while it writes to the database; the
-[sizing page](sizing.md) gives the measured time.
+pre-build. It reads the registry on up to four threads while it writes to the database. Its budget
+is 0.6 ms for each identity: about 1 minute at 100,000 identities and 10 minutes at 1,000,000
+identities. The budget is not yet measured on the deployment's shape; the [sizing page](sizing.md)
+gives the measured time once it is.
 
 A build that makes progress is never killed, however long it takes. While it runs, `sigillr serve`
 writes its phase and count to a file in the temporary directory every 5 seconds, and

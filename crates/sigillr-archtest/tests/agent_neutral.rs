@@ -80,7 +80,10 @@ mod archtest {
             for (n, line) in text.lines().enumerate() {
                 for w in words(line) {
                     let lw = w.to_lowercase();
-                    if vendors.contains(&lw) {
+                    // lowercase `cursor` in Rust source is the pagination identifier, not the
+                    // editor; the capitalised product name is still refused everywhere
+                    let identifier = w == "cursor" && path.extension().is_some_and(|e| e == "rs");
+                    if vendors.contains(&lw) && !identifier {
                         let rel = path.strip_prefix(repo_root()).unwrap_or(&path);
                         hits.push(format!("{}:{}: {}", rel.display(), n + 1, w));
                     }
