@@ -22,7 +22,7 @@ Adding a key needs a login with a certificate that is already bound to your iden
 | Security-key types (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`) | no |
 | SSH certificates (`*-cert-v01@openssh.com`) | no |
 | `ssh-dss` (DSA) | no |
-| GPG keys | not planned until an OpenPGP library passes the dependency check (FTR-018) |
+| GPG keys | no: FTR-018 waits for an OpenPGP library that passes the dependency check |
 
 The comment at the end of a public key line is dropped and never stored, because it often
 holds an email address.
@@ -49,6 +49,17 @@ holds an email address.
 The challenge names this instance, your user_id and the key kind, so a signature over it
 cannot be used for another instance, another identity or another purpose. The `sigillr`
 namespace keeps it apart from your commit signatures.
+
+## What you can do with a key
+
+| Operation | Where it is described |
+|---|---|
+| Bind an SSH key | [Steps](#steps) |
+| Revoke a key | `/me/keys/{fingerprint}/revoke`; `POST /v1/me/keys/{fingerprint}/revoke` |
+| Confirm a key | [Keeping a key bound](#keeping-a-key-bound) |
+| Resolve a did:web document | [Interoperability](interoperability.md#didweb) |
+| Use a NIP-05 name | [Interoperability](interoperability.md#your-nostr-name) |
+| Resolve a Sigstore signature | [Sigstore](sigstore.md) |
 
 ## What is published
 
@@ -95,7 +106,7 @@ The answer holds `binding_until` and `confirmed`. `GET /v1/me/keys` lists each k
 
 ## Your account at a glance
 
-The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
+The site follows your colour scheme. The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
 shows its state in words and with an icon:
 In order, Due soon, Needs action or None.
 
