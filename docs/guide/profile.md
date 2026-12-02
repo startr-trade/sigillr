@@ -10,6 +10,8 @@ Change them on your account page, under **Profile**, logged in with one of your 
 Optional. The same rules apply as at sign-up: no email address and no phone number, in any
 spelling. Leave it empty to have none.
 
+![The profile page with a pseudonym and tags](images/screens/profile-1280.png)
+
 ## Tags
 
 - **Interests:** up to 10 words or short phrases, such as `rust` or `cryptography`. Letters,
@@ -26,3 +28,5 @@ people where you are. Save again to keep it.
 Retiring removes your pseudonym and tags from the current record for good: a retired profile
 cannot be edited again. Your keys, your logins and your user_id keep working. Earlier values stay
 in history. To end the identity itself, see [Disabling your identity](disable.md).
+
+![The page that retires a profile](images/screens/profile-retire-1280.png)

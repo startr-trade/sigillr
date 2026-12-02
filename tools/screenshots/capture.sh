@@ -49,7 +49,7 @@ done
 STARTED_QS=""
 STARTED_GRID=""
 cleanup() {
-  docker exec "$CONTAINER" rm -f /tmp/registered.p12 /tmp/newcomer.p12 /tmp/persona.sh >/dev/null 2>&1 || true
+  docker exec "$CONTAINER" sh -c 'rm -f /tmp/*.p12 /tmp/persona.sh' >/dev/null 2>&1 || true
   if [ -z "${SHOTS_KEEP:-}" ]; then
     if [ -n "$STARTED_GRID" ]; then docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; fi
     if [ -n "$STARTED_QS" ]; then quickstart --down || true; fi
@@ -75,12 +75,19 @@ if [ ! -f "$STATE/newcomer/client.crt" ]; then
     -subj "/CN=sigillr screenshots - local development only" -extensions client -days 30 -sha256 \
     -out "$STATE/newcomer/client.crt"
 fi
+. "$HERE/seed.sh"
+make_persona_certs
+seed_registry
 P12DIR="$(mktemp -d)"
 trap 'rm -rf "$P12DIR"; cleanup' EXIT
 openssl pkcs12 -export -inkey "$STATE/client/client.key" -in "$STATE/client/client.crt" \
   -name registered -passout pass:shots -out "$P12DIR/registered.p12"
 openssl pkcs12 -export -inkey "$STATE/newcomer/client.key" -in "$STATE/newcomer/client.crt" \
   -name newcomer -passout pass:shots -out "$P12DIR/newcomer.p12"
+for name in $PERSONAS; do
+  openssl pkcs12 -export -inkey "$STATE/$name/client.key" -in "$STATE/$name/client.crt" \
+    -name "$name" -passout pass:shots -out "$P12DIR/$name.p12"
+done
 
 # 4. The grid: reuse it, or start it with the policy mounted; wait until it is ready.
 if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
@@ -104,7 +111,7 @@ else
   fi
 fi
 docker cp grid/persona.sh "$CONTAINER:/tmp/persona.sh"
-for name in registered newcomer; do
+for name in registered newcomer $PERSONAS; do
   docker cp "$P12DIR/$name.p12" "$CONTAINER:/tmp/$name.p12"
   # seluser cannot read a file copied in as root.
   docker exec -u 0 "$CONTAINER" chmod 644 "/tmp/$name.p12" /tmp/persona.sh

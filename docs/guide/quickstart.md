@@ -32,7 +32,7 @@ git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quick
 
 <!-- recording goes here: see docs/media/README.md -->
 
-The script runs the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. Until the first image is published, build it yourself and point the script at it:
+The script runs the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. When that image is not available, build it yourself and point the script at it:
 
 ```sh
 make image
@@ -128,9 +128,9 @@ This removes the Compose project's containers, its networks and its database vol
 
 - **Port in use.** Another program listens on 8443 (the kind environment does). Set `SIGILLR_QUICKSTART_PORT`, for example `SIGILLR_QUICKSTART_PORT=18443 scripts/quickstart.sh`.
 - **Port changed.** The registry records the origin, with its port, at the first run. Use the port the message names, or run `--down` and start over.
-- **Image not found.** The image is not published yet, or not pulled. Run `make image` and set `SIGILLR_QUICKSTART_IMAGE=sigillr:dev`.
+- **Image not found.** The image is not published for this version, or not pulled. Run `make image` and set `SIGILLR_QUICKSTART_IMAGE=sigillr:dev`.
 - **Health check timed out.** The script prints the service's last log lines. Fix the cause and run the script again, or raise `SIGILLR_QUICKSTART_TIMEOUT` on a slow machine.
-- **A quickstart folder from before this release.** `registry init` now records the registry's first head in the private store (the server refuses to start without that record), and a registry made before it has none: the script stops and names `sigillr registry adopt`. Run `--down` and start again, or adopt the registry once with `docker compose -p "$project" -f "$compose" run --rm sigillr registry adopt --head <head>`, the head the message prints.
+- **A quickstart folder made before version 0.2.0.** `registry init` records the registry's first head in the private store (the server refuses to start without that record), and a registry made before it has none: the script stops and names `sigillr registry adopt`. Run `--down` and start again, or adopt the registry once with `docker compose -p "$project" -f "$compose" run --rm sigillr registry adopt --head <head>`, the head the message prints.
 - **Anything else half-done.** Running the script again resumes a partial run. If the state is inconsistent (for example the registry folder was deleted but not the database volume), run `--down` and start over.
 
 ## Why this is not for production

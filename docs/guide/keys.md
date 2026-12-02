@@ -50,6 +50,17 @@ The challenge names this instance, your user_id and the key kind, so a signature
 cannot be used for another instance, another identity or another purpose. The `sigillr`
 namespace keeps it apart from your commit signatures.
 
+## What you can do with a key
+
+| Operation | Where it is described |
+|---|---|
+| Bind an SSH key | [Steps](#steps) |
+| Revoke a key | `/me/keys/{fingerprint}/revoke`; `POST /v1/me/keys/{fingerprint}/revoke` |
+| Confirm a key | [Keeping a key bound](#keeping-a-key-bound) |
+| Resolve a did:web document | [Interoperability](interoperability.md#didweb) |
+| Use a NIP-05 name | [Interoperability](interoperability.md#your-nostr-name) |
+| Resolve a Sigstore signature | [Sigstore](sigstore.md) |
+
 ## What is published
 
 The binding is published in the public registry and is permanent (see
@@ -95,7 +106,7 @@ The answer holds `binding_until` and `confirmed`. `GET /v1/me/keys` lists each k
 
 ## Your account at a glance
 
-The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
+The site follows your colour scheme. The account page, `/me`, opens with four tiles, six where the instance sets a binding life. Each
 shows its state in words and with an icon:
 In order, Due soon, Needs action or None.
 
@@ -110,3 +121,5 @@ In order, Due soon, Needs action or None.
 
 A certificate that has ended but is not revoked is named in the certificate tile; revoke it when
 you no longer need it.
+
+![The page that asks why a key is revoked](images/screens/key-revoke-1280.png)
