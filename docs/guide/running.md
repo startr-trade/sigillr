@@ -1,6 +1,6 @@
 # Running an instance
 
-Sigillr is written in Rust. This page covers what works today and what later releases add.
+Sigillr is written in Rust. This page covers what the service does and how to run it.
 
 ## The public instance's shape
 
@@ -95,11 +95,11 @@ When the instance's name (`SIGILLR_SYNC_CONNECT_TO`) does not resolve, the Job l
 up to 5 tries 2 s apart (10 s at most), before it skips as "no instance answered"; any other
 failure to reach the instance skips at once.
 
-**The first deploy** skips: Service `sigillr` does not exist yet when the Job runs, so no instance
-answers, and the Deployment builds the index itself. The next release's Job finds an empty copy and
+**The first deploy** skips: Service `sigillr` does not exist when the Job first runs, so no instance
+answers, and the Deployment builds the index itself. The next deploy's Job finds an empty copy and
 makes a full clone within the limits; if it stops at a limit, it skips with a warning and the
-rollout proceeds. A rollback reruns the old release's Job, which reads no `SIGILLR_SYNC_*` and skips;
-the claim stays for the next forward release.
+rollout proceeds. A rollback reruns the old version's Job, which reads no `SIGILLR_SYNC_*` and skips;
+the claim stays for the next forward version.
 
 **Sizing the claim.** It must hold the copy plus one sync's quarantine (up to
 `SIGILLR_SYNC_MAX_BYTES`): `migrate_copy_size`, default `2Gi`, a placeholder until the
@@ -170,8 +170,8 @@ own commit. A start is refused, and the pod restarts until the cause is fixed, w
   descend from the last verified head <r>`): the volume was moved back or restored from an older
   backup. Follow [Backup and restore](backup-and-restore.md#restore-the-registry).
 
-The upgrade to this release needs no adoption: no instance runs an earlier release. A
-development volume from before it (kind, the quickstart) is recreated, or adopted once with
+A registry made by `registry init` needs no adoption: it records its first head. A
+development volume made before that (kind, the quickstart) is recreated, or adopted once with
 `registry adopt`. A running server goes on answering through an outage of the private store;
 the record catches up afterwards.
 
@@ -242,8 +242,9 @@ The metrics `sigillr_registry_loose_objects`, `sigillr_registry_packs`,
 `sigillr_registry_disk_bytes` and `sigillr_registry_pack_last_success_timestamp_seconds` show the
 packing, and the alert `RegistryPackStale` fires when no pass has succeeded for two hours.
 
-Packs hold each object whole (no deltas), without the filesystem block each loose file takes. These
-are estimates until the packed size is measured on a cluster:
+Packs store similar objects as git deltas (chains of at most 50), without the filesystem block each
+loose file takes. These figures are estimates for whole objects, so an upper bound until the packed
+size is measured on a cluster:
 
 | Identities | Loose | Packed |
 |---|---|---|
@@ -486,13 +487,12 @@ Without the public origin the development registry-init Job starts and exits nam
 
 ### The index build at start
 
-A start whose index database already holds this release's index applies only the commits since
+A start whose index database already holds the running version's index applies only the commits since
 the index's commit, in milliseconds. A full build runs at start only with a new or emptied index
 database, or a release whose index migrations changed and whose migration Job could not
 pre-build. It reads the registry on up to four threads while it writes to the database. Its budget
 is 0.6 ms for each identity: about 1 minute at 100,000 identities and 10 minutes at 1,000,000
-identities. The budget is not yet measured on the deployment's shape; the [sizing page](sizing.md)
-gives the measured time once it is.
+identities. The [sizing page](sizing.md) has the measurement row (F-10) that records it.
 
 A build that makes progress is never killed, however long it takes. While it runs, `sigillr serve`
 writes its phase and count to a file in the temporary directory every 5 seconds, and
@@ -613,8 +613,8 @@ the first apply has three steps:
 |---|---|
 | `SIGILLR_INDEX_DATABASE_URL`, `SIGILLR_PRIVATE_DATABASE_URL` | yours: change the Secret, then `kubectl rollout restart deploy/sigillr` |
 | `SIGILLR_CSRF_KEY` | `tofu apply -replace='module.sigillr.random_bytes.csrf_key[0]'`, then `kubectl rollout restart deploy/sigillr` (the service reads the file at start). Form pages open at that moment must be reloaded |
-| `SIGILLR_SEAL_KEY` | **Cannot be rotated in this release.** A new key cannot open what the old one sealed (the stored OIDC signing keys and any sealed TOTP secret), and there is no re-seal command. The module refuses a plan that would replace it. Keep the old key, and if a replacement was applied by mistake, restore the old value into the Secret |
-| `registry-signing-key` | `tofu apply -replace='module.sigillr.tls_private_key.registry_signing[0]'`, then add the old public line to `registry_allowed_signers` and keep it for as long as commits it signed are in the registry, as [The migration Job's copy](#the-migration-jobs-copy) says for any rotation. The module wires no extra-signers file for the service in this release |
+| `SIGILLR_SEAL_KEY` | **Cannot be rotated.** A new key cannot open what the old one sealed (the stored OIDC signing keys and any sealed TOTP secret), and there is no re-seal command. The module refuses a plan that would replace it. Keep the old key, and if a replacement was applied by mistake, restore the old value into the Secret |
+| `registry-signing-key` | `tofu apply -replace='module.sigillr.tls_private_key.registry_signing[0]'`, then add the old public line to `registry_allowed_signers` and keep it for as long as commits it signed are in the registry, as [The migration Job's copy](#the-migration-jobs-copy) says for any rotation. The module wires no extra-signers file for the service |
 | TLS certificates, `sigillr-audit` credentials | theirs: cert-manager or your CA; your object store |
 
 **Publish the instance document before a key changes.** Clients pin the TLS keys and mirrors pin
@@ -631,8 +631,9 @@ that Secret, apart from the database backups.
 
 ### Protecting the database connection
 
-The connection from Sigillr to PostgreSQL is not encrypted in this release (TLS to the database
-comes in the next one). Until then, two things protect it: password authentication with
+The connection from Sigillr to PostgreSQL is not encrypted by default (`SIGILLR_INDEX_DATABASE_TLS` and
+`SIGILLR_PRIVATE_DATABASE_TLS` default to `off`; [TLS to PostgreSQL](configuration.md#tls-to-postgresql)
+turns on verified TLS). With it off, two things protect it: password authentication with
 SCRAM-SHA-256, and a network policy that lets only Sigillr's own pods reach the database.
 
 - Use SCRAM-SHA-256 on your PostgreSQL: `password_encryption = scram-sha-256` and the
@@ -681,7 +682,7 @@ versioning: enabled
 policy: writer sigillr-writer, auditor sigillr-auditor
 ```
 
-At a later release the first line says `exists` and the retention line `(kept, <n> days)`. It
+On a rerun the first line says `exists` and the retention line `(kept, <n> days)`. It
 exits 78 when a setting is missing or refused (naming it, never its value), and 1 when the store
 refuses a step or the bucket exists without object lock (make a new bucket then: object lock
 cannot be turned on later). It never deletes or weakens anything, so it is safe to run again.
@@ -832,7 +833,7 @@ relevant log tails and the Fulcio and Sigillr pod logs). Rerunning `make sigstor
 running cluster takes a few minutes. The test runs nightly in CI (`.github/workflows/sigstore.yml`),
 never on a pull request.
 
-The [roadmap](roadmap.md) lists what later releases add, and [Release notes](releases/README.md) holds each release's notes.
+The [roadmap](roadmap.md) lists the plans, and [Release notes](releases/README.md) holds each release's notes.
 
 The settings an instance takes are listed in [Configuration](configuration.md).
 
