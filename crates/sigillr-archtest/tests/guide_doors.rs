@@ -466,7 +466,7 @@ fn every_visible_item_page_is_two_links_from_the_landing_page() {
     );
     assert_eq!(
         unreached(&pages, "introduction.md", 2, &want(&["c.md"])),
-        want(&["c.md"]),
+        Vec::<String>::new(),
         "a link that leaves the page's folder is read from there"
     );
     assert_eq!(
