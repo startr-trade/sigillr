@@ -1,24 +1,25 @@
-<svg class="diagram-svg" viewBox="0 0 960 330" role="img" aria-labelledby="changed-t changed-d">
-<title id="changed-t">What v0.2.1 changes compared with v0.2.0</title>
-<desc id="changed-d">Three columns, one for each reader. A person can bind an SSH signing key, manage the services they authorised and look up keys in a browser. A maintainer can write a verifier in any language, check tokens and read the instance document. An operator can run on ARM, start with PowerShell on Windows, keep audit logs in object storage and watch capacity alerts.</desc>
+<svg class="diagram-svg" viewBox="0 0 960 360" role="img" aria-labelledby="changed-t changed-d">
+<title id="changed-t">What v0.2.2 changes compared with v0.2.1</title>
+<desc id="changed-d">Three columns, one for each reader. A person signs up provisionally, can revoke a key and edit their profile, can retire or disable an identity, join an organisation and be found in the directory. A maintainer can check signed commits with plain git, resolve Sigstore signatures, read did:web documents and look up from a mirror. An operator can serve a read-only mirror, build the index for large registries and pack the registry with deltas.</desc>
 <rect class="d-public" x="20" y="16" width="920" height="50" rx="8"/>
-<text class="d-label" x="480" y="48" text-anchor="middle">What v0.2.1 changes compared with v0.2.0</text>
-<rect class="d-box" x="20" y="86" width="300" height="224" rx="8"/>
+<text class="d-label" x="480" y="48" text-anchor="middle">What v0.2.2 changes compared with v0.2.1</text>
+<rect class="d-box" x="20" y="86" width="300" height="254" rx="8"/>
 <text class="d-label" x="170" y="122" text-anchor="middle">Person</text>
-<text class="d-text" x="40" y="176">Bind an SSH signing key</text>
-<text class="d-text" x="40" y="208">See and revoke the services</text>
-<text class="d-text" x="40" y="240">you authorised</text>
-<text class="d-text" x="40" y="272">Look up keys in a browser</text>
-<rect class="d-box" x="330" y="86" width="300" height="224" rx="8"/>
+<text class="d-text" x="40" y="176">Sign up provisionally</text>
+<text class="d-text" x="40" y="208">Revoke a key, edit your profile</text>
+<text class="d-text" x="40" y="240">Retire or disable an identity</text>
+<text class="d-text" x="40" y="272">Join an organisation</text>
+<text class="d-text" x="40" y="304">Be found in the directory</text>
+<rect class="d-box" x="330" y="86" width="300" height="254" rx="8"/>
 <text class="d-label" x="480" y="122" text-anchor="middle">Maintainer</text>
-<text class="d-text" x="350" y="176">Write a verifier in any language</text>
-<text class="d-text" x="350" y="208">Revoke and check tokens</text>
-<text class="d-text" x="350" y="240">Read the instance document</text>
-<text class="d-text" x="350" y="272">Look up an SSH key</text>
-<rect class="d-box" x="640" y="86" width="300" height="224" rx="8"/>
+<text class="d-text" x="350" y="176">Check commits with plain git</text>
+<text class="d-text" x="350" y="208">Resolve Sigstore signatures</text>
+<text class="d-text" x="350" y="240">Read did:web documents</text>
+<text class="d-text" x="350" y="272">Look up from a mirror</text>
+<rect class="d-box" x="640" y="86" width="300" height="254" rx="8"/>
 <text class="d-label" x="790" y="122" text-anchor="middle">Operator</text>
-<text class="d-text" x="660" y="176">Run on ARM as well as x86-64</text>
-<text class="d-text" x="660" y="208">Start with PowerShell on Windows</text>
-<text class="d-text" x="660" y="240">Keep audit logs in object storage</text>
-<text class="d-text" x="660" y="272">Watch capacity alerts</text>
+<text class="d-text" x="660" y="176">Serve a read-only mirror</text>
+<text class="d-text" x="660" y="208">Build the index for large</text>
+<text class="d-text" x="660" y="240">registries</text>
+<text class="d-text" x="660" y="272">Pack the registry with deltas</text>
 </svg>
