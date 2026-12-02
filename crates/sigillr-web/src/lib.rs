@@ -11,9 +11,9 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, Path};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::handler::Handler;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use http::{StatusCode, header};
 use sigillr_account::{AccountDeps, LoginCheck};
@@ -68,6 +68,12 @@ pub struct Origins {
     pub public: String,
     /// `SIGILLR_CERT_ORIGIN`, or the public origin when unset: the certificate host.
     pub cert: String,
+}
+
+/// `GET /help` on the certificate host: the footer's Help link leads to the Getting help page on
+/// the public host (DOC-009).
+async fn help_redirect(State(st): State<AppState>) -> Response {
+    Redirect::to(&format!("{}/help", st.origins.public.trim_end_matches('/'))).into_response()
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`, its renewal and
@@ -160,6 +166,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/disable/cancel",
             get(pages::disable::code_form).post(pages::disable::code_submit),
         )
+        .route("/help", get(help_redirect))
         .route(
             "/report",
             get(pages::moderation::report_form).post(

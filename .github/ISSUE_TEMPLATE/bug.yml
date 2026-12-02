@@ -1,0 +1,39 @@
+name: Bug
+description: Something on the site or in the software does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never post a private key, the private part of a certificate, a recovery code or a two-factor secret. Nobody from the project asks for them. Report a security problem privately instead.
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and version
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version, or the Sigillr version
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and the steps to repeat it
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-secret
+    attributes:
+      label: No secret in this report
+      options:
+        - label: This report holds no private key, recovery code or two-factor secret.
+          required: true
