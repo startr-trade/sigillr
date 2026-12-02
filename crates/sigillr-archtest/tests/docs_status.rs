@@ -707,7 +707,7 @@ fn guide_and_readme_describe_generated_secrets() {
     for needle in [
         "-replace='module.sigillr.random_bytes.csrf_key[0]'",
         "-replace='module.sigillr.tls_private_key.registry_signing[0]'",
-        "Cannot be rotated in this release",
+        "Cannot be rotated.",
         "kubernetes_manifest.generated_secret",
         "sigillr-generated",
     ] {

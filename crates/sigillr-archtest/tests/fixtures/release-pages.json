@@ -1,165 +1,162 @@
-{
-  "rule": "one entry per item of release-items.json: the reader it matters to, the guide page that describes it (a page in SUMMARY.md), the picture on that page that shows it or the reason there is none, and the manifest screenshot that shows it, if any. Read from SUMMARY.md and the merged items on 2026-12-02.",
-  "entries": [
-    {
-      "item": "DEF-029",
-      "reader": "maintainer",
-      "page": "contributing.md",
-      "picture": null,
-      "reason": "a test fix; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "DEF-034",
-      "reader": "maintainer",
-      "page": "contributing.md",
-      "picture": null,
-      "reason": "a test fix; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "DOC-005",
-      "reader": "person",
-      "page": "register-in-five-minutes.md",
-      "picture": null,
-      "reason": "the page is the walk-through; the screenshots show each step",
-      "screen": "sign-up-1280.png"
-    },
-    {
-      "item": "DOC-009",
-      "reader": "person",
-      "page": "getting-help.md",
-      "picture": null,
-      "reason": "a page of links; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "FEAT-030",
-      "reader": "person",
-      "page": "keys.md",
-      "picture": null,
-      "reason": "one step on the account page; its screenshot shows it",
-      "screen": "key-revoke-1280.png"
-    },
-    {
-      "item": "FEAT-036",
-      "reader": "person",
-      "page": "disable.md",
-      "picture": null,
-      "reason": "shown as a state in identity-life.svg on registering.md",
-      "screen": "disable-1280.png"
-    },
-    {
-      "item": "FEAT-039",
-      "reader": "person",
-      "page": "profile.md",
-      "picture": null,
-      "reason": "shown as a state in identity-life.svg on registering.md",
-      "screen": "profile-1280.png"
-    },
-    {
-      "item": "FEAT-042",
-      "reader": "maintainer",
-      "page": "interoperability.md",
-      "picture": null,
-      "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
-      "screen": null
-    },
-    {
-      "item": "FEAT-043",
-      "reader": "operator",
-      "page": "sigstore.md",
-      "picture": null,
-      "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
-      "screen": null
-    },
-    {
-      "item": "FEAT-044",
-      "reader": "person",
-      "page": "interoperability.md",
-      "picture": null,
-      "reason": "one setting on the account page; its screenshot shows it",
-      "screen": "nostr-name-1280.png"
-    },
-    {
-      "item": "FEAT-046",
-      "reader": "person",
-      "page": "organisations.md",
-      "picture": "organisations-and-directory.svg",
-      "reason": null,
-      "screen": "organisation-1280.png"
-    },
-    {
-      "item": "FEAT-047",
-      "reader": "person",
-      "page": "directory.md",
-      "picture": null,
-      "reason": "drawn with organisations in organisations-and-directory.svg on organisations.md",
-      "screen": "directory-1280.png"
-    },
-    {
-      "item": "FTR-002",
-      "reader": "operator",
-      "page": "running-a-mirror.md",
-      "picture": null,
-      "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
-      "screen": null
-    },
-    {
-      "item": "FTR-005",
-      "reader": "maintainer",
-      "page": "verifying-git-commits.md",
-      "picture": null,
-      "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
-      "screen": null
-    },
-    {
-      "item": "FTR-022",
-      "reader": "person",
-      "page": "registering.md",
-      "picture": "identity-life.svg",
-      "reason": null,
-      "screen": null
-    },
-    {
-      "item": "FTR-024",
-      "reader": "operator",
-      "page": "sizing.md",
-      "picture": null,
-      "reason": "figures in a table; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "FTR-025",
-      "reader": "operator",
-      "page": "sizing.md",
-      "picture": null,
-      "reason": "figures in a table; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "FTR-027",
-      "reader": "person",
-      "page": "register-in-five-minutes.md",
-      "picture": null,
-      "reason": "the account screenshot shows the restyle",
-      "screen": "account-1280.png"
-    },
-    {
-      "item": "MNT-005",
-      "reader": "maintainer",
-      "page": "contributing.md",
-      "picture": null,
-      "reason": "a change to how tests are built; nothing to draw",
-      "screen": null
-    },
-    {
-      "item": "MNT-010",
-      "reader": "maintainer",
-      "page": "contributing.md",
-      "picture": null,
-      "reason": "a change to the publish dry run; nothing to draw",
-      "screen": null
-    }
-  ]
-}
+[
+  {
+    "item": "DEF-029",
+    "reader": "maintainer",
+    "page": "contributing.md",
+    "picture": null,
+    "reason": "a test fix; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "DEF-034",
+    "reader": "maintainer",
+    "page": "contributing.md",
+    "picture": null,
+    "reason": "a test fix; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "DOC-005",
+    "reader": "person",
+    "page": "register-in-five-minutes.md",
+    "picture": null,
+    "reason": "the page is the walk-through; the screenshots show each step",
+    "screen": "sign-up-1280.png"
+  },
+  {
+    "item": "DOC-009",
+    "reader": "person",
+    "page": "getting-help.md",
+    "picture": null,
+    "reason": "a page of links; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "FEAT-030",
+    "reader": "person",
+    "page": "keys.md",
+    "picture": null,
+    "reason": "one step on the account page; its screenshot shows it",
+    "screen": "key-revoke-1280.png"
+  },
+  {
+    "item": "FEAT-036",
+    "reader": "person",
+    "page": "disable.md",
+    "picture": null,
+    "reason": "shown as a state in identity-life.svg on registering.md",
+    "screen": "disable-1280.png"
+  },
+  {
+    "item": "FEAT-039",
+    "reader": "person",
+    "page": "profile.md",
+    "picture": null,
+    "reason": "shown as a state in identity-life.svg on registering.md",
+    "screen": "profile-1280.png"
+  },
+  {
+    "item": "FEAT-042",
+    "reader": "maintainer",
+    "page": "interoperability.md",
+    "picture": null,
+    "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
+    "screen": null
+  },
+  {
+    "item": "FEAT-043",
+    "reader": "operator",
+    "page": "sigstore.md",
+    "picture": null,
+    "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
+    "screen": null
+  },
+  {
+    "item": "FEAT-044",
+    "reader": "person",
+    "page": "interoperability.md",
+    "picture": null,
+    "reason": "one setting on the account page; its screenshot shows it",
+    "screen": "nostr-name-1280.png"
+  },
+  {
+    "item": "FEAT-046",
+    "reader": "person",
+    "page": "organisations.md",
+    "picture": "organisations-and-directory.svg",
+    "reason": null,
+    "screen": "organisation-1280.png"
+  },
+  {
+    "item": "FEAT-047",
+    "reader": "person",
+    "page": "directory.md",
+    "picture": null,
+    "reason": "drawn with organisations in organisations-and-directory.svg on organisations.md",
+    "screen": "directory-1280.png"
+  },
+  {
+    "item": "FTR-002",
+    "reader": "operator",
+    "page": "running-a-mirror.md",
+    "picture": null,
+    "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
+    "screen": null
+  },
+  {
+    "item": "FTR-005",
+    "reader": "maintainer",
+    "page": "verifying-git-commits.md",
+    "picture": null,
+    "reason": "its place among the verifier's routes is drawn in verifier-routes.svg on client-library.md",
+    "screen": null
+  },
+  {
+    "item": "FTR-022",
+    "reader": "person",
+    "page": "registering.md",
+    "picture": "identity-life.svg",
+    "reason": null,
+    "screen": null
+  },
+  {
+    "item": "FTR-024",
+    "reader": "operator",
+    "page": "sizing.md",
+    "picture": null,
+    "reason": "figures in a table; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "FTR-025",
+    "reader": "operator",
+    "page": "sizing.md",
+    "picture": null,
+    "reason": "figures in a table; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "FTR-027",
+    "reader": "person",
+    "page": "register-in-five-minutes.md",
+    "picture": null,
+    "reason": "the account screenshot shows the restyle",
+    "screen": "account-1280.png"
+  },
+  {
+    "item": "MNT-005",
+    "reader": "maintainer",
+    "page": "contributing.md",
+    "picture": null,
+    "reason": "a change to how tests are built; nothing to draw",
+    "screen": null
+  },
+  {
+    "item": "MNT-010",
+    "reader": "maintainer",
+    "page": "contributing.md",
+    "picture": null,
+    "reason": "a change to the publish dry run; nothing to draw",
+    "screen": null
+  }
+]

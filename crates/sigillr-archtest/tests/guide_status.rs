@@ -844,8 +844,8 @@ fn release_page_problems(
     summary: &str,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    let Some(entries) = fixture["entries"].as_array() else {
-        return vec!["`entries` is not a list".to_owned()];
+    let Some(entries) = fixture.as_array() else {
+        return vec!["the fixture is not a list of entries".to_owned()];
     };
     let mut seen: Vec<&str> = Vec::new();
     for e in entries {
@@ -896,7 +896,7 @@ fn release_pages_name_every_visible_item() {
             "picture": null, "reason": "none", "screen": null})
     };
     // The fault, once: a list code with no entry, and an entry for an item not in the list.
-    let fixture = serde_json::json!({"entries": [entry("FEAT-001"), entry("FEAT-009")]});
+    let fixture = serde_json::json!([entry("FEAT-001"), entry("FEAT-009")]);
     let items = vec!["FEAT-001".to_owned(), "FEAT-002".to_owned()];
     let found = release_page_problems(&fixture, &items, summary);
     assert!(

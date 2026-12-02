@@ -177,6 +177,11 @@
       "page": "quickstart.md",
       "contains": "SIGILLR_QUICKSTART_TIMEOUT",
       "reason": "the timeout row: a wait for the health check, a duration and not a release"
+    },
+    {
+      "page": "write-a-verifier.md",
+      "contains": "not-yet-valid",
+      "reason": "the name of a conformance vector for the status value not_yet_valid"
     }
   ]
 }

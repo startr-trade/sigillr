@@ -30,8 +30,8 @@
     },
     "client-library.md": {
       "words": 891,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 11,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track e: the verifier-routes figure, its include and caption"
     },
     "comparison.md": {
       "words": 1106,
@@ -95,8 +95,8 @@
     },
     "organisations.md": {
       "words": 328,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 11,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the organisations-and-directory figure"
     },
     "permanence.md": {
       "words": 555,
@@ -110,8 +110,8 @@
     },
     "quickstart.md": {
       "words": 1668,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 1,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track d: the folder sentence names the version it dates from"
     },
     "recovery.md": {
       "words": 1009,
@@ -125,8 +125,8 @@
     },
     "registering.md": {
       "words": 971,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 6,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the identity-life figure"
     },
     "reporting.md": {
       "words": 436,
@@ -145,8 +145,8 @@
     },
     "running.md": {
       "words": 6539,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 1,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track d: time words rewritten as facts, stale TLS and rotation facts corrected from the code"
     },
     "sigstore.md": {
       "words": 550,
@@ -175,8 +175,8 @@
     },
     "verifying-git-commits.md": {
       "words": 628,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 2,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: a line saying plainly GPG keys are not planned (FTR-018); track a: the same line's wording"
     },
     "verifying-the-registry.md": {
       "words": 1489,
