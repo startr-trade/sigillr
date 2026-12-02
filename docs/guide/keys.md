@@ -22,7 +22,7 @@ Adding a key needs a login with a certificate that is already bound to your iden
 | Security-key types (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`) | no |
 | SSH certificates (`*-cert-v01@openssh.com`) | no |
 | `ssh-dss` (DSA) | no |
-| GPG keys | no: FTR-018 waits for an OpenPGP library that passes the dependency check |
+| GPG keys | not planned until an OpenPGP library passes the dependency check (FTR-018) |
 
 The comment at the end of a public key line is dropped and never stored, because it often
 holds an email address.
