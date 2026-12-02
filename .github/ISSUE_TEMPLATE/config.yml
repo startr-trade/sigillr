@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question
+    url: https://github.com/startr-trade/sigillr/discussions
+    about: Questions and help go to the Q&A category of the Discussions.
   - name: Planned work is tracked on the public board
     url: https://github.com/startr-trade/sigillr-board
     about: See what is planned, in progress and released before you open an issue.

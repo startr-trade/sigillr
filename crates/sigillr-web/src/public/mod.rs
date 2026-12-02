@@ -59,6 +59,7 @@ pub fn public_page_routes(state: PublicState) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/lookup", get(lookup))
+        .route("/help", get(help))
         .route("/id/{user_id}", get(identity))
         .route("/key/{fingerprint}", get(key))
         .route("/o/{org}", get(orgs::org))
@@ -190,6 +191,22 @@ fn answer_headers(h: &mut HeaderMap, max_age: u32, commit: Option<&str>) {
 /// `GET /`.
 async fn home(State(s): State<PublicState>) -> Response {
     let mut r = page(StatusCode::OK, &HomePage { nav: Nav::of(&s) });
+    if r.status() == StatusCode::OK {
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, public_max_age(3600));
+    }
+    r
+}
+
+#[derive(Template)]
+#[template(path = "public/help.html")]
+struct HelpPage {
+    nav: Nav,
+}
+
+/// `GET /help`: the Getting help page (DOC-009).
+async fn help(State(s): State<PublicState>) -> Response {
+    let mut r = page(StatusCode::OK, &HelpPage { nav: Nav::of(&s) });
     if r.status() == StatusCode::OK {
         r.headers_mut()
             .insert(header::CACHE_CONTROL, public_max_age(3600));

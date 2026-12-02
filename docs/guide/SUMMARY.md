@@ -49,6 +49,7 @@
 # Project
 
 - [Roadmap](roadmap.md)
+- [Getting help](getting-help.md)
 - [Taking part](contributing.md)
 - [Release notes](releases/README.md)
   - [v0.2.1](releases/v0.2.1.md)

@@ -29,6 +29,8 @@ under the licence above, and say where it came from. Each shows only released be
 
 ## Report a bug or idea
 
+Stuck on the site? See [Getting help](getting-help.md).
+
 Open an issue and use one of the templates. Say which version you run (`sigillr --version`).
 
 ## Report a vulnerability
