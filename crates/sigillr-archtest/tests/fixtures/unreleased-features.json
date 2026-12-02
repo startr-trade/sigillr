@@ -1,10 +1,16 @@
 {
+  "rule": "Terms that name a feature no release has shipped; each is tied to the parked item that holds it, so a term cannot outlive its item being released. Whole words in `words` (the landing guard), phrases in `phrases` (searched on every page).",
   "words": [
-    "gpg"
+    {
+      "term": "gpg",
+      "item": "FTR-018"
+    }
   ],
   "phrases": [
-    "allowed-signers export",
-    "gpg key"
+    {
+      "phrase": "gpg key",
+      "item": "FTR-018"
+    }
   ],
   "plan_pages": [
     "comparison.md",

@@ -26,24 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sigillr allowed-signers` writes git's allowed-signers file, and a revocation file listing compromised keys, for the user_ids a project names, so plain `git verify-commit` checks SSH-signed commits against the registry; `sigillr verify-commit` prints the identity, status and registry commit behind one commit's SSH signature, judged now or at the commit date; both read online or from a mirror; the guide page Verifying git commits (FTR-005).
 - Organisations: an organisation registers with an invite code from an active identity; its admins (its own login, or members with the admin role) invite people, who join by accepting with their own key; members can be removed; lookups list the organisations a key's identity belongs to, and `GET /v1/orgs/{org}/members` and `GET /v1/identities/{user_id}/memberships` (REST and gRPC) list members and memberships (FEAT-046).
 - A public directory: `/directory` lists the most used tags, `/tags/{tag}` the active identities carrying a tag and `/search` those whose pseudonym has words starting with the ones searched; `GET /v1/directory/tags`, `/v1/directory/tags/{tag}` and `/v1/directory/search` (and the rpcs `ListTags`, `ListByTag`, `Search`) answer the same, behind the directory's rate limit; every identity has an icon generated from its user_id at `/icons/v1/{user_id}.svg` (FEAT-047).
+- An optional NIP-05 name per identity: a user may point `user_id@<host>` at their Nostr public key on the new account page `/me/nostr`, and `/.well-known/nostr.json?name=<user_id>` answers the key while the name is on (FEAT-044).
+- The guide page Register in five minutes: the steps with commands to copy, a screenshot of each step and a lookup of the new identity (DOC-005).
+
 ### Changed
 
 - `POST /signup` answers `201` with `{"user_id", "status": "provisional", "confirmable_at", "expires_at"}`: the field `commit` is gone, since nothing is committed until the registration is published (FTR-022).
 - A full index build reads the registry on up to four threads while it writes, reports its progress as gauges and a log line, and is no longer killed while it makes progress: `sigillr serve` writes a start file and the startup and liveness probes run `sigillr healthcheck --live`; the OpenTofu module waits for the migration Job for `migrate_timeout` (60 minutes by default) (FTR-024).
 - The publish dry run no longer compiles every packaged crate: it packages the crates without building them and then checks each crate's library and binaries once, and an architecture test keeps published crates from reading files outside their folder or setting `include`/`exclude` (MNT-010).
 - The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
+- Each crate builds its integration tests as one test program instead of one per file, and each test file can still be built on its own (MNT-005).
 
 ### Fixed
 
 - A refresh that raced a revocation of the same authorisation could deadlock in the private store and answer 503; the refresh now locks the grant before the token and is refused cleanly (DEF-034).
 - The architecture and audit tests no longer fail when two runs share the OpenTofu plugin cache or run in parallel threads, and every outside program they start has a timeout (DEF-029).
-### Changed
-
-- The site is restyled on one palette of design tokens in a light and a dark theme that meets WCAG 2.1 AA, with shared components, a skip link, a visible focus outline, labelled form errors and a scrollable table region; it follows the visitor's colour-scheme setting, and a System, Light and Dark switch keeps the choice only in the visitor's browser. The account page opens with "At a glance" tiles for two-factor, the certificate's end, bound keys and authorised services, each with its state in words and the action that resolves it (FTR-027).
-### Added
-
-- A did:web DID document per identity at `/u/{user_id}/did.json`, listing its valid keys as `JsonWebKey2020` verification methods, and the guide page Interoperability (FEAT-042).
-- An optional NIP-05 name per identity: a user may point `user_id@<host>` at their Nostr public key on the new account page `/me/nostr`, and `/.well-known/nostr.json?name=<user_id>` answers the key while the name is on (FEAT-044).
 
 ## [0.2.1] - 2026-12-01
 
