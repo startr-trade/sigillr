@@ -2,8 +2,8 @@
 """Usage: python3 run.py <folder of vectors>   (e.g. conformance/lookup/v1)
 
 A second, independent verifier over the Sigillr lookup conformance vectors: the rules R1 to R9 of
-the guide page "Write a verifier in any language", in the Python standard library only. It plays
-every vector, makes no network calls, and exits non-zero naming each failing vector.
+the guide page "Write a verifier in any language", in the Python standard library only. It plays every
+vector, makes no network calls, and exits non-zero naming each failing vector.
 """
 import json
 import os
@@ -18,8 +18,6 @@ KEY_TYPES = {"x509", "ssh", "openpgp"}
 
 
 class Failed(Exception):
-    """A lookup error: kind as the vectors name it, and the problem's code if any."""
-
     def __init__(self, kind, code=None):
         super().__init__(kind)
         self.kind, self.code = kind, code
@@ -45,7 +43,6 @@ def cache_key(op, q):
 
 
 def as_problem(body):
-    """A problem body (RFC 9457 with the registry's code), or None."""
     if isinstance(body, dict) and isinstance(body.get("status"), int) and isinstance(body.get("code"), str):
         return body
     return None

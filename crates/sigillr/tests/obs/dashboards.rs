@@ -297,7 +297,7 @@ mod tests {
             let q = dashboard_queries(d).unwrap_or_else(|f| panic!("{name}: {f:?}"));
             all.extend(q);
         }
-        assert_eq!(all.len(), 28, "{all:#?}");
+        assert_eq!(all.len(), 30, "{all:#?}");
         for q in &all {
             assert_eq!(q.kind, DsKind::Prometheus, "{q:?}");
             assert_eq!(q.ds_var.as_deref(), Some("datasource"), "{q:?}");

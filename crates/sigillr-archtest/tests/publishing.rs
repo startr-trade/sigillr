@@ -116,7 +116,8 @@ mod archtest {
 
     /// `(file, function)` pairs allowed to write: the gate, the writer's own wrapper, and the
     /// service-initiated commits that carry nothing the person entered (CA revocation, recovery
-    /// finalise and lapse, and a recovery cancel by a current key). `None`: the whole file.
+    /// finalise and lapse, and a recovery cancel by a current key), plus the lifecycle writes listed
+    /// below with their reasons. `None`: the whole file.
     const ALLOWED: &[(&str, Option<&str>)] = &[
         ("crates/sigillr-account/src/publish.rs", None),
         (
@@ -132,6 +133,30 @@ mod archtest {
             Some("finalise_locked"),
         ),
         ("crates/sigillr-account/src/recovery.rs", Some("cancel")),
+        // confirm: renews the binding end of keys already published, adding no entered value
+        ("crates/sigillr-account/src/binding.rs", Some("confirm")),
+        // cancel and complete of a disable: the person's own acknowledged request, adding no value
+        (
+            "crates/sigillr-account/src/disable.rs",
+            Some("cancel_committed"),
+        ),
+        (
+            "crates/sigillr-account/src/disable.rs",
+            Some("complete_public"),
+        ),
+        // test-only: revokes keys through the store directly to check the plan
+        (
+            "crates/sigillr-account/src/disable.rs",
+            Some("plan_complete_revokes_every_key_in_one_change"),
+        ),
+        // park and unpark: move an identity's published directory; unpark checks the notice itself
+        ("crates/sigillr-account/src/park.rs", Some("park_one")),
+        ("crates/sigillr-account/src/park.rs", Some("unpark")),
+        // a recovery of a parked identity: checks the acknowledged notice (`notice::require`) first
+        (
+            "crates/sigillr-account/src/recovery.rs",
+            Some("commit_pending_parked"),
+        ),
     ];
 
     /// The name of the last function declared at or before line `upto` of `lines`.
