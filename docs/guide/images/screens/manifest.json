@@ -2,7 +2,7 @@
   "tool": "sigillr-screenshots",
   "version": 1,
   "instance": "quickstart",
-  "pages_sha256": "5e804548237b59b66c048b401d9f16477db715a0fa397545b5a6355824b8ed0c",
+  "pages_sha256": "7be3340a5d370faecd2892cb095abe25067d4988382050b1591a321872fdb8f5",
   "images": [
     {
       "file": "account-1280-dark.png",
@@ -12,8 +12,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 99697,
-      "sha256": "b71627fb8d12460dd39173c3a1d62903a847b7cd3fb97a3b387564f2e12137ec"
+      "bytes": 99655,
+      "sha256": "e8a5080b3e94e511f571677f108a53bb3c3de4e30bb55a126fd44f34ebf5c4b2"
     },
     {
       "file": "account-1280.png",
@@ -23,8 +23,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 97914,
-      "sha256": "da08328b4a1977552fd593bf038174baed13dc46cdc4484da9609075ef4d8bbd"
+      "bytes": 97713,
+      "sha256": "38d3cb1bc8a2fe9c3bf62c0ad138bbe3d0d38f815121bfdf0889b210a042adf1"
     },
     {
       "file": "account-390-dark.png",
@@ -34,8 +34,8 @@
       "theme": "dark",
       "width": 390,
       "height": 844,
-      "bytes": 57570,
-      "sha256": "52a16d8662e12a52b2b24873cf7554c4048337cb59d0a3e0071862056e93bbc6"
+      "bytes": 57511,
+      "sha256": "99244b36d6cc228260ed257f9dacc2327eb0e125eedc394003383ddbcbb55447"
     },
     {
       "file": "account-390.png",
@@ -45,8 +45,8 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 56544,
-      "sha256": "3f27b92ad5c29d9ffd1998450e685f28f3f6040f4e0ee91254718e07858382d8"
+      "bytes": 56413,
+      "sha256": "58d1e992053b36ca4e8fe1e26b1be859d50659e9a27d27ad7ffc531c33c84289"
     },
     {
       "file": "add-key-ticket-1280-dark.png",
@@ -56,8 +56,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 86266,
-      "sha256": "434cb44c119b8ee6b99f78233dbfd47f8a9b54ed645e4a4c31b2d7c09402101c"
+      "bytes": 88619,
+      "sha256": "31d22831519b9a4160fa8764141dcb7721864f12f7ec2c97e85c31ffeba074f8"
     },
     {
       "file": "add-key-ticket-1280.png",
@@ -67,8 +67,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 85097,
-      "sha256": "e95e1ddecf6f3d9771509e0abc42e9826eab4d77a4c13401f2dc272ca749ee67"
+      "bytes": 85469,
+      "sha256": "fc49698cb618efb2a3a0ca4b66b02a49a3c4c27fdff1feb27c10e17b68b2fdb5"
     },
     {
       "file": "claim-a-key-1280-dark.png",
@@ -78,8 +78,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 45030,
-      "sha256": "605013d29a261ef9c1df7ad28d18793c421eb3d6ec9489b6164ad0159ef57d79"
+      "bytes": 45521,
+      "sha256": "f7e08e010fa2e90536b2f71f4da4a0db5f459f19c89c5b42f6ac3611a708564b"
     },
     {
       "file": "claim-a-key-1280.png",
@@ -89,8 +89,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 44253,
-      "sha256": "bf5024a964301496fef4c8e6bb93ac76a79bcaef1fac4954d9065c607b467030"
+      "bytes": 44710,
+      "sha256": "0fe0dd18f8a706f16ea7ea77aae89f0d5ffd4cd95e71ec4016b42ba94b88903a"
     },
     {
       "file": "directory-1280-dark.png",
@@ -100,8 +100,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 69562,
-      "sha256": "184bc7f7c4465d65ed01b47297159f1d87f1a452519510acaee9deaa417f54fb"
+      "bytes": 70218,
+      "sha256": "057fd78df73e6dcce22b9ba54fc0b9712e7777dab0d9fd0dfd3fbc2da8a9625a"
     },
     {
       "file": "directory-1280.png",
@@ -111,8 +111,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 68437,
-      "sha256": "9c1f1ad39b0f79f56a29d510f45c7ebce6e2f20869803999ec8f9393abf26469"
+      "bytes": 69086,
+      "sha256": "1ce398a7dced8df7794a18da12eef9829058c9b361cc40cc98adbe72892081d2"
     },
     {
       "file": "disable-1280-dark.png",
@@ -122,8 +122,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 104524,
-      "sha256": "c7afc1238dfe0d46759c6cb7ce2b57bf1a62e8e976c471ce4439e3c067d13879"
+      "bytes": 104465,
+      "sha256": "e4ca936cc026c573c935f6d55d03e5dd41336ba5b15ec7ad560f3ef41a60195e"
     },
     {
       "file": "disable-1280.png",
@@ -133,8 +133,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 101623,
-      "sha256": "8cb4d826e38a4afea6134294d73ab9cea93df7fded9936a045070beb302423eb"
+      "bytes": 101577,
+      "sha256": "4166b7504e9eeb09183e1a2a816676e65a75eb09b114570f0b466a24b6620cef"
     },
     {
       "file": "disable-cancel-1280-dark.png",
@@ -144,8 +144,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 48925,
-      "sha256": "b5eb2c544746b7013f4ca636181154ba55c25c7a2cede2f9c05aad9fada2383f"
+      "bytes": 49435,
+      "sha256": "6fb9c8a68b2ce55320915a1a0ec87828a7570d291ea0bd0f149caa9f6da8a662"
     },
     {
       "file": "disable-cancel-1280.png",
@@ -155,8 +155,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 47787,
-      "sha256": "d384abd655d0aa497fa0f7fb2bf91e4a04a385bb60c0787a732f415cb6c0480a"
+      "bytes": 48285,
+      "sha256": "8a337b7dc1b27e16ddf4edd6e3129d30f7702d9433e87471363035633c32c972"
     },
     {
       "file": "disable-pending-1280-dark.png",
@@ -166,8 +166,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 98095,
-      "sha256": "1574ce9f5777fb04d442a3e57e5c72ce26bae60c7a4db52b270d1411d4154384"
+      "bytes": 97775,
+      "sha256": "52aff3e233471edba3c3e372dee69fb175e44d692ffcf27cfdcf6b30c365aaa0"
     },
     {
       "file": "disable-pending-1280.png",
@@ -177,8 +177,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 96176,
-      "sha256": "8e1077f4df53d25c689cc2f8de2130116516e47c848afd40e936439d56786ec1"
+      "bytes": 95688,
+      "sha256": "fc2b398dd20411aa3a45acba202109c7936d681e72bc055acb8c73f0dc8ddd2d"
     },
     {
       "file": "home-1280-dark.png",
@@ -232,8 +232,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 87517,
-      "sha256": "1f8dea0479a78a1ff0e2f6248e080ca3f2b1ad5aaf9323b82dc6fd403a85fa20"
+      "bytes": 87435,
+      "sha256": "ad014328759956ad4b2dc5d7deba86ea60dd8e87a2b55125af5298911f40f263"
     },
     {
       "file": "invitations-1280.png",
@@ -243,8 +243,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 86088,
-      "sha256": "584f6eb90435b5eeafa1759eb90a152441f86e397d1bab16179e182b490ad63c"
+      "bytes": 85930,
+      "sha256": "9b42ff352f2ce19876fc584cb1473f0d977e583375f6457f3c186629a8068d7e"
     },
     {
       "file": "invite-codes-1280-dark.png",
@@ -254,8 +254,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 77714,
-      "sha256": "06199a75d3eb91d0157667068dcc058713951e6eebbf91fb7167bac0b014fce6"
+      "bytes": 78228,
+      "sha256": "279b08ceab0482d8d8119d16ced76b3b5d2d956de38aabf57007738c22bc6f74"
     },
     {
       "file": "invite-codes-1280.png",
@@ -265,8 +265,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 76518,
-      "sha256": "9099cff78e4cd534e3ea055ecef808295dd54b1e1f8bf1e86de28334330418d7"
+      "bytes": 76926,
+      "sha256": "347e27862be6721b6444a30b91d67d54ef953d47cf5a668f4eccd4292d5fe755"
     },
     {
       "file": "key-revoke-1280-dark.png",
@@ -276,8 +276,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 97535,
-      "sha256": "8d551d7d8b74b3125a0354602eefc7edd79143db7109e0e87e8f2f05e1686549"
+      "bytes": 97706,
+      "sha256": "fb60308bcf60ff854309f9869b3bef446ba4a8c4d9ae2eaa6f1b59217803540b"
     },
     {
       "file": "key-revoke-1280.png",
@@ -287,8 +287,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 95459,
-      "sha256": "b443f95926a279b18a644d3815f2661d52203f31402e8ab7b426af9f8b3e0172"
+      "bytes": 95651,
+      "sha256": "11665005cb2af4568d955ea4d194e4f5550113d01ef6b1eae0a9aadd6798d243"
     },
     {
       "file": "no-certificate-1280-dark.png",
@@ -298,8 +298,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 45511,
-      "sha256": "0e0c9353bb27267d02cd1401a6a2d58a26e8912a27a29ff8286003b421c0bc51"
+      "bytes": 46043,
+      "sha256": "31a848dd84704c93cdc11c6c50b07b09611ac159f07b9b524b75aadb7c3ff9fa"
     },
     {
       "file": "no-certificate-1280.png",
@@ -309,8 +309,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 44761,
-      "sha256": "38ac214bbabb4ce86369ee9023b58cc8f6496913a8a8dc9b078d3d92b5fd0981"
+      "bytes": 45174,
+      "sha256": "2b7440cc8230527543ceb55058faf964ac1a10274d84b03a51f02148b303fdab"
     },
     {
       "file": "nostr-name-1280-dark.png",
@@ -342,8 +342,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 49056,
-      "sha256": "270c4834904df2a496b27d9b541b8c4ee3bd1558635da7dc48b0b837d92d3e72"
+      "bytes": 49576,
+      "sha256": "17a0b2a3b67c0bff9f06a27b6be783e98e8630640644690cd38268e9b0fc93fd"
     },
     {
       "file": "not-registered-1280.png",
@@ -353,8 +353,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 47740,
-      "sha256": "25b9e9e7442e5c11d0a9c13489b31860b8c48e532a3f6c1735a3dbcf308206ea"
+      "bytes": 48232,
+      "sha256": "9d336a46bb6a525082b3699721af132fcb735aeee45da6e1be8d12e7cbe2777b"
     },
     {
       "file": "not-registered-390-dark.png",
@@ -364,8 +364,8 @@
       "theme": "dark",
       "width": 390,
       "height": 844,
-      "bytes": 38733,
-      "sha256": "90b3f9908d2ac3041562c40273a75787eba3b4a499df148ed442fd518f08a0a1"
+      "bytes": 39186,
+      "sha256": "c3f69d2569e04310804b0c279a6923641e44ef875fb80661ca77d613fc3f2212"
     },
     {
       "file": "not-registered-390.png",
@@ -375,8 +375,8 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 37858,
-      "sha256": "f0f49341ca5fb9b5147f3655e7421d764c6426483d61f4bfeb80e0689d0b2425"
+      "bytes": 38311,
+      "sha256": "301b33b3038ab16dfe9a1b05b752e773067a8e9c4e67dcf3c7a1f2507d6ad914"
     },
     {
       "file": "organisation-1280-dark.png",
@@ -386,8 +386,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 63769,
-      "sha256": "09af85cf97509bca619b4b1072b08be788ebcf5ccb9fa68faadd8642c4b7f1c5"
+      "bytes": 64299,
+      "sha256": "e9876083bbff3c80e18d66a2df7eb660993cb201adcc4186b54874eec905ca57"
     },
     {
       "file": "organisation-1280.png",
@@ -397,30 +397,30 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 63281,
-      "sha256": "b6818a4d6d04986db2b300cbbb83169235653506cb7c735c703f9939904c2e56"
+      "bytes": 63836,
+      "sha256": "b9b9f4800605355c29159e4e820de9dc34355f7a78e39369cdc45f949bda5c79"
     },
     {
       "file": "organisation-admin-1280-dark.png",
-      "page": "an organisation's admin page: pending invitations, members and roles",
+      "page": "an organisation's admin page: invite form, pending invitations, members and roles",
       "route": "/o/shots-org/admin",
       "persona": "org",
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 65074,
-      "sha256": "c0171d84821e6e4d62eb43ec04d9538621119d2d226dbb693be3a3512565ed88"
+      "bytes": 64904,
+      "sha256": "d9b470209c8fe402ae5a5da9ed742d9b1c4b8763c29d4d3a0c6caf9b5d72bb74"
     },
     {
       "file": "organisation-admin-1280.png",
-      "page": "an organisation's admin page: pending invitations, members and roles",
+      "page": "an organisation's admin page: invite form, pending invitations, members and roles",
       "route": "/o/shots-org/admin",
       "persona": "org",
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 64169,
-      "sha256": "d33a5e7e3ff8e078dddccdb54f14cd298b3775c694f752113d843d21dd85abea"
+      "bytes": 64010,
+      "sha256": "e62ab04da87adad6ee20267e3c0c7d72a7a71013df1e7a49681a93f101880aba"
     },
     {
       "file": "passkeys-1280-dark.png",
@@ -430,8 +430,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 77587,
-      "sha256": "a04892966c89a9c98ff64299cc8848d6782f236a1cbfd7c4f309df62525a1a5b"
+      "bytes": 78061,
+      "sha256": "777579cce756ca40109d91fbed76f8f65d48bf33c1650da34f954d009206dfac"
     },
     {
       "file": "passkeys-1280.png",
@@ -441,8 +441,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 75299,
-      "sha256": "47386471383def59e3f8dc4c2801e8208099148d61c2d8a4fb8e8866962d0b00"
+      "bytes": 75764,
+      "sha256": "088b62d9afc2ae8f070b12df19708c4799defe210590bf10fc3c35fab7281bfe"
     },
     {
       "file": "permanence-notice-1280-dark.png",
@@ -496,8 +496,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 82474,
-      "sha256": "d3c4ed3149f5c10f0cbe99122e2f102fe91a90d293c1ddd095df819f36ca806b"
+      "bytes": 82936,
+      "sha256": "267ec358db67084cd5c3d0d0d6491cc1883dd7291f669ce7df95786213692858"
     },
     {
       "file": "profile-retire-1280.png",
@@ -507,8 +507,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 80917,
-      "sha256": "408ec35597ceaec43ebabc61db267f92c5d68527bc5fe9e98397845315be8ed6"
+      "bytes": 81376,
+      "sha256": "2c4e05ff87f4d2a154a7bf2dd8c507f48ae48b8627e2899822c18abd3fcbf3f2"
     },
     {
       "file": "recovery-1280-dark.png",
@@ -518,8 +518,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 78166,
-      "sha256": "066195bac55ccd8b8322baca067312bee52e67e3f25ae42b0a4446e1e7ce4377"
+      "bytes": 78148,
+      "sha256": "ddb2dc766f8a365426ae208559efa3290c24f932e2e38c4f8c33a8cd88520a62"
     },
     {
       "file": "recovery-1280.png",
@@ -529,8 +529,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 76240,
-      "sha256": "aa1cc3856a85b1a7f2e630cd55645d1b42c0d6f6dc555c9cdb2f8754bd1cc265"
+      "bytes": 76203,
+      "sha256": "b1a57eccd1fe08a99d83455fff3456e426403b1cf7770fb2844de0ffe22efa4e"
     },
     {
       "file": "sign-up-1280-dark.png",
@@ -540,8 +540,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 69283,
-      "sha256": "4599715781c0e1e741770dab6e043793435e79f3a2f4fea965799babbf1df71b"
+      "bytes": 69263,
+      "sha256": "812f64edd1ffd7a356b3df121d76dc82f740d773044da8ac5aafb7771e08192a"
     },
     {
       "file": "sign-up-1280.png",
@@ -551,8 +551,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 68427,
-      "sha256": "4a0dba3875df44043d1adb39c2820aebd75e22e4f2a3f45a556e61c1c9f3ac00"
+      "bytes": 68387,
+      "sha256": "ceb10d862e6819d818cf4362f92d62cc004ec2d81a1436f333efbe034fff597f"
     },
     {
       "file": "sign-up-390-dark.png",
@@ -562,8 +562,8 @@
       "theme": "dark",
       "width": 390,
       "height": 844,
-      "bytes": 57007,
-      "sha256": "e122010ce141cad41ea391a5bed4327e915829c62fafe7450f327d485aee5fa7"
+      "bytes": 56986,
+      "sha256": "05737e0da489f0c51daff874923a30c1528c499249a31a2ad3bcfd2f7992532b"
     },
     {
       "file": "sign-up-390.png",
@@ -573,8 +573,8 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 56036,
-      "sha256": "732fc783550c4a38314606c1e966990bcde9b3cffd65d35708c348215460fa51"
+      "bytes": 56000,
+      "sha256": "73978c506473f8beb3a28cf8085e885ab452f88169407a7024f6a8660aee696b"
     },
     {
       "file": "sign-up-refused-1280-dark.png",
@@ -584,8 +584,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 73577,
-      "sha256": "144e30b35a32ce40b6cc5342dbc86a784288152a2e735b6011ecf66e300bad29"
+      "bytes": 73555,
+      "sha256": "b1e599c84f20cfdf71b5ff318aa139c1f03272a6cfbd91e6d870974bd063f7ae"
     },
     {
       "file": "sign-up-refused-1280.png",
@@ -595,8 +595,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 72419,
-      "sha256": "c13f915649707108e52ac45e827af2e07bd63d09bbb23e0d92de709789d1213f"
+      "bytes": 72382,
+      "sha256": "753df94f160539e6de3262c0ccda4ea62d4b26342b37de0a3d29aba5f249f17c"
     },
     {
       "file": "signing-keys-1280-dark.png",
@@ -606,8 +606,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 84416,
-      "sha256": "366315881e9e859ef09acfd4224492bc883bccdf22e10569149d43b2ab1260b0"
+      "bytes": 84848,
+      "sha256": "b6999b10de59f9a1ddce334a0f5845dfaa1d70923c5650b2709db111e19edbbf"
     },
     {
       "file": "signing-keys-1280.png",
@@ -617,8 +617,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 82179,
-      "sha256": "23cb2093c14092f829c0d7c7e42aac94932f7b612cd05119df1d19e8a86de9da"
+      "bytes": 82610,
+      "sha256": "f998b036eec0c0fc4b4524f44c0b43ec594751de48c20ac58e250834bf21e373"
     },
     {
       "file": "two-factor-1280-dark.png",
@@ -628,8 +628,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 41625,
-      "sha256": "2f91b88e65c26542dd36dfc6d85a6dc8d96e5afbeb36b7375a8c6533478e2f65"
+      "bytes": 42063,
+      "sha256": "1d45827ae990d6016d783ff49b7111da80dcab026d9c2f428222bdd4aba11f24"
     },
     {
       "file": "two-factor-1280.png",
@@ -639,8 +639,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 40990,
-      "sha256": "5793c08971e15a2baab8d8b1abc85b3b650a043374ab20f704906e004a9bb664"
+      "bytes": 41438,
+      "sha256": "eaf22b1541fd0169ff2be41ddad0f01a58ef39b646d6ef97d4bf91f471ac2f43"
     },
     {
       "file": "two-factor-codes-1280-dark.png",
@@ -650,8 +650,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 68851,
-      "sha256": "c72348004f9f727276158c7176e314db0c2bb289496ac5f16aa1143cfaeacfff"
+      "bytes": 70036,
+      "sha256": "df5e1aabb4e4a041515f54c7914cd7346ee93c063c114813caf28f49ba7b275f"
     },
     {
       "file": "two-factor-codes-1280.png",
@@ -661,8 +661,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 67886,
-      "sha256": "0d6342bcfa14cc0b101cbd4254cc9176d567eb30d063695edc70cc15dcd6f83e"
+      "bytes": 68955,
+      "sha256": "6657bd30ea6de7359e0ca39515528e2cc931b19968875842e40aae390380d8ff"
     },
     {
       "file": "two-factor-renewal-1280-dark.png",
@@ -672,8 +672,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 84335,
-      "sha256": "79a947f6ce862538dbc91959aa53bd0888bf1a5f36c3e8df5ca87154b7f279c6"
+      "bytes": 84899,
+      "sha256": "cd60ca64548c390f29e406786d97ed2d967da36c51d397c2ac10f68ca75ff885"
     },
     {
       "file": "two-factor-renewal-1280.png",
@@ -683,8 +683,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 82594,
-      "sha256": "c1e14b11f76f4d62342fd7767eba1ac6d125cb2a5f1e59fa60f7a312eed81870"
+      "bytes": 83162,
+      "sha256": "e2eda2cbb2f21f3fb25c4915f4984a1cfa5698672e4927c6bc9a71495f96880f"
     },
     {
       "file": "two-factor-setup-1280-dark.png",
@@ -694,8 +694,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 54032,
-      "sha256": "b9329367cfde3de7f1f77557d0d5ec9e6df82535d2940a1eeb3d16523596fcb1"
+      "bytes": 54099,
+      "sha256": "6f6d7dcaf6ac187db2d6de78acb65b21aa5805b34ae1323f43d5e782e7869777"
     },
     {
       "file": "two-factor-setup-1280.png",
@@ -705,8 +705,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 52735,
-      "sha256": "43a5e7ad319ff491d2389504d960858052712e35c0f1fbf614ccf1ad26a01539"
+      "bytes": 52853,
+      "sha256": "366045f87061534f5f27ad43f516b2f692b9dbb0a7863b136f7c1b7612fe9922"
     },
     {
       "file": "unpark-1280-dark.png",
@@ -716,8 +716,8 @@
       "theme": "dark",
       "width": 1280,
       "height": 800,
-      "bytes": 76910,
-      "sha256": "e6e02b78d391e87d069a5ed2f815529d4d084bd060aaa9da8242a01e3a66eac3"
+      "bytes": 77423,
+      "sha256": "a81386d80d6d163887a09e7601dd878f188d91d17bcaae14dc1ab40c5a4e5ca5"
     },
     {
       "file": "unpark-1280.png",
@@ -727,8 +727,8 @@
       "theme": "light",
       "width": 1280,
       "height": 800,
-      "bytes": 75724,
-      "sha256": "02e6fcae05facbd314c9ec5fa48e9f93203b8811027a9211180fae331ec3412f"
+      "bytes": 76197,
+      "sha256": "4431e58c916a964356d9a0d0afe1b9038437b6ff6ed5e247e29a8366874047ae"
     }
   ]
 }
