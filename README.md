@@ -21,8 +21,10 @@ Released version: 0.2.1
 
 For a person:
 
-- Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS).
-- Bind an SSH signing key, and see your identity on a public page (FEAT-041, FTR-019).
+- Register the public key of a certificate under a pseudonymous user_id, and log in with that certificate (mutual TLS). A new sign-up is provisional until a second login or key (FTR-022).
+- Edit your pseudonym and tags, revoke a key, retire or disable the identity (FEAT-039, FEAT-030, FEAT-036).
+- Bind an SSH signing key, join an organisation, appear in the directory, and use a NIP-05 name (FEAT-041, FTR-019, FEAT-046, FEAT-047, FEAT-044).
+- Manage it all from an account dashboard (FTR-027).
 - Revoke the services you authorised; report an impersonation or appeal a refused name (FEAT-027, FEAT-048).
 - Recover an identity with a second factor.
 
@@ -30,13 +32,16 @@ For a maintainer:
 
 - Look up a key, certificate or user_id and get the bound identity and its status.
 - Write a verifier in any language from a guide page, conformance vectors and generated clients (FTR-017).
-- Verify the registry's git history (FTR-006).
+- Check signed git commits against the registry with plain git (FTR-005).
+- Resolve a Sigstore signature to an identity, and read an identity's did:web document (FEAT-043, FEAT-042).
+- Verify the registry's git history, or serve a read-only mirror (FTR-006, FTR-002).
 - Use Sigillr as an OpenID Connect provider whose ID tokens carry only its issuer and the user_id (FEAT-029).
 
 For an operator:
 
 - Run the container image (amd64 and arm64) or the quickstart on Linux, macOS and Windows (FTR-014, FTR-023).
 - Run it on Kubernetes with the OpenTofu module, with OpenBao in the cluster, an optional S3 audit store, capacity alerts and a sizing page (DEF-026, DEF-027, FTR-026, MNT-008).
+- Build the index and pack the registry for a million identities, with the budgets on the sizing page (FTR-024, FTR-025).
 - Install the `sigillr` command with `cargo install sigillr`, GitHub Releases, or `install.sh` / `install.ps1`.
 - Each release carries checksums, an SBOM and a provenance attestation.
 
@@ -75,7 +80,7 @@ It makes a self-signed certificate, signs up with it and prints the lookup answe
 
 ## What Sigillr gives a project and what it costs
 
-A project that accepts keys or signatures asks one question, whose key is this, and gets the bound pseudonym and the key's status. It collects no email addresses and keeps no list of keys. The cost: what a person publishes stays in a public git history for good, an answer never says who the person is, and an operator runs PostgreSQL and a Transit engine.
+A project that accepts keys or signatures asks one question, whose key is this, and gets the bound pseudonym and the key's status. It collects no email addresses and keeps no list of keys. A mirror or plain git answers without a call to the service. The cost: what a person publishes stays in a public git history for good, a disabled identity stays disabled, an answer never says who the person is, and an operator runs PostgreSQL and a Transit engine.
 
 ## How Sigillr differs
 
@@ -91,7 +96,7 @@ An answer says a key is bound to a pseudonymous `user_id`, and in what state. It
 
 ## Taking part
 
-Read [Taking part](docs/guide/contributing.md) and [CONTRIBUTING](CONTRIBUTING.md). Planned work is on the [public board](https://github.com/startr-trade/sigillr-board). Report a vulnerability privately: see [SECURITY](SECURITY.md).
+Read [Taking part](docs/guide/contributing.md) and [CONTRIBUTING](CONTRIBUTING.md). Work is on the [public board](https://github.com/startr-trade/sigillr-board). Report a vulnerability privately: see [SECURITY](SECURITY.md).
 
 ## License
 

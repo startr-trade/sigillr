@@ -50,7 +50,8 @@
       "MS-004"
     ],
     "releases": [
-      "v0.2.2 planned"
+      "v0.2.2 planned",
+      "v0.2.3 planned"
     ]
   },
   {
@@ -62,7 +63,8 @@
     "releases": [
       "v0.2.0 released",
       "v0.2.1 released",
-      "v0.2.2 planned"
+      "v0.2.2 planned",
+      "v0.3.0 planned"
     ]
   },
   {
@@ -84,7 +86,9 @@
     ],
     "releases": [
       "v0.2.1 released",
-      "v0.2.2 planned"
+      "v0.2.2 planned",
+      "v0.2.3 planned",
+      "v0.3.0 planned"
     ]
   }
 ]
