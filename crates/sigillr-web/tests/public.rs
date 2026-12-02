@@ -622,3 +622,52 @@ async fn public_page_shows_retired_profile() {
     assert!(!html.contains(">Alice<"), "{html}");
     assert!(html.contains("<dd>Active</dd>"), "{html}");
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn getting_help_page_has_its_sections() {
+    let e = Env::new().await;
+    let (st, h, html) = get(&e.pages, "/help").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(is_html(&h));
+    for heading in [
+        "Common problems",
+        "Ask a question",
+        "Report a bug",
+        "Report a security problem privately",
+        "Report abuse",
+    ] {
+        assert!(
+            html.contains(&format!(">{heading}</h2>")),
+            "{heading}: {html}"
+        );
+    }
+    for problem in [
+        "no certificate prompt",
+        "key or certificate is lost",
+        "identity is parked",
+        "sign-up is refused",
+        "disable is pending",
+    ] {
+        assert!(html.contains(problem), "{problem}: {html}");
+    }
+    assert!(html.contains("https://github.com/startr-trade/sigillr/discussions"));
+    assert!(html.contains("https://github.com/startr-trade/sigillr/security/advisories/new"));
+    assert!(
+        html.contains(&format!(r#"href="{CERT_ORIGIN}/report""#)),
+        "{html}"
+    );
+    for secret in ["private key", "recovery code", "two-factor secret"] {
+        assert!(html.contains(secret), "{secret}: {html}");
+    }
+    assert!(html.contains(r#"href="/help">Help"#), "the footer link");
+    // no email address: no `mailto:` and no `@` followed by a dotted domain
+    assert!(!html.contains("mailto:"), "{html}");
+    for (i, _) in html.match_indices('@') {
+        let after: String = html[i + 1..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect();
+        assert!(!after.contains('.'), "an email-like text: @{after}");
+    }
+}

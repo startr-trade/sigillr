@@ -1746,3 +1746,29 @@ fn home_shows_full_lockup_with_brand_line() {
         assert!(tag.contains("max-w-lg"), "{file}");
     }
 }
+
+/// DOC-009 R-1: every page extends the layout, the layout's footer links to `/help`, and no
+/// page replaces the footer, so every page shows the Help link.
+#[test]
+fn every_page_links_to_getting_help() {
+    let mut problems = Vec::new();
+    for (path, html) in templates() {
+        if path.ends_with("layout.html") {
+            let footer = html
+                .split("<footer")
+                .nth(1)
+                .and_then(|f| f.split("</footer>").next())
+                .unwrap_or("");
+            if !footer.contains(r#"<a class="ui-link" href="/help">Help</a>"#) {
+                problems.push("the layout's footer has no Help link".to_owned());
+            }
+        } else if html.contains("block footer") {
+            problems.push(format!("{} replaces the footer", path.display()));
+        } else if !path.components().any(|c| c.as_os_str() == "partials")
+            && !html.contains(r#"{% extends "layout.html" %}"#)
+        {
+            problems.push(format!("{} does not extend the layout", path.display()));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
