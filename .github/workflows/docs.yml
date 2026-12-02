@@ -48,11 +48,13 @@ jobs:
         run: mdbook build docs/guide
 
       # Every built page that carries a diagram must hold its inline svg (a broken include would
-      # otherwise publish a page with a hole). The pages are those named in docs/guide/diagrams.
+      # otherwise publish a page with a hole).
+      # The pages are those that include a diagram, found from their includes.
       - name: Check the built pages hold their diagrams
         run: |
           set -eu
-          for p in introduction registering threat-model looking-up-keys running keys roadmap; do
+          for f in $(grep -l '{{#include diagrams/' docs/guide/*.md); do
+            p=$(basename "$f" .md)
             grep -q '<svg' "target/book/$p.html" || { echo "no diagram in $p"; exit 1; }
           done
 
