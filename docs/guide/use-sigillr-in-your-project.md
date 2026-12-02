@@ -5,11 +5,11 @@ Sigillr tells you which public key belongs to which pseudonym, in the open, with
 | | |
 |---|---|
 | **Who** | Someone who accepts keys or signatures in a project and wants to know whose they are. |
-| **What** | A lookup for the bound user_id and key status, a verified copy of the registry (a mirror), plain `git verify-commit`, and Sigstore and did:web resolution. |
-| **When** | At the moment your project accepts a key, a signature or a signed commit. |
+| **What** | A lookup, a verified registry copy ([a mirror](running-a-mirror.md)), plain `git verify-commit`, and Sigstore and did:web resolution. |
+| **When** | When your project accepts a key, signature or signed commit. |
 | **Where** | The lookup answers from the public instance; a copy of the registry can live in your project. |
 | **Why** | No email addresses are collected. Limit: an answer says a key is bound to a pseudonym, not who the person is. |
-| **How** | One lookup call, `GET /v1/keys/{fingerprint}`, no login, or `sigillr verify-commit` for a commit. |
+| **How** | One lookup call, `GET /v1/keys/{fingerprint}`, no login. |
 
 ## What you get
 
@@ -17,7 +17,6 @@ Sigillr tells you which public key belongs to which pseudonym, in the open, with
 - No personal data to keep or lose. Sigillr holds no email addresses, names or photos, and it refuses a user_id that looks like an email address.
 - Revocations that reach you fast. An answer says how long you may keep it (`cache_max_age`), and the client library keeps an answer for at most 60 seconds by default and never returns an older one.
 - Two ways to ask: plain HTTP (`GET /v1/keys/{fingerprint}`, no login) or the `sigillr-client` crate for Rust programs.
-- Plain git checks of signed commits ([Verifying git commits](verifying-git-commits.md)), a mirror you can serve ([Running a mirror](running-a-mirror.md)), and did:web and Sigstore answers ([Interoperability](interoperability.md), [Sigstore](sigstore.md)).
 - Optional: log users in to your own site with OpenID Connect. The ID token carries only the issuer and the user_id.
 
 ## What it costs
