@@ -371,10 +371,11 @@ async fn account_dashboard_shows_tiles_with_actions() {
         .send(Some("s1"), req, Body::from(ack_json("erin-5")))
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    site.publish("erin-5").await;
     // a month before the certificate ends (2036-01-01): due soon
     let now = datetime!(2035-12-01 00:00 UTC);
     site.clock.set(now);
+    // FTR-022: published now, so its binding (capped at the certificate's end) is still running
+    site.publish("erin-5").await;
     let user = sigillr_model::UserId::from_registry("erin-5").expect("user id");
     let login_key = text(site.get(Some("s1"), "/me").await).await;
     let full = login_key
