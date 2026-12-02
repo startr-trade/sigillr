@@ -10,10 +10,10 @@ You will end with a user_id that anyone can look up, bound to a key that only yo
 |---|---|
 | **Who** | Someone who holds a key and wants it recognised under a pseudonym. |
 | **What** | Binds your key to a user_id; anyone can look the key up. |
-| **When** | Once to register. Again to add a key or recover. |
+| **When** | Once to register, a second login a day later, then about once a year. |
 | **Where** | In your browser, on the instance's login host. Your key and user_id are public; all else stays private. |
-| **Why** | Recognised without an email address or a name. Cost: what you publish stays public for good. |
-| **How** | Five steps, three commands and a browser: under 5 minutes. |
+| **Why** | Recognised without an email address or a name. Cost: what you publish stays public for good, and disabling cannot be undone. |
+| **How** | Five steps, three commands and a browser: under 5 minutes, then one login. |
 
 ## 1. Make a certificate
 
@@ -53,7 +53,7 @@ The browser asks which certificate to present. That prompt belongs to the browse
 
 ![The sign-up page showing the fingerprint of your key and a box to choose a user_id](images/screens/sign-up-1280.png)
 
-Read the notice, tick the box, and type a user_id. It has 3 to 32 lowercase letters, digits and single hyphens, and it is never an email address. Then press Register.
+Read the notice, tick the box, and type a user_id. It has 3 to 32 lowercase letters, digits and single hyphens, and it is never an email address. Then press Register. The registration is provisional: nothing is published yet.
 
 ![The permanence notice with the box you tick before anything is published](images/screens/permanence-notice-1280.png)
 
@@ -72,18 +72,21 @@ says in words whether it is in order, due soon or needs action, and links to wha
 The site follows your system's light or dark setting. The System, Light and Dark buttons in the
 header override it; the choice stays in your browser and is never sent.
 
-![The account page listing your user_id and your key with its status](images/screens/account-1280.png)
+![The account page in the light theme, listing your user_id and your key with its status](images/screens/account-1280.png)
+
+![The same account page in the dark theme](images/screens/account-1280-dark.png)
 
 **Takes:** under 1 minute.
 
-Your registration is held unpublished until you log in again a day later, or add a second key; the
-page says from when.
+While it is provisional, `/me` says from when it can be published. Log in again from then (a day
+later by default), or add a second key. One left alone for 7 days is deleted. On the quickstart the
+wait is zero: open `/me` once more.
 
 **If it goes wrong:** a key already registered sends you here: it is bound already.
 
 ## 5. Look yourself up
 
-Anyone can now ask which identity your key is bound to. First work out its fingerprint:
+Once published, anyone can ask which identity your key is bound to. First work out its fingerprint:
 
 ```sh
 openssl x509 -in client.crt -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
@@ -100,7 +103,7 @@ You get JSON: `status` is `active` and `user_id` is yours. Against a public inst
 
 **Takes:** under 1 minute.
 
-**If it goes wrong:** `curl` fails on the certificate: add `--cacert` with the authority file. A 404 means the fingerprint is not registered; check the 64 digits.
+**If it goes wrong:** `curl` fails on the certificate: add `--cacert` with the authority file. A 404 means the registration is not published yet, or the 64 digits are wrong.
 
 ## If something goes wrong
 
