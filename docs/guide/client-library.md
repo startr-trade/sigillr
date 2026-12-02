@@ -57,6 +57,11 @@ every lookup with `ServerKeyNotPinned`; there is no fallback. An empty list is r
 A private instance behind a private CA works: add its root with `add_root_certificates_pem`,
 on top of the operating system's trust store.
 
+<figure class="diagram">
+{{#include diagrams/verifier-routes.svg}}
+<figcaption>What a verifier asks for on each route.</figcaption>
+</figure>
+
 ## Online, or a mirror
 
 By default the client asks the instance origin itself. `online(url)` sends the lookups to

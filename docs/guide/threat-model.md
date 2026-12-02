@@ -2,7 +2,7 @@
 
 Sigillr is a pseudonymous, self-asserted identity registry. An answer from it says that a key is bound to a `user_id`, and in what state. It does not say who the person is.
 
-This page says what a verifier may conclude, what it may not, and which threats the design covers. Most of the defences below run in this release; the Status column says which, and the [roadmap](roadmap.md) holds the milestones.
+This page says what a verifier may conclude, what it may not, and which threats the design covers. The Status column says which defences below run and which are not built; the [roadmap](roadmap.md) holds the milestones.
 
 ## What a verifier may conclude
 
@@ -15,7 +15,7 @@ This page says what a verifier may conclude, what it may not, and which threats 
 - Whoever holds the bound certificate controlled that key when it was registered, and has since logged in with it.
 - The binding's status: active, revoked or expired.
 - The history of the binding, which is a public git history.
-- Every identity is self-asserted. A proofing level is planned (see [Planned](#planned)).
+- Every identity is self-asserted. No proofing level is built (see [Not built](#not-built)).
 
 ## What a verifier may not conclude
 
@@ -50,30 +50,26 @@ This page says what a verifier may conclude, what it may not, and which threats 
 
 ## In scope
 
-The design covers these threats. The Status column says whether the defence runs in this release or is planned, with its milestone. The guide page named in each row describes the defence as built.
+The design covers these threats. The Status column says whether the defence runs or is not built. The guide page named in each row describes the defence as built.
 
 | Threat | Mitigation | Described in | Status |
 |---|---|---|---|
-| Login without holding the key | The login is mutual TLS, so it proves possession of the key | [Registering and logging in](registering.md) | In this release |
-| A revoked certificate is still trusted | OCSP is checked first, then the CRL, at every login and every token refresh. With no fresh answer the login is refused (fail closed) | [Registering and logging in](registering.md) and [OpenID Connect](oidc.md) | In this release |
-| Stale revocation | Worst-case exposure: about 10 minutes after a key or grant revocation, and about 70 minutes after a CA revocation. A relying party that needs it at once uses introspection | [OpenID Connect](oidc.md) | v0.2.1 (MS-002, MS-003) |
-| Token theft or replay | Tokens are short-lived and sender-constrained. Refresh tokens rotate, and reuse of an old one revokes the grant | [OpenID Connect](oidc.md) | In this release |
-| Tampering with the registry | Only the service writes to it, and its commits are signed with the service key | [Verifying the registry](verifying-the-registry.md) | In this release |
-| An email-like `user_id` | It is refused | [Choosing a user_id and pseudonym](choosing-a-user-id.md) | In this release |
-| Leak of personal data | None is held. Private data is deleted when an identity becomes irrevocably disabled | [Introduction](introduction.md) | In this release: none is held. Planned, MS-005: deletion when a voluntary disable becomes irrevocable |
+| Login without holding the key | The login is mutual TLS, so it proves possession of the key | [Registering and logging in](registering.md) | Runs |
+| A revoked certificate is still trusted | OCSP is checked first, then the CRL, at every login and every token refresh. With no fresh answer the login is refused (fail closed) | [Registering and logging in](registering.md) and [OpenID Connect](oidc.md) | Runs |
+| Stale revocation | Worst-case exposure: about 10 minutes after a key or grant revocation, and about 70 minutes after a CA revocation. A relying party that needs it at once uses introspection | [OpenID Connect](oidc.md) | Runs |
+| Token theft or replay | Tokens are short-lived and sender-constrained. Refresh tokens rotate, and reuse of an old one revokes the grant | [OpenID Connect](oidc.md) | Runs |
+| Tampering with the registry | Only the service writes to it, and its commits are signed with the service key | [Verifying the registry](verifying-the-registry.md) | Runs |
+| An email-like `user_id` | It is refused | [Choosing a user_id and pseudonym](choosing-a-user-id.md) | Runs |
+| Leak of personal data | None is held. Private data is deleted when an identity becomes irrevocably disabled | [Introduction](introduction.md) | Runs (FEAT-036) |
 
-## Planned
+## Not built
 
-| Milestone | What it adds to the model |
-|---|---|
-| MS-002 (v0.2.0 released, v0.2.1 planned) | The registry, login with the certificate, revocation checks, and the OpenID Connect provider |
-| MS-003 (v0.2.0 released, v0.2.1 and v0.2.2 planned) | Users revoke their own authorisations (v0.2.1) and keys (v0.2.2), and relying parties get logout, token revocation and introspection (v0.2.1) |
-| MS-004 | A second factor and recovery |
-| MS-005 | Voluntary irrevocable disable, and the permanence notice shown before anything is published |
-| MS-006 | SSH signing keys (v0.2.1), did:web documents and Sigstore identities |
-| MS-007 | Organisations and abuse handling |
+| Item | What it would add to the model | Status |
+|---|---|---|
+| FEAT-050 | A proofing level (self-asserted or verified), from a spike | Not built, see the [roadmap](roadmap.md) |
+| FEAT-049 | Defence against mass registration beyond the sign-up rate limits, from a spike | Not built, see the [roadmap](roadmap.md) |
 
-A proofing level (self-asserted or verified) is planned. Until it ships, every identity is self-asserted. The [roadmap](roadmap.md) lists each milestone by name.
+Every identity is self-asserted. The [roadmap](roadmap.md) lists each milestone by name.
 
 ## Out of scope
 
@@ -84,7 +80,7 @@ A proofing level (self-asserted or verified) is planned. Until it ships, every i
 - The permanence of published values. History is never rewritten, and users acknowledge this before anything is published.
 - Compromise of the operator's host.
 - Availability against denial of service.
-- Abuse such as mass registration and impersonation, until its milestone ships. The questions of accepted issuers, proofing and mass registration are open.
+- Abuse such as mass registration beyond the sign-up limits and impersonation reports. The questions of accepted issuers, proofing and mass registration are open.
 
 ## Reporting a problem
 
