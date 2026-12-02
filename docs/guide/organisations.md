@@ -4,6 +4,11 @@ An organisation is an identity of kind `organisation`. It lists its members, peo
 prove membership with their own key, and it can remove them. Like every identity it holds no
 personal data: its name is a pseudonym, never a legal name.
 
+<figure class="diagram">
+{{#include diagrams/organisations-and-directory.svg}}
+<figcaption>An invite creates an organisation, its members and tags, and the directory.</figcaption>
+</figure>
+
 ## Registering an organisation
 
 An organisation registers with an invite code. Any active identity can issue one on its account

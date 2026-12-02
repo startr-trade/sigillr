@@ -64,4 +64,4 @@ git compares a key's `valid-before` with the committer date, which the signer ch
 
 git 2.39.5 with OpenSSH 9.2p1 (Debian 12) and git 2.53.0 with OpenSSH 10.2p1 behave as this page says. OpenSSH 8.9p1 (Ubuntu 22.04) refuses the `valid-before` time the export writes, so with it every commit of an ended key fails, before its end too.
 
-Commits signed with a GPG key are not checked: GPG keys are not planned until an OpenPGP library passes the dependency check (FTR-018), and `verify-commit` reports such a commit as `unsupported_signature`.
+Commits signed with a GPG key are not checked: GPG keys are not supported (FTR-018 holds them until an OpenPGP library passes the dependency check), and `verify-commit` reports such a commit as `unsupported_signature`.

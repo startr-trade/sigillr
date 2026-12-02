@@ -85,7 +85,7 @@ so it can run beside the service.
 
 ### Audit sink backlog
 
-The alert `SigillrAuditBacklog` fires when the oldest event not yet uploaded is older than 15
+The alert `SigillrAuditBacklog` fires when the oldest event awaiting upload is older than 15
 minutes (`sigillr_audit_oldest_unuploaded_age_seconds`). `sigillr_audit_spool_bytes` shows how
 much is waiting.
 
