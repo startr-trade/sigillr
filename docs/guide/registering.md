@@ -66,7 +66,7 @@ next.
 
 <figure class="diagram">
 {{#include diagrams/identity-life.svg}}
-<figcaption>The life of an identity, from provisional to disabled.</figcaption>
+<figcaption>The life of an identity.</figcaption>
 </figure>
 
 ## Logging in

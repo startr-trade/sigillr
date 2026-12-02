@@ -6,7 +6,7 @@ personal data: its name is a pseudonym, never a legal name.
 
 <figure class="diagram">
 {{#include diagrams/organisations-and-directory.svg}}
-<figcaption>An invite creates an organisation, its members and tags, and the directory.</figcaption>
+<figcaption>From invite to organisation, members, tags and directory.</figcaption>
 </figure>
 
 ## Registering an organisation
