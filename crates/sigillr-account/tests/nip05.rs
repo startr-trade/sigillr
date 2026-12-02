@@ -110,6 +110,11 @@ pub async fn signed_up(env: &Env, cert: &str, user_id: &str) -> LoggedIn {
     )
     .await
     .expect("registered");
+    // FTR-022: a sign-up is held provisional; publish it so the identity is bound and can log in.
+    let fp = env.checked(cert).await.cert.fingerprint;
+    sigillr_account::provisional::publish_with(&env.deps, &fp, false, || Ok(()))
+        .await
+        .expect("published");
     env.login
         .login(Some(&chain(cert)), None)
         .await

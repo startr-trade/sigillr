@@ -29,6 +29,8 @@ const PUBLIC_ORIGIN: &str = "https://sigillr.test";
 struct Site {
     app: Router,
     registry: Arc<Registry>,
+    /// The account dependencies (FTR-022: tests publish a provisional sign-up through them).
+    account: Arc<AccountDeps>,
     /// The private store (FTR-027: grants for the dashboard).
     private: PrivateStore,
     clock: Arc<FixedClock>,
@@ -82,6 +84,7 @@ impl Site {
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
         };
+        let account = Arc::new(account);
         let login = LoginCheck::new(
             index,
             Arc::new(TrustAnchors::empty()),
@@ -90,7 +93,7 @@ impl Site {
         );
         let state = AppState {
             login: Arc::new(login),
-            account: Arc::new(account),
+            account: account.clone(),
             csrf: Arc::new(CsrfKey::new([7; 32])),
             clock: clock.clone(),
             metrics: sigillr_telemetry::Metrics::noop(),
@@ -103,6 +106,7 @@ impl Site {
         Site {
             app: cert_host_routes(state),
             registry,
+            account,
             private,
             clock: clock.clone(),
             _tr: tr,
@@ -123,6 +127,27 @@ impl Site {
             chain: cert.map(chain),
         });
         self.app.clone().oneshot(req).await.expect("response")
+    }
+
+    /// FTR-022: a sign-up is held provisional in the private store; this publishes it at once
+    /// (what a login a day later or a second key does), so the identity is bound and can log in.
+    async fn publish(&self, user_id: &str) -> sigillr_account::provisional::Published {
+        let user = sigillr_model::UserId::from_registry(user_id).expect("user id");
+        let held = self
+            .private
+            .provisional()
+            .by_user_id(&user)
+            .await
+            .expect("read")
+            .expect("held provisional");
+        sigillr_account::provisional::publish_with(
+            &self.account,
+            &held.row.fingerprint,
+            false,
+            || Ok(()),
+        )
+        .await
+        .expect("published")
     }
 
     async fn get(&self, cert: Option<&str>, path: &str) -> Response<Body> {
@@ -189,6 +214,8 @@ async fn signup_form_registers_and_me_lists_the_key() {
     assert_eq!(res.status(), StatusCode::SEE_OTHER, "{}", text(res).await);
     // sign-up lands on the second-factor page (FEAT-032)
     assert_eq!(location(&res), "/me/2fa");
+    // FTR-022: the sign-up is held provisional until a later login or a second key publishes it
+    site.publish("alice-1").await;
     let res = site.get(Some("s1"), "/me/2fa").await;
     assert_eq!(res.status(), StatusCode::OK);
 
@@ -237,7 +264,12 @@ async fn signup_json_registers() {
     assert_eq!(res.status(), StatusCode::CREATED);
     let v: serde_json::Value = serde_json::from_str(&text(res).await).expect("json");
     assert_eq!(v["user_id"], "bob-2");
-    assert_eq!(v["commit"], site.registry.head().to_string());
+    // FTR-022: held provisional; nothing is committed until it is published
+    assert_eq!(v["status"], "provisional");
+    let head = site.registry.head();
+    let published = site.publish("bob-2").await;
+    assert_ne!(site.registry.head(), head);
+    assert_eq!(published.commit, site.registry.head());
 
     // the same user_id again, with another key
     let req = Request::post("/signup").header(header::CONTENT_TYPE, "application/json");
@@ -339,6 +371,7 @@ async fn account_dashboard_shows_tiles_with_actions() {
         .send(Some("s1"), req, Body::from(ack_json("erin-5")))
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
+    site.publish("erin-5").await;
     // a month before the certificate ends (2036-01-01): due soon
     let now = datetime!(2035-12-01 00:00 UTC);
     site.clock.set(now);
@@ -407,6 +440,7 @@ async fn account_page_links_to_the_public_page() {
         .send(Some("s2"), req, Body::from(ack_json("carol-3")))
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
+    site.publish("carol-3").await;
 
     let res = site.get(Some("s2"), "/me").await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -431,6 +465,7 @@ async fn account_page_explains_and_shows_full_fingerprint() {
         .send(Some("s2"), req, Body::from(ack_json("dave-4")))
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
+    site.publish("dave-4").await;
 
     let res = site.get(Some("s2"), "/me").await;
     assert_eq!(res.status(), StatusCode::OK);
