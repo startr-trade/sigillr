@@ -69,7 +69,8 @@ fn words_of(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The unreleased feature names, `did:web` and email-like or image text found in `text`.
+/// The unreleased feature names (the fixture's) and email-like or image text found in `text`;
+/// `did:web` and `nip-05` shipped in v0.2.2 and are no longer refused (DOC-008).
 fn problems(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let words = words_of(text);
@@ -79,7 +80,7 @@ fn problems(text: &str) -> Vec<String> {
         }
     }
     let lower = text.to_lowercase();
-    for s in ["did:web", "nip-05", ".png", ".jpg"] {
+    for s in [".png", ".jpg"] {
         if lower.contains(s) {
             found.push(s.to_owned());
         }

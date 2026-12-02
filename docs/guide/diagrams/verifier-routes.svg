@@ -1,0 +1,49 @@
+<svg class="diagram-svg" viewBox="0 0 960 500" role="img" aria-labelledby="verifier-routes-t verifier-routes-d">
+<title id="verifier-routes-t">Which route a verifier uses</title>
+<desc id="verifier-routes-d">Six things a verifier may hold, each with the route that answers it. A key or certificate goes to GET /v1/keys/{fingerprint}. A user_id goes to GET /v1/identities/{user_id}. A commit signed with an SSH key goes to sigillr verify-commit. A Sigstore certificate goes to POST /v1/sigstore/resolve. A DID resolver reads /u/{user_id}/did.json. A Nostr client reads /.well-known/nostr.json?name=. All answer from the checked registry. A mirror serves the two lookups from a copy of it.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-box" x="20" y="20" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="54" text-anchor="middle">A key or certificate</text>
+<rect class="d-box" x="310" y="20" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="54" text-anchor="middle">GET /v1/keys/{fingerprint}</text>
+<path class="d-arrow" d="M270 48 H308"/>
+<path class="d-arrow" d="M700 48 H738"/>
+<rect class="d-box" x="20" y="86" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="120" text-anchor="middle">A user_id</text>
+<rect class="d-box" x="310" y="86" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="120" text-anchor="middle">GET /v1/identities/{user_id}</text>
+<path class="d-arrow" d="M270 114 H308"/>
+<path class="d-arrow" d="M700 114 H738"/>
+<rect class="d-box" x="20" y="152" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="186" text-anchor="middle">A commit, SSH-signed</text>
+<rect class="d-box" x="310" y="152" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="186" text-anchor="middle">sigillr verify-commit</text>
+<path class="d-arrow" d="M270 180 H308"/>
+<path class="d-arrow" d="M700 180 H738"/>
+<rect class="d-box" x="20" y="218" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="252" text-anchor="middle">A Sigstore certificate</text>
+<rect class="d-box" x="310" y="218" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="252" text-anchor="middle">POST /v1/sigstore/resolve</text>
+<path class="d-arrow" d="M270 246 H308"/>
+<path class="d-arrow" d="M700 246 H738"/>
+<rect class="d-box" x="20" y="284" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="318" text-anchor="middle">A DID resolver</text>
+<rect class="d-box" x="310" y="284" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="318" text-anchor="middle">GET /u/{user_id}/did.json</text>
+<path class="d-arrow" d="M270 312 H308"/>
+<path class="d-arrow" d="M700 312 H738"/>
+<rect class="d-box" x="20" y="350" width="250" height="56" rx="8"/>
+<text class="d-label" x="145" y="384" text-anchor="middle">A Nostr client</text>
+<rect class="d-box" x="310" y="350" width="390" height="56" rx="8"/>
+<text class="d-text" x="505" y="384" text-anchor="middle">GET /.well-known/nostr.json?name=</text>
+<path class="d-arrow" d="M270 378 H308"/>
+<path class="d-arrow" d="M700 378 H738"/>
+<rect class="d-public" x="740" y="20" width="200" height="386" rx="8"/>
+<text class="d-label" x="840" y="52" text-anchor="middle">Sigillr answers</text>
+<text class="d-text" x="840" y="76" text-anchor="middle">one identity,</text>
+<text class="d-text" x="840" y="100" text-anchor="middle">its keys and their</text>
+<text class="d-text" x="840" y="124" text-anchor="middle">status, read from</text>
+<text class="d-text" x="840" y="148" text-anchor="middle">the checked registry</text>
+<rect class="d-private" x="20" y="430" width="920" height="50" rx="8"/>
+<text class="d-text" x="480" y="460" text-anchor="middle">A mirror serves the two lookups from a copy of the registry; the other routes need the instance.</text>
+</svg>
