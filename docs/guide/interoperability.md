@@ -12,7 +12,7 @@ curl https://sigillr.provr.dev/u/alice/did.json
 
 An instance on another host uses its own host name; a port is written `%3A` in the DID, as in `did:web:localhost%3A8443:u:alice`.
 
-The document lists the identity's valid keys as `JsonWebKey2020` verification methods, each with its public key as a JWK and the key's fingerprint as the fragment of its id. X.509 login keys appear under `authentication` and `assertionMethod`; SSH signing keys only under `assertionMethod`. A key is listed only while it is active: revoked, expired and not yet valid keys are left out, and so is a CA-issued key whose CA has revoked it, put it on hold, or not answered. The document carries nothing the lookups do not: no profile, no service entries.
+The document lists the identity's valid keys as `JsonWebKey2020` verification methods, each with its public key as a JWK and the key's fingerprint as the fragment of its id. X.509 login keys appear under `authentication` and `assertionMethod`; SSH signing keys only under `assertionMethod`. A key is listed only while it is active: revoked, expired and future-dated keys are left out, and so is a CA-issued key whose CA has revoked it, put it on hold, or not answered. The document carries nothing the lookups do not: no profile, no service entries.
 
 | Status | When |
 |---|---|

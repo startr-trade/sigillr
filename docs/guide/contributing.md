@@ -20,7 +20,7 @@ It runs the format check, the lint, the supply-chain check (`deny`), the cross-t
 
 ## Find work
 
-Planned work is on the public board: <https://github.com/startr-trade/sigillr-board>. Items move through Plan, Design, Develop, Test, Review and Released. The [roadmap](roadmap.md) lists the milestones.
+Work is on the public board: <https://github.com/startr-trade/sigillr-board>. Items move through Plan, Design, Develop, Test, Review and Released. The [roadmap](roadmap.md) lists the milestones.
 
 ## Use the pictures
 

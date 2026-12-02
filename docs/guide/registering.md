@@ -58,12 +58,16 @@ rules, such as which key usages are refused.
    never published. Do not use a legal name as an organisation's pseudonym.
 5. Choose **Register**.
 
-The instance then holds your registration as a provisional registration: nothing is published
-yet. Log in again from a day later (`SIGILLR_PROVISIONAL_CONFIRM_AFTER`), or add a second key, and
+The instance then holds your registration as provisional: nothing is published yet. Log in again from a day later (`SIGILLR_PROVISIONAL_CONFIRM_AFTER`), or add a second key, and
 the binding is published. A registration not published within 7 days is deleted, and its
 `user_id` is freed unless it was used, by a sign-in somewhere or a lookup. Until then your account
 page says when it publishes and offers to cancel it. You are offered [two-factor](two-factor.md)
 next.
+
+<figure class="diagram">
+{{#include diagrams/identity-life.svg}}
+<figcaption>The life of an identity.</figcaption>
+</figure>
 
 ## Logging in
 
