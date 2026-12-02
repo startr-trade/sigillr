@@ -1,0 +1,48 @@
+<svg class="diagram-svg" viewBox="0 0 960 380" role="img" aria-labelledby="organisations-and-directory-t organisations-and-directory-d">
+<title id="organisations-and-directory-t">How an organisation gets members, and where they are seen</title>
+<desc id="organisations-and-directory-d">Five steps, left to right. 1. Any active identity issues an invite code: five in 30 days, used once, never published. 2. The organisation registers with the code. 3. An admin invites a person by user_id; the invitation lasts 14 days and stays private. 4. The person accepts on their account page. 5. The member list names the person and is published; the history keeps it. Below, anyone can see the results without a login: the organisation's page lists its members, the directory lists identities by tag, and the same lists are available as JSON.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-private" x="10" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="92" y="52" text-anchor="middle">1. Invite code</text>
+<text class="d-text" x="92" y="76" text-anchor="middle">any active identity</text>
+<text class="d-text" x="92" y="100" text-anchor="middle">issues one: five in</text>
+<text class="d-text" x="92" y="124" text-anchor="middle">30 days, used once</text>
+<rect class="d-box" x="204" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="286" y="52" text-anchor="middle">2. Register</text>
+<text class="d-text" x="286" y="76" text-anchor="middle">choose organisation</text>
+<text class="d-text" x="286" y="100" text-anchor="middle">and type the code</text>
+<text class="d-text" x="286" y="124" text-anchor="middle">(no legal name)</text>
+<rect class="d-private" x="398" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="480" y="52" text-anchor="middle">3. Invite</text>
+<text class="d-text" x="480" y="76" text-anchor="middle">an admin names a</text>
+<text class="d-text" x="480" y="100" text-anchor="middle">person by user_id;</text>
+<text class="d-text" x="480" y="124" text-anchor="middle">14 days, private</text>
+<rect class="d-box" x="592" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="674" y="52" text-anchor="middle">4. Accept</text>
+<text class="d-text" x="674" y="76" text-anchor="middle">the person accepts</text>
+<text class="d-text" x="674" y="100" text-anchor="middle">on their account</text>
+<text class="d-text" x="674" y="124" text-anchor="middle">page</text>
+<rect class="d-public" x="786" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="868" y="52" text-anchor="middle">5. Published</text>
+<text class="d-text" x="868" y="76" text-anchor="middle">the member list</text>
+<text class="d-text" x="868" y="100" text-anchor="middle">names the person;</text>
+<text class="d-text" x="868" y="124" text-anchor="middle">history keeps it</text>
+<path class="d-arrow" d="M174 80 H202"/>
+<path class="d-arrow" d="M368 80 H396"/>
+<path class="d-arrow" d="M562 80 H590"/>
+<path class="d-arrow" d="M756 80 H784"/>
+<text class="d-label" x="480" y="186" text-anchor="middle">What anyone can see, without a login</text>
+<rect class="d-public" x="10" y="206" width="280" height="100" rx="8"/>
+<text class="d-label" x="150" y="238" text-anchor="middle">/o/{user_id}</text>
+<text class="d-text" x="150" y="262" text-anchor="middle">an organisation's page</text>
+<text class="d-text" x="150" y="286" text-anchor="middle">lists its members</text>
+<rect class="d-public" x="340" y="206" width="280" height="100" rx="8"/>
+<text class="d-label" x="480" y="238" text-anchor="middle">/directory</text>
+<text class="d-text" x="480" y="262" text-anchor="middle">identities by tag, 50 a page,</text>
+<text class="d-text" x="480" y="286" text-anchor="middle">ordered by user_id</text>
+<rect class="d-public" x="670" y="206" width="280" height="100" rx="8"/>
+<text class="d-label" x="810" y="238" text-anchor="middle">/v1/orgs/{org}/members</text>
+<text class="d-text" x="810" y="262" text-anchor="middle">and /v1/directory/:</text>
+<text class="d-text" x="810" y="286" text-anchor="middle">the same lists as JSON</text>
+<text class="d-text" x="480" y="350" text-anchor="middle">A dashed outline means private: never published.</text>
+</svg>

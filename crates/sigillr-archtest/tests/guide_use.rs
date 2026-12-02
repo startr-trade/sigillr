@@ -79,39 +79,92 @@ fn use_page_has_the_four_sections_each_short() {
     );
 }
 
-/// DOC-006 R-2: what is not released appears only between the markers, and the markers say so.
+/// The unreleased terms of `fixtures/unreleased-features.json`, lower case: words and phrases, each
+/// a string or `{ "term" | "phrase": <text>, "item": <code> }` (DOC-008).
+fn unreleased_terms() -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(&read(
+        "crates/sigillr-archtest/tests/fixtures/unreleased-features.json",
+    ))
+    .expect("unreleased-features.json is JSON");
+    ["words", "phrases"]
+        .iter()
+        .flat_map(|k| v[k].as_array().cloned().unwrap_or_default())
+        .map(|e| {
+            let t = e.get("term").or_else(|| e.get("phrase")).unwrap_or(&e);
+            t.as_str().expect("a term").to_lowercase()
+        })
+        .collect()
+}
+
+/// The terms found in `text` outside the marked section, whole words for a single word. The marked
+/// section is optional: once the checks it covered are released it is gone.
+fn unreleased_outside_marks(page: &str, banned: &[String]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let outside = match (page.find(START), page.find(END)) {
+        (Some(s), Some(e)) if s < e => {
+            if !page[s..e].to_lowercase().contains("not released") {
+                problems.push("the marked section does not say `not released`".to_owned());
+            }
+            format!("{}{}", &page[..s], &page[e..])
+        }
+        (None, None) => page.to_owned(),
+        _ => {
+            problems.push("the markers are missing one, or out of order".to_owned());
+            page.to_owned()
+        }
+    };
+    let text = prose(&outside).to_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == ':'))
+        .collect();
+    for term in banned {
+        let found = if term.contains(' ') || term.contains('-') {
+            text.contains(term.as_str())
+        } else {
+            words.contains(&term.as_str())
+        };
+        if found {
+            problems.push(format!("`{term}` appears outside the marked section"));
+        }
+    }
+    problems
+}
+
+/// DOC-006 R-2, DOC-008 R-8: a term of the unreleased list (GPG only once v0.2.2 ships the rest)
+/// appears only between the markers, if the page has any, and the markers say so.
 #[test]
 fn use_page_names_unreleased_features_only_in_the_marked_section() {
-    let page = read(PAGE);
-    assert_eq!(page.matches(START).count(), 1, "one start marker");
-    assert_eq!(page.matches(END).count(), 1, "one end marker");
-    let s = page.find(START).unwrap();
-    let e = page.find(END).unwrap();
-    assert!(s < e, "the markers are in order");
-    let marked = &page[s..e];
-    assert!(
-        marked.to_lowercase().contains("not released"),
-        "the marked section says `not released`"
+    let banned = vec!["gpg".to_owned(), "gpg key".to_owned()];
+    let marked = format!("# P\n\n{START}\nNot released: GPG keys.\n{END}\n\nText.\n");
+    assert_eq!(
+        unreleased_outside_marks(&marked, &banned),
+        Vec::<String>::new()
     );
-    let outside = prose(&format!("{}{}", &page[..s], &page[e..])).to_lowercase();
-    for word in [
-        "allowed-signers",
-        "allowed signers",
-        "badge",
-        "signing key",
-        "ssh key",
-        "gpg",
-        "did:web",
-        "sigstore",
-        "mirror",
-        "organisation",
-        "commit check",
-    ] {
-        assert!(
-            !outside.contains(word),
-            "`{word}` appears outside the marked section"
-        );
-    }
+    assert_eq!(
+        unreleased_outside_marks("# P\n\nSSH keys work.\n", &banned),
+        Vec::<String>::new(),
+        "a page without markers and without the terms passes"
+    );
+    let leak = format!("# P\n\nBind a GPG key.\n\n{START}\nNot released.\n{END}\n");
+    assert!(
+        !unreleased_outside_marks(&leak, &banned).is_empty(),
+        "a GPG term outside the markers passes"
+    );
+    let plain = "# P\n\nBind a GPG key.\n";
+    assert!(
+        !unreleased_outside_marks(plain, &banned).is_empty(),
+        "a GPG term on a page without markers passes"
+    );
+    let silent = format!("# P\n\n{START}\nSoon: GPG.\n{END}\n");
+    assert!(
+        !unreleased_outside_marks(&silent, &banned).is_empty(),
+        "a marked section that does not say `not released` passes"
+    );
+
+    let banned = unreleased_terms();
+    assert!(banned.iter().any(|t| t == "gpg"), "the list names GPG");
+    let found = unreleased_outside_marks(&read(PAGE), &banned);
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 /// DOC-006 R-3: a paragraph to paste into CONTRIBUTING, at most 80 words, naming a pseudonym and
