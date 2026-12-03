@@ -599,7 +599,7 @@ pub struct Problem {
     /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
     /// `registry_not_verified`; for the organisation routes (FEAT-046) also
     /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the
-    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,
+    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,
     /// `bad_kind` and `rate_limited`.
     pub code: String,
     /// The registry commit, when the index answered.
