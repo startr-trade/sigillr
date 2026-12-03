@@ -429,6 +429,7 @@ fn pb_former(p: &pb::FormerMembersPage) -> Value {
     serde_json::json!({
         "former_members": p.former_members.iter().map(|f| serde_json::json!({
             "user_id": f.user_id, "from": pb_time(&f.from), "to": pb_time(&f.to), "how": f.how,
+            "reason": f.reason, "vouched_until": pb_time(&f.vouched_until),
         })).collect::<Vec<_>>(),
         "next": p.next,
         "registry_commit": p.registry_commit,
@@ -483,7 +484,7 @@ async fn former_members_grpc_matches_rest() {
     assert_eq!(code_of(&err), "not_an_organisation");
 }
 
-/// FTR-034 R-5: the JSON object of a former member has exactly four keys.
+/// FTR-034 R-5, FTR-036 R-1: the JSON object of a former member has exactly six keys.
 #[test]
 fn former_members_answer_holds_no_other_field() {
     let f = sigillr_api::answer::FormerMember {
@@ -491,6 +492,8 @@ fn former_members_answer_holds_no_other_field() {
         from: now(),
         to: now(),
         how: "left".into(),
+        reason: "left".into(),
+        vouched_until: now(),
     };
     let v = serde_json::to_value(&f).expect("json");
     let mut keys: Vec<&str> = v
@@ -500,7 +503,10 @@ fn former_members_answer_holds_no_other_field() {
         .map(String::as_str)
         .collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["from", "how", "to", "user_id"]);
+    assert_eq!(
+        keys,
+        ["from", "how", "reason", "to", "user_id", "vouched_until"]
+    );
     let page = sigillr_api::answer::FormerMembersPage {
         former_members: vec![f],
         next: None,
@@ -515,4 +521,303 @@ fn former_members_answer_holds_no_other_field() {
         .collect();
     keys.sort_unstable();
     assert_eq!(keys, ["former_members", "next", "registry_commit"]);
+}
+
+// ---- FTR-036 ----
+
+/// Removes `member` from `acme` with `reason` and, when given, `effective_from`.
+fn remove_with(
+    tr: &TempRegistry,
+    member: &str,
+    reason: &'static str,
+    effective_from: Option<OffsetDateTime>,
+    at: OffsetDateTime,
+) {
+    let m = uid(member);
+    tr.registry()
+        .commit(&uid("acme"), at, move |e| {
+            let mut r = e.identity().expect("acme").clone();
+            r.members.retain(|x| *x != m);
+            e.put_identity(r)?;
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            d.insert("reason", reason);
+            if let Some(t) = effective_from {
+                d.insert(
+                    "effective_from",
+                    sigillr_model::format::rfc3339(t).expect("rfc3339"),
+                );
+            }
+            e.push_op(OpKind::new_static("member-remove"), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("remove");
+}
+
+/// Lists `member` in `acme` again with a member-add op.
+fn readd(tr: &TempRegistry, member: &str, at: OffsetDateTime) {
+    let m = uid(member);
+    tr.registry()
+        .commit(&uid("acme"), at, move |e| {
+            let mut r = e.identity().expect("acme").clone();
+            r.members.push(m.clone());
+            r.members.sort();
+            e.put_identity(r)?;
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            e.push_op(OpKind::new_static("member-add"), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("add");
+}
+
+fn rfc(t: OffsetDateTime) -> Value {
+    Value::String(sigillr_model::format::rfc3339(t).expect("rfc3339"))
+}
+
+/// FTR-036 R-1: the former-members answer carries each span's reason and the time until which
+/// the organisation vouched.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn former_members_answer_shows_reason_and_vouched_until() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (ix, app) = acme_with(&tr, &db, &["alice", "bob", "carol"]).await;
+    let t = now();
+    let cause = t - time::Duration::seconds(30);
+    remove_with(
+        &tr,
+        "alice",
+        "for_cause",
+        Some(cause),
+        t + time::Duration::seconds(1),
+    );
+    end_membership(&tr, "bob", "member-remove", t + time::Duration::seconds(2));
+    end_membership(&tr, "carol", "member-leave", t + time::Duration::seconds(3));
+    ix.apply(tr.registry().reader(), tr.registry().head())
+        .await
+        .expect("apply");
+    let (st, body) = get(&app, "/v1/orgs/acme/former-members").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let f = &body["former_members"];
+    assert_eq!(f[0]["user_id"], "carol");
+    assert_eq!(f[0]["reason"], "left");
+    assert_eq!(f[0]["vouched_until"], f[0]["to"]);
+    assert_eq!(f[1]["user_id"], "bob");
+    assert_eq!(f[1]["reason"], "removed", "an op without a reason");
+    assert_eq!(f[1]["vouched_until"], f[1]["to"]);
+    assert_eq!(f[2]["user_id"], "alice");
+    assert_eq!(f[2]["how"], "removed");
+    assert_eq!(f[2]["reason"], "for_cause");
+    assert_eq!(f[2]["vouched_until"], rfc(cause));
+    assert_eq!(f[2]["to"], rfc(t + time::Duration::seconds(1)));
+}
+
+/// `acme` with alice removed for cause and listed again, bob left, carol current.
+async fn spans_world(tr: &TempRegistry, db: &TestDb) -> (Index, Router, OffsetDateTime) {
+    let (ix, app) = acme_with(tr, db, &["alice", "bob", "carol"]).await;
+    let t = now();
+    remove_with(
+        tr,
+        "alice",
+        "for_cause",
+        Some(t - time::Duration::seconds(10)),
+        t + time::Duration::seconds(1),
+    );
+    readd(tr, "alice", t + time::Duration::seconds(2));
+    end_membership(tr, "bob", "member-leave", t + time::Duration::seconds(3));
+    ix.apply(tr.registry().reader(), tr.registry().head())
+        .await
+        .expect("apply");
+    (ix, app, t)
+}
+
+/// FTR-036 R-5: the spans route answers the current membership and every ended span, with the
+/// organisation's status, the commit and the cache headers.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn membership_spans_route_answers_current_and_former() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (_ix, app, t) = spans_world(&tr, &db).await;
+    let r = app
+        .clone()
+        .oneshot(
+            Request::get("/v1/orgs/ACME/members/Alice/spans")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(r.status(), StatusCode::OK);
+    let head = tr.registry().head().to_string();
+    assert_eq!(r.headers()["sigillr-registry-commit"], head.as_str());
+    assert!(
+        r.headers()["cache-control"]
+            .to_str()
+            .expect("ascii")
+            .starts_with("public, max-age=")
+    );
+    let bytes = r.into_body().collect().await.expect("body").to_bytes();
+    let a: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(a["org_user_id"], "acme");
+    assert_eq!(a["org_status"], "active");
+    assert_eq!(a["user_id"], "alice");
+    assert_eq!(a["current"]["since"], rfc(t + time::Duration::seconds(2)));
+    assert_eq!(a["current"]["admin"], false);
+    assert_eq!(a["spans"].as_array().map(Vec::len), Some(1));
+    assert_eq!(a["spans"][0]["how"], "removed");
+    assert_eq!(a["spans"][0]["reason"], "for_cause");
+    assert_eq!(a["spans"][0]["to"], rfc(t + time::Duration::seconds(1)));
+    assert_eq!(
+        a["spans"][0]["vouched_until"],
+        rfc(t - time::Duration::seconds(10))
+    );
+    assert_eq!(a["truncated"], false);
+    assert_eq!(a["registry_commit"], head.as_str());
+    assert!(a["instance"].as_str().is_some_and(|i| !i.is_empty()));
+    assert!(a.get("mirror").is_none());
+    let (_, bob) = get(&app, "/v1/orgs/acme/members/bob/spans").await;
+    assert_eq!(bob["current"], Value::Null);
+    assert_eq!(bob["spans"][0]["reason"], "left");
+    let (_, carol) = get(&app, "/v1/orgs/acme/members/carol/spans").await;
+    assert!(carol["current"].is_object());
+    assert_eq!(carol["spans"], serde_json::json!([]));
+    // Never a member: 200 with nothing.
+    let (st, nobody) = get(&app, "/v1/orgs/acme/members/nobody/spans").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(nobody["current"], Value::Null);
+    assert_eq!(nobody["spans"], serde_json::json!([]));
+}
+
+fn pb_spans(r: &pb::MembershipSpansReply) -> Value {
+    serde_json::json!({
+        "org_user_id": r.org_user_id,
+        "org_status": r.org_status,
+        "user_id": r.user_id,
+        "current": r.current.as_ref().map(|c| serde_json::json!({
+            "since": pb_time(&c.since), "admin": c.admin,
+        })),
+        "spans": r.spans.iter().map(|s| serde_json::json!({
+            "from": pb_time(&s.from), "to": pb_time(&s.to), "how": s.how,
+            "reason": s.reason, "vouched_until": pb_time(&s.vouched_until),
+        })).collect::<Vec<_>>(),
+        "truncated": r.truncated,
+        "registry_commit": r.registry_commit,
+        "cache_max_age": r.cache_max_age_seconds,
+        "instance": r.instance,
+    })
+}
+
+/// FTR-036 R-5: the MembershipSpans rpc answers as the REST route, errors included.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn membership_spans_grpc_matches_rest() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (_ix, app, _) = spans_world(&tr, &db).await;
+    let mut client = LookupClient::new(app.clone());
+    for who in ["alice", "bob", "carol", "nobody"] {
+        let (_, mut rest) = get(&app, &format!("/v1/orgs/acme/members/{who}/spans")).await;
+        rest.as_object_mut().expect("object").remove("checked_at");
+        let grpc = client
+            .membership_spans(pb::MembershipSpansRequest {
+                org: "acme".to_owned(),
+                user_id: who.to_owned(),
+            })
+            .await
+            .expect("MembershipSpans")
+            .into_inner();
+        assert!(grpc.checked_at.is_some());
+        assert_eq!(pb_spans(&grpc), rest, "{who}");
+    }
+    let err = client
+        .membership_spans(pb::MembershipSpansRequest {
+            org: "alice".to_owned(),
+            user_id: "bob".to_owned(),
+        })
+        .await
+        .expect_err("not an organisation");
+    assert_eq!(err.code(), tonic::Code::NotFound);
+    assert_eq!(code_of(&err), "not_an_organisation");
+}
+
+/// FTR-036 R-5: an unknown identity or a person as the organisation is `404
+/// not_an_organisation`; a malformed user_id is `400 invalid_user_id`; an organisation that is
+/// no longer active still answers, with its status.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn membership_spans_unknown_org_is_not_found() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (ix, app) = acme_with(&tr, &db, &["alice"]).await;
+    for (uri, status, code) in [
+        (
+            "/v1/orgs/nobody/members/alice/spans",
+            StatusCode::NOT_FOUND,
+            "not_an_organisation",
+        ),
+        (
+            "/v1/orgs/alice/members/alice/spans",
+            StatusCode::NOT_FOUND,
+            "not_an_organisation",
+        ),
+        (
+            "/v1/orgs/a%20b/members/alice/spans",
+            StatusCode::BAD_REQUEST,
+            "invalid_user_id",
+        ),
+        (
+            "/v1/orgs/acme/members/a%20b/spans",
+            StatusCode::BAD_REQUEST,
+            "invalid_user_id",
+        ),
+    ] {
+        let (st, body) = get(&app, uri).await;
+        assert_eq!(st, status, "{uri}: {body}");
+        assert_eq!(body["code"], code, "{uri}: {body}");
+    }
+    set_status(&tr, "acme", sigillr_model::IdentityStatus::Disabled);
+    ix.apply(tr.registry().reader(), tr.registry().head())
+        .await
+        .expect("apply");
+    let (st, body) = get(&app, "/v1/orgs/acme/members/alice/spans").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["org_status"], "disabled");
+}
+
+/// FTR-036 R-5, B-044: the spans answer holds only the fields the contract names, a span only
+/// its five.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn membership_spans_answer_holds_no_other_field() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (_ix, app, _) = spans_world(&tr, &db).await;
+    let (_, a) = get(&app, "/v1/orgs/acme/members/alice/spans").await;
+    let keys = |v: &Value| {
+        let mut k: Vec<String> = v.as_object().expect("object").keys().cloned().collect();
+        k.sort_unstable();
+        k
+    };
+    assert_eq!(
+        keys(&a),
+        [
+            "cache_max_age",
+            "checked_at",
+            "current",
+            "instance",
+            "org_status",
+            "org_user_id",
+            "registry_commit",
+            "spans",
+            "truncated",
+            "user_id"
+        ]
+    );
+    assert_eq!(keys(&a["current"]), ["admin", "since"]);
+    assert_eq!(
+        keys(&a["spans"][0]),
+        ["from", "how", "reason", "to", "vouched_until"]
+    );
 }

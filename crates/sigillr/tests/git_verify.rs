@@ -843,3 +843,460 @@ fn allowed_signers_from_mirror_offline() {
     assert_eq!(strip(mi_json), strip(on_json));
     drop(rt);
 }
+
+// ---- FTR-036: `--org`, now or at a trusted time ----
+
+/// Registers `org` as an organisation at `f.t0` listing `members` (each with a member-add op).
+fn org_with(f: &GitFixture, org: &str, members: &[&str]) {
+    use sigillr_model::{Kind, Mapping, OpKind, Pseudonym};
+    use support::git_fixture::uid;
+    f.tr.registry()
+        .register(
+            sigillr_store::Register {
+                user_id: uid(org),
+                kind: Kind::Organisation,
+                pseudonym: Some(Pseudonym::from_registry(org).expect("pseudonym")),
+                tags: Vec::new(),
+                key: sigillr_testkit::keys::new_key(sigillr_testkit::keys::Alg::P256, f.t0),
+                notice_version: None,
+                binding_until: None,
+            },
+            f.t0,
+        )
+        .expect("register the organisation");
+    let ms: Vec<sigillr_model::UserId> = members.iter().map(|m| uid(m)).collect();
+    f.tr.registry()
+        .commit(&uid(org), f.t0, move |e| {
+            let mut r = e.identity().expect("org").clone();
+            r.members = ms.clone();
+            r.members.sort();
+            e.put_identity(r)?;
+            for m in &ms {
+                let mut d = Mapping::new();
+                d.insert("member", m.as_str());
+                e.push_op(OpKind::new_static("member-add"), By::User, None, d)?;
+            }
+            Ok(())
+        })
+        .expect("members");
+}
+
+/// Removes `member` from `org` at `at` with `reason` and, for cause, `effective_from`.
+fn remove_from(
+    f: &GitFixture,
+    org: &str,
+    member: &str,
+    reason: &'static str,
+    effective_from: Option<time::OffsetDateTime>,
+    at: time::OffsetDateTime,
+) {
+    use sigillr_model::{Mapping, OpKind};
+    use support::git_fixture::uid;
+    let m = uid(member);
+    f.tr.registry()
+        .commit(&uid(org), at, move |e| {
+            let mut r = e.identity().expect("org").clone();
+            r.members.retain(|x| *x != m);
+            r.admins.retain(|x| *x != m);
+            e.put_identity(r)?;
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            d.insert("reason", reason);
+            if let Some(t) = effective_from {
+                d.insert(
+                    "effective_from",
+                    sigillr_model::format::rfc3339(t).expect("rfc3339"),
+                );
+            }
+            e.push_op(OpKind::new_static("member-remove"), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("remove");
+}
+
+/// Runs openssl with `args` in `dir`; `false` when it is missing or fails.
+fn openssl(dir: &Path, args: &[&str]) -> bool {
+    std::process::Command::new("openssl")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A test TSA in `f.home()/tsa`: its root (PEM) path, or `None` without openssl.
+fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
+    let d = f.home().join("tsa");
+    std::fs::create_dir_all(&d).ok()?;
+    std::fs::write(
+        d.join("tsa.ext"),
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n",
+    )
+    .ok()?;
+    let steps: &[&[&str]] = &[
+        &[
+            "genpkey",
+            "-algorithm",
+            "EC",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-out",
+            "root.key",
+        ],
+        &[
+            "req",
+            "-x509",
+            "-new",
+            "-key",
+            "root.key",
+            "-sha256",
+            "-days",
+            "3650",
+            "-subj",
+            "/CN=test TSA root",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign",
+            "-out",
+            "root.pem",
+        ],
+        &[
+            "genpkey",
+            "-algorithm",
+            "EC",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-out",
+            "tsa.key",
+        ],
+        &[
+            "req",
+            "-new",
+            "-key",
+            "tsa.key",
+            "-subj",
+            "/CN=test TSA",
+            "-out",
+            "tsa.csr",
+        ],
+        &[
+            "x509",
+            "-req",
+            "-in",
+            "tsa.csr",
+            "-CA",
+            "root.pem",
+            "-CAkey",
+            "root.key",
+            "-CAcreateserial",
+            "-days",
+            "3650",
+            "-sha256",
+            "-extfile",
+            "tsa.ext",
+            "-out",
+            "tsa.pem",
+        ],
+    ];
+    for s in steps {
+        if !openssl(&d, s) {
+            return None;
+        }
+    }
+    let conf = format!(
+        "[ tsa ]\ndefault_tsa = c\n[ c ]\ndir = {0}\nserial = {0}/serial\ncrypto_device = builtin\n\
+         signer_cert = {0}/tsa.pem\nsigner_key = {0}/tsa.key\nsigner_digest = sha256\n\
+         default_policy = 1.2.3.4.1\ndigests = sha256\ness_cert_id_alg = sha256\n",
+        d.display()
+    );
+    std::fs::write(d.join("tsa.cnf"), conf).ok()?;
+    std::fs::write(d.join("serial"), "01\n").ok()?;
+    Some(d.join("root.pem"))
+}
+
+/// A time-stamp response over the file `data`, written beside the TSA as `name`.
+fn stamp(f: &GitFixture, data: &Path, name: &str) -> std::path::PathBuf {
+    let d = f.home().join("tsa");
+    let data = data.display().to_string();
+    assert!(openssl(
+        &d,
+        &[
+            "ts", "-query", "-data", &data, "-sha256", "-cert", "-out", "q.tsq"
+        ]
+    ));
+    assert!(openssl(
+        &d,
+        &[
+            "ts",
+            "-reply",
+            "-config",
+            "tsa.cnf",
+            "-queryfile",
+            "q.tsq",
+            "-out",
+            name
+        ]
+    ));
+    d.join(name)
+}
+
+/// The commit object `id` (`git cat-file commit`), written to a file.
+fn commit_object(f: &GitFixture, repo: &Path, id: &str) -> std::path::PathBuf {
+    let raw = f.git(repo, &["cat-file", "commit", id]).stdout;
+    let p = f.home().join(format!("{id}.commit"));
+    std::fs::write(&p, raw).unwrap();
+    p
+}
+
+/// alice signs a commit; acme lists alice (and bob is a person who is not a member).
+fn org_world() -> (GitFixture, support::git_fixture::SshKey) {
+    let mut f = GitFixture::new(now() - Duration::hours(3));
+    f.register("alice");
+    f.register("bob");
+    let k = f.keygen("k", ED);
+    f.bind("alice", &k);
+    org_with(&f, "acme", &["alice"]);
+    (f, k)
+}
+
+fn json_of(o: &std::process::Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout).expect("one JSON object")
+}
+
+/// FTR-036 R-13: with `--org` and no trusted time, a member now verifies, and the report names
+/// the organisation and that membership was judged now.
+#[test]
+fn verify_commit_org_member_now() {
+    if !tools() {
+        return;
+    }
+    let (f, k) = org_world();
+    let server = f.serve();
+    let repo = f.repo("r", "sha1");
+    f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
+    let o = verify_commit(&f, &repo, &server.url, "HEAD", &["--org", "ACME"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    for want in [
+        "org        acme\n",
+        "member     yes\n",
+        "membership judged now\n",
+        "result     verified\n",
+    ] {
+        assert!(text.contains(want), "{want:?} in\n{text}");
+    }
+    let o = verify_commit(&f, &repo, &server.url, "HEAD", &["--org", "acme", "--json"]);
+    let v = json_of(&o);
+    assert_eq!(v["membership"]["org"], "acme");
+    assert_eq!(v["membership"]["judged"], "now");
+    assert_eq!(v["membership"]["member"], true);
+    assert_eq!(v["membership"]["time"], serde_json::Value::Null);
+    // Without --org there is no membership block.
+    let o = verify_commit(&f, &repo, &server.url, "HEAD", &["--json"]);
+    assert_eq!(json_of(&o)["membership"], serde_json::Value::Null);
+}
+
+/// FTR-036 R-13: a signer who is not a member now fails with `not_a_member`.
+#[test]
+fn verify_commit_org_not_member_now_fails() {
+    if !tools() {
+        return;
+    }
+    let (f, _) = org_world();
+    let kb = f.keygen("kb", ED);
+    f.bind("bob", &kb);
+    let server = f.serve();
+    let repo = f.repo("r", "sha1");
+    f.commit(&repo, Some(&kb), now() - Duration::hours(1), "by bob");
+    let o = verify_commit(&f, &repo, &server.url, "HEAD", &["--org", "acme"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(
+        stdout(&o).contains("result     not_a_member: bob is not a member of acme now\n"),
+        "{}",
+        stdout(&o)
+    );
+}
+
+/// FTR-036 R-13: with an RFC 3161 token over the commit object, membership is judged at the
+/// token's time: alice, removed after it, was a member then.
+#[test]
+fn verify_commit_org_member_at_with_timestamp() {
+    if !tools() {
+        return;
+    }
+    let (f, k) = org_world();
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
+    let token = stamp(&f, &commit_object(&f, &repo, &c), "c.tsr");
+    remove_from(
+        &f,
+        "acme",
+        "alice",
+        "removed",
+        None,
+        now() + Duration::hours(1),
+    );
+    let server = f.serve();
+    let root = root.display().to_string();
+    let token = token.display().to_string();
+    let args = ["--org", "acme", "--timestamp", &token, "--tsa-roots", &root];
+    let o = verify_commit(&f, &repo, &server.url, &c, &args);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert!(
+        stdout(&o).contains("membership judged at "),
+        "{}",
+        stdout(&o)
+    );
+    assert!(
+        stdout(&o).contains("RFC 3161 timestamp by"),
+        "{}",
+        stdout(&o)
+    );
+    let mut json = args.to_vec();
+    json.push("--json");
+    let v = json_of(&verify_commit(&f, &repo, &server.url, &c, &json));
+    assert_eq!(v["membership"]["judged"], "trusted_time");
+    assert_eq!(v["membership"]["member"], true);
+    assert!(v["membership"]["time"]["earliest"].is_string());
+    // Judged now instead, she is not a member.
+    let o = verify_commit(&f, &repo, &server.url, &c, &["--org", "acme"]);
+    assert_eq!(o.status.code(), Some(1));
+}
+
+/// FTR-036 R-13: removed for cause with an effective time before the token's time, the
+/// organisation no longer vouches: `not_a_member`, naming the time.
+#[test]
+fn verify_commit_org_member_at_after_cause_time_fails() {
+    if !tools() {
+        return;
+    }
+    let (f, k) = org_world();
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
+    let token = stamp(&f, &commit_object(&f, &repo, &c), "c.tsr");
+    let from = now() - Duration::hours(2);
+    remove_from(
+        &f,
+        "acme",
+        "alice",
+        "for_cause",
+        Some(from),
+        now() + Duration::hours(1),
+    );
+    let server = f.serve();
+    let root = root.display().to_string();
+    let token = token.display().to_string();
+    let o = verify_commit(
+        &f,
+        &repo,
+        &server.url,
+        &c,
+        &["--org", "acme", "--timestamp", &token, "--tsa-roots", &root],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    let want = format!(
+        "result     not_a_member: acme stopped vouching for alice from {} (removed for cause)\n",
+        sigillr_model::format::rfc3339(from).unwrap()
+    );
+    assert!(stdout(&o).contains(&want), "{want:?} in\n{}", stdout(&o));
+}
+
+/// FTR-036 R-13: with `--at-commit-date` the key is judged at the commit date, but membership is
+/// judged now, never at the commit's own date, and the report says so.
+#[test]
+fn verify_commit_org_ignores_commit_date_for_membership() {
+    if !tools() {
+        return;
+    }
+    let (f, k) = org_world();
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(
+        &repo,
+        Some(&k),
+        now() - Duration::hours(2),
+        "by alice, a member then",
+    );
+    remove_from(
+        &f,
+        "acme",
+        "alice",
+        "removed",
+        None,
+        now() - Duration::hours(1),
+    );
+    let server = f.serve();
+    let o = verify_commit(
+        &f,
+        &repo,
+        &server.url,
+        &c,
+        &["--org", "acme", "--at-commit-date"],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    let text = stdout(&o);
+    assert!(text.contains("judged     at the commit date\n"), "{text}");
+    assert!(
+        text.contains(
+            "note       membership judged now: a commit's own date is never used for membership\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("result     not_a_member:"), "{text}");
+}
+
+/// FTR-036 R-13: a trusted time that does not verify fails with `bad_trusted_time` and the
+/// reason: a token over other bytes, and no TSA root configured.
+#[test]
+fn verify_commit_org_bad_trusted_time_fails_with_reason() {
+    if !tools() {
+        return;
+    }
+    let (f, k) = org_world();
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
+    let repo = f.repo("r", "sha1");
+    let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
+    let other = f.home().join("other.bin");
+    std::fs::write(&other, b"not the commit").unwrap();
+    let token = stamp(&f, &other, "other.tsr").display().to_string();
+    let server = f.serve();
+    let root = root.display().to_string();
+    let o = verify_commit(
+        &f,
+        &repo,
+        &server.url,
+        &c,
+        &["--org", "acme", "--timestamp", &token, "--tsa-roots", &root],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(
+        stdout(&o).contains(
+            "result     bad_trusted_time: the evidence names another digest than the subject's\n"
+        ),
+        "{}",
+        stdout(&o)
+    );
+    let o = verify_commit(
+        &f,
+        &repo,
+        &server.url,
+        &c,
+        &["--org", "acme", "--timestamp", &token],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stdout(&o).contains("bad_trusted_time: no TSA root is configured"),
+        "{}",
+        stdout(&o)
+    );
+}

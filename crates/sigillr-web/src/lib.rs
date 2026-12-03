@@ -228,6 +228,15 @@ pub fn cert_host_routes(state: AppState) -> Router {
             axum::routing::put(api::orgs::role),
         )
         .route(
+            "/v1/me/orgs/{org}/forge-keys/{fingerprint}",
+            axum::routing::put(api::orgs::set_forge_key),
+        )
+        .route("/o/{org}/admin/forge-keys", get(pages::orgs::forge_keys))
+        .route(
+            "/o/{org}/admin/forge-keys/{fingerprint}",
+            post(pages::orgs::forge_key_set),
+        )
+        .route(
             "/v1/me/org-codes",
             get(api::orgs::codes).post(api::orgs::issue_code),
         )

@@ -87,8 +87,14 @@ account page names it and says what happened, for 30 days (the operator's
 
 ## Being removed
 
-When an admin removes you, alone or in a batch, your account page names the organisation and
-the date, for the same 30 days. It shows nothing once the organisation lists you again, and
+An admin records why a member is removed: removed, left the organisation, identity ended, or
+removed for cause. For cause, the admin may also set the time (UTC) from which the organisation
+stops vouching for the member's work, earlier than the removal but not before the member joined.
+The reason and that time are public and stay in the registry's history. An organisation can also
+designate up to four of its SSH signing keys as forge keys, from its admin page.
+
+When an admin removes you, alone or in a batch, your account page names the organisation, the
+reason and the date, and for cause the time from which it no longer vouches, for the same 30 days. It shows nothing once the organisation lists you again, and
 nothing when you leave on your own.
 
 ![The account page with a removal notice](images/screens/account-removed-1280.png)
@@ -104,7 +110,9 @@ lookups, and comes back if the identity is active again. The page lists admins f
 member with the date they joined, and narrows the list to those who joined in the last 30 days
 or the last year. Its **Former members** section, also at `/v1/orgs/<user_id>/former-members`,
 lists each membership that ended: the user_id, when it began and ended, and whether the member
-left, was removed by an admin, or their identity ended. Nothing else about the member is shown.
+left, was removed by an admin (with the reason), or their identity ended; for cause also the
+time until which the organisation vouched. `/v1/orgs/<org>/members/<user_id>/spans` gives one
+identity's memberships, from a mirror too. Nothing else about the member is shown.
 
 An organisation can authorise members to sign on its behalf: see [Delegation](delegation.md).
 An organisation can also prove that it controls a domain: see [Verify an organisation](verify-an-organisation.md).

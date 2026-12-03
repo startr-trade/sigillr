@@ -104,3 +104,82 @@ fn client_delegation_tree_stays_small() {
         tree.len()
     );
 }
+
+/// FTR-036 R-16: the `trusted-time` feature leaves the default tree unchanged: its dependencies
+/// are optional and named only by that feature, no default feature turns it on, and the default
+/// tree holds neither `x509-tsp` nor `cms`.
+#[test]
+fn client_default_features_unchanged() {
+    let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .current_dir(repo_root())
+        .output()
+        .expect("cannot run cargo metadata");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("metadata JSON");
+    let client = v["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .find(|p| p["name"] == "sigillr-client")
+        .expect("sigillr-client is a workspace member");
+    let features = client["features"].as_object().expect("features");
+    let default: Vec<&str> = features
+        .get("default")
+        .and_then(|d| d.as_array())
+        .map(|d| d.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        !default.contains(&"trusted-time"),
+        "the default features turn on trusted-time: {default:?}"
+    );
+    let tt: Vec<&str> = features["trusted-time"]
+        .as_array()
+        .expect("the trusted-time feature")
+        .iter()
+        .filter_map(|x| x.as_str())
+        .collect();
+    for dep in [
+        "x509-tsp",
+        "cms",
+        "rustls-webpki",
+        "x509-cert",
+        "der",
+        "sha2",
+    ] {
+        let d = client["dependencies"]
+            .as_array()
+            .expect("dependencies")
+            .iter()
+            .find(|d| d["name"] == dep && d["kind"].is_null())
+            .unwrap_or_else(|| panic!("sigillr-client depends on {dep}"));
+        assert_eq!(d["optional"], true, "{dep} is optional");
+        assert!(
+            tt.contains(&format!("dep:{dep}").as_str()),
+            "trusted-time names {dep}"
+        );
+        for (name, list) in features {
+            if name != "trusted-time" {
+                assert!(
+                    !list
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|x| x == &format!("dep:{dep}")),
+                    "the feature {name} also turns on {dep}"
+                );
+            }
+        }
+    }
+    let tree = normal_tree(&[]);
+    for name in ["x509-tsp", "cms", "cmpv2", "crmf"] {
+        assert!(
+            !tree.iter().any(|t| t == name),
+            "the default tree holds {name}"
+        );
+    }
+}

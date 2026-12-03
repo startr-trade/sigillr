@@ -85,7 +85,7 @@ use time::OffsetDateTime;
 
 mod envelope;
 mod error;
-mod sig;
+pub(crate) mod sig;
 mod statement;
 mod verify;
 
@@ -101,7 +101,8 @@ pub const DEFAULT_MAX_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Namespaces a work signature may never be made in: a statement, a registry operation and a
 /// binding challenge can never pass as work.
-pub(crate) const RESERVED_NAMESPACES: [&str; 3] = [NAMESPACE, "sigillr-op", "sigillr"];
+pub(crate) const RESERVED_NAMESPACES: [&str; 4] =
+    [NAMESPACE, "sigillr-op", "sigillr", "sigillr-forge-time"];
 
 /// The verifier's choices for a delegation check.
 #[non_exhaustive]

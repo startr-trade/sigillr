@@ -42,8 +42,35 @@ pub(crate) struct FormerLine {
     pub(crate) href: String,
     pub(crate) from: String,
     pub(crate) to: String,
-    /// "left", "removed by an admin" or "identity ended".
+    /// "left", "removed by an admin", "removed: identity ended", "removed for cause" or
+    /// "identity ended" ([`how_reason_text`]).
     pub(crate) how: &'static str,
+    /// For cause only: the UTC date and time from which the organisation no longer vouched
+    /// (FTR-036).
+    pub(crate) vouched_until: Option<String>,
+}
+
+/// The words a page shows for how and why a membership ended (FTR-036): an admin's removal
+/// shows its reason.
+pub(crate) fn how_reason_text(how: &str, reason: &str) -> &'static str {
+    match (how, reason) {
+        ("removed", "left") | ("left", _) => "left",
+        ("removed", "ended") => "removed: identity ended",
+        ("removed", "for_cause") => "removed for cause",
+        ("removed", _) => "removed by an admin",
+        _ => "identity ended",
+    }
+}
+
+/// The `Vouched until (UTC)` cell of a former member: the time, for cause only.
+fn vouched_cell(reason: &str, t: OffsetDateTime) -> Option<String> {
+    (reason == "for_cause").then(|| {
+        t.to_offset(time::UtcOffset::UTC)
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second]"
+            ))
+            .unwrap_or_default()
+    })
 }
 
 /// The words a page shows for how a membership ended.
@@ -76,6 +103,9 @@ pub(crate) struct OrgPage {
     pub(crate) former: Vec<FormerLine>,
     /// The next page of former members, keeping the member list's page.
     pub(crate) former_next: Option<String>,
+    /// Whether a former member of this page was removed for cause (the `Vouched until (UTC)`
+    /// column shows then, FTR-036).
+    pub(crate) former_cause: bool,
     pub(crate) former_json: String,
     /// The joined filter in force: `30d`, `1y` or none (FTR-034).
     pub(crate) joined: Option<String>,
@@ -126,6 +156,7 @@ impl OrgPage {
             json: format!("/v1/orgs/{org}/members"),
             former: Vec::new(),
             former_next: None,
+            former_cause: false,
             former_json: format!("/v1/orgs/{org}/former-members"),
             joined: None,
             timeline: None,
@@ -187,9 +218,11 @@ impl OrgPage {
                 user_id: f.user_id.clone(),
                 from: day(f.from),
                 to: day(f.to),
-                how: how_text(&f.how),
+                how: how_reason_text(&f.how, &f.reason),
+                vouched_until: vouched_cell(&f.reason, f.vouched_until),
             })
             .collect();
+        self.former_cause = self.former.iter().any(|f| f.vouched_until.is_some());
         self.former_next = fp.next.as_ref().map(|n| match after {
             Some(a) => format!("/o/{org}?after={a}&former_after={n}"),
             None => format!("/o/{org}?former_after={n}"),
@@ -447,6 +480,8 @@ pub(crate) struct FormerMonthPage {
     pub(crate) up: String,
     pub(crate) filters: Vec<FilterLink>,
     pub(crate) rows: Vec<FormerLine>,
+    /// Whether a row was removed for cause (FTR-036).
+    pub(crate) cause: bool,
     pub(crate) next: Option<String>,
     pub(crate) commit: String,
 }
@@ -459,7 +494,8 @@ fn former_lines(p: &sigillr_account::index::FormerMembersPage) -> Vec<FormerLine
             user_id: f.user_id.as_str().to_owned(),
             from: day(f.from),
             to: day(f.to),
-            how: how_text(f.how.as_str()),
+            how: how_reason_text(f.how.as_str(), f.reason.as_str()),
+            vouched_until: vouched_cell(f.reason.as_str(), f.vouched_until),
         })
         .collect()
 }
@@ -630,11 +666,13 @@ pub(crate) async fn former_month(
     let base = format!("/o/{org}/former/{year}/{month:02}");
     let qs = filter_qs(&f);
     let commit = page.commit.to_string();
+    let rows = former_lines(&page);
     let p = FormerMonthPage {
         nav: Nav::of(&s),
         filters: filter_links(&base, &f),
         up: with_qs(&format!("/o/{org}/former/{year}"), &qs),
-        rows: former_lines(&page),
+        cause: rows.iter().any(|r| r.vouched_until.is_some()),
+        rows,
         next: page
             .next
             .as_ref()
@@ -877,18 +915,24 @@ mod tests {
                     from: datetime!(2026-01-02 10:00 UTC),
                     to: datetime!(2026-03-04 10:00 UTC),
                     how: "removed".to_owned(),
+                    reason: "removed".to_owned(),
+                    vouched_until: datetime!(2026-03-04 10:00 UTC),
                 },
                 sigillr_api::answer::FormerMember {
                     user_id: "carol".to_owned(),
                     from: datetime!(2026-01-03 10:00 UTC),
                     to: datetime!(2026-03-01 10:00 UTC),
                     how: "ended".to_owned(),
+                    reason: "ended".to_owned(),
+                    vouched_until: datetime!(2026-03-01 10:00 UTC),
                 },
                 sigillr_api::answer::FormerMember {
                     user_id: "alice".to_owned(),
                     from: datetime!(2026-01-01 10:00 UTC),
                     to: datetime!(2026-02-01 10:00 UTC),
                     how: "left".to_owned(),
+                    reason: "left".to_owned(),
+                    vouched_until: datetime!(2026-02-01 10:00 UTC),
                 },
             ],
             next: Some("123:alice:4".to_owned()),
@@ -923,6 +967,63 @@ mod tests {
             .unwrap();
         assert!(html.contains("No former members."), "{html}");
         assert!(!html.contains("data-former-next"), "{html}");
+    }
+
+    /// FTR-036 R-1: the public former members show the reason of each removal, and a `Vouched
+    /// until (UTC)` column only when one was for cause.
+    #[test]
+    fn public_former_members_show_reason() {
+        let members = MembersPage {
+            members: vec![],
+            next: None,
+            registry_commit: "0123456789abcdef".to_owned(),
+        };
+        let row = |u: &str, how: &str, reason: &str, until| sigillr_api::answer::FormerMember {
+            user_id: u.to_owned(),
+            from: datetime!(2026-01-01 10:00 UTC),
+            to: datetime!(2026-03-04 10:00 UTC),
+            how: how.to_owned(),
+            reason: reason.to_owned(),
+            vouched_until: until,
+        };
+        let to = datetime!(2026-03-04 10:00 UTC);
+        let page = |rows| FormerMembersPage {
+            former_members: rows,
+            next: None,
+            registry_commit: "0123456789abcdef".to_owned(),
+        };
+        let without = page(vec![
+            row("anna", "removed", "removed", to),
+            row("bea", "removed", "left", to),
+            row("cy", "removed", "ended", to),
+            row("dan", "ended", "ended", to),
+            row("eve", "left", "left", to),
+        ]);
+        let html = OrgPage::of(nav(), "acme", "Acme".to_owned(), &members, true)
+            .with_former(&without, None)
+            .render()
+            .unwrap();
+        assert!(html.contains("removed by an admin"), "{html}");
+        assert!(html.contains("removed: identity ended"), "{html}");
+        assert!(html.contains(">identity ended<"), "{html}");
+        assert_eq!(html.matches(">left<").count(), 2, "{html}");
+        assert!(!html.contains("Vouched until"), "{html}");
+        let with = page(vec![
+            row("anna", "removed", "removed", to),
+            row(
+                "fay",
+                "removed",
+                "for_cause",
+                datetime!(2026-02-20 00:00 UTC),
+            ),
+        ]);
+        let html = OrgPage::of(nav(), "acme", "Acme".to_owned(), &members, true)
+            .with_former(&with, None)
+            .render()
+            .unwrap();
+        assert!(html.contains("removed for cause"), "{html}");
+        assert!(html.contains("Vouched until (UTC)"), "{html}");
+        assert!(html.contains("2026-02-20 00:00:00"), "{html}");
     }
 
     /// FEAT-046 R-2: the organisation page lists its members with the admin mark, links each to

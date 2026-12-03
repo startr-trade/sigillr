@@ -2,7 +2,7 @@
 name = "sigillr-client"
 description = "Look up keys and user_ids in a Sigillr identity registry, online or from a mirror, with a bounded cache"
 # Its own version line, bumped only when its API or behaviour changes (FTR-004 Decisions).
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -22,9 +22,20 @@ testing = []
 # FTR-028: `delegation::*` and `Client::verify_delegation`, the check of a signed delegation
 # statement. Off by default: the default tree is unchanged (ADR-0039).
 delegation = ["dep:ssh-key", "dep:base64ct"]
+# FTR-036: `TrustedTime` from an RFC 3161 token, a Sigstore bundle or a forge statement, and
+# `Client::member_at`. Off by default: the default tree is unchanged (ADR-0039).
+trusted-time = [
+  "delegation",
+  "dep:x509-tsp",
+  "dep:cms",
+  "dep:x509-cert",
+  "dep:der",
+  "dep:rustls-webpki",
+  "dep:sha2",
+]
 
 [package.metadata.docs.rs]
-features = ["testing", "delegation"]
+features = ["testing", "delegation", "trusted-time"]
 
 [dependencies]
 serde = { workspace = true }
@@ -40,6 +51,12 @@ rustls-native-certs = { workspace = true }
 rustls-pki-types = { workspace = true }
 ssh-key = { workspace = true, optional = true, features = ["p256", "p384", "p521", "rsa"] }
 base64ct = { workspace = true, optional = true }
+x509-tsp = { workspace = true, optional = true }
+cms = { workspace = true, optional = true }
+x509-cert = { workspace = true, optional = true }
+der = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own tests use the fakes it exports.
@@ -67,3 +84,8 @@ harness = false
 name = "delegation"
 harness = false
 required-features = ["delegation"]
+
+[[bench]]
+name = "trusted_time"
+harness = false
+required-features = ["trusted-time", "testing"]

@@ -70,6 +70,10 @@ cosign verify-blob --bundle artifact.sigstore.json --use-signed-timestamps \
 The signing step opens a browser for the login. Verification checks the signature, the log entry
 and the identity; it does not ask Sigillr anything.
 
+A bundle over a git commit object also gives a trusted time for membership: `sigillr
+verify-commit --org <org> --sigstore-bundle <file>`, with your Rekor key or TSA root (see
+[Verifying git commits](verifying-git-commits.md#membership-of-an-organisation)).
+
 ## Resolve a certificate
 
 `POST /v1/sigstore/resolve` takes the signing certificate and answers the identity it names:

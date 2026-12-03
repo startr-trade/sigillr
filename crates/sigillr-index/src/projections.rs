@@ -41,6 +41,7 @@ pub(crate) async fn insert(
     disable::insert(tx, dirs).await?;
     memberships::insert(tx, dirs).await?;
     memberships::insert_history(tx, dirs).await?;
+    memberships::insert_forge_keys(tx, dirs).await?;
     directory::insert(tx, dirs).await?;
     parked::insert(tx, parked).await?;
     memberships::insert_parked(tx, parked_members).await?;

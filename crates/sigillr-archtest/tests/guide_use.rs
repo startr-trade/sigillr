@@ -239,3 +239,162 @@ fn use_page_has_no_email_address_and_its_figures_match_their_sources() {
         );
     }
 }
+
+// ---- FTR-036: membership at a trusted time ----
+
+/// FTR-036 R-14: the verifier's guide names the three membership questions, the three trusted
+/// time sources with how to produce each for a commit, the reasons and the effective time of a
+/// removal, and the verify-commit options.
+#[test]
+fn guide_names_three_membership_questions() {
+    let page = read("docs/guide/verifying-git-commits.md");
+    let text = prose(&page);
+    for want in [
+        "**Member now**",
+        "**Member at a trusted time**",
+        "**Authorised by delegation**",
+        "never from the commit's own date",
+        "RFC 3161",
+        "Sigstore",
+        "forge",
+        "for cause",
+        "no TSA root or log key is built in",
+        "TSA certificate\nrevocation is not checked",
+    ] {
+        assert!(
+            text.contains(want),
+            "verifying-git-commits.md says `{want}`"
+        );
+    }
+    for produce in [
+        "git cat-file commit HEAD > commit.bin",
+        "openssl ts -query -data commit.bin",
+        "cosign sign-blob --bundle",
+        "ssh-keygen -Y sign -n sigillr-forge-time",
+    ] {
+        assert!(page.contains(produce), "the page shows `{produce}`");
+    }
+    let orgs = prose(&read("docs/guide/organisations.md"));
+    for reason in [
+        "removed, left the organisation, identity ended, or\nremoved for cause",
+        "stops vouching",
+    ] {
+        assert!(orgs.contains(reason), "organisations.md says `{reason}`");
+    }
+    let client = read("docs/guide/client-library.md");
+    for item in ["member_now", "member_at", "TrustedTime", "trusted-time"] {
+        assert!(client.contains(item), "client-library.md names `{item}`");
+    }
+}
+
+/// The long options `sigillr verify-commit` takes, read from its argument structs.
+fn verify_commit_options() -> Vec<String> {
+    let mut out = Vec::new();
+    for file in [
+        "crates/sigillr/src/cmd/verify_commit.rs",
+        "crates/sigillr/src/registry_client.rs",
+    ] {
+        let src = read(file);
+        let mut pending = false;
+        for line in src.lines().map(str::trim) {
+            if line.starts_with("#[arg(long") {
+                pending = true;
+            } else if pending && line.starts_with("pub ") {
+                let name = line[4..].split(':').next().unwrap_or_default().trim();
+                out.push(format!("--{}", name.replace('_', "-")));
+                pending = false;
+            }
+        }
+    }
+    out
+}
+
+/// The problems of one `sigillr verify-commit` line against `options` and the option rules.
+fn verify_commit_line_problems(line: &str, options: &[String]) -> Vec<String> {
+    let flags: Vec<&str> = line
+        .split_whitespace()
+        .filter(|t| t.starts_with("--"))
+        .map(|t| t.split('=').next().unwrap_or(t))
+        .collect();
+    let mut out: Vec<String> = flags
+        .iter()
+        .filter(|f| !options.iter().any(|o| o == *f))
+        .map(|f| format!("unknown option {f}"))
+        .collect();
+    let has = |f: &str| flags.contains(&f);
+    let times = ["--timestamp", "--sigstore-bundle", "--forge-attestation"];
+    let n = times.iter().filter(|t| has(t)).count();
+    if n > 0 && !has("--org") {
+        out.push("a trusted time without --org".into());
+    }
+    if n > 1 {
+        out.push("more than one trusted time".into());
+    }
+    if has("--forge-attestation") != has("--forge-signature") {
+        out.push("--forge-attestation and --forge-signature go together".into());
+    }
+    out
+}
+
+/// FTR-036 R-14: every `sigillr verify-commit` example in the guide uses only options the
+/// command has, and the trusted-time options as the command requires them.
+#[test]
+fn guide_verify_commit_org_examples_parse() {
+    let options = verify_commit_options();
+    for o in [
+        "--org",
+        "--timestamp",
+        "--sigstore-bundle",
+        "--forge-attestation",
+        "--forge-signature",
+        "--tsa-roots",
+        "--rekor-key",
+        "--at-commit-date",
+        "--json",
+        "--mirror",
+    ] {
+        assert!(options.iter().any(|x| x == o), "verify-commit has {o}");
+    }
+    // The fault, once: an unknown option and a time without --org.
+    assert_eq!(
+        verify_commit_line_problems(
+            "sigillr verify-commit HEAD --timestamp t.tsr --nope",
+            &options
+        )
+        .len(),
+        2
+    );
+    let mut checked = 0;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
+    for entry in std::fs::read_dir(&dir).expect("docs/guide") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("page");
+        let mut in_fence = false;
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+                continue;
+            }
+            let Some(at) = line.find("sigillr verify-commit") else {
+                continue;
+            };
+            if !in_fence {
+                continue;
+            }
+            let problems = verify_commit_line_problems(&line[at..], &options);
+            assert!(
+                problems.is_empty(),
+                "{}: `{line}`: {problems:?}",
+                path.display()
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 5,
+        "the guide shows verify-commit examples ({checked})"
+    );
+}

@@ -497,6 +497,11 @@ pub struct KeyLookup {
     /// organisation user_id (FEAT-046); empty when there are none.
     #[serde(default)]
     pub memberships: Vec<Membership>,
+    /// Whether the organisation that owns the key designates it for its forge (FTR-036): its
+    /// SSH signatures in the namespace `sigillr-forge-time` attest when the forge recorded a
+    /// push. False when absent.
+    #[serde(default)]
+    pub forge_attestation: bool,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -598,6 +603,13 @@ pub struct FormerMember {
     pub to: OffsetDateTime,
     /// `left`, `removed` (by an admin) or `ended` (the member's own identity ended).
     pub how: String,
+    /// Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`. A removal recorded
+    /// before reasons existed reads `removed`.
+    pub reason: String,
+    /// Until when the organisation vouched for the member (FTR-036): for cause, the effective
+    /// time the admin set (possibly before `to`); otherwise `to`. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub vouched_until: OffsetDateTime,
 }
 
 impl From<&sigillr_index::FormerMember> for FormerMember {
@@ -607,7 +619,120 @@ impl From<&sigillr_index::FormerMember> for FormerMember {
             from: f.from,
             to: f.to,
             how: f.how.as_str().to_owned(),
+            reason: f.reason.as_str().to_owned(),
+            vouched_until: f.vouched_until,
         }
+    }
+}
+
+/// One ended membership of one identity in one organisation (FTR-036).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembershipSpan {
+    /// When the membership began. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    /// When it ended. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// `left`, `removed` (by an admin) or `ended` (the member's own identity ended).
+    pub how: String,
+    /// Why it ended: `left`, `removed`, `ended` or `for_cause`.
+    pub reason: String,
+    /// Until when the organisation vouched for the member: for cause, the effective time;
+    /// otherwise `to`. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub vouched_until: OffsetDateTime,
+}
+
+impl From<&sigillr_index::FormerMember> for MembershipSpan {
+    fn from(f: &sigillr_index::FormerMember) -> MembershipSpan {
+        MembershipSpan {
+            from: f.from,
+            to: f.to,
+            how: f.how.as_str().to_owned(),
+            reason: f.reason.as_str().to_owned(),
+            vouched_until: f.vouched_until,
+        }
+    }
+}
+
+/// The current membership of an identity in an organisation (FTR-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CurrentMembership {
+    /// When it began. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the admin role.
+    pub admin: bool,
+}
+
+/// The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036): one identity's
+/// membership of one organisation over time, from which a verifier judges whether it was a
+/// member at a trusted time. Only user_ids, fixed words and UTC times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembershipSpansAnswer {
+    /// The organisation's user_id.
+    pub org_user_id: String,
+    /// The organisation's status now.
+    pub org_status: IdentityStatus,
+    /// The identity asked about.
+    pub user_id: String,
+    /// The current membership, or null when the identity is not listed now.
+    #[schema(required = true)]
+    pub current: Option<CurrentMembership>,
+    /// The ended memberships, newest end first, at most 1,000.
+    pub spans: Vec<MembershipSpan>,
+    /// True when older ended memberships exist than `spans` holds.
+    pub truncated: bool,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+    /// When the answer was computed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+    /// How many seconds the answer may be cached.
+    pub cache_max_age: u32,
+    /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
+    pub instance: String,
+    /// Present only when a mirror answered (FTR-002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<MirrorFreshness>,
+}
+
+impl MembershipSpansAnswer {
+    /// The wire answer for `sp`, checked at `now`, cacheable for `cache_max_age` seconds, from
+    /// the instance `instance`.
+    pub fn from_spans(
+        sp: &sigillr_index::MembershipSpans,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> MembershipSpansAnswer {
+        MembershipSpansAnswer {
+            org_user_id: sp.org.as_str().to_owned(),
+            org_status: identity_status(sp.org_status),
+            user_id: sp.member.as_str().to_owned(),
+            current: sp.current.map(|c| CurrentMembership {
+                since: c.since,
+                admin: c.admin,
+            }),
+            spans: sp.ended.iter().map(MembershipSpan::from).collect(),
+            truncated: sp.truncated,
+            registry_commit: sp.commit.to_string(),
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+        }
+    }
+}
+
+/// The wire status of a registry status.
+fn identity_status(s: ModelIdentityStatus) -> IdentityStatus {
+    match s {
+        ModelIdentityStatus::Active => IdentityStatus::Active,
+        ModelIdentityStatus::Disabling => IdentityStatus::Disabling,
+        ModelIdentityStatus::Disabled => IdentityStatus::Disabled,
+        ModelIdentityStatus::Retired => IdentityStatus::Retired,
     }
 }
 
@@ -1152,6 +1277,7 @@ impl KeyLookup {
             instance: instance.to_owned(),
             mirror: None,
             memberships: Vec::new(),
+            forge_attestation: a.forge_attestation,
         }
     }
 }
@@ -1214,6 +1340,7 @@ impl KeyLookup {
             instance: instance.to_owned(),
             mirror: None,
             memberships: Vec::new(),
+            forge_attestation: false,
         }
     }
 

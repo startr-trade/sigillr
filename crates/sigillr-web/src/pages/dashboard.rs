@@ -4,6 +4,7 @@
 
 use sigillr_account::binding::{Due, IdentityLife, KeyLife, texts};
 use sigillr_account::index::{EndedOrg, OrgEnd};
+use sigillr_model::RemovalReason;
 use sigillr_model::{EffectiveKeyStatus, Fingerprint, KeyRecord, KeyUsage};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
@@ -376,15 +377,37 @@ fn org_notices_shown<'a>(i: &'a DashboardInputs<'_>) -> Vec<&'a EndedOrg> {
         .collect()
 }
 
-/// One line of the organisations tile (UTC dates).
+/// `2026-11-20 08:30:00`, in UTC.
+fn day_time(t: OffsetDateTime) -> String {
+    t.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second]"
+        ))
+        .unwrap_or_default()
+}
+
+/// One notice of the organisations tile, its dates UTC and labelled. A removal names its reason
+/// and, for cause, the time from which the organisation no longer vouches (FTR-036).
 fn org_notice_line(e: &EndedOrg) -> String {
     let on = day(e.ended_at);
+    let org = &e.org_name;
     match e.state {
-        OrgEnd::Removed => format!("{} removed you on {on}", e.org_name),
-        OrgEnd::Disabling => format!("{} started its disabling window on {on}", e.org_name),
-        OrgEnd::Parked => format!("{} was parked on {on}", e.org_name),
-        OrgEnd::Retired => format!("{} was retired on {on}", e.org_name),
-        OrgEnd::Disabled => format!("{} was disabled on {on}", e.org_name),
+        OrgEnd::Removed => match e.reason.unwrap_or(RemovalReason::Removed) {
+            RemovalReason::Removed => format!("{org} removed you on {on} (UTC)."),
+            RemovalReason::Left => format!("{org} recorded that you left on {on} (UTC)."),
+            RemovalReason::Ended => {
+                format!("{org} removed you on {on} (UTC) because your identity ended.")
+            }
+            RemovalReason::ForCause => format!(
+                "{org} removed you for cause on {on} (UTC). From {} UTC it no longer vouches \
+                 for work you signed as its member. This is public.",
+                day_time(e.vouched_until.unwrap_or(e.ended_at))
+            ),
+        },
+        OrgEnd::Disabling => format!("{org} started its disabling window on {on} (UTC)."),
+        OrgEnd::Parked => format!("{org} was parked on {on} (UTC)."),
+        OrgEnd::Retired => format!("{org} was retired on {on} (UTC)."),
+        OrgEnd::Disabled => format!("{org} was disabled on {on} (UTC)."),
     }
 }
 
@@ -412,7 +435,7 @@ fn organisations(i: &DashboardInputs<'_>) -> Option<Tile> {
         value,
         detail: shown
             .iter()
-            .map(|e| format!("{} (UTC).", org_notice_line(e)))
+            .map(|e| org_notice_line(e))
             .collect::<Vec<_>>()
             .join(" "),
         action: Some(Action::Link {
@@ -518,6 +541,73 @@ mod tests {
             org_name: name.to_owned(),
             state,
             ended_at: NOW - Duration::days(days_ago),
+            reason: (state == OrgEnd::Removed).then_some(RemovalReason::Removed),
+            vouched_until: None,
+        }
+    }
+
+    fn removal(name: &str, reason: RemovalReason, vouched_until: OffsetDateTime) -> EndedOrg {
+        EndedOrg {
+            reason: Some(reason),
+            vouched_until: Some(vouched_until),
+            ..ended(name, OrgEnd::Removed, 10)
+        }
+    }
+
+    /// FTR-036 R-4: a removal for cause names the reason, the UTC date and the UTC time from
+    /// which the organisation no longer vouches.
+    #[test]
+    fn removal_notice_names_cause_and_effective_time() {
+        let notices = [removal(
+            "acme",
+            RemovalReason::ForCause,
+            NOW - Duration::days(14) + Duration::hours(3),
+        )];
+        let i = DashboardInputs {
+            org_notices: &notices,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        let t = tile(&tiles, "organisations");
+        let on = day(NOW - Duration::days(10));
+        let from = day_time(NOW - Duration::days(14) + Duration::hours(3));
+        assert_eq!(
+            t.detail,
+            format!(
+                "acme removed you for cause on {on} (UTC). From {from} UTC it no longer vouches \
+                 for work you signed as its member. This is public."
+            )
+        );
+    }
+
+    /// FTR-036 R-4: any other reason names the reason and the UTC date, and no time.
+    #[test]
+    fn removal_notice_names_reason_without_time_otherwise() {
+        let at = NOW - Duration::days(10);
+        let on = day(at);
+        for (reason, want) in [
+            (
+                RemovalReason::Removed,
+                format!("acme removed you on {on} (UTC)."),
+            ),
+            (
+                RemovalReason::Left,
+                format!("acme recorded that you left on {on} (UTC)."),
+            ),
+            (
+                RemovalReason::Ended,
+                format!("acme removed you on {on} (UTC) because your identity ended."),
+            ),
+        ] {
+            let notices = [removal("acme", reason, at)];
+            let i = DashboardInputs {
+                org_notices: &notices,
+                ..inputs(&[])
+            };
+            let tiles = build(&i);
+            let t = tile(&tiles, "organisations");
+            assert_eq!(t.detail, want, "{reason}");
+            assert!(!t.detail.contains("vouches"));
         }
     }
 

@@ -242,7 +242,8 @@ mod lifecycle {
         OrgEnd, RoleCursor, Scope,
     };
     use sigillr_model::{
-        By, IdentityStatus, Kind, Mapping, OpKind, OpSeq, ParkedRecord, Pseudonym, UserId, Value,
+        By, IdentityStatus, Kind, Mapping, OpKind, OpSeq, ParkedRecord, Pseudonym, RemovalReason,
+        UserId, Value,
     };
     use sigillr_store::Registry;
     use sigillr_testkit::TempRegistry;
@@ -395,6 +396,30 @@ mod lifecycle {
             self.op_on(org, at, "member-remove-batch", d, move |r| {
                 r.members.retain(|x| !ms.contains(x));
                 r.admins.retain(|x| !ms.contains(x));
+            })
+            .await;
+        }
+
+        /// A removal of `m` with `reason` and, when given, `effective_from`.
+        async fn remove_with(
+            &self,
+            org: &UserId,
+            m: &UserId,
+            reason: &str,
+            effective_from: Option<OffsetDateTime>,
+            at: OffsetDateTime,
+        ) {
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            d.insert("reason", reason);
+            if let Some(t) = effective_from {
+                let t = sigillr_model::format::rfc3339(t).expect("rfc3339");
+                d.insert("effective_from", t.as_str());
+            }
+            let m = m.clone();
+            self.op_on(org, at, "member-remove", d, move |r| {
+                r.members.retain(|x| *x != m);
+                r.admins.retain(|x| *x != m);
             })
             .await;
         }
@@ -592,18 +617,24 @@ mod lifecycle {
                     org_name: "org-c".into(),
                     state: OrgEnd::Parked,
                     ended_at: day(2026, 3, 3),
+                    reason: None,
+                    vouched_until: None,
                 },
                 EndedOrg {
                     org_user_id: orgs[1].clone(),
                     org_name: "Org org-b".into(),
                     state: OrgEnd::Retired,
                     ended_at: day(2026, 3, 2),
+                    reason: None,
+                    vouched_until: None,
                 },
                 EndedOrg {
                     org_user_id: orgs[0].clone(),
                     org_name: "Org org-a".into(),
                     state: OrgEnd::Disabled,
                     ended_at: day(2026, 3, 1),
+                    reason: None,
+                    vouched_until: None,
                 },
             ]
         );
@@ -737,6 +768,187 @@ mod lifecycle {
             w.ix.person_timeline(&ms[1]).await.expect("t"),
         );
         assert_eq!(before, after);
+    }
+
+    /// FTR-036 R-3: a member whose identity ended reads reason `ended`, vouched for until the end;
+    /// an admin's removal with reason `ended` keeps `how` removed and reads reason `ended`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn ended_member_span_reads_reason_ended() {
+        let (w, org, ms) = five().await;
+        w.set_status(&ms[3], IdentityStatus::Retired, day(2026, 3, 2))
+            .await;
+        w.remove_with(&org, &ms[0], "ended", None, day(2026, 3, 5))
+            .await;
+        let p = w.ix.former_members(&org, None, 50).await.expect("former");
+        let got: Vec<_> = p
+            .former
+            .iter()
+            .map(|f| {
+                (
+                    f.user_id.as_str().to_owned(),
+                    f.how,
+                    f.reason,
+                    f.vouched_until == f.to,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "alice".into(),
+                    EndedHow::Removed,
+                    RemovalReason::Ended,
+                    true
+                ),
+                ("dave".into(), EndedHow::Ended, RemovalReason::Ended, true),
+            ]
+        );
+        let spans =
+            w.ix.membership_spans(&org, &ms[3])
+                .await
+                .expect("spans")
+                .expect("an organisation");
+        assert_eq!(spans.current, None);
+        assert_eq!(spans.ended.len(), 1);
+        assert_eq!(spans.ended[0].reason, RemovalReason::Ended);
+        assert_eq!(spans.ended[0].to, day(2026, 3, 2));
+        assert_eq!(spans.ended[0].vouched_until, day(2026, 3, 2));
+        assert_eq!(spans.org_status, IdentityStatus::Active);
+        assert_eq!(spans.commit, w.reg().head());
+        // A current member answers its current span only; a stranger answers nothing; a person
+        // is not an organisation.
+        let bob =
+            w.ix.membership_spans(&org, &ms[1])
+                .await
+                .expect("spans")
+                .expect("an organisation");
+        assert_eq!(bob.current.map(|c| c.since), Some(day(2026, 1, 2)));
+        assert!(bob.ended.is_empty() && !bob.truncated);
+        let nobody = UserId::from_registry("nobody").expect("user_id");
+        let none =
+            w.ix.membership_spans(&org, &nobody)
+                .await
+                .expect("spans")
+                .expect("an organisation");
+        assert!(none.current.is_none() && none.ended.is_empty());
+        assert_eq!(
+            w.ix.membership_spans(&ms[1], &ms[2]).await.expect("person"),
+            None
+        );
+        assert_eq!(
+            w.ix.membership_spans(&nobody, &ms[2])
+                .await
+                .expect("unknown"),
+            None
+        );
+    }
+
+    /// FTR-036 R-3: the reasons, vouched-until times, the notice rows and the forge-key column
+    /// rebuild identically from the registry.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn membership_time_projection_rebuilds_identically() {
+        let (w, org, ms) = five().await;
+        let cause = day(2026, 1, 20);
+        w.remove_with(&org, &ms[0], "for_cause", Some(cause), day(2026, 2, 1))
+            .await;
+        w.end(&org, &ms[1], "member-leave", day(2026, 2, 2)).await;
+        w.add(&org, &ms[0], day(2026, 2, 5)).await;
+        w.remove_with(&org, &ms[0], "left", None, day(2026, 2, 9))
+            .await;
+        let mut d = Mapping::new();
+        d.insert(
+            "members",
+            Value::Seq(vec![
+                Value::from(ms[2].as_str()),
+                Value::from(ms[4].as_str()),
+            ]),
+        );
+        d.insert("count", 2_u64);
+        d.insert("reason", "for_cause");
+        d.insert("effective_from", "2026-02-10T00:00:00Z");
+        let gone = [ms[2].clone(), ms[4].clone()];
+        w.op_on(&org, day(2026, 2, 11), "member-remove-batch", d, move |r| {
+            r.members.retain(|x| !gone.contains(x));
+        })
+        .await;
+        w.set_status(&ms[3], IdentityStatus::Retired, day(2026, 3, 2))
+            .await;
+        // A forge key, designated by op.
+        let blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20forge-key-rebuild-blob-32-bytes";
+        let fp = sigillr_model::Fingerprint::of_ssh_blob(blob);
+        let t = day(2026, 3, 3);
+        w.reg()
+            .commit(&org, t, move |e| {
+                let seq = e.push_op(OpKind::BIND, By::User, Some(fp), Mapping::new())?;
+                e.put_key(sigillr_model::KeyRecord {
+                    fingerprint: fp,
+                    key_type: sigillr_model::KeyType::Ssh,
+                    usage: sigillr_model::KeyUsage::Signing,
+                    algorithm: "ssh-ed25519".into(),
+                    public_key: "ssh-ed25519 AAAA".into(),
+                    not_before: t,
+                    not_after: None,
+                    issuer: sigillr_model::Issuer::SelfSigned,
+                    status: sigillr_model::KeyStatus::Active,
+                    bound: sigillr_model::Bound { at: t, op: seq },
+                    binding_until: None,
+                    revoked: None,
+                    subkeys: Vec::new(),
+                })?;
+                let mut d = Mapping::new();
+                d.insert("forge_key", fp.to_string());
+                d.insert("forge", true);
+                e.push_op(OpKind::new_static("forge-key-set"), By::User, None, d)?;
+                Ok(())
+            })
+            .expect("forge key");
+        w.sync().await;
+        let read = || async {
+            let mut spans = Vec::new();
+            for m in &ms {
+                spans.push(w.ix.membership_spans(&org, m).await.expect("spans"));
+            }
+            (
+                w.ix.former_members(&org, None, 100).await.expect("f"),
+                spans,
+                w.ix.removed_memberships_of(&ms[0], day(2026, 1, 1))
+                    .await
+                    .expect("notice"),
+                w.ix.key(&fp)
+                    .await
+                    .expect("key")
+                    .0
+                    .expect("bound")
+                    .forge_attestation,
+            )
+        };
+        let before = read().await;
+        assert!(before.3, "the forge key is designated");
+        let alice = before.1[0].as_ref().expect("alice");
+        let got: Vec<_> = alice
+            .ended
+            .iter()
+            .map(|f| (f.reason, f.vouched_until))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (RemovalReason::Left, day(2026, 2, 9)),
+                (RemovalReason::ForCause, cause),
+            ]
+        );
+        let carol = before.1[2].as_ref().expect("carol");
+        assert_eq!(
+            carol.ended[0].vouched_until,
+            sigillr_model::format::parse_rfc3339("2026-02-10T00:00:00Z").expect("time")
+        );
+        w.ix.rebuild(w.reg().reader(), w.reg().head())
+            .await
+            .expect("rebuild");
+        assert_eq!(before, read().await);
     }
 
     /// FTR-034 R-11.
@@ -1326,6 +1538,8 @@ mod lifecycle {
                 org_name: "Org org-a".into(),
                 state: OrgEnd::Removed,
                 ended_at: now - Duration::days(10),
+                reason: Some(RemovalReason::Removed),
+                vouched_until: Some(now - Duration::days(10)),
             }]
         );
     }

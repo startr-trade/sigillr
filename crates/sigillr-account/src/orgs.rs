@@ -10,9 +10,14 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use sigillr_index::IndexError;
+use sigillr_model::membership::{
+    EffectiveTimeError, FORGE_KEY_SET, FORGE_KEYS_MAX, RemovalReason, check_effective_from,
+    forge_keys_of,
+};
 use sigillr_model::{
-    Actor, AuditEvent, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, KeyRecord, KeyUsage,
-    Kind, LifecyclePolicy, Mapping, OpKind, OpSeq, Subject, UserId, Value, from_yaml,
+    Actor, AuditEvent, By, EffectiveKeyStatus, Fingerprint, IdentityRecord, IdentityStatus,
+    KeyRecord, KeyType, KeyUsage, Kind, LifecyclePolicy, Mapping, OpKind, OpRecord, OpSeq, Subject,
+    UserId, Value, from_yaml,
 };
 use sigillr_private::{Invite, IssueError, OrgCodeRow, PrivateError, TakeError};
 use sigillr_store::{Committed, Precondition, StoreError};
@@ -51,6 +56,11 @@ pub const ORG_MEMBER_REMOVED: &str = "org.member_removed";
 pub const ORG_MEMBER_LEFT: &str = "org.member_left";
 /// Audit: a member's admin role changed.
 pub const ORG_MEMBER_ROLE: &str = "org.member_role";
+/// Audit: an organisation designated one of its SSH signing keys for its forge, or withdrew it
+/// (FTR-036).
+pub const ORG_FORGE_KEY_SET: &str = "org.forge_key_set";
+/// The op that designates a forge key (FTR-036): `detail {forge_key, forge, acting?}`.
+pub const FORGE_KEY_SET_OP: OpKind = OpKind::new_static(FORGE_KEY_SET);
 /// Audit: an invite code was issued (never the code).
 pub const ORG_CODE_ISSUED: &str = "org.code_issued";
 /// Audit: an organisation registered with a code (never the code).
@@ -171,6 +181,101 @@ pub enum OrgError {
     /// Ids of a batch that are unknown or not members now (at most [`BATCH_NAMED_MAX`] named).
     #[error("the batch names identities that are not members")]
     BatchNotMembers(Vec<UserId>),
+    /// The effective time of a removal breaks a rule (FTR-036).
+    #[error("the effective time is not valid: {0}")]
+    EffectiveTime(EffectiveTimeError),
+    /// A batch's for-cause time is before these members joined (at most [`BATCH_NAMED_MAX`]).
+    #[error("the effective time is before these members joined")]
+    EffectiveBeforeJoin(Vec<UserId>),
+    /// The key is not the organisation's active SSH signing key.
+    #[error("not a forge key")]
+    NotAForgeKey,
+    /// The organisation already designates [`FORGE_KEYS_MAX`] forge keys.
+    #[error("too many forge keys")]
+    TooManyForgeKeys,
+}
+
+/// A removal as the admin asks for it (FTR-036): the reason and, for cause only, the UTC time
+/// from which the organisation stops vouching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovalInput {
+    /// Why the member is removed.
+    pub reason: RemovalReason,
+    /// For cause: the effective time; `None` takes the removal's own time.
+    pub effective_from: Option<OffsetDateTime>,
+}
+
+impl Default for RemovalInput {
+    fn default() -> Self {
+        RemovalInput {
+            reason: RemovalReason::Removed,
+            effective_from: None,
+        }
+    }
+}
+
+impl RemovalInput {
+    /// Writes `reason` and, when set, `effective_from` (RFC 3339 UTC) into a removal's detail.
+    fn write(&self, detail: &mut Mapping) -> Result<(), OrgError> {
+        detail.insert("reason", self.reason.as_str());
+        if let Some(t) = self.effective_from {
+            let t = sigillr_model::format::rfc3339(t)
+                .map_err(|_| OrgError::EffectiveTime(EffectiveTimeError::Malformed))?;
+            detail.insert("effective_from", t.as_str());
+        }
+        Ok(())
+    }
+
+    /// The subjects a removal's audit event carries beside the organisation and the member.
+    fn audit_subject(&self) -> Subject {
+        Subject::Other("reason", self.reason.as_str().to_owned())
+    }
+}
+
+/// When `member`'s current membership of the organisation began: the `at` of the last
+/// `member-add` op naming them in `ops`, else the first op's `at` (the organisation's own start).
+pub fn span_start(ops: &[OpRecord], member: &UserId) -> Option<OffsetDateTime> {
+    ops.iter()
+        .rev()
+        .find(|o| {
+            o.op == MEMBER_ADD
+                && o.detail.get("member").and_then(Value::as_str) == Some(member.as_str())
+        })
+        .or_else(|| ops.first())
+        .map(|o| o.at)
+}
+
+/// Checks a removal's input against each removed member's span start (`joined`) at `now`. A
+/// single removal (`batch == false`) refuses with [`OrgError::EffectiveTime`]; a batch lists every
+/// member who joined after the time in [`OrgError::EffectiveBeforeJoin`] (at most
+/// [`BATCH_NAMED_MAX`]) and refuses the other rules with [`OrgError::EffectiveTime`].
+pub fn check_removal_input(
+    input: &RemovalInput,
+    joined: &[(UserId, OffsetDateTime)],
+    now: OffsetDateTime,
+    batch: bool,
+) -> Result<(), OrgError> {
+    let mut before = Vec::new();
+    for (m, from) in joined {
+        match check_effective_from(input.reason, input.effective_from, *from, now) {
+            Ok(()) => {}
+            Err(EffectiveTimeError::BeforeJoin { .. }) if batch => {
+                if before.len() < BATCH_NAMED_MAX {
+                    before.push(m.clone());
+                }
+            }
+            Err(e) => return Err(OrgError::EffectiveTime(e)),
+        }
+    }
+    if joined.is_empty() {
+        check_effective_from(input.reason, input.effective_from, now, now)
+            .map_err(OrgError::EffectiveTime)?;
+    }
+    if before.is_empty() {
+        Ok(())
+    } else {
+        Err(OrgError::EffectiveBeforeJoin(before))
+    }
 }
 
 /// The longest user_id a batch line may hold.
@@ -765,13 +870,24 @@ struct OrgAtHead {
 }
 
 /// What a change's plan sees beside the organisation's record, read at the same head.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HeadFacts {
     /// Whether the organisation has a login key of its own valid now ([`own_key_valid`]).
     pub own_key_valid: bool,
     /// The admins whose own identity is still listed (active or disabling); read only for a
     /// batch, empty otherwise.
     pub admins_listed: Vec<UserId>,
+    /// When the current membership of each member the change names began ([`span_start`]);
+    /// members not listed are left out.
+    pub joined: Vec<(UserId, OffsetDateTime)>,
+    /// The organisation's keys at head.
+    pub keys: Vec<KeyRecord>,
+    /// The keys it designates for its forge ([`forge_keys_of`]).
+    pub forge_keys: Vec<Fingerprint>,
+    /// The registry's lifecycle policy.
+    pub policy: Option<LifecyclePolicy>,
+    /// The clock's time when the head was read.
+    pub now: OffsetDateTime,
 }
 
 /// The active organisation `org` at the registry head, its own-key flag and, when
@@ -780,9 +896,11 @@ async fn read_org_at_head(
     d: &AccountDeps,
     org: &UserId,
     with_admins: bool,
+    joined_of: &[UserId],
 ) -> Result<Option<OrgAtHead>, StoreError> {
     let reader = d.reader.clone();
     let org = org.clone();
+    let joined_of = joined_of.to_vec();
     let now = d.clock.now();
     blocking(move || {
         let head = reader.head()?;
@@ -810,12 +928,23 @@ async fn read_org_at_head(
                 }
             }
         }
+        let joined = joined_of
+            .iter()
+            .filter(|m| dir.identity.members.contains(m))
+            .filter_map(|m| span_start(&dir.ops, m).map(|t| (m.clone(), t)))
+            .collect();
+        let forge_keys = forge_keys_of(&dir.ops);
         Ok(Some(OrgAtHead {
             ops_head: dir.ops.last().map(|o| o.seq),
             rec: dir.identity,
             facts: HeadFacts {
                 own_key_valid: own,
                 admins_listed,
+                joined,
+                keys: dir.keys,
+                forge_keys,
+                policy,
+                now,
             },
             commit: head,
         }))
@@ -839,6 +968,8 @@ struct Change {
     by: ChangeBy,
     /// Read which admins are still listed ([`HeadFacts::admins_listed`]).
     with_admins: bool,
+    /// Read when these members joined ([`HeadFacts::joined`]).
+    joined_of: Vec<UserId>,
     /// Tests only: called with the attempt number (0, 1) after each read at head and before
     /// the write, so a test can change the organisation in between.
     race: Option<Race>,
@@ -866,11 +997,12 @@ where
         mut detail,
         by,
         with_admins,
+        joined_of,
         race,
     } = change;
     let mut retried = false;
     loop {
-        let Some(at) = read_org_at_head(d, org, with_admins)
+        let Some(at) = read_org_at_head(d, org, with_admins, &joined_of)
             .await
             .map_err(OrgError::Store)?
         else {
@@ -925,15 +1057,18 @@ where
 }
 
 /// Removes `member` from `org` (and from its admins). The only admin may not be removed while
-/// the organisation has no valid login key of its own ([`last_admin_check`]).
+/// the organisation has no valid login key of its own ([`last_admin_check`]). The op's detail
+/// records `input`'s reason and, for cause, its effective time, checked inside the retry against
+/// the member's current span start at head and the clock's now (FTR-036).
 pub async fn remove_member(
     d: &AccountDeps,
     who: &LoggedIn,
     org: &UserId,
     member: &UserId,
+    input: RemovalInput,
     ack: &NoticeAck,
 ) -> Result<Committed, OrgError> {
-    remove_member_with(d, who, org, member, ack, None).await
+    remove_member_with(d, who, org, member, input, ack, None).await
 }
 
 async fn remove_member_with(
@@ -941,22 +1076,26 @@ async fn remove_member_with(
     who: &LoggedIn,
     org: &UserId,
     member: &UserId,
+    input: RemovalInput,
     ack: &NoticeAck,
     race: Option<Race>,
 ) -> Result<Committed, OrgError> {
     let mut detail = Mapping::new();
     detail.insert("member", member.as_str());
+    input.write(&mut detail)?;
     let m = member.clone();
     let change = Change {
         kind: MEMBER_REMOVE,
         detail,
         by: ChangeBy::Admin,
         with_admins: false,
+        joined_of: vec![member.clone()],
         race,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
         let planned = plan_remove(o, &m)?;
         last_admin_check(o, &m, f.own_key_valid)?;
+        check_removal_input(&input, &f.joined, f.now, false)?;
         Ok(Some(planned))
     })
     .await?
@@ -965,8 +1104,126 @@ async fn remove_member_with(
         d,
         ORG_MEMBER_REMOVED,
         &who.user_id,
-        vec![Subject::User(org.clone()), Subject::User(member.clone())],
+        vec![
+            Subject::User(org.clone()),
+            Subject::User(member.clone()),
+            input.audit_subject(),
+        ],
     );
+    Ok(c)
+}
+
+/// Pure: whether designating (`forge == true`) or withdrawing `key` changes anything. Refuses with
+/// [`OrgError::NotAForgeKey`] a designation of a key that is not in `keys` as an SSH signing key
+/// whose effective status at `now` is active, and with [`OrgError::TooManyForgeKeys`] one that
+/// would make more than [`FORGE_KEYS_MAX`]. `Ok(false)` when the designation would not change.
+pub fn plan_forge_key(
+    keys: &[KeyRecord],
+    designated: &[Fingerprint],
+    key: &Fingerprint,
+    forge: bool,
+    now: OffsetDateTime,
+    policy: Option<&LifecyclePolicy>,
+) -> Result<bool, OrgError> {
+    let is_designated = designated.contains(key);
+    if !forge {
+        return Ok(is_designated);
+    }
+    let ok = keys.iter().any(|k| {
+        k.fingerprint == *key
+            && k.key_type == KeyType::Ssh
+            && k.usage == KeyUsage::Signing
+            && k.effective_status(now, policy) == EffectiveKeyStatus::Active
+    });
+    if !ok {
+        return Err(OrgError::NotAForgeKey);
+    }
+    if is_designated {
+        return Ok(false);
+    }
+    if designated.len() >= FORGE_KEYS_MAX {
+        return Err(OrgError::TooManyForgeKeys);
+    }
+    Ok(true)
+}
+
+/// One SSH signing key of an organisation, as its forge-key page lists it (FTR-036).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeKeyRow {
+    /// The key.
+    pub fingerprint: Fingerprint,
+    /// Its algorithm, e.g. `ssh-ed25519`.
+    pub algorithm: String,
+    /// Whether its effective status is active now.
+    pub active: bool,
+    /// Whether the organisation designates it for its forge.
+    pub designated: bool,
+}
+
+/// The SSH signing keys of `org` at the registry head, each with whether it is active and
+/// designated for the organisation's forge; `who` must administer it.
+pub async fn forge_keys(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+) -> Result<Vec<ForgeKeyRow>, OrgError> {
+    let Some(at) = read_org_at_head(d, org, false, &[])
+        .await
+        .map_err(OrgError::Store)?
+    else {
+        return Err(OrgError::NotAnOrganisation);
+    };
+    authorise_admin(who, &at.rec)?;
+    let f = &at.facts;
+    Ok(f.keys
+        .iter()
+        .filter(|k| k.key_type == KeyType::Ssh && k.usage == KeyUsage::Signing)
+        .map(|k| ForgeKeyRow {
+            fingerprint: k.fingerprint,
+            algorithm: k.algorithm.clone(),
+            active: k.effective_status(f.now, f.policy.as_ref()) == EffectiveKeyStatus::Active,
+            designated: f.forge_keys.contains(&k.fingerprint),
+        })
+        .collect())
+}
+
+/// Publishes `forge-key-set` (`detail {forge_key, forge, acting?}`) through the admin change
+/// path (an admin with their key, or the organisation's own login), with the permanence notice;
+/// [`plan_forge_key`] runs on the keys and designations read at head, inside the retry. Audits
+/// `org.forge_key_set`. `None` when nothing changes.
+pub async fn set_forge_key(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    key: &Fingerprint,
+    forge: bool,
+    ack: &NoticeAck,
+) -> Result<Option<Committed>, OrgError> {
+    let mut detail = Mapping::new();
+    detail.insert("forge_key", key.to_string());
+    detail.insert("forge", forge);
+    let k = *key;
+    let change = Change {
+        kind: FORGE_KEY_SET_OP,
+        detail,
+        by: ChangeBy::Admin,
+        with_admins: false,
+        joined_of: vec![],
+        race: None,
+    };
+    let c = admin_change(d, who, org, ack, change, move |o, f| {
+        let changes = plan_forge_key(&f.keys, &f.forge_keys, &k, forge, f.now, f.policy.as_ref())?;
+        Ok(changes.then(|| o.clone()))
+    })
+    .await?;
+    if c.is_some() {
+        audit(
+            d,
+            ORG_FORGE_KEY_SET,
+            &who.user_id,
+            vec![Subject::User(org.clone()), Subject::Key(*key)],
+        );
+    }
     Ok(c)
 }
 
@@ -989,6 +1246,7 @@ pub async fn set_admin(
         detail,
         by: ChangeBy::Admin,
         with_admins: false,
+        joined_of: vec![],
         race: None,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
@@ -1039,6 +1297,7 @@ async fn leave_with(
         detail,
         by: ChangeBy::SelfMember,
         with_admins: false,
+        joined_of: vec![],
         race,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
@@ -1080,7 +1339,7 @@ pub async fn preview_batch(
     bytes: &[u8],
 ) -> Result<BatchPreview, OrgError> {
     let members = parse_batch_csv(bytes)?;
-    let Some(at) = read_org_at_head(d, org, true)
+    let Some(at) = read_org_at_head(d, org, true, &[])
         .await
         .map_err(OrgError::Store)?
     else {
@@ -1104,15 +1363,18 @@ pub async fn preview_batch(
 
 /// The admin removes `members` from `org` in one `member-remove-batch` op with detail
 /// `{members, count, acting}`; [`plan_remove_batch`] and [`last_admin_check_batch`] run on the
-/// read at head and again inside the retry. Audits `org.member_removed` once per member.
+/// read at head and again inside the retry. One reason and, for cause, one effective time for the
+/// whole batch, checked against every member's span start ([`check_removal_input`], FTR-036).
+/// Audits `org.member_removed` once per member.
 pub async fn remove_members(
     d: &AccountDeps,
     who: &LoggedIn,
     org: &UserId,
     members: &[UserId],
+    input: RemovalInput,
     ack: &NoticeAck,
 ) -> Result<Committed, OrgError> {
-    remove_members_with(d, who, org, members, ack, None).await
+    remove_members_with(d, who, org, members, input, ack, None).await
 }
 
 async fn remove_members_with(
@@ -1120,6 +1382,7 @@ async fn remove_members_with(
     who: &LoggedIn,
     org: &UserId,
     members: &[UserId],
+    input: RemovalInput,
     ack: &NoticeAck,
     race: Option<Race>,
 ) -> Result<Committed, OrgError> {
@@ -1138,17 +1401,20 @@ async fn remove_members_with(
         Value::Seq(sorted.iter().map(|m| Value::from(m.as_str())).collect()),
     );
     detail.insert("count", sorted.len() as u64);
+    input.write(&mut detail)?;
     let change = Change {
         kind: MEMBER_REMOVE_BATCH,
         detail,
         by: ChangeBy::Admin,
         with_admins: true,
+        joined_of: sorted.clone(),
         race,
     };
     let ms = sorted.clone();
     let c = admin_change(d, who, org, ack, change, move |o, f| {
         let planned = plan_remove_batch(o, &ms)?;
         last_admin_check_batch(o, &ms, &f.admins_listed, f.own_key_valid)?;
+        check_removal_input(&input, &f.joined, f.now, true)?;
         Ok(Some(planned))
     })
     .await?
@@ -1158,7 +1424,11 @@ async fn remove_members_with(
             d,
             ORG_MEMBER_REMOVED,
             &who.user_id,
-            vec![Subject::User(org.clone()), Subject::User(m.clone())],
+            vec![
+                Subject::User(org.clone()),
+                Subject::User(m.clone()),
+                input.audit_subject(),
+            ],
         );
     }
     Ok(c)
@@ -1312,7 +1582,16 @@ pub mod testing {
         ack: &NoticeAck,
         race: Arc<dyn Fn(usize) + Send + Sync>,
     ) -> Result<Committed, OrgError> {
-        remove_member_with(d, who, org, member, ack, Some(race)).await
+        remove_member_with(
+            d,
+            who,
+            org,
+            member,
+            RemovalInput::default(),
+            ack,
+            Some(race),
+        )
+        .await
     }
 
     /// [`remove_members`] with a hook.
@@ -1324,7 +1603,16 @@ pub mod testing {
         ack: &NoticeAck,
         race: Arc<dyn Fn(usize) + Send + Sync>,
     ) -> Result<Committed, OrgError> {
-        remove_members_with(d, who, org, members, ack, Some(race)).await
+        remove_members_with(
+            d,
+            who,
+            org,
+            members,
+            RemovalInput::default(),
+            ack,
+            Some(race),
+        )
+        .await
     }
 }
 
@@ -1590,6 +1878,156 @@ mod tests {
             revoked: None,
             subkeys: vec![],
         }
+    }
+
+    fn ssh_signing(n: u8) -> KeyRecord {
+        let mut k = key(n, KeyUsage::Signing);
+        k.key_type = KeyType::Ssh;
+        k.fingerprint = Fingerprint::of_ssh_blob(&[n; 8]);
+        k
+    }
+
+    /// FTR-036 R-2: a batch's for-cause time is checked against every member's span start, and
+    /// every member who joined after it is named.
+    #[test]
+    fn batch_for_cause_time_is_checked_for_every_member() {
+        let joined = vec![
+            (uid("alice"), datetime!(2026-01-01 00:00:00 UTC)),
+            (uid("bob"), datetime!(2026-11-25 00:00:00 UTC)),
+            (uid("carol"), datetime!(2026-11-30 00:00:00 UTC)),
+        ];
+        let cause = |t| RemovalInput {
+            reason: RemovalReason::ForCause,
+            effective_from: Some(t),
+        };
+        let early = cause(datetime!(2026-11-20 00:00:00 UTC));
+        match check_removal_input(&early, &joined, NOW, true) {
+            Err(OrgError::EffectiveBeforeJoin(ids)) => {
+                assert_eq!(ids, vec![uid("bob"), uid("carol")]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            check_removal_input(
+                &cause(datetime!(2026-11-30 00:00:00 UTC)),
+                &joined,
+                NOW,
+                true
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            check_removal_input(&cause(NOW + time::Duration::seconds(1)), &joined, NOW, true),
+            Err(OrgError::EffectiveTime(EffectiveTimeError::AfterRemoval))
+        ));
+        let other = RemovalInput {
+            reason: RemovalReason::Left,
+            effective_from: Some(datetime!(2026-11-30 00:00:00 UTC)),
+        };
+        assert!(matches!(
+            check_removal_input(&other, &joined, NOW, true),
+            Err(OrgError::EffectiveTime(EffectiveTimeError::OnlyForCause))
+        ));
+        assert!(check_removal_input(&RemovalInput::default(), &joined, NOW, true).is_ok());
+        // A single removal names the join time instead.
+        assert!(matches!(
+            check_removal_input(&early, &joined[1..2], NOW, false),
+            Err(OrgError::EffectiveTime(
+                EffectiveTimeError::BeforeJoin { .. }
+            ))
+        ));
+        // The span start is the last member-add naming the member.
+        let add = |m: &str, at| {
+            let mut detail = Mapping::new();
+            detail.insert("member", m);
+            OpRecord {
+                seq: OpSeq::FIRST,
+                op: MEMBER_ADD,
+                at,
+                user_id: uid("acme"),
+                by: By::User,
+                key: None,
+                detail,
+                prev: None,
+            }
+        };
+        let ops = vec![
+            add("alice", datetime!(2026-01-01 00:00:00 UTC)),
+            add("bob", datetime!(2026-02-01 00:00:00 UTC)),
+            add("alice", datetime!(2026-03-01 00:00:00 UTC)),
+        ];
+        assert_eq!(
+            span_start(&ops, &uid("alice")),
+            Some(datetime!(2026-03-01 00:00:00 UTC))
+        );
+    }
+
+    /// FTR-036 R-11: only the organisation's active SSH signing key may be designated.
+    #[test]
+    fn forge_key_must_be_org_ssh_signing_key() {
+        let ssh = ssh_signing(1);
+        let x509 = key(2, KeyUsage::Signing);
+        let mut ssh_login = ssh_signing(3);
+        ssh_login.usage = KeyUsage::Login;
+        let mut revoked = ssh_signing(4);
+        revoked.status = sigillr_model::KeyStatus::Revoked;
+        let keys = vec![
+            ssh.clone(),
+            x509.clone(),
+            ssh_login.clone(),
+            revoked.clone(),
+        ];
+        assert!(matches!(
+            plan_forge_key(&keys, &[], &ssh.fingerprint, true, NOW, None),
+            Ok(true)
+        ));
+        for k in [&x509, &ssh_login, &revoked] {
+            assert!(matches!(
+                plan_forge_key(&keys, &[], &k.fingerprint, true, NOW, None),
+                Err(OrgError::NotAForgeKey)
+            ));
+        }
+        let foreign = Fingerprint::of_ssh_blob(b"not the org's");
+        assert!(matches!(
+            plan_forge_key(&keys, &[], &foreign, true, NOW, None),
+            Err(OrgError::NotAForgeKey)
+        ));
+        // Designating again or withdrawing an undesignated key changes nothing.
+        assert!(matches!(
+            plan_forge_key(&keys, &[ssh.fingerprint], &ssh.fingerprint, true, NOW, None),
+            Ok(false)
+        ));
+        assert!(matches!(
+            plan_forge_key(&keys, &[], &ssh.fingerprint, false, NOW, None),
+            Ok(false)
+        ));
+        assert!(matches!(
+            plan_forge_key(
+                &keys,
+                &[ssh.fingerprint],
+                &ssh.fingerprint,
+                false,
+                NOW,
+                None
+            ),
+            Ok(true)
+        ));
+    }
+
+    /// FTR-036 R-11: a fifth designated key is refused.
+    #[test]
+    fn forge_keys_are_capped() {
+        let keys: Vec<KeyRecord> = (1..=5).map(ssh_signing).collect();
+        let four: Vec<Fingerprint> = keys[..4].iter().map(|k| k.fingerprint).collect();
+        assert_eq!(four.len(), FORGE_KEYS_MAX);
+        assert!(matches!(
+            plan_forge_key(&keys, &four, &keys[4].fingerprint, true, NOW, None),
+            Err(OrgError::TooManyForgeKeys)
+        ));
+        assert!(matches!(
+            plan_forge_key(&keys, &four[..3], &keys[4].fingerprint, true, NOW, None),
+            Ok(true)
+        ));
     }
 
     /// FTR-034 R-1.

@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% block title %}Forge keys of {{ org }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}/admin">{{ org }}</a></p>
+<h1 class="ui-h1">Forge keys</h1>
+<p class="mt-2">A forge key is an SSH signing key of the organisation that its forge (for example its CI on a protected branch) uses to sign a statement that a commit was pushed or merged at a time. Verifiers accept that time, for this organisation only, while the key is designated and active. Revoking the key voids every statement it signed. At most four keys are designated. Bind the key first, logged in as the organisation.</p>
+{% if keys.is_empty() %}
+<p class="ui-empty mt-4" data-no-forge-keys>The organisation has no SSH signing key.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="SSH signing keys">
+<table class="ui-table">
+<thead><tr><th scope="col">Key</th><th scope="col">Algorithm</th><th scope="col">Status</th><th scope="col">Forge</th></tr></thead>
+<tbody>
+{% for k in keys %}
+<tr data-forge-key>
+<td><code class="font-mono break-all">{{ k.fingerprint }}</code></td>
+<td>{{ k.algorithm }}</td>
+<td>{% if k.active %}active{% else %}not active{% endif %}</td>
+<td>
+<form method="post" action="/o/{{ org }}/admin/forge-keys/{{ k.fingerprint }}" class="space-y-2" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if k.designated %}<input type="hidden" name="forge" value="false">{% else %}<input type="hidden" name="forge" value="true">{% endif %}
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+{% if k.designated %}<button type="submit" class="ui-btn-secondary">Withdraw</button>{% else %}<button type="submit" class="ui-btn-primary"{% if !k.active %} disabled{% endif %}>Designate</button>{% endif %}
+</form>
+</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+<p class="ui-hint mt-8">Read from the registry head.</p>
+{% endblock %}
