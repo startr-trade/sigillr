@@ -119,10 +119,16 @@ fn setting_names(text: &str) -> BTreeSet<String> {
         {
             end += 1;
         }
-        let name = text[start..end].trim_end_matches('_');
+        // A trailing underscore is a prefix (`SIGILLR_AUDIT_*`), not a setting.
+        let name = &text[start..end];
+        let is_prefix = name.ends_with('_');
         let preceded =
             start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
-        if !preceded && name.len() > "SIGILLR_".len() && !name.starts_with("SIGILLR_TEST_") {
+        if !preceded
+            && !is_prefix
+            && name.len() > "SIGILLR_".len()
+            && !name.starts_with("SIGILLR_TEST_")
+        {
             out.insert(name.to_owned());
         }
         i = end;
