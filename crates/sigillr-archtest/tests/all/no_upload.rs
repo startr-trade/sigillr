@@ -82,7 +82,14 @@ fn no_image_upload_route() {
                 .to_ascii_lowercase()
                 .contains("multipart")
         })
-        .map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string())
+        .map(|p| {
+            // repository-relative with `/`, so the comparison holds on Windows too
+            p.strip_prefix(&root)
+                .unwrap_or(p)
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        })
         .filter(|p| p != CSV_UPLOAD.0)
         .collect();
     assert!(naming.is_empty(), "sources naming multipart: {naming:?}");
