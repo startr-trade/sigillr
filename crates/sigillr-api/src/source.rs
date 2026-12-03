@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use sigillr_index::recovery::pending_of;
 use sigillr_index::{
-    IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch, MemberRef, ParkedIdentityAnswer,
-    ParkedKeyAnswer,
+    CurrentSpan, EndedHow, FormerMember, IdentityAnswer, IdentityView, Index, KeyAnswer, KeyMatch,
+    MemberRef, MembershipSpans, ParkedIdentityAnswer, ParkedKeyAnswer, SPANS_MAX,
 };
 use sigillr_model::{Clock, CommitId, Fingerprint, IdentityStatus, Kind, UserId};
 use sigillr_store::{IdentityDir, Reader, Snapshot, StoreError};
@@ -42,6 +42,14 @@ pub trait LookupSource: Send + Sync {
     /// The active organisations `member` belongs to, at the commit read; the same commit as the
     /// lookup it joins (FEAT-046).
     async fn memberships_of(&self, member: &UserId) -> Result<(Vec<MemberRef>, CommitId), Problem>;
+    /// The membership spans of `member` in the organisation `org` (FTR-036): `None` when `org` is
+    /// not an organisation with a record (parked or unknown); the commit read at is the answer's.
+    /// The index and a mirror give the same answer for the same commit.
+    async fn membership_spans(
+        &self,
+        org: &UserId,
+        member: &UserId,
+    ) -> Result<Option<MembershipSpans>, Problem>;
     /// The index, for the routes that are not lookups; `None` on a mirror (FEAT-046).
     fn index(&self) -> Option<&Index> {
         None
@@ -120,6 +128,17 @@ impl LookupSource for IndexSource {
     async fn memberships_of(&self, member: &UserId) -> Result<(Vec<MemberRef>, CommitId), Problem> {
         self.index
             .memberships_of(member)
+            .await
+            .map_err(|e| index_problem(&e))
+    }
+
+    async fn membership_spans(
+        &self,
+        org: &UserId,
+        member: &UserId,
+    ) -> Result<Option<MembershipSpans>, Problem> {
+        self.index
+            .membership_spans(org, member)
             .await
             .map_err(|e| index_problem(&e))
     }
@@ -265,6 +284,83 @@ impl SnapshotSource {
     }
 }
 
+/// The membership spans of `member` in `org` in `snap` (FTR-036), as the index computes them.
+fn membership_spans_at(
+    snap: &Snapshot,
+    head: CommitId,
+    org: &UserId,
+    member: &UserId,
+) -> Result<Option<MembershipSpans>, StoreError> {
+    let Some(dir) = snap.identity(org)? else {
+        return Ok(None);
+    };
+    if dir.identity.kind != Kind::Organisation {
+        return Ok(None);
+    }
+    let mut ended: Vec<FormerMember> = sigillr_index::history_spans(&dir.ops)
+        .into_iter()
+        .filter(|sp| &sp.member == member)
+        .map(|sp| FormerMember {
+            user_id: sp.member,
+            from: sp.from_at,
+            to: sp.to_at,
+            how: sp.how,
+            was_admin: sp.was_admin,
+            from_op: sp.from_op,
+            reason: sp.reason,
+            vouched_until: sp.vouched_until,
+        })
+        .collect();
+    let mut current = None;
+    if dir.identity.members.contains(member) {
+        let since = sigillr_index::member_since(&dir, member);
+        let admin = dir.identity.admins.contains(member);
+        let end = match snap.identity(member)? {
+            Some(m) if sigillr_index::member_is_listed(m.identity.status) => None,
+            Some(m) => Some(sigillr_index::ended_at(&m).unwrap_or(m.identity.created)),
+            None => snap.parked(member)?.map(|p| p.parked_at),
+        };
+        let from_op = dir
+            .ops
+            .iter()
+            .rev()
+            .find(|o| {
+                o.op.as_str() == "member-add"
+                    && o.detail.get("member").and_then(|v| v.as_str()) == Some(member.as_str())
+            })
+            .map_or(sigillr_model::OpSeq::new(0), |o| o.seq);
+        let member_listed = snap
+            .identity(member)?
+            .is_some_and(|m| sigillr_index::member_is_listed(m.identity.status));
+        match end {
+            None if member_listed => current = Some(CurrentSpan { since, admin }),
+            None => {}
+            Some(to) => ended.push(FormerMember {
+                user_id: member.clone(),
+                from: since,
+                to,
+                how: EndedHow::Ended,
+                was_admin: admin,
+                from_op,
+                reason: sigillr_model::RemovalReason::Ended,
+                vouched_until: to,
+            }),
+        }
+    }
+    ended.sort_by(|a, b| b.to.cmp(&a.to).then(a.from_op.cmp(&b.from_op)));
+    let truncated = ended.len() > SPANS_MAX;
+    ended.truncate(SPANS_MAX);
+    Ok(Some(MembershipSpans {
+        org: org.clone(),
+        org_status: dir.identity.status,
+        member: member.clone(),
+        current,
+        ended,
+        truncated,
+        commit: head,
+    }))
+}
+
 /// The problem a registry read failure answers with, as the index path maps the same errors.
 fn store_problem(e: &StoreError) -> Problem {
     match e {
@@ -402,6 +498,21 @@ impl LookupSource for SnapshotSource {
         })?
         .map_err(|e| store_problem(&e))?;
         Ok((if listed { refs } else { Vec::new() }, at))
+    }
+
+    /// From the organisation's ops at the verified head, with the index's rules: the history
+    /// spans ([`sigillr_index::history_spans`]), the current membership when the member is listed
+    /// and their own identity is listed, else an `ended` span dated as the index dates it.
+    async fn membership_spans(
+        &self,
+        org: &UserId,
+        member: &UserId,
+    ) -> Result<Option<MembershipSpans>, Problem> {
+        let (org, member) = (org.clone(), member.clone());
+        let (found, _) = self
+            .at_head(move |snap, head| membership_spans_at(snap, head, &org, &member))
+            .await?;
+        Ok(found)
     }
 
     /// By path: the fingerprint file names the owner, whose tombstone lists the key.

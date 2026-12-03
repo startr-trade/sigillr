@@ -189,7 +189,7 @@ pub fn history_spans(ops: &[OpRecord]) -> Vec<Span> {
 
 /// When an identity in `dir` ended: the time of its last `disable_effective` or `retire` op,
 /// else of its last op, else its registration; `None` unless it is disabled or retired.
-pub(crate) fn ended_at(dir: &IdentityDir) -> Option<OffsetDateTime> {
+pub fn ended_at(dir: &IdentityDir) -> Option<OffsetDateTime> {
     if !matches!(
         dir.identity.status,
         IdentityStatus::Disabled | IdentityStatus::Retired

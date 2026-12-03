@@ -1,6 +1,7 @@
 //! The public organisation reads (FEAT-046): an organisation's members, page by page, and the
 //! organisations an identity is a member of. They are not lookups: a mirror answers
-//! `409 not_served_by_a_mirror` to them.
+//! `409 not_served_by_a_mirror` to them. The membership spans of one identity in one
+//! organisation (FTR-036) are a lookup: a mirror answers them too.
 
 #![allow(
     clippy::result_large_err,
@@ -15,7 +16,8 @@ use utoipa::IntoParams;
 
 use crate::ApiState;
 use crate::answer::{
-    FormerMember, FormerMembersPage, Member, MembersPage, Membership, Memberships, Problem,
+    FormerMember, FormerMembersPage, Member, MembersPage, Membership, MembershipSpansAnswer,
+    Memberships, Problem,
 };
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
@@ -131,6 +133,28 @@ pub async fn former_members(
         },
         n,
     ))
+}
+
+/// The membership spans of `member` in `org` (FTR-036): the answer and its cache lifetime. REST
+/// and gRPC share it; the index and a mirror answer it alike. An organisation with a record (any
+/// status) answers, with its status; a parked or unknown one is `not_an_organisation`.
+pub async fn membership_spans(
+    s: &ApiState,
+    org: &str,
+    member: &str,
+) -> Result<(MembershipSpansAnswer, u32), Problem> {
+    let org = user_id(org)?;
+    let member = user_id(member)?;
+    fresh(s).await?;
+    let Some(spans) = s.source.membership_spans(&org, &member).await? else {
+        return Err(Problem::not_an_organisation());
+    };
+    let now = OffsetDateTime::now_utc();
+    let (mirror, n) = crate::lookup::mirror_block(s, max_age(s.cache_max_age, now, &[]));
+    let inst = crate::lookup::instance(s, spans.commit)?;
+    let mut answer = MembershipSpansAnswer::from_spans(&spans, now, n, &inst);
+    answer.mirror = mirror;
+    Ok((answer, n))
 }
 
 /// The organisations `id` is a member of: the answer and its cache lifetime. REST and gRPC
@@ -271,6 +295,48 @@ pub(crate) async fn list_former_members(
     Query(q): Query<MembersQuery>,
 ) -> Result<Answer<FormerMembersPage>, Problem> {
     let (body, n) = former_members(&s, &org, q.after.as_deref(), q.limit.as_deref()).await?;
+    Ok(Answer::new(body.registry_commit.clone(), n, body))
+}
+
+/// One identity's membership of one organisation over time.
+///
+/// The current membership, if any, and every ended membership (newest end first, at most
+/// 1,000) with when it began, when it ended, how and why it ended, and until when the
+/// organisation vouched for the member (earlier than the end only for a removal for cause). A
+/// verifier judges from it whether the identity was a member at a trusted time. Times are UTC.
+/// Served by a mirror too.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/{org}/members/{user_id}/spans",
+    tag = "orgs",
+    operation_id = "membership_spans",
+    params(
+        ("org" = String, Path, description = "The organisation's user_id, folded to lower case"),
+        ("user_id" = String, Path, description = "The identity's user_id, folded to lower case")
+    ),
+    responses(
+        (status = 200, description = "The membership spans", body = MembershipSpansAnswer,
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 400, description = "`invalid_user_id`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 404, description = "`not_an_organisation`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`no-store`"),
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
+         ))
+    )
+)]
+pub(crate) async fn get_membership_spans(
+    State(s): State<ApiState>,
+    Path((org, member)): Path<(String, String)>,
+) -> Result<Answer<MembershipSpansAnswer>, Problem> {
+    let (body, n) = membership_spans(&s, &org, &member).await?;
     Ok(Answer::new(body.registry_commit.clone(), n, body))
 }
 

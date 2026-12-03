@@ -191,7 +191,8 @@ impl ApiState {
         (name = "lookup", description = "Public, anonymous lookups"),
         (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
         (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document"),
-        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym")
+        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"),
+        (name = "orgs", description = "Public, anonymous membership of one identity in one organisation over time")
     )
 )]
 struct ApiDoc;
@@ -208,6 +209,7 @@ fn lookup_api() -> OpenApiRouter<ApiState> {
         .routes(routes!(nip05::get_nostr_json))
         .routes(routes!(orgs::list_members))
         .routes(routes!(orgs::list_former_members))
+        .routes(routes!(orgs::get_membership_spans))
         .routes(routes!(orgs::get_memberships))
 }
 

@@ -70,7 +70,7 @@ impl<T: Serialize> IntoResponse for Answer<T> {
 
 /// The mirror block of an answer and its cache lifetime: a stale mirror answer is cached at
 /// most [`STALE_CACHE_CAP`] seconds.
-fn mirror_block(s: &ApiState, n: u32) -> (Option<MirrorFreshness>, u32) {
+pub(crate) fn mirror_block(s: &ApiState, n: u32) -> (Option<MirrorFreshness>, u32) {
     let m = s.source.mirror();
     let n = match &m {
         Some(m) if m.stale => n.min(STALE_CACHE_CAP),

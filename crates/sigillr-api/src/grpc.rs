@@ -87,10 +87,48 @@ impl pb::lookup_server::Lookup for GrpcLookup {
                     from: Some(ts(f.from)),
                     to: Some(ts(f.to)),
                     how: f.how,
+                    reason: f.reason,
+                    vouched_until: Some(ts(f.vouched_until)),
                 })
                 .collect(),
             next: page.next,
             registry_commit: page.registry_commit,
+        }))
+    }
+
+    async fn membership_spans(
+        &self,
+        req: Request<pb::MembershipSpansRequest>,
+    ) -> Result<Response<pb::MembershipSpansReply>, Status> {
+        let r = req.get_ref();
+        let (a, _) = orgs::membership_spans(&self.state, &r.org, &r.user_id)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(pb::MembershipSpansReply {
+            org_user_id: a.org_user_id,
+            org_status: word(&a.org_status),
+            user_id: a.user_id,
+            current: a.current.map(|c| pb::CurrentMembership {
+                since: Some(ts(c.since)),
+                admin: c.admin,
+            }),
+            spans: a
+                .spans
+                .into_iter()
+                .map(|sp| pb::MembershipSpan {
+                    from: Some(ts(sp.from)),
+                    to: Some(ts(sp.to)),
+                    how: sp.how,
+                    reason: sp.reason,
+                    vouched_until: Some(ts(sp.vouched_until)),
+                })
+                .collect(),
+            truncated: a.truncated,
+            registry_commit: a.registry_commit,
+            checked_at: Some(ts(a.checked_at)),
+            cache_max_age_seconds: a.cache_max_age,
+            instance: a.instance,
+            mirror: a.mirror.map(mirror),
         }))
     }
 
@@ -324,6 +362,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         mirror: k.mirror.map(mirror),
         memberships: k.memberships.into_iter().map(membership).collect(),
         binding_until: k.binding_until.map(ts),
+        forge_attestation: k.forge_attestation,
     }
 }
 

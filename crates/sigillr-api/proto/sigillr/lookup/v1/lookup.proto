@@ -31,6 +31,9 @@ service Lookup {
   // GET /v1/orgs/{org}/former-members; FAILED_PRECONDITION (not_served_by_a_mirror) on a
   // mirror.
   rpc ListFormerMembers(ListFormerMembersRequest) returns (FormerMembersPage);
+  // One identity's membership spans in one organisation (FTR-036), as
+  // GET /v1/orgs/{org}/members/{user_id}/spans; served by a mirror too.
+  rpc MembershipSpans(MembershipSpansRequest) returns (MembershipSpansReply);
   // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
   // directory's limit. Identities published less than the probation period ago are not
@@ -201,6 +204,8 @@ message KeyLookup {
   optional MirrorFreshness mirror = 21;
   // The active organisations whose member list names the key's identity (FEAT-046).
   repeated Membership memberships = 22;
+  // Whether the organisation owning the key designates it for its forge (FTR-036).
+  bool forge_attestation = 23;
 }
 
 // The answer to GetIdentity.
@@ -277,6 +282,10 @@ message FormerMember {
   google.protobuf.Timestamp to = 3;
   // `left`, `removed` or `ended`.
   string how = 4;
+  // Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`.
+  string reason = 5;
+  // Until when the organisation vouched for the member (FTR-036).
+  google.protobuf.Timestamp vouched_until = 6;
 }
 
 // The answer to ListFormerMembers.
@@ -285,6 +294,50 @@ message FormerMembersPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
+}
+
+message MembershipSpansRequest {
+  // The organisation's user_id.
+  string org = 1;
+  // The identity asked about.
+  string user_id = 2;
+}
+
+// One ended membership (FTR-036).
+message MembershipSpan {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // `left`, `removed` or `ended`.
+  string how = 3;
+  // `left`, `removed`, `ended` or `for_cause`.
+  string reason = 4;
+  // For cause, the effective time; otherwise `to`.
+  google.protobuf.Timestamp vouched_until = 5;
+}
+
+// The current membership (FTR-036).
+message CurrentMembership {
+  google.protobuf.Timestamp since = 1;
+  bool admin = 2;
+}
+
+// The answer to MembershipSpans (FTR-036).
+message MembershipSpansReply {
+  string org_user_id = 1;
+  // The organisation's status now.
+  string org_status = 2;
+  string user_id = 3;
+  // Absent when the identity is not listed now.
+  optional CurrentMembership current = 4;
+  // Newest end first, at most 1,000.
+  repeated MembershipSpan spans = 5;
+  bool truncated = 6;
+  string registry_commit = 7;
+  google.protobuf.Timestamp checked_at = 8;
+  uint32 cache_max_age_seconds = 9;
+  string instance = 10;
+  // Present only when a mirror answered (FTR-002).
+  optional MirrorFreshness mirror = 11;
 }
 
 // How fresh a mirror's answer is (FTR-002).
