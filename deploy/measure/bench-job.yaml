@@ -383,8 +383,9 @@ BENCH_CONTAINERS
       containers:
         - name: done
           image: BENCH_IMAGE@sha256:BENCH_DIGEST
-          # Exits 0 at once: criterion lists the benches and runs none.
-          command: ["/bench/commit", "--list"]
+          # Exits 0 at once: criterion prints its help before any bench builds its fixtures
+          # (`--list` would run each bench's setup, which needs a writable temporary folder).
+          command: ["/bench/names", "--help"]
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
