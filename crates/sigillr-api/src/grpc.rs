@@ -362,7 +362,6 @@ fn members_page(p: MembersPage) -> pb::MembersPage {
         members: p.members.into_iter().map(member).collect(),
         next: p.next,
         registry_commit: p.registry_commit,
-        suppressed: p.suppressed,
     }
 }
 
@@ -443,5 +442,6 @@ fn entry_page(p: EntryPage) -> pb::EntryPage {
             .collect(),
         next: p.next,
         registry_commit: p.registry_commit,
+        suppressed: p.suppressed,
     }
 }
