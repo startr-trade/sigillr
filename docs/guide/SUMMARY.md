@@ -23,6 +23,7 @@
 - [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
 - [Organisations](organisations.md)
+- [Verifying an organisation](verify-an-organisation.md)
 - [Directory](directory.md)
 - [OpenID Connect](oidc.md)
 
