@@ -150,6 +150,37 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
     render(&st, &who, StatusCode::OK, false).await
 }
 
+/// FTR-030 R-8: the organisations `who` administers (or is) whose verified domain fails its
+/// re-checks; an unreadable store shows no tile rather than refusing the page.
+async fn domain_failures(
+    st: &AppState,
+    who: &LoggedIn,
+    record: &sigillr_model::IdentityRecord,
+) -> Vec<dashboard::DomainFailure> {
+    let mut orgs = Vec::new();
+    if record.kind == sigillr_model::Kind::Organisation {
+        orgs.push(record.user_id.clone());
+    }
+    match st.account.index.memberships_of(&who.user_id).await {
+        Ok((refs, _)) => orgs.extend(refs.into_iter().filter(|m| m.admin).map(|m| m.org_user_id)),
+        Err(e) => tracing::warn!(error = %e, "memberships unreadable: no domain tiles"),
+    }
+    match sigillr_account::domain_proof::failing_for(&st.account, who, &orgs).await {
+        Ok(list) => list
+            .into_iter()
+            .map(|(org, domain, lapses)| dashboard::DomainFailure {
+                org: org.as_str().to_owned(),
+                domain,
+                lapses,
+            })
+            .collect(),
+        Err(e) => {
+            tracing::warn!(error = %e, "domain proofs unreadable: no domain tiles");
+            Vec::new()
+        }
+    }
+}
+
 /// `/me` with `status`; `highlight` marks the permanence notice after a refused confirmation
 /// (FEAT-037), and always shows it.
 pub(crate) async fn render(
@@ -228,11 +259,13 @@ pub(crate) async fn render(
         identity: binding::identity_life(&answer.keys, Some(p), now, cfg),
         confirmed,
     });
+    let domain_failures = domain_failures(st, who, &answer.identity.record).await;
     let tiles = dashboard::build(&DashboardInputs {
         keys: &answer.keys,
         live_grants,
         second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
         lifecycle,
+        domain_failures,
         now,
     });
     let session = session_of(who);
