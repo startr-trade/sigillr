@@ -809,7 +809,7 @@ async fn recheck_row(
         return Ok(RowOutcome::Repaired);
     };
     // A crash between a commit and the row's update: the record is the truth.
-    let Some(proof) = rec.proof.filter(|p| rec.proofing == Proofing::Verified) else {
+    let (Proofing::Verified, Some(proof)) = (rec.proofing, rec.proof) else {
         store.delete(&row.org).await.map_err(|e| failed(&e))?;
         tracing::info!(org = %row.org, "record already lapsed; domain proof row deleted");
         return Ok(RowOutcome::Repaired);
