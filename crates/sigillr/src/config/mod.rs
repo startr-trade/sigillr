@@ -321,6 +321,10 @@ pub struct Config {
     pub directory: sigillr_api::directory::DirectoryConfig,
     /// Binding life, parking and provisional registrations (FTR-022).
     pub lifecycle: sigillr_account::binding::LifecycleConfig,
+    /// Organisations' domain proofs (FTR-030).
+    pub domain_proof: sigillr_account::domain_proof::DomainProofConfig,
+    /// The domain checker's address rule (FTR-030).
+    pub domain_check: crate::domain_check::DomainCheckSettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -545,16 +549,58 @@ fn lifecycle(raw: &mut Raw) -> Option<sigillr_account::binding::LifecycleConfig>
     })
 }
 
+/// Organisations' domain proofs (FTR-030): three durations, none of them 0, and a life longer
+/// than the grace window plus the re-check interval; the rest are the module's constants.
+fn domain_proof(
+    raw: &mut Raw,
+) -> Option<(
+    sigillr_account::domain_proof::DomainProofConfig,
+    crate::domain_check::DomainCheckSettings,
+)> {
+    let dur = |d: Duration| time::Duration::try_from(d).unwrap_or(time::Duration::MAX);
+    let recheck = raw.duration("SIGILLR_DOMAIN_PROOF_RECHECK");
+    let grace = raw.duration("SIGILLR_DOMAIN_PROOF_GRACE");
+    let life = raw.duration("SIGILLR_DOMAIN_PROOF_LIFE");
+    let private = raw.parse(
+        "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES",
+        parse::boolean,
+    );
+    let (recheck, grace, life, private) = (recheck?, grace?, life?, private?);
+    if life <= grace.saturating_add(recheck) {
+        let s = setting("SIGILLR_DOMAIN_PROOF_LIFE").expect("in SETTINGS");
+        raw.err.invalid.push((
+            s,
+            "must be longer than SIGILLR_DOMAIN_PROOF_GRACE plus SIGILLR_DOMAIN_PROOF_RECHECK"
+                .into(),
+        ));
+        return None;
+    }
+    Some((
+        sigillr_account::domain_proof::DomainProofConfig {
+            recheck: dur(recheck),
+            grace: dur(grace),
+            life: dur(life),
+            ..sigillr_account::domain_proof::DomainProofConfig::default()
+        },
+        crate::domain_check::DomainCheckSettings {
+            allow_private: private,
+            ..crate::domain_check::DomainCheckSettings::default()
+        },
+    ))
+}
+
 /// The directory's page sizes (FEAT-047; `count` refuses 0) and probation (FTR-031; `0s` turns
 /// it off).
 fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
     let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
     let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
     let probation = raw.parse("SIGILLR_DIRECTORY_PROBATION", parse::duration_or_zero);
+    let facet_scan_max = raw.parse("SIGILLR_DIRECTORY_FACET_SCAN_MAX", parse::count);
     Some(sigillr_api::directory::DirectoryConfig {
         page_size: page_size?,
         max_page_size: max_page_size?,
         probation: probation?,
+        facet_scan_max: facet_scan_max?,
     })
 }
 
@@ -1146,6 +1192,7 @@ impl Config {
         let orgs = orgs(raw);
         let directory = directory(raw);
         let lifecycle = lifecycle(raw);
+        let domain_proof = domain_proof(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1293,6 +1340,8 @@ impl Config {
             orgs: orgs?,
             directory: directory?,
             lifecycle: lifecycle?,
+            domain_proof: domain_proof.as_ref()?.0.clone(),
+            domain_check: domain_proof?.1,
             public_origin,
             unknown,
             sources,

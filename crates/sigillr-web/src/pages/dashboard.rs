@@ -24,6 +24,9 @@ pub(crate) struct DashboardInputs<'a> {
     pub(crate) second_factor_missing: bool,
     /// The binding life's answers (FTR-022); `None` when the instance has no binding life.
     pub(crate) lifecycle: Option<Lifecycle>,
+    /// The organisations this identity administers (or is) whose verified domain fails its
+    /// re-checks inside the grace window (FTR-030 R-8).
+    pub(crate) domain_failures: Vec<DomainFailure>,
     /// The time the page is built for.
     pub(crate) now: OffsetDateTime,
     /// The organisations of the person that ended, and the removals of the person, as the
@@ -31,6 +34,16 @@ pub(crate) struct DashboardInputs<'a> {
     pub(crate) org_notices: &'a [EndedOrg],
     /// `SIGILLR_ORG_END_NOTICE_DAYS`: how long each shows; 0 shows none.
     pub(crate) org_notice_days: u32,
+}
+
+/// A verified domain whose re-checks are failing (FTR-030 R-8).
+pub(crate) struct DomainFailure {
+    /// The organisation's user_id.
+    pub(crate) org: String,
+    /// The domain.
+    pub(crate) domain: String,
+    /// The date the proof lapses unless a check passes.
+    pub(crate) lapses: OffsetDateTime,
 }
 
 /// The binding life of this identity, as `binding::key_life` and `binding::identity_life` give it.
@@ -409,6 +422,24 @@ fn organisations(i: &DashboardInputs<'_>) -> Option<Tile> {
     })
 }
 
+/// FTR-030 R-8: a warning tile per verified domain whose re-checks fail, naming the domain and
+/// the date the proof lapses.
+fn domain_failure(f: &DomainFailure) -> Tile {
+    Tile {
+        id: "domain-proof",
+        title: "Verified domain",
+        state: State::DueSoon,
+        value: f.domain.clone(),
+        detail: format!(
+            "The checks of {} for {} are failing. The proof lapses on {} unless a check passes.",
+            f.domain,
+            f.org,
+            day(f.lapses)
+        ),
+        action: None,
+    }
+}
+
 /// The tiles, attention first (needs action, due soon, in order, none), and within a state in
 /// the order two-factor, certificate, key confirmation, parking, bound keys, services; the
 /// confirmation and parking tiles only with a binding life. Pure: no I/O, no clock read.
@@ -421,6 +452,7 @@ pub(crate) fn build(i: &DashboardInputs<'_>) -> Vec<Tile> {
     tiles.push(bound_keys(i));
     tiles.push(services(i));
     tiles.extend(organisations(i));
+    tiles.extend(i.domain_failures.iter().map(domain_failure));
     tiles.sort_by_key(|t| rank(t.state));
     tiles
 }
@@ -473,6 +505,7 @@ mod tests {
             live_grants: Some(1),
             second_factor_missing: false,
             lifecycle: None,
+            domain_failures: Vec::new(),
             now: NOW,
             org_notices: &[],
             org_notice_days: 30,

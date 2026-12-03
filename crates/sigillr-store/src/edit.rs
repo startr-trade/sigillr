@@ -164,6 +164,14 @@ impl<'a> Edit<'a> {
         if r.user_id != self.user_id {
             return Err(StoreError::UnknownIdentity(r.user_id));
         }
+        sigillr_model::check_proofing(r.proofing, r.proof.as_ref())
+            .map_err(|e| StoreError::ProofingRefused(e.to_string()))?;
+        if r.kind == sigillr_model::Kind::Person && r.proof.is_some() {
+            // FTR-030: people stay self-asserted; only an organisation proves a domain.
+            return Err(StoreError::ProofingRefused(
+                "a person carries no proof".to_owned(),
+            ));
+        }
         caps::check_identity(&r)?;
         let bytes = to_yaml(&r);
         caps::check_file(FileKind::Identity, &bytes)?;

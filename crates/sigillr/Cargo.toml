@@ -41,6 +41,8 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
 http = { workspace = true }
+# FTR-030: the TXT lookup of organisations' domain proofs.
+hickory-resolver = { workspace = true }
 # FTR-008: the registry clone client (reqwest 0.12 over rustls with graviola) and its state file.
 reqwest = { workspace = true }
 rustls-native-certs = { workspace = true }

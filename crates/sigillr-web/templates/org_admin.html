@@ -22,6 +22,50 @@
 </form>
 </section>
 {% endif %}
+<section class="ui-card mt-6" data-domain-proof aria-labelledby="domain-h">
+<h2 id="domain-h" class="ui-h3">Verified domain</h2>
+{% if let Some(d) = domain %}
+{% if d.verified %}
+<p class="mt-2"><code class="font-mono break-all">{{ d.domain }}</code> <span class="ui-badge-ok">verified</span></p>
+<p class="ui-hint mt-1">Verified on {{ d.verified_on }}; renewed by the next passing check before {{ d.expires_on }}.</p>
+{% if let Some(f) = d.failing %}
+<p class="ui-alert-warn mt-4" role="alert">{{ crate::ui::ICON_WARN|safe }}<span>The checks of {{ d.domain }} have failed since {{ f.since }}. The proof lapses on {{ f.lapses }} unless a check passes.</span></p>
+{% endif %}
+{% else %}
+<p class="mt-2"><code class="font-mono break-all">{{ d.domain }}</code> <span class="ui-badge-neutral">pending</span></p>
+{% if let Some(c) = d.challenge %}
+<p class="mt-2">Place one of these, then check. Either one is enough; this challenge is open until {{ c.expires }}.</p>
+<dl class="mt-2 space-y-2">
+<div><dt class="font-semibold text-heading">DNS TXT record</dt><dd><code class="font-mono break-all">{{ c.dns_name }}</code> with the value <code class="font-mono break-all">{{ c.dns_value }}</code></dd></div>
+<div><dt class="font-semibold text-heading">Or a file</dt><dd><code class="font-mono break-all">{{ c.url }}</code> holding <code class="font-mono break-all">{{ c.file_body }}</code></dd></div>
+</dl>
+<form method="post" action="/o/{{ org }}/admin/domain/check" class="mt-4 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ domain_csrf }}">
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-primary">Check now</button>
+</form>
+{% endif %}
+{% endif %}
+<form method="post" action="/o/{{ org }}/admin/domain/remove" class="mt-4 space-y-4"{% if d.verified %} data-publishes{% endif %}>
+<input type="hidden" name="csrf" value="{{ domain_csrf }}">
+{% if d.verified %}{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}{% endif %}
+<button type="submit" class="ui-btn-danger ui-btn-sm">{% if d.verified %}Remove the verified domain{% else %}Cancel this proof{% endif %}</button>
+</form>
+{% else %}
+<p class="mt-2">Prove that the organisation controls a domain, and its identity reads verified with that domain. Once verified, the domain is published permanently.</p>
+<form method="post" action="/o/{{ org }}/admin/domain" class="mt-4 space-y-4">
+<input type="hidden" name="csrf" value="{{ domain_csrf }}">
+<div class="ui-field">
+<label for="domain" class="ui-label">Domain</label>
+<input id="domain" name="domain" required maxlength="253" autocomplete="off" spellcheck="false" class="ui-control font-mono" aria-describedby="domain-hint">
+<p id="domain-hint" class="ui-hint">Such as example.org. You will place a TXT record or a file on it.</p>
+</div>
+<button type="submit" class="ui-btn-primary">Start</button>
+</form>
+{% endif %}
+</section>
 <section class="ui-card mt-6">
 <h2 class="ui-h3">Invite a person</h2>
 <form method="post" action="/o/{{ org }}/admin/invites" class="mt-4 space-y-4">

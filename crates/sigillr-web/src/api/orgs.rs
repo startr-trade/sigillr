@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use sigillr_account::domain_proof::{self, DomainProofError};
 use sigillr_account::orgs::{self, OrgError, Uuid};
 use sigillr_account::{LoggedIn, NoticeAck, PublishError};
 use sigillr_api::ratelimit::{self, Class, Key, Verdict};
@@ -706,5 +707,295 @@ pub async fn codes(State(st): State<AppState>, who: LoggedIn) -> Response {
         })
         .into_response(),
         Err(e) => org_error(&e),
+    }
+}
+
+// ---- FTR-030: an organisation's domain proof ----
+
+/// The body of `PUT /v1/me/orgs/{org}/domain`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DomainBody {
+    /// The domain to prove, such as `example.org`.
+    domain: String,
+}
+
+/// What to place, and where, to prove the domain (`201` of `PUT /v1/me/orgs/{org}/domain`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainChallenge {
+    /// The normalised domain.
+    domain: String,
+    /// The challenge value.
+    token: String,
+    /// The name of the TXT record: `_sigillr.<domain>`.
+    dns_name: String,
+    /// The value of the TXT record: `sigillr-verify=<token>`.
+    dns_value: String,
+    /// The address of the well-known file.
+    url: String,
+    /// The content of the well-known file.
+    file_body: String,
+    /// When the challenge can no longer be checked.
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+impl From<&domain_proof::Challenge> for DomainChallenge {
+    fn from(c: &domain_proof::Challenge) -> Self {
+        DomainChallenge {
+            domain: c.domain.clone(),
+            token: c.token.clone(),
+            dns_name: c.dns_name.clone(),
+            dns_value: c.dns_value.clone(),
+            url: c.url.clone(),
+            file_body: c.file_body.clone(),
+            expires_at: c.expires_at,
+        }
+    }
+}
+
+/// An organisation's domain proof as its admins see it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainProofBody {
+    /// The domain.
+    domain: String,
+    /// `pending` or `verified`.
+    state: String,
+    /// When it was verified or last renewed; null while pending.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    verified_at: Option<OffsetDateTime>,
+    /// When it ends unless renewed; null while pending.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    expires_at: Option<OffsetDateTime>,
+    /// Since when the re-checks have failed; null while they pass.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    failing_since: Option<OffsetDateTime>,
+    /// The open challenge of a pending proof; null once verified.
+    #[schema(required = true)]
+    challenge: Option<DomainChallenge>,
+}
+
+impl From<&domain_proof::ProofView> for DomainProofBody {
+    fn from(v: &domain_proof::ProofView) -> Self {
+        DomainProofBody {
+            domain: v.domain.clone(),
+            state: match v.state {
+                domain_proof::ProofState::Pending => "pending",
+                domain_proof::ProofState::Verified => "verified",
+            }
+            .to_owned(),
+            verified_at: v.verified_at,
+            expires_at: v.expires_at,
+            failing_since: v.failing_since,
+            challenge: v.challenge.as_ref().map(DomainChallenge::from),
+        }
+    }
+}
+
+/// The `409 not_proven` body: what the check found.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NotProvenBody {
+    /// `not_proven`.
+    error: String,
+    /// What was wrong, in words.
+    message: String,
+    /// `absent`, `mismatch` or `unreachable`.
+    probe: String,
+}
+
+/// The JSON answer to a refused or failed domain-proof action.
+pub fn domain_error(e: &DomainProofError) -> Response {
+    match e {
+        DomainProofError::Unavailable => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "domain_proof_unavailable",
+            "domain proofs are not available on this instance",
+        ),
+        DomainProofError::NotAnOrganisation => org_error(&OrgError::NotAnOrganisation),
+        DomainProofError::NotAdmin => org_error(&OrgError::NotAdmin),
+        DomainProofError::BadDomain(why) => {
+            error(StatusCode::BAD_REQUEST, "bad_domain", why.reason())
+        }
+        DomainProofError::DomainTaken => error(
+            StatusCode::CONFLICT,
+            "domain_taken",
+            "the domain is verified for another organisation",
+        ),
+        DomainProofError::AlreadyVerified => error(
+            StatusCode::CONFLICT,
+            "already_verified",
+            "another domain is verified for this organisation; remove it first",
+        ),
+        DomainProofError::NoChallenge => error(
+            StatusCode::NOT_FOUND,
+            "no_domain_proof",
+            "no domain proof is open for this organisation",
+        ),
+        DomainProofError::NotProven(p) => (
+            StatusCode::CONFLICT,
+            Json(NotProvenBody {
+                error: "not_proven".to_owned(),
+                message: "the challenge was not found at the domain".to_owned(),
+                probe: p.word().to_owned(),
+            }),
+        )
+            .into_response(),
+        DomainProofError::TooSoon { retry_after } => {
+            let mut r = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_soon",
+                "the domain was checked less than a minute ago",
+            );
+            let secs = retry_after.whole_seconds().max(1);
+            if let Ok(v) = HeaderValue::from_str(&secs.to_string()) {
+                r.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            r
+        }
+        DomainProofError::Notice(_) => notice::required_json(),
+        DomainProofError::Conflict => org_error(&OrgError::Conflict),
+        DomainProofError::Store(_) | DomainProofError::Private(_) => {
+            tracing::warn!(error = %e, "domain proof action failed");
+            let mut r = error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "try again later; nothing was changed",
+            );
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            r
+        }
+    }
+}
+
+/// `PUT /v1/me/orgs/{org}/domain`: start (or restart) a proof of a domain.
+#[utoipa::path(
+    put,
+    path = "/v1/me/orgs/{org}/domain",
+    tag = "organisations",
+    operation_id = "start_domain_proof",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    request_body(content = DomainBody, content_type = "application/json"),
+    responses(
+        (status = 201, description = "The challenge to place, by DNS or as a file", body = DomainChallenge),
+        (status = 400, description = "`bad_domain`", body = ErrorBody),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`already_verified`", body = ErrorBody),
+        (status = 503, description = "`domain_proof_unavailable` or `unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn domain_start(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Json(b): Json<DomainBody>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    match domain_proof::begin(&st.account, &who, &org, &b.domain).await {
+        Ok(c) => (StatusCode::CREATED, Json(DomainChallenge::from(&c))).into_response(),
+        Err(e) => domain_error(&e),
+    }
+}
+
+/// `GET /v1/me/orgs/{org}/domain`: the organisation's domain proof.
+#[utoipa::path(
+    get,
+    path = "/v1/me/orgs/{org}/domain",
+    tag = "organisations",
+    operation_id = "get_domain_proof",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    responses(
+        (status = 200, description = "The proof, pending or verified", body = DomainProofBody),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation` or `no_domain_proof`", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn domain_status(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    match domain_proof::status(&st.account, &who, &org).await {
+        Ok(Some(v)) => Json(DomainProofBody::from(&v)).into_response(),
+        Ok(None) => domain_error(&DomainProofError::NoChallenge),
+        Err(e) => domain_error(&e),
+    }
+}
+
+/// `POST /v1/me/orgs/{org}/domain/check`: check the challenge and, when it is found, publish
+/// the verification (behind the permanence notice).
+#[utoipa::path(
+    post,
+    path = "/v1/me/orgs/{org}/domain/check",
+    tag = "organisations",
+    operation_id = "check_domain_proof",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    request_body(content = PublishBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Verified (or already verified)", body = DomainProofBody),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation` or `no_domain_proof`", body = ErrorBody),
+        (status = 409, description = "`not_proven` (with `probe`), `domain_taken` or `conflict`", body = NotProvenBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 429, description = "`too_soon`: checked less than a minute ago", body = ErrorBody),
+        (status = 503, description = "`domain_proof_unavailable` or `unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn domain_check(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    body: Option<Json<PublishBody>>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    let ack = body.and_then(|Json(b)| b.notice).map(NoticeAck::from);
+    match domain_proof::verify(&st.account, &who, &org, ack.as_ref()).await {
+        Ok(v) => Json(DomainProofBody::from(&v)).into_response(),
+        Err(e) => domain_error(&e),
+    }
+}
+
+/// `DELETE /v1/me/orgs/{org}/domain`: remove the proof (a verified one lapses in the registry,
+/// behind the permanence notice).
+#[utoipa::path(
+    delete,
+    path = "/v1/me/orgs/{org}/domain",
+    tag = "organisations",
+    operation_id = "remove_domain_proof",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    request_body(content = PublishBody, content_type = "application/json"),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation` or `no_domain_proof`", body = ErrorBody),
+        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn domain_remove(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    body: Option<Json<PublishBody>>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    let ack = body.and_then(|Json(b)| b.notice).map(NoticeAck::from);
+    match domain_proof::remove(&st.account, &who, &org, ack.as_ref()).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => domain_error(&e),
     }
 }

@@ -504,6 +504,16 @@ impl Service {
             Arc::new(private.ca_status()),
             Arc::clone(&clock),
         ));
+        // FTR-030: the domain checker of organisations' domain proofs; without it the feature
+        // answers `Unavailable`.
+        let domain_checker: Option<Arc<dyn sigillr_account::domain_proof::DomainChecker>> =
+            match crate::domain_check::NetDomainChecker::new(&config.domain_check) {
+                Ok(c) => Some(Arc::new(c)),
+                Err(e) => {
+                    tracing::warn!(error = %e, "domain proofs are unavailable");
+                    None
+                }
+            };
         let account = Arc::new(AccountDeps {
             reader: registry.reader().clone(),
             registry: Arc::clone(&registry),
@@ -539,6 +549,7 @@ impl Service {
                 moderation: config.moderation.clone(),
                 orgs: config.orgs.clone(),
                 lifecycle: config.lifecycle.clone(),
+                domain_proof: config.domain_proof.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -546,6 +557,7 @@ impl Service {
             )),
             slow_hash,
             ca_checks: Some(ca_checks),
+            domain_checker,
         });
 
         metrics.registry_verified(true);

@@ -7,6 +7,7 @@ pub mod cli;
 pub mod cmd;
 pub mod config;
 pub mod contract;
+pub mod domain_check;
 pub mod git;
 #[cfg(test)]
 mod guide_commands;

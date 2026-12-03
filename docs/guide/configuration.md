@@ -164,6 +164,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
 | longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
 | directory probation | `SIGILLR_DIRECTORY_PROBATION` | `7d` | read |
+| directory facet scan limit | `SIGILLR_DIRECTORY_FACET_SCAN_MAX` | `50000` | read |
 | key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
 | confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
 | time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |
@@ -173,6 +174,10 @@ or file). Secrets are printed as `(set)`, never their value.
 | provisional registration lifetime | `SIGILLR_PROVISIONAL_LIFETIME` | `7d` | read |
 | provisional registrations held at once | `SIGILLR_PROVISIONAL_MAX` | `50000` | read |
 | reserved names before provisional identities stop | `SIGILLR_RESERVED_NAMES_MAX` | `1000000` | read |
+| domain proof re-check interval | `SIGILLR_DOMAIN_PROOF_RECHECK` | `24h` | read |
+| domain proof grace window | `SIGILLR_DOMAIN_PROOF_GRACE` | `7d` | read |
+| domain proof life | `SIGILLR_DOMAIN_PROOF_LIFE` | `90d` | read |
+| domain proof checks to private addresses | `SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES` | `false` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.
@@ -191,6 +196,14 @@ and 2 h, `SIGILLR_LOGOUT_BACKOFF_SECS`, a comma-separated list of seconds), then
 Receivers must be `https` with a certificate from a public CA, on a public address;
 `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS=true` also allows internal addresses and loopback `http`,
 for tests and local clusters only.
+
+An organisation's verified domain ([Verify an organisation](verify-an-organisation.md)) is
+re-checked every `SIGILLR_DOMAIN_PROOF_RECHECK`; when the checks have failed for
+`SIGILLR_DOMAIN_PROOF_GRACE`, or the proof reaches the end of its `SIGILLR_DOMAIN_PROOF_LIFE`
+without a renewal, the proof lapses. The life must be longer than the grace window plus the
+re-check interval. The checks reach only public addresses over `https`;
+`SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES=true` also allows internal addresses and loopback
+`http`, for tests and local clusters only.
 
 Rate limits are written `<requests>/<seconds>`: `5/3600` allows five in an hour. A client is its
 connection's address, grouped by the first `SIGILLR_LIMIT_V4_PREFIX` bits of an IPv4 address and
@@ -436,6 +449,9 @@ Every label value is from a closed list; no metric carries a user id, key or cer
   request (FEAT-042).
 - `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`, `{key}`): label `kind` (`x509`, `ssh`,
   `other`), each key left out of a did:web document because its stored text did not parse (FEAT-042).
+- `sigillr.domain_proof.checks` (`sigillr_domain_proof_checks_total`, `{check}`): label `outcome`
+  (`ok`, `absent`, `mismatch`, `unreachable`, `lapsed`, `renewed`), each domain-proof check and each
+  proof renewed or lapsed (FTR-030).
 - `sigillr.nip05.requests` (`sigillr_nip05_requests_total`, `{request}`): label `result` (`hit`,
   `empty`, `unavailable`), each NIP-05 name request (FEAT-044).
 - `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):

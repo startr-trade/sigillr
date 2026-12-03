@@ -7,7 +7,9 @@
 //! - `GET /me/org-codes`: the codes issued in the last 30 days (never a code) and the form that
 //!   issues one, shown once.
 //!
-//! Admin rights are read from the organisation's record at the registry head.
+//! Admin rights are read from the organisation's record at the registry head. The admin page
+//! also holds the organisation's verified domain (FTR-030): its state and dates, the challenge
+//! to place while it is pending, and the forms that start, check and remove it.
 
 use askama::Template;
 use axum::Form;
@@ -15,6 +17,7 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use http::StatusCode;
 use serde::Deserialize;
+use sigillr_account::domain_proof::{self, DomainProofError, ProofState, ProofView};
 use sigillr_account::orgs::{self, OrgError, Uuid};
 use sigillr_account::{LoggedIn, PublishError, Refusal};
 use sigillr_model::UserId;
@@ -43,6 +46,59 @@ const FORM_BATCH: &str = "org_batch";
 pub const BATCH_UPLOAD_BYTES_MAX: usize = orgs::BATCH_FILE_BYTES_MAX;
 /// The longest batch confirm body (urlencoded), in bytes (FTR-034).
 pub const BATCH_CONFIRM_BYTES_MAX: usize = 24 * 1024;
+/// The domain-proof forms on `/o/{org}/admin` (FTR-030).
+const FORM_DOMAIN: &str = "org_domain";
+
+/// The challenge of a pending domain proof, as two copyable lines.
+pub(crate) struct DomainChallengeRow {
+    pub(crate) dns_name: String,
+    pub(crate) dns_value: String,
+    pub(crate) url: String,
+    pub(crate) file_body: String,
+    pub(crate) expires: String,
+}
+
+/// Failing re-checks of a verified domain: since when, and the date the proof lapses.
+pub(crate) struct DomainFailing {
+    pub(crate) since: String,
+    pub(crate) lapses: String,
+}
+
+/// The organisation's domain proof as the admin page shows it (FTR-030).
+pub(crate) struct DomainSection {
+    pub(crate) domain: String,
+    pub(crate) verified: bool,
+    pub(crate) verified_on: String,
+    pub(crate) expires_on: String,
+    /// While the re-checks fail: since when, and the date the proof lapses.
+    pub(crate) failing: Option<DomainFailing>,
+    pub(crate) challenge: Option<DomainChallengeRow>,
+}
+
+impl DomainSection {
+    fn of(v: &ProofView, cfg: &domain_proof::DomainProofConfig) -> DomainSection {
+        DomainSection {
+            domain: v.domain.clone(),
+            verified: v.state == ProofState::Verified,
+            verified_on: v.verified_at.map(day).unwrap_or_default(),
+            expires_on: v.expires_at.map(day).unwrap_or_default(),
+            failing: v
+                .failing_since
+                .zip(v.lapses_at(cfg))
+                .map(|(since, at)| DomainFailing {
+                    since: day(since),
+                    lapses: day(at),
+                }),
+            challenge: v.challenge.as_ref().map(|c| DomainChallengeRow {
+                dns_name: c.dns_name.clone(),
+                dns_value: c.dns_value.clone(),
+                url: c.url.clone(),
+                file_body: c.file_body.clone(),
+                expires: day(c.expires_at),
+            }),
+        }
+    }
+}
 
 /// What accepting publishes, shown above the notice on the accept form.
 pub const ACCEPT_LINE: &str = "Accepting publishes your user_id in the member list of this \
@@ -77,6 +133,9 @@ struct AdminPage {
     /// "Removed N members" after a batch (FTR-034).
     done: Option<String>,
     recovery: Option<crate::pages::recover::RecoveryNotice>,
+    /// The verified domain (FTR-030); `None` when no proof is open.
+    domain: Option<DomainSection>,
+    domain_csrf: String,
 }
 
 /// One invitation the person received.
@@ -320,6 +379,13 @@ async fn admin_page(
     let shown = notice::needed(st, &who.user_id)
         .await
         .then(|| NoticeView::current(false));
+    let domain = match domain_proof::status(&st.account, who, org).await {
+        Ok(v) => v.map(|v| DomainSection::of(&v, &st.account.cfg.domain_proof)),
+        Err(e) => {
+            tracing::warn!(error = %e, "domain proof unreadable on the admin page");
+            None
+        }
+    };
     page(
         StatusCode::OK,
         &AdminPage {
@@ -347,6 +413,8 @@ async fn admin_page(
             error,
             done,
             recovery: crate::pages::recover::notice(st, who),
+            domain,
+            domain_csrf: csrf::issue(&st.csrf, &session, FORM_DOMAIN, now),
         },
     )
 }
@@ -785,6 +853,174 @@ pub async fn issue_code(
     }
 }
 
+/// The domain form on `/o/{org}/admin` (FTR-030).
+#[derive(Debug, Deserialize)]
+pub struct DomainForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    domain: String,
+}
+
+/// What the admin page says about a refused domain-proof action; `None` for a refusal that is a
+/// page of its own (not an admin, not an organisation, a failure).
+fn domain_refusal(e: &DomainProofError) -> Option<String> {
+    Some(match e {
+        DomainProofError::BadDomain(why) => format!("That domain is refused: {why}."),
+        DomainProofError::DomainTaken => {
+            "That domain is verified for another organisation.".to_owned()
+        }
+        DomainProofError::AlreadyVerified => {
+            "Another domain is verified for this organisation. Remove it first.".to_owned()
+        }
+        DomainProofError::NoChallenge => {
+            "No proof is open. Start one by entering the domain.".to_owned()
+        }
+        DomainProofError::NotProven(p) => match p.word() {
+            "absent" => "The record or the file was not found. Place one of them and check again."
+                .to_owned(),
+            "mismatch" => {
+                "A record or a file was found, but it holds another value. Copy the line \
+                           shown below exactly and check again."
+                    .to_owned()
+            }
+            _ => "The domain could not be reached. Check again later.".to_owned(),
+        },
+        DomainProofError::TooSoon { retry_after } => format!(
+            "The domain was checked less than a minute ago. Check again in {} seconds.",
+            retry_after.whole_seconds().max(1)
+        ),
+        DomainProofError::Notice(_) => {
+            "Acknowledge the notice below: the domain is published permanently.".to_owned()
+        }
+        DomainProofError::Conflict => {
+            "The organisation changed at the same time. Check again.".to_owned()
+        }
+        DomainProofError::Unavailable => {
+            "Domain proofs are not available on this instance.".to_owned()
+        }
+        DomainProofError::NotAnOrganisation
+        | DomainProofError::NotAdmin
+        | DomainProofError::Store(_)
+        | DomainProofError::Private(_) => return None,
+    })
+}
+
+/// The answer to a domain-proof form: back to the admin page, with the refusal if any.
+async fn domain_answer(
+    st: &AppState,
+    who: &LoggedIn,
+    org: &UserId,
+    result: Result<(), DomainProofError>,
+) -> Response {
+    let back_path = format!("/o/{}/admin", org.as_str());
+    match result {
+        Ok(()) => to(back_path),
+        Err(e) => match domain_refusal(&e) {
+            Some(why) => admin_page(st, who, org, None, Some(why), None).await,
+            None => {
+                let oe = match e {
+                    DomainProofError::NotAdmin => OrgError::NotAdmin,
+                    DomainProofError::NotAnOrganisation => OrgError::NotAnOrganisation,
+                    DomainProofError::Store(e) => OrgError::Store(e),
+                    DomainProofError::Private(e) => OrgError::Private(e),
+                    _ => OrgError::Conflict,
+                };
+                org_page_error(&oe, (back_path.as_str(), "Back to the members"))
+            }
+        },
+    }
+}
+
+fn domain_form_ok(st: &AppState, who: &LoggedIn, token: &str) -> bool {
+    csrf::verify(
+        &st.csrf,
+        &session_of(who),
+        FORM_DOMAIN,
+        token,
+        st.clock.now(),
+    )
+    .is_ok()
+}
+
+/// `POST /o/{org}/admin/domain`: start a domain proof (FTR-030).
+pub async fn domain_start(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<DomainForm>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    if !domain_form_ok(&st, &who, &f.csrf) {
+        let back = format!("/o/{}/admin", org.as_str());
+        return form_expired((back.as_str(), "Back to the members"));
+    }
+    let r = domain_proof::begin(&st.account, &who, &org, f.domain.trim())
+        .await
+        .map(|_| ());
+    domain_answer(&st, &who, &org, r).await
+}
+
+/// `POST /o/{org}/admin/domain/check`: check the challenge; when found, publish the
+/// verification behind the permanence notice (FTR-030).
+pub async fn domain_check(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<PublishForm>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    if !domain_form_ok(&st, &who, &f.csrf) {
+        let back = format!("/o/{}/admin", org.as_str());
+        return form_expired((back.as_str(), "Back to the members"));
+    }
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    let r = domain_proof::verify(&st.account, &who, &org, ack.as_ref())
+        .await
+        .map(|_| ());
+    domain_answer(&st, &who, &org, r).await
+}
+
+/// `POST /o/{org}/admin/domain/remove`: remove the domain proof (FTR-030).
+pub async fn domain_remove(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<PublishForm>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    if !domain_form_ok(&st, &who, &f.csrf) {
+        let back = format!("/o/{}/admin", org.as_str());
+        return form_expired((back.as_str(), "Back to the members"));
+    }
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    );
+    let r = domain_proof::remove(&st.account, &who, &org, ack.as_ref()).await;
+    domain_answer(&st, &who, &org, r).await
+}
+
 // ---- FTR-034: batch removal from a CSV file ----
 
 #[derive(Template)]
@@ -1152,6 +1388,8 @@ mod tests {
             error: None,
             done: None,
             recovery: None,
+            domain: None,
+            domain_csrf: "td".to_owned(),
         }
         .render()
         .unwrap()
