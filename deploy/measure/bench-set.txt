@@ -111,5 +111,5 @@ sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/incre
 sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/incremental_100@time=	le	2	s	FTR-008	architecture/components/store;architecture/deployment.md.md
 sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/copy_check@time=	record	-	s	FTR-008	architecture/components/store;architecture/deployment.md.md
 sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/copy_check@time=	record	-	s	FTR-008	architecture/components/store;architecture/deployment.md.md
-sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/peak_rss@MiB	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md
-sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/peak_rss@MiB	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/peak_rss	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/peak_rss	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md

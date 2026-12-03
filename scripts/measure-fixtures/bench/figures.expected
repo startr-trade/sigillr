@@ -1,0 +1,15 @@
+check_pseudonym_64	42.4000	us	le	50	met	
+register_one_at_size/10000	310.9000	ms	le	250	missed	
+rehash_at_size/10000	2.3000	s	le	300	met	
+verify_chain_at_size/10000	-	s	le	120	fail	no value in the output; below the size the budget is stated at
+append_fsync p95@appends:	2.5000	ms	le	2	missed	
+GET /v1/keys/{fingerprint} p95@keys:	18.4000	ms	le	25	met	
+latency (revoke commit@p95	3.9000	ms	le	2000	met	
+throughput, max_in_flight 8@per_s	255	per_s	ge	100	met	
+sync_clone_throughput/first_clone identities=10000@time=	12.3400	s	le	30	met	
+sync_clone_throughput/peak_rss	120.5	MiB	le	256	met	
+ratelimit_memory@resident growth	6400000	bytes	record	-	record	
+bench rebuild_at_size n=1000000@seconds=	640.2	s	le	600	missed	
+bench pack_space_at_size n=1000000@objects_bytes=	3	GiB	le	4	met	
+bench pack_space_at_size n=1000000@objects_bytes=	3	GiB	le	4	record	extrapolated, not measured at the budget's size
+bench rebuild_at_size n=1000@seconds=	0.9	s	le	600	met	

@@ -1,0 +1,16 @@
+crate	bench	class	pg	env	figure	direction	limit	unit	owner	doc
+sigillr-model	names	quick	no		check_pseudonym_64	le	50	us	FEAT-013	architecture/components/index.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000	register_one_at_size/{N}	le	250	ms	FEAT-010	architecture/components/store.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000	rehash_at_size/{N}	le	300	s	DEF-007	architecture/components/store.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	verify_chain_at_size/{N}	le	120	s	FEAT-010	architecture/components/store.md
+sigillr-audit	spool	quick	no		append_fsync p95@appends:	le	2	ms	FTR-001	architecture/components/audit.md
+sigillr-api	lookup	sized	yes	SIGILLR_BENCH_KEYS=10000	GET /v1/keys/{fingerprint} p95@keys:	le	25	ms	FEAT-021	architecture/components/api.md
+sigillr-oidc	logout_dispatch	pg	yes		latency (revoke commit@p95	le	2000	ms	FEAT-028	architecture/components/oidc.md
+sigillr-oidc	logout_dispatch	pg	yes		throughput, max_in_flight 8@per_s	ge	100	per_s	FEAT-028	architecture/components/oidc.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/first_clone identities={N}@time=	le	30	s	FTR-008	architecture/deployment.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/peak_rss	le	256	MiB	FTR-008	architecture/deployment.md
+sigillr-api	ratelimit	quick	no		ratelimit_memory@resident growth	record	-	bytes	FEAT-048	architecture/components/api.md
+sigillr-index	rebuild	sized	yes	large:SIGILLR_BENCH_REGISTRY={REG:1000000}	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index.md
+sigillr-store	pack	sized	no	large:SIGILLR_BENCH_REGISTRY={REG:1000000}	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store.md
+sigillr-store	pack	sized	no	large:SIGILLR_BENCH_REGISTRY={REG:1000000};extrapolated	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index.md

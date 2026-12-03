@@ -20,6 +20,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
+# judge, bench_ms and figures_from_log (MNT-012: shared with scripts/bench-x86.sh).
+# shellcheck source=bench-figures.sh
+. "$here/bench-figures.sh"
+
 die() {
 	echo "measure-cluster: $*" >&2
 	exit 1
@@ -32,21 +36,6 @@ die() {
 # guide's table is the one statement; this list only lets the script judge a value, and the
 # archtest measure_script_covers_every_planned_figure checks the ids against the guide.
 COLUMNS_TSV="id	value	unit	threshold	verdict	place	measured_at	commit	note"
-
-# judge VALUE THRESHOLD -> pass|fail. THRESHOLD is `<=N`, `>=N` or `=N` in VALUE's unit.
-judge() {
-	local value="$1" threshold="$2" op num
-	case "$threshold" in
-	'<='*) op='<=' num="${threshold#<=}" ;;
-	'>='*) op='>=' num="${threshold#>=}" ;;
-	'='*) op='==' num="${threshold#=}" ;;
-	*) die "threshold $threshold is not <=N, >=N or =N" ;;
-	esac
-	awk -v v="$value" -v n="$num" -v op="$op" 'BEGIN {
-		ok = (op == "<=") ? (v + 0 <= n + 0) : (op == ">=") ? (v + 0 >= n + 0) : (v + 0 == n + 0)
-		print ok ? "pass" : "fail"
-	}'
-}
 
 # emit ID VALUE UNIT THRESHOLD KIND [NOTE]: one line of results.tsv. KIND gate judges the value;
 # KIND record writes `record` and says in the note whether the budget was met.
@@ -681,19 +670,6 @@ pack_field() {
 	grep -E "^bench $2 n=$3 " "$1" 2>/dev/null | head -n 1 | tr ' ' '\n' | sed -n "s/^$4=//p"
 }
 
-# bench_ms LOG PATTERN: a bench's figure in ms: its printed p95 when it prints one, otherwise
-# criterion's upper estimate of the mean.
-bench_ms() {
-	local log="$1" pattern="$2" line
-	line="$(grep -E "$pattern" "$log" | grep -E 'p95|time:' | head -n 1 || true)"
-	[ -n "$line" ] || return 0
-	if grep -q 'p95' <<<"$line"; then
-		sed -nE 's/.*: ([0-9.]+)(ns|µs|us|ms|s)\b.*/\1 \2/p' <<<"$line" | head -n 1
-	else
-		sed -nE 's/.*time: *\[[^]]* ([0-9.]+) (ns|µs|us|ms|s)\]/\1 \2/p' <<<"$line"
-	fi | awk '{ f = ($2 == "ns") ? 1e-6 : ($2 == "s") ? 1000 : ($2 == "ms") ? 1 : 1e-3; printf "%.3f\n", $1 * f }'
-}
-
 step_benches() {
 	run_bench_job "1000,10000"
 	local d="$out/raw"
@@ -841,6 +817,8 @@ step_selftest() {
 		[ "$(judge 25.1 '<=25')" = fail ] || die "selftest: judge <=25 fail"
 		[ "$(judge 600 '>=600')" = pass ] || die "selftest: judge >=600"
 		[ "$(judge 0 '<=0')" = pass ] || die "selftest: judge <=0"
+		# MNT-012: the bench figures of the three output shapes (criterion, printed p95, key=value).
+		figures_selftest "$fixtures" || die "selftest: bench figures differ from $fixtures/bench/figures.expected"
 		local tmp
 		tmp="$(mktemp -d)"
 		out="$tmp" SIGILLR_MEASURE_PLACE="arm64 test oci-bv pg17-in-namespace" SIGILLR_MEASURE_COMMIT=0000000 \
