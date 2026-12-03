@@ -25,6 +25,9 @@ use crate::answer::Problem;
 /// Every this many calls to [`RateLimiter::check`], ended windows are swept.
 const SWEEP_EVERY: u64 = 1024;
 
+/// The first bits of an IPv6 address that the outer sign-up limit groups clients by.
+pub const WIDE_V6_PREFIX: u8 = 48;
+
 /// What is being limited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Class {
@@ -38,17 +41,28 @@ pub enum Class {
     Invite,
     /// Directory listings.
     Directory,
+    /// Sign-up attempts counted per IPv6 /48, after [`Class::Signup`] allows them (FTR-033).
+    SignupWide,
 }
 
 impl Class {
     /// Every class.
-    pub const ALL: [Class; 5] = [
+    pub const ALL: [Class; 6] = [
         Class::Signup,
         Class::Report,
         Class::Appeal,
         Class::Invite,
         Class::Directory,
+        Class::SignupWide,
     ];
+
+    /// The class counted after this one is allowed: `Signup` -> `SignupWide`, others none.
+    pub const fn outer(self) -> Option<Class> {
+        match self {
+            Class::Signup => Some(Class::SignupWide),
+            _ => None,
+        }
+    }
 
     fn label(self) -> RateClass {
         match self {
@@ -57,6 +71,7 @@ impl Class {
             Class::Appeal => RateClass::Appeal,
             Class::Invite => RateClass::Invite,
             Class::Directory => RateClass::Directory,
+            Class::SignupWide => RateClass::SignupWide,
         }
     }
 }
@@ -273,7 +288,17 @@ impl RateLimiter {
         ))
     }
 
-    fn slot(&self, key: &Key) -> u128 {
+    /// Whether `class` counts `key` at all: the outer sign-up class applies only to an IPv6
+    /// client, and only when the inner limit groups finer than a /48.
+    fn applies(&self, class: Class, key: &Key) -> bool {
+        if class != Class::SignupWide {
+            return true;
+        }
+        matches!(key, Key::Client(ip) if matches!(ip.to_canonical(), IpAddr::V6(_)))
+            && self.cfg.v6_prefix > WIDE_V6_PREFIX
+    }
+
+    fn slot(&self, class: Class, key: &Key) -> u128 {
         match key {
             Key::Client(ip) => match ip.to_canonical() {
                 IpAddr::V4(v4) => {
@@ -281,7 +306,14 @@ impl RateLimiter {
                     let bits = mask(u128::from(u32::from(v4)), 32, self.cfg.v4_prefix);
                     (0xffffu128 << 32) | bits
                 }
-                IpAddr::V6(v6) => mask(u128::from(v6), 128, self.cfg.v6_prefix),
+                IpAddr::V6(v6) => {
+                    let bits = if class == Class::SignupWide {
+                        WIDE_V6_PREFIX
+                    } else {
+                        self.cfg.v6_prefix
+                    };
+                    mask(u128::from(v6), 128, bits)
+                }
             },
             Key::Name(name) => {
                 let h = self.names.hash_one(name.as_str());
@@ -292,10 +324,13 @@ impl RateLimiter {
 
     /// Counts one request of `class` from `key`, or refuses it for the rest of its window.
     pub fn check(&self, class: Class, key: &Key) -> Verdict {
+        if !self.applies(class, key) {
+            return Verdict::Allow;
+        }
         let Some(limit) = self.cfg.limits.get(&class).copied() else {
             return Verdict::Allow;
         };
-        let slot = self.slot(key);
+        let slot = self.slot(class, key);
         let now = self.clock.now();
         let verdict = {
             let mut t = self.table.lock().unwrap_or_else(PoisonError::into_inner);
@@ -347,6 +382,19 @@ impl RateLimiter {
             self.metrics.ratelimit_refused(class.label());
         }
         verdict
+    }
+
+    /// `check(class, key)`; when it allows and `class.outer()` is `Some(o)`, also `check(o, key)`.
+    /// A refusal of either is returned (the outer's `retry_after` when the outer refuses). The
+    /// table lock is taken twice in sequence, never nested.
+    pub fn check_with_outer(&self, class: Class, key: &Key) -> Verdict {
+        match self.check(class, key) {
+            Verdict::Allow => match class.outer() {
+                Some(outer) => self.check(outer, key),
+                None => Verdict::Allow,
+            },
+            refused => refused,
+        }
     }
 
     /// Live and ended windows held now (for tests and the memory bench).
@@ -430,7 +478,7 @@ where
             .extensions()
             .get::<ClientAddr>()
             .map_or(IpAddr::from([0, 0, 0, 0]), |c| c.0);
-        match self.limiter.check(self.class, &Key::Client(ip)) {
+        match self.limiter.check_with_outer(self.class, &Key::Client(ip)) {
             Verdict::Allow => Box::pin(self.inner.call(req)),
             Verdict::Refuse { retry_after } => {
                 let r = refusal(retry_after);
@@ -568,6 +616,184 @@ mod tests {
         clock.advance(Duration::from_secs(61));
         assert_eq!(l.check(Class::Signup, &v4(10, 0, 3, 3)), Verdict::Allow);
         assert_eq!(l.entries(), 1);
+    }
+
+    fn wide_limiter(
+        inner: u32,
+        outer: u32,
+        v6_prefix: u8,
+    ) -> (Arc<RateLimiter>, Arc<ManualMonotonic>) {
+        let clock = ManualMonotonic::new();
+        let limit = |max| Limit {
+            max,
+            window: Duration::from_secs(3600),
+        };
+        let limits = [
+            (Class::Signup, limit(inner)),
+            (Class::SignupWide, limit(outer)),
+        ]
+        .into_iter()
+        .collect();
+        let l = RateLimiter::new(
+            RateLimitConfig {
+                limits,
+                v4_prefix: 32,
+                v6_prefix,
+                max_entries: 1000,
+            },
+            clock.clone(),
+            Metrics::noop(),
+        );
+        (Arc::new(l), clock)
+    }
+
+    /// An address in the /48 `2001:db8:<net48>`, in the /64 numbered `sub`.
+    fn v6(net48: u16, sub: u16) -> Key {
+        Key::Client(IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0xdb8, net48, sub, 0, 0, 0, 1,
+        )))
+    }
+
+    #[test]
+    fn wide_limit_counts_a_v6_48_across_its_64s() {
+        let (l, clock) = wide_limiter(5, 3, 64);
+        for sub in 1..=3 {
+            assert_eq!(
+                l.check_with_outer(Class::Signup, &v6(1, sub)),
+                Verdict::Allow
+            );
+        }
+        clock.advance(Duration::from_secs(600));
+        assert_eq!(
+            l.check_with_outer(Class::Signup, &v6(1, 4)),
+            Verdict::Refuse {
+                retry_after: Duration::from_secs(3000)
+            }
+        );
+        // A /64 in another /48 is allowed.
+        assert_eq!(l.check_with_outer(Class::Signup, &v6(2, 1)), Verdict::Allow);
+        clock.advance(Duration::from_secs(3000));
+        assert_eq!(l.check_with_outer(Class::Signup, &v6(1, 5)), Verdict::Allow);
+    }
+
+    #[test]
+    fn wide_limit_ignores_ipv4_and_names() {
+        let (l, _) = wide_limiter(100, 1, 64);
+        let mapped = Key::Client(IpAddr::V6(Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()));
+        for _ in 0..3 {
+            assert_eq!(
+                l.check_with_outer(Class::Signup, &v4(192, 0, 2, 1)),
+                Verdict::Allow
+            );
+            assert_eq!(l.check_with_outer(Class::Signup, &mapped), Verdict::Allow);
+            assert_eq!(
+                l.check_with_outer(Class::Signup, &Key::Name("acme".into())),
+                Verdict::Allow
+            );
+        }
+        // Only two inner windows exist: the IPv4 client (with its mapped twin) and the name.
+        assert_eq!(l.entries(), 2);
+        assert_eq!(
+            l.check(Class::SignupWide, &v4(192, 0, 2, 1)),
+            Verdict::Allow
+        );
+        assert_eq!(l.entries(), 2);
+    }
+
+    #[test]
+    fn wide_limit_skipped_when_prefix_is_48_or_wider() {
+        for prefix in [48, 32] {
+            let (l, _) = wide_limiter(100, 1, prefix);
+            for sub in 1..=3 {
+                assert_eq!(
+                    l.check_with_outer(Class::Signup, &v6(1, sub)),
+                    Verdict::Allow
+                );
+            }
+            // One inner window (the /48 or /32 itself), none for the outer class.
+            assert_eq!(l.entries(), 1, "prefix {prefix}");
+        }
+    }
+
+    #[test]
+    fn refused_by_the_64_does_not_count_against_the_48() {
+        let (l, _) = wide_limiter(1, 3, 64);
+        assert_eq!(l.check_with_outer(Class::Signup, &v6(1, 1)), Verdict::Allow);
+        for _ in 0..10 {
+            assert!(matches!(
+                l.check_with_outer(Class::Signup, &v6(1, 1)),
+                Verdict::Refuse { .. }
+            ));
+        }
+        // The /48 has been counted once: two more /64s fit, the fourth sign-up does not.
+        assert_eq!(l.check_with_outer(Class::Signup, &v6(1, 2)), Verdict::Allow);
+        assert_eq!(l.check_with_outer(Class::Signup, &v6(1, 3)), Verdict::Allow);
+        assert!(matches!(
+            l.check_with_outer(Class::Signup, &v6(1, 4)),
+            Verdict::Refuse { .. }
+        ));
+    }
+
+    fn request_from(ip: Ipv6Addr) -> Request<()> {
+        let mut r = Request::new(());
+        r.extensions_mut().insert(ClientAddr(IpAddr::V6(ip)));
+        r
+    }
+
+    async fn status_of<S>(svc: &mut S, ip: Ipv6Addr) -> Response
+    where
+        S: tower::Service<Request<()>, Response = Response, Error = std::convert::Infallible>,
+    {
+        use tower::ServiceExt;
+        svc.ready()
+            .await
+            .expect("ready")
+            .call(request_from(ip))
+            .await
+            .expect("answer")
+    }
+
+    fn ok_service()
+    -> impl FnMut(Request<()>) -> std::future::Ready<Result<Response, std::convert::Infallible>>
+    {
+        |_| std::future::ready(Ok(Response::new(axum::body::Body::empty())))
+    }
+
+    #[tokio::test]
+    async fn layer_applies_the_wide_limit_to_signup() {
+        use tower::Layer;
+        let (l, _) = wide_limiter(5, 2, 64);
+        let ip = |sub| Ipv6Addr::new(0x2001, 0xdb8, 1, sub, 0, 0, 0, 1);
+        let mut svc = layer(l.clone(), Class::Signup).layer(tower::service_fn(ok_service()));
+        assert_eq!(status_of(&mut svc, ip(1)).await.status(), 200);
+        assert_eq!(status_of(&mut svc, ip(2)).await.status(), 200);
+        let refused = status_of(&mut svc, ip(3)).await;
+        assert_eq!(refused.status(), 429);
+        assert!(refused.headers().contains_key(header::RETRY_AFTER));
+        // The same sequence through another class is not touched by the outer class.
+        let (l, _) = wide_limiter(5, 2, 64);
+        let mut svc = layer(l, Class::Report).layer(tower::service_fn(ok_service()));
+        for sub in 1..=4 {
+            assert_eq!(status_of(&mut svc, ip(sub)).await.status(), 200);
+        }
+    }
+
+    #[tokio::test]
+    async fn wide_refusal_never_names_the_address() {
+        use tower::Layer;
+        let (l, _) = wide_limiter(5, 1, 64);
+        let ip = |sub| Ipv6Addr::new(0x2001, 0xdb8, 0xabcd, sub, 0, 0, 0, 1);
+        let mut svc = layer(l, Class::Signup).layer(tower::service_fn(ok_service()));
+        assert_eq!(status_of(&mut svc, ip(1)).await.status(), 200);
+        let refused = status_of(&mut svc, ip(2)).await;
+        assert_eq!(refused.status(), 429);
+        let headers = format!("{:?}", refused.headers());
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let text = format!("{headers}{}", String::from_utf8_lossy(&body)).to_lowercase();
+        assert!(!text.contains("2001") && !text.contains("db8") && !text.contains("abcd"));
+        assert_eq!(Class::SignupWide.label().as_str(), "signup_wide");
     }
 
     #[test]
