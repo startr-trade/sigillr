@@ -222,6 +222,8 @@ async fn mirror_refuses_writes_and_logins() {
     let served = [
         (Method::GET, "/v1/keys/x".to_owned()),
         (Method::GET, "/v1/identities/x".to_owned()),
+        // one identity's membership spans are read from the registry (FTR-036 T5)
+        (Method::GET, "/v1/orgs/x/members/x/spans".to_owned()),
     ];
     let mut cases: Vec<(Method, String, bool)> = contract_routes()
         .into_iter()
@@ -231,7 +233,7 @@ async fn mirror_refuses_writes_and_logins() {
         })
         .collect();
     for rpc in lookup_rpcs() {
-        let ok = rpc == "GetKey" || rpc == "GetIdentity";
+        let ok = matches!(rpc.as_str(), "GetKey" | "GetIdentity" | "MembershipSpans");
         cases.push((Method::POST, format!("/sigillr.lookup.v1.Lookup/{rpc}"), ok));
     }
     for (m, p) in [

@@ -598,6 +598,7 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
         "cache_max_age": k.cache_max_age_seconds,
         "instance": k.instance,
         "memberships": k.memberships.iter().map(pb_membership).collect::<Vec<_>>(),
+        "forge_attestation": k.forge_attestation,
     })
 }
 

@@ -965,7 +965,9 @@ async fn proof_round_trips_through_the_index() {
     let db = TestDb::new();
     let ix = index_on(&db).await;
     ix.ensure(reader, reg.head()).await.expect("ensure");
-    let req = register_request(1, now());
+    // only an organisation carries a domain proof (FTR-030)
+    let mut req = register_request(1, now());
+    req.kind = sigillr_model::Kind::Organisation;
     let acme = req.user_id.clone();
     let c = reg.register(req, now()).expect("register");
     ix.apply(reader, c.commit).await.expect("apply register");

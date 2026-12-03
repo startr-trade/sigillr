@@ -481,7 +481,10 @@ mod tests {
         ];
         let svg = span_chart(&spans, now, 600);
         well_formed(&svg);
-        assert!(svg.contains("stroke-dasharray"), "an open span: {svg}");
+        assert!(
+            svg.contains(" stroke-dasharray=\"4 2\""),
+            "an open span: {svg}"
+        );
         assert!(svg.contains("beta &lt;b&gt;"), "{svg}");
         let t = spans_table(&spans);
         assert_eq!(t.rows[0], vec!["acme", "2025-01-01", "current", ""]);
