@@ -2,8 +2,8 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "eb2c368",
   "guide_total": 37620,
-  "guide_growth_max": 3450,
-  "guide_growth_reason": "FTR-034: the sections on leaving, the last admin, when an organisation ends, being removed, finding a member, former members by year and month, membership over time and removing many members, with their pictures (+758 words net: organisations.md +725, configuration.md +24, auditing.md +9). Before that: DOC-012: a sentence before the second picture of four pairs (+70 words: two-factor.md +20, registering.md +30, register-in-five-minutes.md +20). Before that: FTR-028: the Delegation page and its sections in four pages (+620 words net: delegation.md +333, write-a-verifier.md +246, client-library.md +23, organisations.md +12, keys.md +6). Before that: DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4); FTR-030: the page Verifying an organisation and the domain-proof settings, metric and notice paragraph (+686 words net: verify-an-organisation.md +506, configuration.md +118, permanence.md +62). Before that: FTR-028: the Delegation page and its sections in four pages (+620 words net: delegation.md +333, write-a-verifier.md +246, client-library.md +23, organisations.md +12, keys.md +6). Before that: DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4)",
+  "guide_growth_max": 3953,
+  "guide_growth_reason": "Merge fixes at FTR-034 (+503 words net: directory.md +371 for FTR-035, write-a-verifier.md +83 for FTR-035, auditing.md +35 for FTR-030's audit events, organisations.md +14 for FTR-030's link). Before that: FTR-034: the sections on leaving, the last admin, when an organisation ends, being removed, finding a member, former members by year and month, membership over time and removing many members, with their pictures (+758 words net: organisations.md +725, configuration.md +24, auditing.md +9). Before that: DOC-012: a sentence before the second picture of four pairs (+70 words: two-factor.md +20, registering.md +30, register-in-five-minutes.md +20). Before that: FTR-028: the Delegation page and its sections in four pages (+620 words net: delegation.md +333, write-a-verifier.md +246, client-library.md +23, organisations.md +12, keys.md +6). Before that: DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4); FTR-030: the page Verifying an organisation and the domain-proof settings, metric and notice paragraph (+686 words net: verify-an-organisation.md +506, configuration.md +118, permanence.md +62). Before that: FTR-028: the Delegation page and its sections in four pages (+620 words net: delegation.md +333, write-a-verifier.md +246, client-library.md +23, organisations.md +12, keys.md +6). Before that: DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
@@ -15,8 +15,8 @@
     },
     "auditing.md": {
       "words": 901,
-      "allowance": 544,
-      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); FTR-034: org.member_left in the organisation events row (+9)"
+      "allowance": 579,
+      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); FTR-034: org.member_left in the organisation events row (+9); FTR-030: the org.domain_* audit events row (+35), added at the FTR-034 merge"
     },
     "backup-and-restore.md": {
       "words": 1164,
@@ -60,8 +60,8 @@
     },
     "directory.md": {
       "words": 236,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 371,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); FTR-035: the combined tags, country map and facet sections with their pictures (+371), budgeted at the FTR-034 merge"
     },
     "disable.md": {
       "words": 223,
@@ -105,8 +105,8 @@
     },
     "organisations.md": {
       "words": 328,
-      "allowance": 748,
-      "reason": "FTR-028: a sentence linking Delegation; time-relative words rewritten as facts or removed; no new section; track f: the caption of the organisations-and-directory figure; FTR-034: the membership lifecycle sections and their pictures (+725)"
+      "allowance": 762,
+      "reason": "FTR-028: a sentence linking Delegation; time-relative words rewritten as facts or removed; no new section; track f: the caption of the organisations-and-directory figure; FTR-034: the membership lifecycle sections and their pictures (+725); FTR-030: a sentence linking Verify an organisation, for the two-link check (+14), added at the FTR-034 merge"
     },
     "permanence.md": {
       "words": 555,
@@ -195,8 +195,8 @@
     },
     "write-a-verifier.md": {
       "words": 2275,
-      "allowance": 276,
-      "reason": "FTR-028: the section Delegation, the check order for a verifier in another language; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-041: FTR-031 sentences (+30 words), measured on the integrated line"
+      "allowance": 359,
+      "reason": "FTR-028: the section Delegation, the check order for a verifier in another language; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-041: FTR-031 sentences (+30 words), measured on the integrated line; FTR-035: the verifier guide names the new directory routes (+83), budgeted at the FTR-034 merge"
     }
   }
 }
