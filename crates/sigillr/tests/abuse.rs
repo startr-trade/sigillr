@@ -351,13 +351,14 @@ async fn appeal_for_reused_user_id_is_422() {
 async fn appeal_refused_by_several_rules_is_422() {
     let server = TestServer::start().await;
     let anonymous = server.client(None);
-    // Refused as an address written out, and again for the mail domain after "dot".
+    // Refused as an address written out, and again for the mail domain after "dot". The first
+    // refusal is email-like, which no appeal overrides (DEF-038), so that is what it answers.
     let res = appeal(&anonymous, "user_id", "jane-at-example-dot-com").await;
     assert_eq!(res.status, 422, "{}", res.body);
     assert_eq!(code(&res), "not_appealable");
     assert_eq!(
         res.json()["reason"],
-        "refused_by_several_rules",
+        "rule_never_overridden",
         "{}",
         res.body
     );
