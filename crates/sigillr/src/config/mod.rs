@@ -433,6 +433,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let limit =
         |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
     let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let signup_wide = limit(raw, "SIGILLR_LIMIT_SIGNUP_WIDE");
     let report = limit(raw, "SIGILLR_LIMIT_REPORT");
     let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
     let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
@@ -453,6 +454,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
+            (Class::SignupWide, signup_wide?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
@@ -531,13 +533,16 @@ fn lifecycle(raw: &mut Raw) -> Option<sigillr_account::binding::LifecycleConfig>
     })
 }
 
-/// The directory's page sizes (FEAT-047); `count` refuses 0.
+/// The directory's page sizes (FEAT-047; `count` refuses 0) and probation (FTR-031; `0s` turns
+/// it off).
 fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
     let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
     let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
+    let probation = raw.parse("SIGILLR_DIRECTORY_PROBATION", parse::duration_or_zero);
     Some(sigillr_api::directory::DirectoryConfig {
         page_size: page_size?,
         max_page_size: max_page_size?,
+        probation: probation?,
     })
 }
 

@@ -12,6 +12,7 @@ use http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde_json::Value;
+use sigillr_api::directory::DirectoryConfig;
 use sigillr_api::grpc::pb;
 use sigillr_api::grpc::pb::lookup_client::LookupClient;
 use sigillr_api::ratelimit::{Class, Limit, RateLimitConfig, RateLimiter, SystemMonotonic};
@@ -350,4 +351,119 @@ async fn grpc_directory_matches_rest() {
         .expect_err("over the budget");
     assert_eq!(e.code(), tonic::Code::ResourceExhausted);
     assert_eq!(code_of(&e), "rate_limited");
+}
+
+/// An old identity (`alice`, created 30 days ago) and a fresh one (`bob`, created now), both
+/// tagged `rust`, behind a 7-day probation.
+async fn probation_app() -> (Router, TempRegistry, TestDb) {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    for (id, name, created) in [
+        ("alice", "Alice Liddell", now() - time::Duration::days(30)),
+        ("bob", "Bob Alder", now()),
+    ] {
+        let c = reg
+            .register(
+                Register {
+                    user_id: uid(id),
+                    kind: Kind::Person,
+                    pseudonym: Some(Pseudonym::from_registry(name).expect("pseudonym")),
+                    tags: vec!["rust".to_owned()],
+                    key: new_key(Alg::P256, created),
+                    notice_version: None,
+                    binding_until: None,
+                },
+                created,
+            )
+            .expect("register");
+        ix.apply(reg.reader(), c.commit).await.expect("apply");
+    }
+    let state = ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    )
+    .with_directory(DirectoryConfig {
+        probation: Duration::from_secs(7 * 86_400),
+        ..DirectoryConfig::default()
+    });
+    (router(state), tr, db)
+}
+
+fn user_ids(v: &Value) -> Vec<&str> {
+    v["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|e| e["user_id"].as_str().expect("user_id"))
+        .collect()
+}
+
+/// FTR-031 R-1, R-5: the REST listings omit a fresh identity and keep an old one; the tag
+/// counts agree.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn rest_directory_omits_young_identities() {
+    let (app, _tr, _db) = probation_app().await;
+    let (st, tag) = get(&app, "/v1/directory/tags/rust").await;
+    assert_eq!(st, StatusCode::OK, "{tag}");
+    assert_eq!(user_ids(&tag), ["alice"]);
+    assert!(tag["next"].is_null(), "{tag}");
+    let (_, search) = get(&app, "/v1/directory/search?q=al").await;
+    assert_eq!(user_ids(&search), ["alice"]);
+    let (_, none) = get(&app, "/v1/directory/search?q=bo").await;
+    assert!(user_ids(&none).is_empty(), "{none}");
+    // The tag counts include the listed identity only.
+    let (_, tags) = get(&app, "/v1/directory/tags").await;
+    assert_eq!(
+        tags["tags"][0],
+        serde_json::json!({"tag": "rust", "count": 1})
+    );
+}
+
+/// FTR-031 R-1: the gRPC directory methods omit the same identity as REST does.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn grpc_directory_applies_probation() {
+    let (app, _tr, _db) = probation_app().await;
+    let mut client = LookupClient::new(app.clone());
+    let by_tag = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: "rust".into(),
+            kind: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect("list_by_tag")
+        .into_inner();
+    let (_, rest) = get(&app, "/v1/directory/tags/rust").await;
+    assert_eq!(pb_page(&by_tag), rest);
+    assert_eq!(by_tag.items.len(), 1);
+    let search = client
+        .search(pb::SearchRequest {
+            q: "bo".into(),
+            kind: None,
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect("search")
+        .into_inner();
+    assert!(search.items.is_empty());
+    let tags = client
+        .list_tags(pb::ListTagsRequest { limit: None })
+        .await
+        .expect("list_tags")
+        .into_inner();
+    assert_eq!(tags.tags[0].count, 1);
 }
