@@ -254,23 +254,94 @@ impl DomainChecker for NetDomainChecker {
     }
 }
 
-/// The TXT lookup.
+/// The TXT lookup over `hickory-resolver`: the system's name servers (or the test's), one
+/// attempt under the checker's timeout, no cache beyond the resolver's own.
 mod txt {
-    use sigillr_account::domain_proof::CheckFault;
+    use std::time::Duration;
+
+    use hickory_resolver::TokioResolver;
+    use hickory_resolver::config::{
+        ConnectionConfig, NameServerConfig, ResolverConfig, ResolverOpts,
+    };
+    use hickory_resolver::net::NetError;
+    use hickory_resolver::net::runtime::TokioRuntimeProvider;
+    use hickory_resolver::proto::rr::RData;
+    use sigillr_account::domain_proof::{CheckFault, TXT_CAP};
 
     use super::DomainCheckSettings;
 
-    /// Until the DNS lookup is built (T7), every TXT lookup is refused.
-    #[derive(Debug)]
-    pub(super) struct TxtLookup;
+    /// The resolver; `None` when the system has no usable configuration (every lookup is then
+    /// `Unreachable`).
+    pub(super) struct TxtLookup(Option<TokioResolver>);
+
+    impl std::fmt::Debug for TxtLookup {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_tuple("TxtLookup").field(&self.0.is_some()).finish()
+        }
+    }
+
+    fn options(opts: &mut ResolverOpts, timeout: Duration) {
+        opts.timeout = timeout;
+        opts.attempts = 1;
+    }
 
     impl TxtLookup {
-        pub(super) fn new(_cfg: &DomainCheckSettings) -> Result<Self, String> {
-            Ok(TxtLookup)
+        pub(super) fn new(cfg: &DomainCheckSettings) -> Result<Self, String> {
+            let built = match &cfg.name_servers {
+                Some(servers) => {
+                    let name_servers = servers
+                        .iter()
+                        .map(|a| {
+                            let mut c = ConnectionConfig::udp();
+                            c.port = a.port();
+                            NameServerConfig::new(a.ip(), true, vec![c])
+                        })
+                        .collect();
+                    let config = ResolverConfig::from_parts(None, Vec::new(), name_servers);
+                    let mut b =
+                        TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
+                    options(b.options_mut(), cfg.timeout);
+                    b.build()
+                }
+                None => TokioResolver::builder_tokio().and_then(|mut b| {
+                    options(b.options_mut(), cfg.timeout);
+                    b.build()
+                }),
+            };
+            match built {
+                Ok(r) => Ok(TxtLookup(Some(r))),
+                Err(e) => {
+                    tracing::warn!(error = %e, "no DNS configuration: domain proofs by TXT record will fail");
+                    Ok(TxtLookup(None))
+                }
+            }
         }
 
-        pub(super) async fn lookup(&self, _name: &str) -> Result<Vec<String>, CheckFault> {
-            Err(CheckFault::Refused)
+        /// The TXT values at `name` (each record's strings joined), at most 16.
+        pub(super) async fn lookup(&self, name: &str) -> Result<Vec<String>, CheckFault> {
+            let Some(r) = &self.0 else {
+                return Err(CheckFault::Unreachable);
+            };
+            let fqdn = format!("{}.", name.trim_end_matches('.'));
+            match r.txt_lookup(fqdn).await {
+                Ok(lookup) => Ok(lookup
+                    .answers()
+                    .iter()
+                    .filter_map(|rec| match rec.data() {
+                        RData::TXT(t) => Some(
+                            t.txt_data
+                                .iter()
+                                .map(|part| String::from_utf8_lossy(part))
+                                .collect::<String>(),
+                        ),
+                        _ => None,
+                    })
+                    .take(TXT_CAP)
+                    .collect()),
+                Err(e) if e.is_nx_domain() || e.is_no_records_found() => Err(CheckFault::NotFound),
+                Err(NetError::Timeout) => Err(CheckFault::Timeout),
+                Err(_) => Err(CheckFault::Unreachable),
+            }
         }
     }
 }

@@ -222,3 +222,81 @@ async fn domain_check_fetches_only_the_fixed_path() {
         Err(CheckFault::Refused)
     );
 }
+
+/// A DNS responder on 127.0.0.1 port 0 (UDP): TXT answers by query name, NXDOMAIN otherwise.
+fn dns_responder(answers: Vec<(&'static str, Vec<Vec<&'static str>>)>) -> std::net::SocketAddr {
+    let sock = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind udp");
+    let addr = sock.local_addr().expect("addr");
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        loop {
+            let Ok((n, peer)) = sock.recv_from(&mut buf) else {
+                return;
+            };
+            let q = &buf[..n];
+            // The question: labels from byte 12 to the zero byte, then type and class.
+            let mut i = 12;
+            let mut labels = Vec::new();
+            while i < q.len() && q[i] != 0 {
+                let len = q[i] as usize;
+                labels.push(String::from_utf8_lossy(&q[i + 1..i + 1 + len]).to_lowercase());
+                i += 1 + len;
+            }
+            let question = &q[12..i + 5];
+            let name = labels.join(".");
+            let records = answers
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, r)| r.clone());
+            let mut out = vec![q[0], q[1], 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0];
+            match &records {
+                None => out[3] = 0x83, // NXDOMAIN
+                Some(r) => out[7] = r.len() as u8,
+            }
+            out.extend_from_slice(question);
+            for strings in records.unwrap_or_default() {
+                let rdata: Vec<u8> = strings
+                    .iter()
+                    .flat_map(|s| std::iter::once(s.len() as u8).chain(s.bytes()))
+                    .collect();
+                out.extend_from_slice(&[0xc0, 0x0c, 0, 16, 0, 1, 0, 0, 0, 60]);
+                out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+                out.extend_from_slice(&rdata);
+            }
+            let _ = sock.send_to(&out, peer);
+        }
+    });
+    addr
+}
+
+/// R-4 (T7): the TXT strings are read from the name server; NXDOMAIN is `NotFound`; at most 16
+/// answers are kept.
+#[tokio::test]
+async fn domain_check_txt_reads_the_answers() {
+    let many: Vec<Vec<&'static str>> = (0..20).map(|_| vec!["v=x"]).collect();
+    let ns = dns_responder(vec![
+        (
+            "_sigillr.one.example",
+            vec![vec!["sigillr-verify=abc"], vec!["part1", "part2"]],
+        ),
+        ("_sigillr.many.example", many),
+    ]);
+    let c = NetDomainChecker::new(&DomainCheckSettings {
+        name_servers: Some(vec![ns]),
+        timeout: Duration::from_secs(2),
+        ..DomainCheckSettings::default()
+    })
+    .expect("checker");
+    let mut got = c.txt("_sigillr.one.example").await.expect("answers");
+    got.sort();
+    assert_eq!(got, ["part1part2", "sigillr-verify=abc"]);
+    assert_eq!(
+        c.txt("_sigillr.missing.example").await,
+        Err(CheckFault::NotFound)
+    );
+    assert_eq!(
+        c.txt("_sigillr.many.example").await.expect("answers").len(),
+        16
+    );
+    assert_eq!(c.txt("_sigillr.x/y").await, Err(CheckFault::Refused));
+}
