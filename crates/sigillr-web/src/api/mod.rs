@@ -40,6 +40,7 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(orgs::accept)),
         OpenApiRouter::new().routes(routes!(orgs::decline)),
         OpenApiRouter::new().routes(routes!(orgs::remove)),
+        OpenApiRouter::new().routes(routes!(orgs::leave)),
         OpenApiRouter::new().routes(routes!(orgs::role)),
         OpenApiRouter::new().routes(routes!(orgs::issue_code)),
         OpenApiRouter::new().routes(routes!(orgs::codes)),

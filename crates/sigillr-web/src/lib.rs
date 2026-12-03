@@ -220,6 +220,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
             axum::routing::delete(api::orgs::remove),
         )
         .route(
+            "/v1/me/orgs/{org}/membership",
+            axum::routing::delete(api::orgs::leave),
+        )
+        .route(
             "/v1/me/orgs/{org}/admins/{member}",
             axum::routing::put(api::orgs::role),
         )
@@ -236,6 +240,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route(
             "/o/{org}/admin/members/{member}/role",
             post(pages::orgs::role),
+        )
+        .route("/me/orgs", get(pages::orgs::mine))
+        .route(
+            "/me/orgs/{org}/leave",
+            get(pages::orgs::leave_confirm).post(pages::orgs::leave),
         )
         .route("/me/invites", get(pages::orgs::invites))
         .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))

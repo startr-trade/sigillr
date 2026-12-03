@@ -72,6 +72,30 @@ struct AdminPage {
 }
 
 /// One invitation the person received.
+pub(crate) struct MineRow {
+    pub(crate) user_id: String,
+    pub(crate) name: String,
+    pub(crate) since: String,
+    pub(crate) admin: bool,
+}
+
+#[derive(Template)]
+#[template(path = "orgs_mine.html")]
+struct MinePage {
+    orgs: Vec<MineRow>,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+#[derive(Template)]
+#[template(path = "org_leave.html")]
+struct LeavePage {
+    org: String,
+    csrf: String,
+    notice: NoticeView,
+    permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
 pub(crate) struct InviteRow {
     pub(crate) id: String,
     pub(crate) org: String,
@@ -219,6 +243,31 @@ fn org_page_error(e: &OrgError, back: (&str, &str)) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
             "Too many codes",
             "This identity issued the most codes it may in 30 days.",
+        ),
+        OrgError::LastAdmin => (
+            StatusCode::CONFLICT,
+            "The organisation would have no admin",
+            crate::api::orgs::LAST_ADMIN_TEXT,
+        ),
+        OrgError::BatchEmpty => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No member named",
+            "The file names no member.",
+        ),
+        OrgError::BatchTooLarge { .. } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Too many members",
+            "One batch removes at most 500 members.",
+        ),
+        OrgError::BatchBadLines(_) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The file has bad lines",
+            "Some lines are not one user_id each, or repeat one.",
+        ),
+        OrgError::BatchNotMembers(_) => (
+            StatusCode::CONFLICT,
+            "Not members",
+            "These members were already removed, or were never members.",
         ),
         OrgError::Notice(PublishError::NoticeRequired(_)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -430,6 +479,92 @@ pub async fn role(
     }
 }
 
+/// `GET /me/orgs`: the organisations the person belongs to, each with Leave (FTR-034).
+pub async fn mine(State(st): State<AppState>, who: LoggedIn) -> Response {
+    let refs = match st.account.index.memberships_of(&who.user_id).await {
+        Ok((refs, _)) => refs,
+        Err(e) => return org_page_error(&OrgError::Index(e), ("/me", "Back to your account")),
+    };
+    page(
+        StatusCode::OK,
+        &MinePage {
+            orgs: refs
+                .into_iter()
+                .map(|m| MineRow {
+                    user_id: m.org_user_id.as_str().to_owned(),
+                    name: m.org_pseudonym,
+                    since: day(m.since),
+                    admin: m.admin,
+                })
+                .collect(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// `GET /me/orgs/{org}/leave`: the confirm step, with the permanence notice (FTR-034).
+pub async fn leave_confirm(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAMember,
+            ("/me/orgs", "Back to your organisations"),
+        );
+    };
+    let session = session_of(&who);
+    page(
+        StatusCode::OK,
+        &LeavePage {
+            org: org.as_str().to_owned(),
+            csrf: csrf::issue(&st.csrf, &session, FORM_MEMBER, st.clock.now()),
+            notice: NoticeView::current(false),
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// `POST /me/orgs/{org}/leave`: the member leaves with their own key, then back to
+/// `/me/orgs` (FTR-034).
+pub async fn leave(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<PublishForm>,
+) -> Response {
+    let back = ("/me/orgs", "Back to your organisations");
+    let Some(org) = user(&org) else {
+        return org_page_error(&OrgError::NotAMember, back);
+    };
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_MEMBER,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired(back);
+    }
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    )
+    .unwrap_or_else(|| sigillr_account::NoticeAck {
+        version: 0,
+        sha256: String::new(),
+    });
+    match orgs::leave(&st.account, &who, &org, &ack).await {
+        Ok(_) => to("/me/orgs".to_owned()),
+        Err(e) => org_page_error(&e, back),
+    }
+}
+
 /// `GET /me/invites`.
 pub async fn invites(State(st): State<AppState>, who: LoggedIn) -> Response {
     let list = match received(&st, &who).await {
@@ -622,6 +757,48 @@ pub async fn issue_code(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FTR-034 R-1: the list of one's organisations links each to its leave page; the leave
+    /// page carries the permanence notice and posts to the leave route.
+    #[test]
+    fn leave_page_shows_notice_and_posts() {
+        let html = MinePage {
+            orgs: vec![MineRow {
+                user_id: "acme".to_owned(),
+                name: "Acme".to_owned(),
+                since: "2026-12-01".to_owned(),
+                admin: true,
+            }],
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains("href=\"/me/orgs/acme/leave\""), "{html}");
+        assert!(html.contains(">admin</span>"), "{html}");
+        assert!(html.contains("2026-12-01 UTC"), "{html}");
+        let html = LeavePage {
+            org: "acme".to_owned(),
+            csrf: "tm".to_owned(),
+            notice: NoticeView::current(false),
+            permanence_line: notice::line(),
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        let form = html
+            .find("action=\"/me/orgs/acme/leave\"")
+            .expect("the leave form");
+        assert!(
+            html[form..].contains("method=\"post\"") || html[..form].contains("method=\"post\"")
+        );
+        assert!(html[form..].contains("name=\"notice_ack\""), "{html}");
+        assert!(
+            html[form..].contains("name=\"csrf\" value=\"tm\""),
+            "{html}"
+        );
+        assert!(html.contains("data-confirm-leave"), "{html}");
+        assert!(html.contains("member-leave"), "{html}");
+    }
 
     fn admin_page(confirm: Option<&str>, notice: bool) -> String {
         AdminPage {

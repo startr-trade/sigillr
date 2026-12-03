@@ -169,6 +169,10 @@ pub struct CodeRows {
     codes: Vec<CodeRow>,
 }
 
+/// The refusal text of the last-admin rule (FTR-034), on the JSON routes and the pages.
+pub const LAST_ADMIN_TEXT: &str = "This organisation would have no admin and no valid login key \
+     of its own. Give another member the admin role first, or renew the organisation's key.";
+
 fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (
         status,
@@ -237,6 +241,27 @@ pub fn org_error(e: &OrgError) -> Response {
             }
             r
         }
+        OrgError::LastAdmin => error(StatusCode::CONFLICT, "last_admin", LAST_ADMIN_TEXT),
+        OrgError::BatchEmpty => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "batch_empty",
+            "the batch names no member",
+        ),
+        OrgError::BatchTooLarge { .. } => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "batch_too_large",
+            "a batch removes at most 500 members",
+        ),
+        OrgError::BatchBadLines(_) => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "batch_bad_lines",
+            "some lines of the batch are not one user_id each, or repeat one",
+        ),
+        OrgError::BatchNotMembers(_) => error(
+            StatusCode::CONFLICT,
+            "batch_not_members",
+            "the batch names identities that are not members",
+        ),
         OrgError::Notice(PublishError::NoticeRequired(_)) => notice::required_json(),
         OrgError::Notice(_) | OrgError::Store(_) | OrgError::Private(_) | OrgError::Index(_) => {
             tracing::warn!(error = %e, "organisation action failed");
@@ -522,7 +547,7 @@ pub async fn decline(
         (status = 200, description = "Removed", body = Changed),
         (status = 403, description = "`not_admin`", body = ErrorBody),
         (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
-        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 409, description = "`conflict` or `last_admin`", body = ErrorBody),
         (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
         (status = 503, description = "`unavailable`", body = ErrorBody)
     )
@@ -549,6 +574,42 @@ pub async fn remove(
     }
 }
 
+/// `DELETE /v1/me/orgs/{org}/membership`: the logged-in member leaves the organisation with
+/// their own key (FTR-034).
+#[utoipa::path(
+    delete,
+    path = "/v1/me/orgs/{org}/membership",
+    tag = "organisations",
+    operation_id = "leave_organisation",
+    params(("org" = String, Path, description = "The organisation's user_id")),
+    request_body(content = PublishBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Left: the commit of the member-leave op", body = Changed),
+        (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`conflict` or `last_admin`", body = ErrorBody),
+        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn leave(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    body: Option<Json<PublishBody>>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    let ack = ack_of(body.and_then(|Json(b)| b.notice));
+    match orgs::leave(&st.account, &who, &org, &ack).await {
+        Ok(c) => Json(Changed {
+            commit: Some(c.commit.to_string()),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
 /// `PUT /v1/me/orgs/{org}/admins/{member}`: give or take a member's admin role.
 #[utoipa::path(
     put,
@@ -564,7 +625,7 @@ pub async fn remove(
         (status = 200, description = "Changed, or `commit: null` when the role already was as asked", body = Changed),
         (status = 403, description = "`not_admin`", body = ErrorBody),
         (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
-        (status = 409, description = "`conflict`", body = ErrorBody),
+        (status = 409, description = "`conflict` or `last_admin`", body = ErrorBody),
         (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
         (status = 503, description = "`unavailable`", body = ErrorBody)
     )

@@ -1367,15 +1367,9 @@ pub(crate) async fn search_members(
     let c_id = after.map(|a| a.user_id.as_str());
     let c_part: Option<i32> = after.map(|a| i32::from(a.former));
     let c_op = after.map(|a| op_to_db(a.op)).transpose()?;
+    let org_id = org.as_str();
     let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![
-        &org.as_str(),
-        &current,
-        &former,
-        &c_id,
-        &c_part,
-        &c_op,
-        &prefix,
-        &limit,
+        &org_id, &current, &former, &c_id, &c_part, &c_op, &prefix, &limit,
     ];
     if !patterns.is_empty() {
         params.push(&listed_by);
