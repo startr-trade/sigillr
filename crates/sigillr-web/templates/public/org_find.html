@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block title %}Find a member of {{ org }}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}">{{ name }}</a></p>
+<h1 class="ui-h1">Find a member</h1>
+{% include "partials/org_find_form.html" %}
+<p class="ui-hint mt-2">Matches the start of a user_id, or the start of words of a listed identity's pseudonym. Pseudonyms are matched but not shown.</p>
+<nav class="mt-4" aria-label="Which members">{% for l in scopes %}<a class="ui-link mr-3" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
+{% if hits.is_empty() %}
+<p class="ui-empty mt-4">No member matches.</p>
+{% else %}
+<ul class="ui-list mt-4">
+{% for h in hits %}
+<li class="ui-list-item" data-hit><a class="ui-link font-mono" href="{{ h.href }}">{{ h.user_id }}</a><p class="ui-hint mt-1">{{ h.state }}</p></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
+<p class="ui-hint mt-8">Dates are UTC. Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+{% endblock %}

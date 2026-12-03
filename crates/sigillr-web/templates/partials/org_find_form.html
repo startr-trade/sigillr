@@ -1,0 +1,6 @@
+{#- FTR-034: the member search box of an organisation; `org` and `q` from the page. -#}
+<form method="get" action="/o/{{ org }}/find" class="mt-4 flex flex-wrap gap-2 items-end" role="search">
+<div class="ui-field"><label for="member-q" class="ui-label">Find a member</label>
+<input id="member-q" name="q" value="{{ q }}" minlength="2" maxlength="32" required class="ui-control" autocomplete="off" spellcheck="false"></div>
+<button type="submit" class="ui-btn-secondary">Find</button>
+</form>

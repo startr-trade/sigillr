@@ -53,6 +53,12 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/directory", get(directory::directory))
         .route("/tags/{tag}", get(directory::tag))
         .route("/search", get(directory::search_page))
+        // FTR-034: an organisation's page, its member search and its former members
+        .route("/o/{org}", get(orgs::org))
+        .route("/o/{org}/find", get(orgs::find))
+        .route("/o/{org}/former", get(orgs::former_years))
+        .route("/o/{org}/former/{year}", get(orgs::former_year))
+        .route("/o/{org}/former/{year}/{month}", get(orgs::former_month))
         .layer(sigillr_api::ratelimit::layer(
             state.api.limiter.clone(),
             sigillr_api::ratelimit::Class::Directory,
@@ -63,7 +69,6 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/help", get(help))
         .route("/id/{user_id}", get(identity))
         .route("/key/{fingerprint}", get(key))
-        .route("/o/{org}", get(orgs::org))
         .route("/assets/{name}", get(asset))
         .merge(directory_pages)
         .layer(middleware::from_fn(public_headers))

@@ -62,10 +62,7 @@ impl Default for DirectoryConfig {
 
 /// The creation time at or before which an identity is listed: `now - probation`, or `None`
 /// (no cutoff) when `probation` is zero. Never earlier than the Unix epoch.
-pub(crate) fn cutoff_at(
-    now: OffsetDateTime,
-    probation: std::time::Duration,
-) -> Option<OffsetDateTime> {
+pub fn cutoff_at(now: OffsetDateTime, probation: std::time::Duration) -> Option<OffsetDateTime> {
     if probation.is_zero() {
         return None;
     }

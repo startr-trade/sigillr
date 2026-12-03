@@ -12,7 +12,7 @@ pub mod cache;
 pub mod did;
 pub mod directory;
 pub mod docs;
-mod fresh;
+pub mod fresh;
 pub mod grpc;
 pub mod health;
 pub mod instance;
