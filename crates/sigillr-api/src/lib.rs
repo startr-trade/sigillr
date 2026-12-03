@@ -277,6 +277,7 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, nip05::NOSTR_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
         (Method::GET, "/v1/orgs/{org}/former-members"),
+        (Method::GET, "/v1/orgs/{org}/members/{user_id}/spans"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),
         (Method::GET, "/v1/directory/tags"),
         (Method::GET, "/v1/directory/tags/{tag}"),
