@@ -214,10 +214,13 @@ async fn former_drilldown_pages_render_without_script() {
         format!("/o/acme/former/{year}/{month:02}"),
         format!("/o/acme/former/{year}?how=left&admin=1"),
     ];
+    // The layout's own scripts only: the pages and their charts add none.
+    let (_, home) = get(&app, "/").await;
+    let layout_scripts = home.matches("<script").count();
     for p in &pages {
         let (st, html) = get(&app, p).await;
         assert_eq!(st, StatusCode::OK, "{p}: {html}");
-        assert!(!html.contains("<script"), "{p}");
+        assert_eq!(html.matches("<script").count(), layout_scripts, "{p}");
         assert!(!html.contains(" style="), "{p}");
     }
     let (_, years) = get(&app, &pages[0]).await;
