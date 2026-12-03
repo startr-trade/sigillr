@@ -140,7 +140,6 @@ impl Client {
 
     /// Step 8's organisation branches and step 9: returns the organisation's user_id as the
     /// registry spells it, how its authority was shown, the member's user_id and the commits.
-    #[allow(clippy::unused_self, unused_variables)]
     fn on_behalf_of_organisation(
         &self,
         statement: &Statement,
@@ -148,9 +147,64 @@ impl Client {
         owner_named: bool,
         delegate: &PublicKey,
         now: OffsetDateTime,
-        commits: Vec<String>,
+        mut commits: Vec<String>,
     ) -> Result<(String, OnBehalf, String, Vec<String>), DelegationError> {
-        Err(DelegationError::NotOnBehalfOf)
+        let named = statement.delegator_user_id.as_str();
+        let (org, how) = match (owner_named, key.identity.kind) {
+            // The organisation's own key.
+            (true, IdentityKind::Organisation) => (key.user_id.clone(), OnBehalf::Organisation),
+            // An admin of the named organisation.
+            (false, _) => {
+                let admin = key
+                    .memberships
+                    .iter()
+                    .any(|m| m.admin && m.org_user_id.eq_ignore_ascii_case(named));
+                if !admin {
+                    return Err(DelegationError::NotOnBehalfOf);
+                }
+                let answer = self.identity(named).map_err(DelegationError::Lookup)?;
+                let org = answer
+                    .into_found()
+                    .ok_or(DelegationError::NotAnOrganisation)?;
+                commits.push(org.registry_commit.clone());
+                if org.identity.kind != IdentityKind::Organisation {
+                    return Err(DelegationError::NotAnOrganisation);
+                }
+                if !identity_usable(org.identity.status) {
+                    return Err(DelegationError::DelegatorIdentityNotActive(
+                        org.identity.status,
+                    ));
+                }
+                (org.identity.user_id, OnBehalf::OrganisationByAdmin)
+            }
+            // A person's key naming itself is accepted before this; any other kind fails
+            // closed.
+            (true, _) => return Err(DelegationError::NotOnBehalfOf),
+        };
+
+        // 9. The member (R-2).
+        let member = self
+            .key(&sig::registry_fingerprint(delegate))
+            .map_err(DelegationError::Lookup)?
+            .into_found()
+            .ok_or(DelegationError::DelegateNotMember)?;
+        commits.push(member.registry_commit.clone());
+        let status = member.status_at(now);
+        if member.key_type != KeyType::Ssh
+            || member.usage != KeyUsage::Signing
+            || status != KeyStatus::Active
+            || !identity_usable(member.identity.status)
+        {
+            return Err(DelegationError::DelegateKeyNotValid(status));
+        }
+        if !member
+            .memberships
+            .iter()
+            .any(|m| m.org_user_id.eq_ignore_ascii_case(&org))
+        {
+            return Err(DelegationError::DelegateNotMember);
+        }
+        Ok((org, how, member.user_id, commits))
     }
 }
 
