@@ -34,7 +34,7 @@ organisation's own key is valid, its own login can always administer it.
 
 ![An organisation admin page: invite form, pending invitations, members and roles](images/screens/organisation-admin-1280.png)
 
-The refusal names what to do instead:
+When the only admin tries to go without a valid organisation key, the page says what to do instead:
 
 ![The refusal when the only admin would leave an organisation without a valid key of its own](images/screens/organisation-last-admin-1280.png)
 
@@ -49,7 +49,7 @@ not stored. An organisation can preview or confirm 20 batches a day.
 
 ![The form for removing many members from a CSV file](images/screens/organisation-batch-1280.png)
 
-The preview comes before anything is published:
+After the file is loaded, the preview lists every member and admin it would remove before anything is published:
 
 ![The preview of a batch, with Confirm](images/screens/organisation-batch-preview-1280.png)
 
@@ -73,7 +73,7 @@ the organisation then no longer lists you. Your earlier membership stays in the 
 
 ![The organisations a person belongs to, with Leave](images/screens/organisations-mine-1280.png)
 
-Leave asks for the permanence notice first:
+Leave opens a confirmation page that shows the permanence notice before the leave is published:
 
 ![Leaving an organisation, with the permanence notice](images/screens/organisation-leave-1280.png)
 
@@ -110,7 +110,7 @@ An organisation can authorise members to sign on its behalf: see [Delegation](de
 
 ![An organisation page listing its members](images/screens/organisation-1280.png)
 
-A larger organisation shows its timeline:
+A larger organisation's page also shows its admins first and the joins and endings of two years:
 
 ![An organisation page with admins first, member since, the joined filter and the timeline](images/screens/organisation-timeline-1280.png)
 
@@ -131,7 +131,7 @@ A month with fewer than 3 reads "fewer than 3".
 
 ![Former members by year](images/screens/organisation-former-years-1280.png)
 
-A month opens to its memberships:
+Choosing a year opens its months, and a month opens to the memberships that ended in it:
 
 ![A month's former members](images/screens/organisation-former-month-1280.png)
 
