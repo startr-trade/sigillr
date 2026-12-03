@@ -276,7 +276,7 @@ mod tests {
 
     fn chain(name: &str) -> Arc<PresentedChain> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sigillr/tests/fixtures/pki")
+            .join("../sigillr/tests/all/fixtures/pki")
             .join(format!("{name}.cert.pem"));
         Arc::new(PresentedChain {
             leaf: CertificateDer::from_pem_file(path).unwrap(),

@@ -1,5 +1,5 @@
 # FTR-026: the audit store, an S3-compatible server with object lock (versitygw, Apache-2.0),
-# pinned by digest to the version the audit tests use (crates/sigillr-audit/tests/support/
+# pinned by digest to the version the audit tests use (crates/sigillr-audit/tests/all/support/
 # versitygw.rs). One replica with Recreate: one writer on a ReadWriteOnce volume. Its root
 # credential comes from Secret sigillr-audit-store, which only this Deployment and the set-up Job
 # read; the server never mounts it. The S3 API is on 7070, the admin API on 7080; the

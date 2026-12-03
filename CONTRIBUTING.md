@@ -11,6 +11,12 @@ problem and your approach first so a maintainer can say early whether it fits.
 
 - State **why** the change exists, in the pull request description.
 - Every behaviour you add or change has a **test**, and the test passes.
+- A crate's integration tests are one test program, `tests/all.rs`, so a full run links them once.
+  A new test file goes under `tests/all/`, with a module line in `all.rs`
+  (`#[path = "all/<name>.rs"]` and `mod <name>;`) and a `[[test]]` entry in the crate's
+  `Cargo.toml` (`name = "<name>"`, `path = "tests/all/<name>.rs"`, `test = false`). While writing
+  it, `cargo test -p <crate> --test <name>` builds that file alone; `cargo test -p <crate> --test all
+  <name>::` runs its tests in the one program.
 - **No personal data.** sigillr holds none. Do not add real names, email addresses, profile
   photos or local absolute paths to code, fixtures, docs or commit messages. Test fixtures are
   synthetic.

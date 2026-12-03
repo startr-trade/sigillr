@@ -11,9 +11,9 @@ mod progress;
 pub use labels::CommitResult;
 pub use labels::ResolveOutcome;
 pub use labels::{
-    CheckResult, CheckSource, DidKeyKind, DidOutcome, DisableEvent, HoldEvent, KeyBindOutcome,
-    KmsOperation, LogoutResult, LookupKey, LookupResult, Nip05Result, RateClass, RecoveryResult,
-    RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
+    CheckResult, CheckSource, DidKeyKind, DidOutcome, DisableEvent, DomainProofOutcome, HoldEvent,
+    KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult, Nip05Result, RateClass,
+    RecoveryResult, RegistrationOutcome, RevokedBy, SigningKeyKind, TokenKind,
 };
 pub use labels::{HostKind, PoolDatabase, RouteGroup, StatusClass};
 pub use metrics::REGISTRY_PACK_OBJECTS;
@@ -31,7 +31,7 @@ pub use metrics::{
     HTTP_SERVER_DURATION_BOUNDARIES, Observers, PoolReading, SLOW_HASH_IN_USE, SLOW_HASH_LIMIT,
     SlowHashReading,
 };
-pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS, NIP05_REQUESTS};
+pub use metrics::{DID_KEY_SKIPPED, DID_REQUESTS, DOMAIN_PROOF_CHECKS, NIP05_REQUESTS};
 pub use metrics::{DISABLE_EVENTS, DISABLE_OVERDUE, DISABLE_PENDING, DISABLE_PURGE_FAILURES};
 pub use metrics::{INDEX_BUILD_DONE, INDEX_BUILD_TOTAL};
 pub use metrics::{

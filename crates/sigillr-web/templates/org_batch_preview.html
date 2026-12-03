@@ -1,0 +1,52 @@
+{% extends "layout.html" %}
+{% block title %}Preview: remove members of {{ org }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}/admin">{{ org }}</a></p>
+<h1 class="ui-h1">Preview</h1>
+{% if let Some(r) = refusal %}<p class="ui-alert-danger mt-4" role="alert" data-batch-refused>{{ crate::ui::ICON_DANGER|safe }}<span>{{ r }}</span></p>{% endif %}
+{% if !problems.is_empty() %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Problems">
+<table class="ui-table">
+<thead><tr><th scope="col">Line</th><th scope="col">Text</th><th scope="col">Problem</th></tr></thead>
+<tbody>
+{% for p in problems %}<tr data-problem><td>{{ p.line }}</td><td><code class="font-mono break-all">{{ p.text }}</code></td><td>{{ p.problem }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% if let Some(ids) = ids %}
+<p class="mt-4" data-batch-count>{{ rows.len() }} members would be removed. {{ admins_among }} of them are admins.</p>
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Members to remove">
+<table class="ui-table">
+<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Member since (UTC)</th></tr></thead>
+<tbody>
+{% for r in rows %}<tr data-batch-row><td><code class="font-mono break-all">{{ r.user_id }}</code></td><td>{% if r.admin %}admin{% else %}member{% endif %}</td><td>{{ r.since }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<form method="post" action="/o/{{ org }}/admin/members/batch/confirm" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="ids" value="{{ ids }}">
+<div class="ui-field">
+<label for="reason" class="ui-label">Reason, for every member of the batch</label>
+<select id="reason" name="reason" class="ui-control">{% for r in crate::pages::orgs::REASONS %}<option value="{{ r.0 }}">{{ r.1 }}</option>{% endfor %}</select>
+</div>
+<div class="ui-field">
+<label for="effective_from" class="ui-label">Stops vouching from (UTC)</label>
+<input id="effective_from" name="effective_from" maxlength="20" autocomplete="off" spellcheck="false" class="ui-control font-mono" aria-describedby="effective-hint">
+<p id="effective-hint" class="ui-hint">For a removal for cause only: a date (YYYY-MM-DD) or a date and time ending in Z, not before any of these members joined. Leave it empty to take the removal's own time.</p>
+</div>
+<p class="ui-hint">{{ crate::pages::orgs::REASON_PUBLIC_LINE }}</p>
+{% include "partials/permanence_notice.html" %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-danger">Remove {{ rows.len() }} members</button>
+<a class="ui-link ml-2" href="/o/{{ org }}/admin">Cancel</a>
+</form>
+{% else %}
+<p class="mt-6"><a class="ui-link" href="/o/{{ org }}/admin/members/batch">Back to the batch form</a></p>
+{% endif %}
+{% endblock %}

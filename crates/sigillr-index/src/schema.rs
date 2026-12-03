@@ -110,6 +110,7 @@ type Batch = Result<
     (
         Vec<IdentityDir>,
         Vec<(ParkedRecord, Option<serde_json::Value>)>,
+        Vec<(UserId, Vec<UserId>)>,
     ),
     StoreError,
 >;
@@ -199,7 +200,7 @@ pub(crate) async fn build(
             break;
         };
         waited += waiting.elapsed();
-        let (dirs, parked) = match batch {
+        let (dirs, parked, parked_members) = match batch {
             Ok(b) => b,
             Err(e) => {
                 failure = Some(e.into());
@@ -208,7 +209,9 @@ pub(crate) async fn build(
         };
         let before = identities / PROGRESS_EVERY;
         let n = dirs.len() as u64;
-        if let Err(e) = projections::insert(&tx, &dirs, &parked, policy.as_ref()).await {
+        if let Err(e) =
+            projections::insert(&tx, &dirs, &parked, &parked_members, policy.as_ref()).await
+        {
             failure = Some(e);
             break;
         }
@@ -291,6 +294,7 @@ fn read_chunks(
         let chunk = &ids[n * BATCH..ids.len().min((n + 1) * BATCH)];
         let mut dirs = Vec::with_capacity(chunk.len());
         let mut parked = Vec::new();
+        let mut parked_members = Vec::new();
         for id in chunk {
             // a directory without identity.yaml may be a parked one (FTR-022)
             let read = snapshot.identity(id).and_then(|d| match d {
@@ -305,7 +309,13 @@ fn read_chunks(
             });
             match read {
                 Ok((Some(d), _)) => dirs.push(d),
-                Ok((None, Some(p))) => parked.push(p),
+                Ok((None, Some(p))) => {
+                    parked_members.push((
+                        p.0.user_id.clone(),
+                        crate::memberships::parked_members(reader, &p.0),
+                    ));
+                    parked.push(p);
+                }
                 Ok((None, None)) => {}
                 Err(e) => {
                     let _ = send.blocking_send(Err(e));
@@ -313,7 +323,10 @@ fn read_chunks(
                 }
             }
         }
-        if send.blocking_send(Ok((dirs, parked))).is_err() {
+        if send
+            .blocking_send(Ok((dirs, parked, parked_members)))
+            .is_err()
+        {
             return;
         }
     }

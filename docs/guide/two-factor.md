@@ -12,6 +12,8 @@ server, in [The Transit engine](running.md#the-transit-engine).
 
 ![The two-factor page of an identity that has not set it up, with a Set up button](images/screens/two-factor-1280.png)
 
+The passkeys page, which you open after the two-factor page, asks for an authenticator app to be set up first:
+
 ![The passkeys page, which asks for an authenticator app to be set up first](images/screens/passkeys-1280.png)
 
 ## Setting it up

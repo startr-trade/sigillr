@@ -14,7 +14,7 @@ instance:
 ## Local mode: `make obs-check`
 
 `make obs-check` starts Grafana's one-container stack (`grafana/otel-lgtm` 0.36.0, pinned by
-digest in `crates/sigillr/tests/obs/lgtm.rs`: Grafana, Prometheus, Loki, Tempo and an
+digest in `crates/sigillr/tests/all/obs/lgtm.rs`: Grafana, Prometheus, Loki, Tempo and an
 OpenTelemetry collector), runs a Sigillr instance that exports its metrics to it over OTLP/gRPC,
 sends scripted sign-ups and lookups, uploads both dashboards and reads them back, and checks them
 and the rules. It runs three tests, one stack at a time:

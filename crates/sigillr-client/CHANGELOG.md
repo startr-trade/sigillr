@@ -25,6 +25,18 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   delegate on behalf of a registered identity or organisation, under a signed and expiring
   statement (`Statement`, `Envelope` with commit trailers, `Policy`, `Accepted`, `OnBehalf`,
   `DelegationError`). Off by default; the default dependency tree is unchanged.
+- Membership over time (FTR-036, version 0.2.0): `Client::membership_spans` reads
+  `GET /v1/orgs/{org}/members/{user_id}/spans` (`MembershipSpans`, `Span`, `CurrentMembership`,
+  `RemovalReason`, `EndedHow`), cached and checked like the lookups;
+  `Client::member_now` answers whether an identity is listed in an organisation now
+  (`MemberNow`); `MemberAtVerdict` says whether it was a member at a trusted time, and if not
+  why. `KeyLookup` reads `forge_attestation` (false from a server without it).
+- The optional feature `trusted-time` (FTR-036): `TrustedTime`, made only by verifying an
+  RFC 3161 token (`TrustedTime::from_rfc3161`), a Sigstore bundle
+  (`TrustedTime::from_sigstore_bundle`) or an organisation's forge statement
+  (`Client::trusted_time_from_forge`) against the verifier's own anchors (`TimeAnchors`);
+  `Client::member_at` and `member_at_spans` judge membership at that time (`MemberAt`,
+  `TimeSource`, `TimeError`). Off by default; the default dependency tree is unchanged.
 
 ### Changed
 

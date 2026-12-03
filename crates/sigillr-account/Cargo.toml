@@ -80,5 +80,72 @@ harness = false
 name = "key_revoke"
 harness = false
 
+[[bench]]
+name = "domain_proof"
+harness = false
+
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-account --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "domain_proof"
+path = "tests/all/domain_proof.rs"
+test = false
+
+[[test]]
+name = "key_revocation"
+path = "tests/all/key_revocation.rs"
+test = false
+
+[[test]]
+name = "keys_interop"
+path = "tests/all/keys_interop.rs"
+test = false
+
+[[test]]
+name = "key_ticket"
+path = "tests/all/key_ticket.rs"
+test = false
+
+[[test]]
+name = "moderation"
+path = "tests/all/moderation.rs"
+test = false
+
+[[test]]
+name = "nip05"
+path = "tests/all/nip05.rs"
+test = false
+
+[[test]]
+name = "passkey_parser"
+path = "tests/all/passkey_parser.rs"
+test = false
+
+[[test]]
+name = "profile"
+path = "tests/all/profile.rs"
+test = false
+
+[[test]]
+name = "register"
+path = "tests/all/register.rs"
+test = false
+
+[[test]]
+name = "renewal"
+path = "tests/all/renewal.rs"
+test = false
+
+[[test]]
+name = "second_factor_store"
+path = "tests/all/second_factor_store.rs"
+test = false
+
+[[test]]
+name = "signing_keys"
+path = "tests/all/signing_keys.rs"
+test = false

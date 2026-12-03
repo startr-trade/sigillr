@@ -27,15 +27,31 @@ service Lookup {
   // The active organisations an identity is a member of (FEAT-046); FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror.
   rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
+  // One page of an active organisation's former members (FTR-034), as
+  // GET /v1/orgs/{org}/former-members; FAILED_PRECONDITION (not_served_by_a_mirror) on a
+  // mirror.
+  rpc ListFormerMembers(ListFormerMembersRequest) returns (FormerMembersPage);
+  // One identity's membership spans in one organisation (FTR-036), as
+  // GET /v1/orgs/{org}/members/{user_id}/spans; served by a mirror too.
+  rpc MembershipSpans(MembershipSpansRequest) returns (MembershipSpansReply);
   // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
-  // directory's limit.
+  // directory's limit. Identities published less than the probation period ago are not
+  // counted (FTR-031).
   rpc ListTags(ListTagsRequest) returns (TagCounts);
   // One page of the active identities carrying a tag (FEAT-047), as
-  // GET /v1/directory/tags/{tag}.
+  // GET /v1/directory/tags/{tag}. Identities published less than the probation period ago
+  // are not listed (FTR-031).
   rpc ListByTag(ListByTagRequest) returns (EntryPage);
+  // The tags that narrow a selection of up to three tags, each with the identities that
+  // would remain (FTR-035), as GET /v1/directory/tags/{tag}/facets. Counts under their
+  // thresholds (3; 10 for a language or country tag) are left out.
+  rpc ListFacets(ListFacetsRequest) returns (FacetAnswer);
+  // The countries with at least 10 listed identities (FTR-035), as GET /v1/directory/countries.
+  rpc ListCountries(ListCountriesRequest) returns (CountryCounts);
   // One page of the active identities whose pseudonym matches (FEAT-047), as
-  // GET /v1/directory/search.
+  // GET /v1/directory/search. Identities published less than the probation period ago are not
+  // listed (FTR-031).
   rpc Search(SearchRequest) returns (EntryPage);
   // Resolve a Sigstore signing certificate (PEM) to the identity it names, and its status now.
   rpc ResolveSigstore(ResolveSigstoreRequest) returns (ResolveSigstoreReply);
@@ -93,6 +109,19 @@ message Identity {
   ProfileState profile_state = 8;
   // When a parked identity was parked; absent otherwise (FTR-022).
   google.protobuf.Timestamp parked_since = 9;
+  // The proof behind a `verified` level; absent otherwise (FTR-030).
+  Proof proof = 10;
+}
+
+// The proof behind a `verified` level (FTR-030).
+message Proof {
+  // `domain`.
+  string basis = 1;
+  // For `domain`, the domain the organisation proved.
+  string basis_ref = 2;
+  google.protobuf.Timestamp verified_at = 3;
+  // From then the identity reads `self-asserted`.
+  google.protobuf.Timestamp expires_at = 4;
 }
 
 // The public profile's state.
@@ -194,6 +223,8 @@ message KeyLookup {
   optional MirrorFreshness mirror = 21;
   // The active organisations whose member list names the key's identity (FEAT-046).
   repeated Membership memberships = 22;
+  // Whether the organisation owning the key designates it for its forge (FTR-036).
+  bool forge_attestation = 23;
 }
 
 // The answer to GetIdentity.
@@ -255,6 +286,79 @@ message Memberships {
   string registry_commit = 2;
 }
 
+message ListFormerMembersRequest {
+  string org = 1;
+  // The `next` of the previous page.
+  optional string after = 2;
+  // Former members per page: default 50, above 100 read as 100, 0 refused (bad_limit).
+  optional uint32 limit = 3;
+}
+
+// A former member of an organisation (FTR-034).
+message FormerMember {
+  string user_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  // `left`, `removed` or `ended`.
+  string how = 4;
+  // Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`.
+  string reason = 5;
+  // Until when the organisation vouched for the member (FTR-036).
+  google.protobuf.Timestamp vouched_until = 6;
+}
+
+// The answer to ListFormerMembers.
+message FormerMembersPage {
+  repeated FormerMember former_members = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
+}
+
+message MembershipSpansRequest {
+  // The organisation's user_id.
+  string org = 1;
+  // The identity asked about.
+  string user_id = 2;
+}
+
+// One ended membership (FTR-036).
+message MembershipSpan {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // `left`, `removed` or `ended`.
+  string how = 3;
+  // `left`, `removed`, `ended` or `for_cause`.
+  string reason = 4;
+  // For cause, the effective time; otherwise `to`.
+  google.protobuf.Timestamp vouched_until = 5;
+}
+
+// The current membership (FTR-036).
+message CurrentMembership {
+  google.protobuf.Timestamp since = 1;
+  bool admin = 2;
+}
+
+// The answer to MembershipSpans (FTR-036).
+message MembershipSpansReply {
+  string org_user_id = 1;
+  // The organisation's status now.
+  string org_status = 2;
+  string user_id = 3;
+  // Absent when the identity is not listed now.
+  optional CurrentMembership current = 4;
+  // Newest end first, at most 1,000.
+  repeated MembershipSpan spans = 5;
+  bool truncated = 6;
+  string registry_commit = 7;
+  google.protobuf.Timestamp checked_at = 8;
+  uint32 cache_max_age_seconds = 9;
+  string instance = 10;
+  // Present only when a mirror answered (FTR-002).
+  optional MirrorFreshness mirror = 11;
+}
+
 // How fresh a mirror's answer is (FTR-002).
 message MirrorFreshness {
   // The upstream registry address the mirror syncs from.
@@ -292,6 +396,48 @@ message ListByTagRequest {
   optional string after = 3;
   // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
   optional uint32 limit = 4;
+  // Up to two more tags the identities must carry as well (FTR-035); a third is refused
+  // (too_many_tags). A combination holding fewer identities than its threshold lists none.
+  repeated string also = 5;
+}
+
+message ListFacetsRequest {
+  string tag = 1;
+  // Up to two more tags of the selection.
+  repeated string also = 2;
+}
+
+// One tag that narrows a selection (FTR-035).
+message FacetCount {
+  string tag = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListFacets.
+message FacetAnswer {
+  // The selection: the tag and its `also` tags, folded.
+  repeated string tags = 1;
+  // The size of the selection; absent under its threshold or when it is too broad.
+  optional uint64 total = 2;
+  repeated FacetCount facets = 3;
+  // The smallest tag of the selection holds more identities than the scan limit: no facets.
+  bool too_broad = 4;
+  string registry_commit = 5;
+}
+
+message ListCountriesRequest {}
+
+// A country and how many listed identities carry its tag (FTR-035).
+message CountryCount {
+  // ISO 3166-1 alpha-2, upper case.
+  string code = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListCountries.
+message CountryCounts {
+  repeated CountryCount countries = 1;
+  string registry_commit = 2;
 }
 
 message SearchRequest {
@@ -322,6 +468,8 @@ message EntryPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
+  // True when a combination of tags holds too few identities to list (FTR-035).
+  bool suppressed = 4;
 }
 
 // The request of ResolveSigstore: one PEM signing certificate.

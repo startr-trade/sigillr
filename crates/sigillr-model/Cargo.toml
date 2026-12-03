@@ -20,6 +20,7 @@ time.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
 unicode-security.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -32,3 +33,21 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-model --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "caps"
+path = "tests/all/caps.rs"
+test = false
+
+[[test]]
+name = "names"
+path = "tests/all/names.rs"
+test = false
+
+[[test]]
+name = "records"
+path = "tests/all/records.rs"
+test = false

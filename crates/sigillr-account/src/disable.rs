@@ -316,6 +316,9 @@ pub fn plan_complete(
         edit.put_key(k)?;
     }
     r.status = IdentityStatus::Disabled;
+    // the proof lapses when the disable takes effect (DEF-042)
+    r.proofing = sigillr_model::Proofing::SelfAsserted;
+    r.proof = None;
     blank_profile(&mut r);
     edit.put_identity(r)?;
     Ok(revoked_keys)

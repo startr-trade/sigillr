@@ -3,6 +3,8 @@
 //! record: no login history, no use times, no event log, no lookup count.
 
 use sigillr_account::binding::{Due, IdentityLife, KeyLife, texts};
+use sigillr_account::index::{EndedOrg, OrgEnd};
+use sigillr_model::RemovalReason;
 use sigillr_model::{EffectiveKeyStatus, Fingerprint, KeyRecord, KeyUsage};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
@@ -23,8 +25,26 @@ pub(crate) struct DashboardInputs<'a> {
     pub(crate) second_factor_missing: bool,
     /// The binding life's answers (FTR-022); `None` when the instance has no binding life.
     pub(crate) lifecycle: Option<Lifecycle>,
+    /// The organisations this identity administers (or is) whose verified domain fails its
+    /// re-checks inside the grace window (FTR-030 R-8).
+    pub(crate) domain_failures: Vec<DomainFailure>,
     /// The time the page is built for.
     pub(crate) now: OffsetDateTime,
+    /// The organisations of the person that ended, and the removals of the person, as the
+    /// index answers them (FTR-034).
+    pub(crate) org_notices: &'a [EndedOrg],
+    /// `SIGILLR_ORG_END_NOTICE_DAYS`: how long each shows; 0 shows none.
+    pub(crate) org_notice_days: u32,
+}
+
+/// A verified domain whose re-checks are failing (FTR-030 R-8).
+pub(crate) struct DomainFailure {
+    /// The organisation's user_id.
+    pub(crate) org: String,
+    /// The domain.
+    pub(crate) domain: String,
+    /// The date the proof lapses unless a check passes.
+    pub(crate) lapses: OffsetDateTime,
 }
 
 /// The binding life of this identity, as `binding::key_life` and `binding::identity_life` give it.
@@ -348,6 +368,101 @@ fn parking(i: &DashboardInputs<'_>, life: &Lifecycle) -> Tile {
     }
 }
 
+/// The notices still inside the window: `ended_at + days` is after `now`.
+fn org_notices_shown<'a>(i: &'a DashboardInputs<'_>) -> Vec<&'a EndedOrg> {
+    let days = time::Duration::days(i64::from(i.org_notice_days));
+    i.org_notices
+        .iter()
+        .filter(|e| i.org_notice_days > 0 && i.now < e.ended_at + days)
+        .collect()
+}
+
+/// `2026-11-20 08:30:00`, in UTC.
+fn day_time(t: OffsetDateTime) -> String {
+    t.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second]"
+        ))
+        .unwrap_or_default()
+}
+
+/// One notice of the organisations tile, its dates UTC and labelled. A removal names its reason
+/// and, for cause, the time from which the organisation no longer vouches (FTR-036).
+fn org_notice_line(e: &EndedOrg) -> String {
+    let on = day(e.ended_at);
+    let org = &e.org_name;
+    match e.state {
+        OrgEnd::Removed => match e.reason.unwrap_or(RemovalReason::Removed) {
+            RemovalReason::Removed => format!("{org} removed you on {on} (UTC)."),
+            RemovalReason::Left => format!("{org} recorded that you left on {on} (UTC)."),
+            RemovalReason::Ended => {
+                format!("{org} removed you on {on} (UTC) because your identity ended.")
+            }
+            RemovalReason::ForCause => format!(
+                "{org} removed you for cause on {on} (UTC). From {} UTC it no longer vouches \
+                 for work you signed as its member. This is public.",
+                day_time(e.vouched_until.unwrap_or(e.ended_at))
+            ),
+        },
+        OrgEnd::Disabling => format!("{org} started its disabling window on {on} (UTC)."),
+        OrgEnd::Parked => format!("{org} was parked on {on} (UTC)."),
+        OrgEnd::Retired => format!("{org} was retired on {on} (UTC)."),
+        OrgEnd::Disabled => format!("{org} was disabled on {on} (UTC)."),
+    }
+}
+
+/// The organisations tile (FTR-034): present only while an organisation of the person ended,
+/// or removed them, within the notice window.
+fn organisations(i: &DashboardInputs<'_>) -> Option<Tile> {
+    let shown = org_notices_shown(i);
+    if shown.is_empty() {
+        return None;
+    }
+    let removals = shown.iter().any(|e| e.state == OrgEnd::Removed);
+    let value = if removals {
+        count(
+            shown.len(),
+            "change to your organisations",
+            "changes to your organisations",
+        )
+    } else {
+        count(shown.len(), "organisation ended", "organisations ended")
+    };
+    Some(Tile {
+        id: "organisations",
+        title: "Organisations",
+        state: State::NeedsAction,
+        value,
+        detail: shown
+            .iter()
+            .map(|e| org_notice_line(e))
+            .collect::<Vec<_>>()
+            .join(" "),
+        action: Some(Action::Link {
+            href: "/me/orgs",
+            text: "Your organisations",
+        }),
+    })
+}
+
+/// FTR-030 R-8: a warning tile per verified domain whose re-checks fail, naming the domain and
+/// the date the proof lapses.
+fn domain_failure(f: &DomainFailure) -> Tile {
+    Tile {
+        id: "domain-proof",
+        title: "Verified domain",
+        state: State::DueSoon,
+        value: f.domain.clone(),
+        detail: format!(
+            "The checks of {} for {} are failing. The proof lapses on {} unless a check passes.",
+            f.domain,
+            f.org,
+            day(f.lapses)
+        ),
+        action: None,
+    }
+}
+
 /// The tiles, attention first (needs action, due soon, in order, none), and within a state in
 /// the order two-factor, certificate, key confirmation, parking, bound keys, services; the
 /// confirmation and parking tiles only with a binding life. Pure: no I/O, no clock read.
@@ -359,6 +474,8 @@ pub(crate) fn build(i: &DashboardInputs<'_>) -> Vec<Tile> {
     }
     tiles.push(bound_keys(i));
     tiles.push(services(i));
+    tiles.extend(organisations(i));
+    tiles.extend(i.domain_failures.iter().map(domain_failure));
     tiles.sort_by_key(|t| rank(t.state));
     tiles
 }
@@ -411,8 +528,205 @@ mod tests {
             live_grants: Some(1),
             second_factor_missing: false,
             lifecycle: None,
+            domain_failures: Vec::new(),
             now: NOW,
+            org_notices: &[],
+            org_notice_days: 30,
         }
+    }
+
+    fn ended(name: &str, state: OrgEnd, days_ago: i64) -> EndedOrg {
+        EndedOrg {
+            org_user_id: sigillr_model::UserId::from_registry(name).unwrap(),
+            org_name: name.to_owned(),
+            state,
+            ended_at: NOW - Duration::days(days_ago),
+            reason: (state == OrgEnd::Removed).then_some(RemovalReason::Removed),
+            vouched_until: None,
+        }
+    }
+
+    fn removal(name: &str, reason: RemovalReason, vouched_until: OffsetDateTime) -> EndedOrg {
+        EndedOrg {
+            reason: Some(reason),
+            vouched_until: Some(vouched_until),
+            ..ended(name, OrgEnd::Removed, 10)
+        }
+    }
+
+    /// FTR-036 R-4: a removal for cause names the reason, the UTC date and the UTC time from
+    /// which the organisation no longer vouches.
+    #[test]
+    fn removal_notice_names_cause_and_effective_time() {
+        let notices = [removal(
+            "acme",
+            RemovalReason::ForCause,
+            NOW - Duration::days(14) + Duration::hours(3),
+        )];
+        let i = DashboardInputs {
+            org_notices: &notices,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        let t = tile(&tiles, "organisations");
+        let on = day(NOW - Duration::days(10));
+        let from = day_time(NOW - Duration::days(14) + Duration::hours(3));
+        assert_eq!(
+            t.detail,
+            format!(
+                "acme removed you for cause on {on} (UTC). From {from} UTC it no longer vouches \
+                 for work you signed as its member. This is public."
+            )
+        );
+    }
+
+    /// FTR-036 R-4: any other reason names the reason and the UTC date, and no time.
+    #[test]
+    fn removal_notice_names_reason_without_time_otherwise() {
+        let at = NOW - Duration::days(10);
+        let on = day(at);
+        for (reason, want) in [
+            (
+                RemovalReason::Removed,
+                format!("acme removed you on {on} (UTC)."),
+            ),
+            (
+                RemovalReason::Left,
+                format!("acme recorded that you left on {on} (UTC)."),
+            ),
+            (
+                RemovalReason::Ended,
+                format!("acme removed you on {on} (UTC) because your identity ended."),
+            ),
+        ] {
+            let notices = [removal("acme", reason, at)];
+            let i = DashboardInputs {
+                org_notices: &notices,
+                ..inputs(&[])
+            };
+            let tiles = build(&i);
+            let t = tile(&tiles, "organisations");
+            assert_eq!(t.detail, want, "{reason}");
+            assert!(!t.detail.contains("vouches"));
+        }
+    }
+
+    /// FTR-034 R-4.
+    #[test]
+    fn organisations_tile_names_org_and_state() {
+        let notices = [
+            ended("acme", OrgEnd::Parked, 2),
+            ended("beta", OrgEnd::Retired, 3),
+            ended("gamma", OrgEnd::Disabled, 4),
+        ];
+        let i = DashboardInputs {
+            org_notices: &notices,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        let t = tile(&tiles, "organisations");
+        assert_eq!(t.state, State::NeedsAction);
+        assert_eq!(t.value, "3 organisations ended");
+        assert!(
+            t.detail.contains("acme was parked on 2026-05-30"),
+            "{}",
+            t.detail
+        );
+        assert!(
+            t.detail.contains("beta was retired on 2026-05-29"),
+            "{}",
+            t.detail
+        );
+        assert!(
+            t.detail.contains("gamma was disabled on 2026-05-28"),
+            "{}",
+            t.detail
+        );
+        assert_eq!(t.link(), Some(("/me/orgs", "Your organisations")));
+        // No notice: no tile.
+        assert!(build(&inputs(&[])).iter().all(|t| t.id != "organisations"));
+    }
+
+    /// FTR-034 R-4.
+    #[test]
+    fn organisations_tile_ends_after_the_window() {
+        let notices = [
+            ended("acme", OrgEnd::Parked, 30),
+            ended("beta", OrgEnd::Retired, 29),
+        ];
+        let i = DashboardInputs {
+            org_notices: &notices,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        let t = tile(&tiles, "organisations");
+        assert_eq!(t.value, "1 organisation ended");
+        assert!(!t.detail.contains("acme"), "{}", t.detail);
+        let i = DashboardInputs {
+            org_notices: &notices[..1],
+            ..inputs(&[])
+        };
+        assert!(build(&i).iter().all(|t| t.id != "organisations"));
+        let i = DashboardInputs {
+            org_notices: &notices,
+            org_notice_days: 0,
+            ..inputs(&[])
+        };
+        assert!(build(&i).iter().all(|t| t.id != "organisations"));
+    }
+
+    /// FTR-034 R-12.
+    #[test]
+    fn organisations_tile_names_a_removal() {
+        let notices = [ended("acme", OrgEnd::Removed, 10)];
+        let i = DashboardInputs {
+            org_notices: &notices,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        let t = tile(&tiles, "organisations");
+        assert!(
+            t.detail.contains("acme removed you on 2026-05-22"),
+            "{}",
+            t.detail
+        );
+        assert_eq!(t.value, "1 change to your organisations");
+        let both = [
+            ended("acme", OrgEnd::Removed, 10),
+            ended("beta", OrgEnd::Parked, 1),
+        ];
+        let i = DashboardInputs {
+            org_notices: &both,
+            ..inputs(&[])
+        };
+        let tiles = build(&i);
+        assert_eq!(
+            tile(&tiles, "organisations").value,
+            "2 changes to your organisations"
+        );
+    }
+
+    /// FTR-034 R-12: the removal notice follows the same setting and window.
+    #[test]
+    fn removal_notice_uses_the_same_setting() {
+        let notices = [
+            ended("acme", OrgEnd::Removed, 10),
+            ended("beta", OrgEnd::Parked, 10),
+        ];
+        for days in [0, 5] {
+            let i = DashboardInputs {
+                org_notices: &notices,
+                org_notice_days: days,
+                ..inputs(&[])
+            };
+            assert!(build(&i).iter().all(|t| t.id != "organisations"), "{days}");
+        }
+        let i = DashboardInputs {
+            org_notices: &notices,
+            org_notice_days: 11,
+            ..inputs(&[])
+        };
+        assert!(build(&i).iter().any(|t| t.id == "organisations"));
     }
 
     fn tile<'a>(tiles: &'a [Tile], id: &str) -> &'a Tile {

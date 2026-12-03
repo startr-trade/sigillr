@@ -29,7 +29,7 @@ sigillr-pki = { path = "crates/sigillr-pki", version = "=0.2.1" }
 sigillr-oidc = { path = "crates/sigillr-oidc", version = "=0.2.1" }
 sigillr-account = { path = "crates/sigillr-account", version = "=0.2.1" }
 sigillr-telemetry = { path = "crates/sigillr-telemetry", version = "=0.2.1" }
-sigillr-client = { path = "crates/sigillr-client", version = "=0.1.0" }
+sigillr-client = { path = "crates/sigillr-client", version = "=0.2.0" }
 toml = "0.9"
 clap = { version = "4.5", features = ["derive", "env"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12"] }
@@ -50,6 +50,8 @@ gix = { version = "0.90.0", default-features = false, features = ["sha1", "revis
 gix-pack = { version = "0.77.0", default-features = false, features = ["sha1", "generate", "streaming-input"] }
 tempfile = "3.20.0"
 # rustls without a bundled provider: HttpFetch hands it a config built on graviola (Q-2).
+# FTR-030: the TXT lookup of organisations' domain proofs; pure Rust, no TLS or DNSSEC features.
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
@@ -63,6 +65,10 @@ graviola = "0.4"
 rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
 x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 der = { version = "0.7", features = ["std"] }
+# FTR-036: RFC 3161 time-stamp tokens and their CMS signed data, for sigillr-client's
+# `trusted-time` feature only (pure Rust, Apache-2.0 OR MIT).
+x509-tsp = "0.1"
+cms = { version = "0.2", default-features = false, features = ["std"] }
 const-oid = { version = "0.9", features = ["db"] }
 # FEAT-018: sealing and the OIDC provider (pure Rust; crypto only through sigillr-pki::crypto, Q-2).
 async-trait = "0.1"

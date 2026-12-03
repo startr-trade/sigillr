@@ -321,6 +321,10 @@ pub struct Config {
     pub directory: sigillr_api::directory::DirectoryConfig,
     /// Binding life, parking and provisional registrations (FTR-022).
     pub lifecycle: sigillr_account::binding::LifecycleConfig,
+    /// Organisations' domain proofs (FTR-030).
+    pub domain_proof: sigillr_account::domain_proof::DomainProofConfig,
+    /// The domain checker's address rule (FTR-030).
+    pub domain_check: crate::domain_check::DomainCheckSettings,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -433,6 +437,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let limit =
         |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
     let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let signup_wide = limit(raw, "SIGILLR_LIMIT_SIGNUP_WIDE");
     let report = limit(raw, "SIGILLR_LIMIT_REPORT");
     let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
     let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
@@ -450,9 +455,12 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
     // Organisation invitations, per organisation a day (FEAT-046); `count` refuses 0.
     let invites = raw.parse("SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", parse::count);
+    // Batch removal previews and confirmations, per organisation a day (FTR-034).
+    let batches = raw.parse("SIGILLR_ORG_BATCH_PER_ORG_PER_DAY", parse::count);
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
+            (Class::SignupWide, signup_wide?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
@@ -460,6 +468,13 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
                 Class::Invite,
                 sigillr_api::ratelimit::Limit {
                     max: invites?,
+                    window: Duration::from_secs(86_400),
+                },
+            ),
+            (
+                Class::OrgBatch,
+                sigillr_api::ratelimit::Limit {
+                    max: batches?,
                     window: Duration::from_secs(86_400),
                 },
             ),
@@ -472,18 +487,39 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     })
 }
 
+/// `n`, or why it is over the record cap `cap` of `what` (FTR-032).
+fn at_most_the_cap(n: u32, cap: usize, what: &str) -> Result<u32, String> {
+    if usize::try_from(n).is_ok_and(|n| n <= cap) {
+        Ok(n)
+    } else {
+        Err(format!(
+            "must be at most {cap}, the record cap on {what} per identity"
+        ))
+    }
+}
+
 /// The organisation settings (FEAT-046); the invitations a day go to the limiter instead.
 fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
     let days = |n: u32| time::Duration::days(i64::from(n));
     let invite_ttl = raw.parse("SIGILLR_ORG_INVITE_TTL_DAYS", parse::count);
-    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", parse::count);
+    // FTR-032: an organisation's members are held to the record cap.
+    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", |t| {
+        at_most_the_cap(
+            parse::count(t)?,
+            sigillr_model::caps::MEMBERS_MAX,
+            "members",
+        )
+    });
     let code_ttl = raw.parse("SIGILLR_ORG_CODE_TTL_DAYS", parse::count);
     let codes = raw.parse("SIGILLR_ORG_CODES_PER_IDENTITY", parse::count);
+    // FTR-034: 0 turns the organisation notices off.
+    let notice = raw.parse("SIGILLR_ORG_END_NOTICE_DAYS", parse::count_or_zero);
     Some(sigillr_account::orgs::OrgConfig {
         invite_ttl: days(invite_ttl?),
         max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
         code_ttl: days(code_ttl?),
         codes_per_window: codes?,
+        end_notice_days: u32::try_from(notice?).unwrap_or(u32::MAX),
     })
 }
 
@@ -513,13 +549,58 @@ fn lifecycle(raw: &mut Raw) -> Option<sigillr_account::binding::LifecycleConfig>
     })
 }
 
-/// The directory's page sizes (FEAT-047); `count` refuses 0.
+/// Organisations' domain proofs (FTR-030): three durations, none of them 0, and a life longer
+/// than the grace window plus the re-check interval; the rest are the module's constants.
+fn domain_proof(
+    raw: &mut Raw,
+) -> Option<(
+    sigillr_account::domain_proof::DomainProofConfig,
+    crate::domain_check::DomainCheckSettings,
+)> {
+    let dur = |d: Duration| time::Duration::try_from(d).unwrap_or(time::Duration::MAX);
+    let recheck = raw.duration("SIGILLR_DOMAIN_PROOF_RECHECK");
+    let grace = raw.duration("SIGILLR_DOMAIN_PROOF_GRACE");
+    let life = raw.duration("SIGILLR_DOMAIN_PROOF_LIFE");
+    let private = raw.parse(
+        "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES",
+        parse::boolean,
+    );
+    let (recheck, grace, life, private) = (recheck?, grace?, life?, private?);
+    if life <= grace.saturating_add(recheck) {
+        let s = setting("SIGILLR_DOMAIN_PROOF_LIFE").expect("in SETTINGS");
+        raw.err.invalid.push((
+            s,
+            "must be longer than SIGILLR_DOMAIN_PROOF_GRACE plus SIGILLR_DOMAIN_PROOF_RECHECK"
+                .into(),
+        ));
+        return None;
+    }
+    Some((
+        sigillr_account::domain_proof::DomainProofConfig {
+            recheck: dur(recheck),
+            grace: dur(grace),
+            life: dur(life),
+            ..sigillr_account::domain_proof::DomainProofConfig::default()
+        },
+        crate::domain_check::DomainCheckSettings {
+            allow_private: private,
+            ..crate::domain_check::DomainCheckSettings::default()
+        },
+    ))
+}
+
+/// The directory's page sizes (FEAT-047; `count` refuses 0) and probation (FTR-031; `0s` turns
+/// it off).
 fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
     let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
     let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
+    let probation = raw.parse("SIGILLR_DIRECTORY_PROBATION", parse::duration_or_zero);
+    let facet_scan_max = raw.parse("SIGILLR_DIRECTORY_FACET_SCAN_MAX", parse::count);
     Some(sigillr_api::directory::DirectoryConfig {
         page_size: page_size?,
         max_page_size: max_page_size?,
+        probation: probation?,
+        facet_scan_max: facet_scan_max?,
     })
 }
 
@@ -1025,7 +1106,10 @@ impl Config {
         let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
         let key_challenge_ttl = raw.duration("SIGILLR_KEY_CHALLENGE_TTL");
         let key_challenges_per_hour = raw.parse("SIGILLR_KEY_CHALLENGES_PER_HOUR", parse::count);
-        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", parse::count);
+        // FTR-032: an identity's keys are held to the record cap.
+        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", |t| {
+            at_most_the_cap(parse::count(t)?, sigillr_model::caps::KEYS_MAX, "keys")
+        });
         let key_min_rsa_bits = raw.parse("SIGILLR_KEY_MIN_RSA_BITS", parse::count);
         let key_max_bytes = raw.parse("SIGILLR_KEY_MAX_BYTES", parse::count);
         let sig_max_bytes = raw.parse("SIGILLR_SIG_MAX_BYTES", parse::count);
@@ -1108,6 +1192,7 @@ impl Config {
         let orgs = orgs(raw);
         let directory = directory(raw);
         let lifecycle = lifecycle(raw);
+        let domain_proof = domain_proof(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1255,6 +1340,8 @@ impl Config {
             orgs: orgs?,
             directory: directory?,
             lifecycle: lifecycle?,
+            domain_proof: domain_proof.as_ref()?.0.clone(),
+            domain_check: domain_proof?.1,
             public_origin,
             unknown,
             sources,

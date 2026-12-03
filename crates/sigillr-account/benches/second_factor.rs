@@ -135,6 +135,7 @@ fn bench_renewal(c: &mut Criterion) {
             )),
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
+            domain_checker: None,
         }
     });
     let user = register_request(1, now).user_id;

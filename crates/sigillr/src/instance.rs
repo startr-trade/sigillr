@@ -166,7 +166,7 @@ mod tests {
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sigillr-client/tests/fixtures")
+            .join("../sigillr-client/tests/all/fixtures")
             .join(name)
     }
 

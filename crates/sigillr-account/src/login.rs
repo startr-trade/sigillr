@@ -512,7 +512,7 @@ impl LoginCheck {
             key_fingerprint: fp,
             cert_der_sha256: checked.cert.cert_sha256,
             cert_not_after: checked.cert.not_after,
-            proofing: answer.identity.record.proofing,
+            proofing: sigillr_model::effective_proofing(&answer.identity.record, now),
             auth_time: now,
             notices,
         })
@@ -725,7 +725,7 @@ mod tests {
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sigillr/tests/fixtures/pki")
+            .join("../sigillr/tests/all/fixtures/pki")
             .join(name)
     }
 
@@ -756,6 +756,7 @@ mod tests {
         let now = datetime!(2026-01-01 00:00 UTC);
         let user = UserId::from_registry("alice").unwrap();
         KeyAnswer {
+            forge_attestation: false,
             key: KeyRecord {
                 fingerprint: fp(name),
                 key_type: KeyType::X509,

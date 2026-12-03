@@ -18,3 +18,266 @@ sigillr-testkit.workspace = true
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-archtest --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "agent_neutral"
+path = "tests/all/agent_neutral.rs"
+test = false
+
+[[test]]
+name = "audit_store"
+path = "tests/all/audit_store.rs"
+test = false
+
+[[test]]
+name = "brand"
+path = "tests/all/brand.rs"
+test = false
+
+[[test]]
+name = "ci_steps"
+path = "tests/all/ci_steps.rs"
+test = false
+
+[[test]]
+name = "client"
+path = "tests/all/client.rs"
+test = false
+
+[[test]]
+name = "clients"
+path = "tests/all/clients.rs"
+test = false
+
+[[test]]
+name = "cpu_features"
+path = "tests/all/cpu_features.rs"
+test = false
+
+[[test]]
+name = "deploy_arch"
+path = "tests/all/deploy_arch.rs"
+test = false
+
+[[test]]
+name = "docs_status"
+path = "tests/all/docs_status.rs"
+test = false
+
+[[test]]
+name = "guide"
+path = "tests/all/guide.rs"
+test = false
+
+[[test]]
+name = "guide_doors"
+path = "tests/all/guide_doors.rs"
+test = false
+
+[[test]]
+name = "guide_landing"
+path = "tests/all/guide_landing.rs"
+test = false
+
+[[test]]
+name = "guide_names_every_setting_and_audit_event"
+path = "tests/all/guide_names_every_setting_and_audit_event.rs"
+test = false
+
+[[test]]
+name = "guide_register"
+path = "tests/all/guide_register.rs"
+test = false
+
+[[test]]
+name = "guide_roadmap"
+path = "tests/all/guide_roadmap.rs"
+test = false
+
+[[test]]
+name = "guide_status"
+path = "tests/all/guide_status.rs"
+test = false
+
+[[test]]
+name = "guide_use"
+path = "tests/all/guide_use.rs"
+test = false
+
+[[test]]
+name = "ignored_tests"
+path = "tests/all/ignored_tests.rs"
+test = false
+
+[[test]]
+name = "image"
+path = "tests/all/image.rs"
+test = false
+
+[[test]]
+name = "image_published"
+path = "tests/all/image_published.rs"
+test = false
+
+[[test]]
+name = "install_scripts"
+path = "tests/all/install_scripts.rs"
+test = false
+
+[[test]]
+name = "issue_forms"
+path = "tests/all/issue_forms.rs"
+test = false
+
+[[test]]
+name = "licences"
+path = "tests/all/licences.rs"
+test = false
+
+[[test]]
+name = "local_arm64_image"
+path = "tests/all/local_arm64_image.rs"
+test = false
+
+[[test]]
+name = "make_targets"
+path = "tests/all/make_targets.rs"
+test = false
+
+[[test]]
+name = "no_external_git"
+path = "tests/all/no_external_git.rs"
+test = false
+
+[[test]]
+name = "no_upload"
+path = "tests/all/no_upload.rs"
+test = false
+
+[[test]]
+name = "object_reads"
+path = "tests/all/object_reads.rs"
+test = false
+
+[[test]]
+name = "observability_guide"
+path = "tests/all/observability_guide.rs"
+test = false
+
+[[test]]
+name = "openbao"
+path = "tests/all/openbao.rs"
+test = false
+
+[[test]]
+name = "outside_tools"
+path = "tests/all/outside_tools.rs"
+test = false
+
+[[test]]
+name = "platforms"
+path = "tests/all/platforms.rs"
+test = false
+
+[[test]]
+name = "postgres_library"
+path = "tests/all/postgres_library.rs"
+test = false
+
+[[test]]
+name = "private_store"
+path = "tests/all/private_store.rs"
+test = false
+
+[[test]]
+name = "public_roots"
+path = "tests/all/public_roots.rs"
+test = false
+
+[[test]]
+name = "published_crates"
+path = "tests/all/published_crates.rs"
+test = false
+
+[[test]]
+name = "publishing"
+path = "tests/all/publishing.rs"
+test = false
+
+[[test]]
+name = "publish_script"
+path = "tests/all/publish_script.rs"
+test = false
+
+[[test]]
+name = "quickstart"
+path = "tests/all/quickstart.rs"
+test = false
+
+[[test]]
+name = "readme"
+path = "tests/all/readme.rs"
+test = false
+
+[[test]]
+name = "release"
+path = "tests/all/release.rs"
+test = false
+
+[[test]]
+name = "reuse_script"
+path = "tests/all/reuse_script.rs"
+test = false
+
+[[test]]
+name = "screenshots"
+path = "tests/all/screenshots.rs"
+test = false
+
+[[test]]
+name = "signup_content"
+path = "tests/all/signup_content.rs"
+test = false
+
+[[test]]
+name = "sigstore"
+path = "tests/all/sigstore.rs"
+test = false
+
+[[test]]
+name = "sigstore_guide"
+path = "tests/all/sigstore_guide.rs"
+test = false
+
+[[test]]
+name = "sizing"
+path = "tests/all/sizing.rs"
+test = false
+
+[[test]]
+name = "supply_chain"
+path = "tests/all/supply_chain.rs"
+test = false
+
+[[test]]
+name = "telemetry"
+path = "tests/all/telemetry.rs"
+test = false
+
+[[test]]
+name = "test_layout"
+path = "tests/all/test_layout.rs"
+test = false
+
+[[test]]
+name = "toolchain"
+path = "tests/all/toolchain.rs"
+test = false
+
+[[test]]
+name = "verifier_guide"
+path = "tests/all/verifier_guide.rs"
+test = false

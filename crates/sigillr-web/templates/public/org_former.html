@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block title %}Former members of {{ org }}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}">{{ name }}</a></p>
+<h1 class="ui-h1">Former members by year</h1>
+<nav class="mt-4 flex flex-wrap gap-3" aria-label="Filters">{% for l in filters %}<a class="ui-link" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
+{% if let Some((svg, table)) = chart %}
+<figure class="mt-4" data-chart>{{ svg|safe }}</figure>
+{% include "partials/chart_table.html" %}
+{% else %}
+<p class="ui-empty mt-4">No former members.</p>
+{% endif %}
+<p class="ui-hint mt-8">Years are UTC. Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+{% endblock %}

@@ -70,7 +70,7 @@ impl<T: Serialize> IntoResponse for Answer<T> {
 
 /// The mirror block of an answer and its cache lifetime: a stale mirror answer is cached at
 /// most [`STALE_CACHE_CAP`] seconds.
-fn mirror_block(s: &ApiState, n: u32) -> (Option<MirrorFreshness>, u32) {
+pub(crate) fn mirror_block(s: &ApiState, n: u32) -> (Option<MirrorFreshness>, u32) {
     let m = s.source.mirror();
     let n = match &m {
         Some(m) if m.stale => n.min(STALE_CACHE_CAP),
@@ -206,7 +206,9 @@ pub async fn lookup_key(s: &ApiState, fp: &str) -> Result<(KeyLookup, u32), Prob
             ))
         }
         Some(a) => {
-            let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &[&a.key]));
+            let age = max_age(s.cache_max_age, now, &[&a.key]);
+            let age = crate::cache::cut_to_proof(age, &a.identity.record, now);
+            let (mirror, n) = mirror_block(s, age);
             let inst = instance(s, commit)?;
             s.metrics
                 .lookup(LookupKey::Fingerprint, LookupResult::Found);
@@ -257,7 +259,9 @@ pub async fn lookup_identity(s: &ApiState, id: &str) -> Result<(IdentityLookup, 
         }
         Some(a) => {
             let keys: Vec<_> = a.keys.iter().collect();
-            let (mirror, n) = mirror_block(s, max_age(s.cache_max_age, now, &keys));
+            let age = max_age(s.cache_max_age, now, &keys);
+            let age = crate::cache::cut_to_proof(age, &a.identity.record, now);
+            let (mirror, n) = mirror_block(s, age);
             let inst = instance(s, commit)?;
             s.metrics.lookup(LookupKey::UserId, LookupResult::Found);
             let mut answer = IdentityLookup::from_answer(&a, now, n, &inst);

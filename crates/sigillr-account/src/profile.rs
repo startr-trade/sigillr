@@ -98,6 +98,8 @@ pub struct CurrentProfile {
     pub seen: Option<OpSeq>,
     /// Active or retired.
     pub state: ProfileState,
+    /// When the identity was registered (published), for the directory's listing date.
+    pub created: time::OffsetDateTime,
 }
 
 /// Why a profile edit or retire was refused.
@@ -532,6 +534,7 @@ pub async fn current(d: &AccountDeps, user: &UserId) -> Result<CurrentProfile, P
         tags: dir.identity.tags.clone(),
         seen: dir.ops.last().map(|o| o.seq),
         state: profile_state(&dir.ops),
+        created: dir.identity.created,
     })
 }
 

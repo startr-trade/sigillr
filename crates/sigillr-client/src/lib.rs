@@ -44,7 +44,7 @@
 //! mirror.push(Ok(HttpResponse::new(
 //!     200,
 //!     vec![],
-//!     include_bytes!("../tests/fixtures/mirror_key.json").to_vec(),
+//!     include_bytes!("../tests/all/fixtures/mirror_key.json").to_vec(),
 //! )));
 //! let client = Client::builder("https://sigillr.provr.dev")
 //!     .mirror("https://sigillr-mirror.example.org")
@@ -80,10 +80,13 @@ pub mod clock;
 pub mod delegation;
 mod error;
 mod fetch;
+pub mod membership;
 mod pin;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod transport;
+#[cfg(feature = "trusted-time")]
+pub mod trusted_time;
 pub mod wire;
 
 pub use answer::{Answer, Lookup, NotFound, Source};
@@ -92,11 +95,16 @@ pub use clock::{Clock, SystemClock};
 #[cfg(feature = "delegation")]
 pub use delegation::{Accepted, DelegationError, Envelope, OnBehalf, Policy, Statement};
 pub use error::Error;
+pub use membership::{MemberAtVerdict, MemberNow};
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
+#[cfg(feature = "trusted-time")]
+pub use trusted_time::{
+    MemberAt, TimeAnchors, TimeError, TimeSource, TrustedTime, member_at_spans,
+};
 pub use wire::{
-    CaStatus, Identity, IdentityLookup, IdentityStatus, Issuer, KeyEntry, KeyLookup, KeyStatus,
-    KeyType, KeyUsage, MatchedVia, Membership, MirrorFreshness, Problem, Proofing, Revoked,
-    RevokedBy,
+    CaStatus, CurrentMembership, EndedHow, Identity, IdentityLookup, IdentityStatus, Issuer,
+    KeyEntry, KeyLookup, KeyStatus, KeyType, KeyUsage, MatchedVia, Membership, MembershipSpans,
+    MirrorFreshness, Problem, Proofing, RemovalReason, Revoked, RevokedBy, Span,
 };
 
 /// A lookup client pinned to one instance. Cheap to clone; clones share one cache.
@@ -153,6 +161,49 @@ impl Client {
     /// Look up a user_id (folded to lower case for the cache key; the server folds it too).
     pub fn identity(&self, user_id: &str) -> Result<Answer<IdentityLookup>, Error> {
         fetch::lookup(&self.inner, user_id)
+    }
+
+    /// The membership spans of `user_id` in the organisation `org` (FTR-036): the current
+    /// membership and every ended one, with reasons and vouched-until times. Cached and checked
+    /// like the lookups; an organisation that does not exist answers `NotFound` with the code
+    /// `not_an_organisation`.
+    pub fn membership_spans(
+        &self,
+        org: &str,
+        user_id: &str,
+    ) -> Result<Answer<MembershipSpans>, Error> {
+        fetch::spans(&self.inner, org, user_id)
+    }
+
+    /// Whether `user_id` is listed in the active organisation `org` now (FTR-036 R-6): reads
+    /// the identity lookup's memberships. An identity that is not found is not a member.
+    pub fn member_now(&self, org: &str, user_id: &str) -> Result<MemberNow, Error> {
+        let a = self.identity(user_id)?;
+        let source = a.source;
+        Ok(match a.result {
+            Lookup::Found(i) => {
+                let m = i
+                    .memberships
+                    .iter()
+                    .find(|m| m.org_user_id.eq_ignore_ascii_case(org.trim()));
+                MemberNow {
+                    member: m.is_some(),
+                    since: m.map(|m| m.since),
+                    admin: m.is_some_and(|m| m.admin),
+                    registry_commit: i.registry_commit,
+                    checked_at: i.checked_at,
+                    source,
+                }
+            }
+            Lookup::NotFound(nf) => MemberNow {
+                member: false,
+                since: None,
+                admin: false,
+                registry_commit: nf.registry_commit.unwrap_or_default(),
+                checked_at: self.inner.clock.now_utc(),
+                source,
+            },
+        })
     }
 
     /// Drop every cached answer.

@@ -76,6 +76,7 @@ fn bench_key_revoke(c: &mut Criterion) {
             ),
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
+            domain_checker: None,
         }
     });
     let next = AtomicUsize::new(IDENTITIES + 1);
