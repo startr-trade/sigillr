@@ -6,7 +6,8 @@
 //! - [`pg::TestDb`]: a fresh PostgreSQL database per test;
 //! - [`tamper`]: substitute a registry object's file, as a volume writer would (DEF-007);
 //! - [`webauthn::SoftAuthenticator`]: a software passkey authenticator (FTR-010);
-//! - [`BenchRegistry`]: a registry filled once and packed, for the packing benchmarks (FTR-025).
+//! - [`BenchRegistry`]: a registry filled once and packed, for the packing benchmarks (FTR-025);
+//! - [`log_buffer`]: the one buffer a test program's captured log lines go to (MNT-005).
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,17 @@ pub mod tool;
 pub mod webauthn;
 
 pub use bench_registry::{BENCH_REGISTRY_FILE, BenchRegistry};
+
+/// The one buffer, per process, that a test file's global log capture writes to (MNT-005).
+///
+/// Under `cargo test` the files of a crate's `tests/all.rs` share one process, and only one of
+/// them can install the global `tracing` subscriber. Each file that captures logs writes to this
+/// buffer, so whichever file's subscriber is installed, every file reads the same lines.
+pub fn log_buffer() -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    static LOGS: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    LOGS.get_or_init(Default::default).clone()
+}
 
 /// 32 random bytes from the operating system.
 pub(crate) fn random_32() -> [u8; 32] {

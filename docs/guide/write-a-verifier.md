@@ -42,6 +42,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
 | `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
 | `memberships` | array | The active organisations whose member list names the identity: `org_user_id`, `org_pseudonym`, `since` (RFC 3339) and `admin`. Empty when there are none. |
+| `forge_attestation` | boolean | The owning organisation designated this SSH key for its forge. False when absent. |
 
 The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`), `parked_since` (absent unless parked), `pending_recovery` (null, or the recovery waiting for its deadline), `pending_disable` (null, or the disable waiting for its deadline) and `profile_state` (`active` or `retired`, with `retired_at`).
 
@@ -66,9 +67,14 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 `GET /v1/orgs/{org}/members?after=&limit=` lists an organisation's `members` (`user_id`, `since`, `admin`) by user_id, with `next` (pass it as `after`) and `registry_commit`. `limit` defaults to 50 and is read as 100 above that; 0 or a value that is not a number is `400 bad_limit`. A user_id that is not an active organisation is `404 not_an_organisation`. `GET /v1/identities/{user_id}/memberships` answers the `memberships` alone. A mirror answers `409 not_served_by_a_mirror` to both.
 
+For a membership at a past time, read `GET /v1/orgs/{org}/members/{user_id}/spans` and judge
+only at a time you verified (an RFC 3161 token, a Rekor entry or the organisation's forge
+statement, never a signature's own date): a member when one span covers the whole interval
+before its `vouched_until`. See [Verifying git commits](verifying-git-commits.md#membership-of-an-organisation).
+
 ### Directory
 
-`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`.
+`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`, and the tag route takes `also` (repeat it up to twice) to list the identities that carry every tag; a combination with too few identities lists none and answers `suppressed: true`. `GET /v1/directory/tags/{tag}/facets?also=` lists the `facets` (`tag`, `count`) that would narrow the selection, with its `total` and `too_broad`, and `GET /v1/directory/countries` lists the `countries` (`code`, `count`) with at least 10 listed identities; the tags route leaves out a tag carried by fewer than 3 identities (10 for a `lang:` or `geo:` tag). Errors are `400` (`invalid_tag`, `too_many_tags`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`. A new identity is verifiable at once by key or user_id, but it is listed and counted here only after a probation period (7 days by default) from its publication.
 
 ### Problems and headers
 
@@ -157,6 +163,31 @@ python3 conformance/runner/run.py conformance/lookup/v1
 ```
 
 When the Rust client and a vector disagree, the client's tests fail; a changed rule brings new vectors and a note on this page.
+
+## Delegation
+
+A [delegation](delegation.md) statement is checked in this order; the first failure decides, and
+every check before step 7 needs no lookup.
+
+1. The statement is at most 4096 bytes, its signature at most 8192, and it parses strictly: `v`
+   is 1, no unknown or repeated member, `delegator.key` is `ssh:` and 64 lower-case hex,
+   `delegate.key` is a key type the registry binds, and `not_after` is later than `not_before`.
+2. `not_after - not_before` is at most the cap, 24 hours by default.
+3. `audience` equals the verifier's own, byte for byte.
+4. The verifier's own time is at or after `not_before` and before `not_after`.
+5. The work's SSH signature is in the expected namespace (never `sigillr-delegation`,
+   `sigillr-op` or `sigillr`), not `ssh-rsa` SHA-1, embeds `delegate.key` and verifies.
+6. The statement's signature is in `sigillr-delegation`, not SHA-1, and verifies by the key it
+   embeds, whose registry fingerprint equals `delegator.key`.
+7. Look up `delegator.key`: found, `key_type` `ssh`, `usage` `signing`, its status recomputed
+   at the verifier's time (R5) `active`, its identity `active` or `disabling`.
+8. If the key's user_id is `delegator.user_id` and a person, accept. If it is an organisation,
+   go to 9. Otherwise its `memberships` must name `delegator.user_id` with `admin: true`, and
+   that user_id must look up as an active or disabling organisation.
+9. Look up the delegate key's registry fingerprint: found, valid as in 7, and its `memberships`
+   name the organisation. Accept.
+
+A failed lookup is no verdict: fail closed, and record the check as not made rather than refused.
 
 ## Generated clients
 

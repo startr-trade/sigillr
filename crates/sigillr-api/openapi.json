@@ -1229,13 +1229,105 @@
         }
       }
     },
+    "/v1/directory/countries": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the countries of the directory.",
+        "description": "The countries (`geo:` tags) with at least 10 listed identities, most first, then by code.\nIdentities published less than the probation period ago are not counted.",
+        "operationId": "list_countries",
+        "responses": {
+          "200": {
+            "description": "The countries",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryCounts"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/directory/search": {
       "get": {
         "tags": [
           "directory"
         ],
         "summary": "Search the directory by pseudonym.",
-        "description": "The active identities whose pseudonym has, for each of the first four words of `q`, a word\nthat starts with it (accents and case ignored), by user_id, a page at a time.",
+        "description": "The active identities whose pseudonym has, for each of the first four words of `q`, a word\nthat starts with it (accents and case ignored), by user_id, a page at a time.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "search_directory",
         "parameters": [
           {
@@ -1375,7 +1467,7 @@
           "directory"
         ],
         "summary": "List the most used directory tags.",
-        "description": "The tags active identities carry, most used first, then by tag, with their counts.",
+        "description": "The tags active identities carry, most used first, then by tag, with their counts.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "list_tags",
         "parameters": [
           {
@@ -1488,7 +1580,7 @@
           "directory"
         ],
         "summary": "List the active identities carrying a tag.",
-        "description": "The active identities whose tags fold to `tag`, by user_id, a page at a time.",
+        "description": "The active identities whose tags fold to `tag`, by user_id, a page at a time.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "list_by_tag",
         "parameters": [
           {
@@ -1499,6 +1591,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags the identities must carry as well (repeat the parameter); a third is `too_many_tags`. A combination holding fewer identities than its threshold (3; 10 with a `lang:` or `geo:` tag) lists none and answers `suppressed`",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
           },
           {
             "name": "kind",
@@ -1554,7 +1660,134 @@
             }
           },
           "400": {
-            "description": "`invalid_tag`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "description": "`invalid_tag`, `too_many_tags`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory/tags/{tag}/facets": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the tags that narrow a selection.",
+        "description": "For the tag and up to two `also` tags: the listed identities that carry them all, and the other\ntags those identities carry, each with the identities that would remain. A count under its\nthreshold (3; 10 for a `lang:` or `geo:` tag) is left out. When the smallest tag holds more\nidentities than the scan limit, nothing is counted and `too_broad` is true.",
+        "operationId": "list_facets",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The tag, folded; percent-encoded as one path segment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags of the selection (repeat the parameter)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The narrowing tags",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacetAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_tag` or `too_many_tags`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2729,6 +2962,241 @@
             }
           },
           "409": {
+            "description": "`conflict` or `last_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/domain": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`GET /v1/me/orgs/{org}/domain`: the organisation's domain proof.",
+        "operationId": "get_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proof, pending or verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainProofBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`PUT /v1/me/orgs/{org}/domain`: start (or restart) a proof of a domain.",
+        "operationId": "start_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The challenge to place, by DNS or as a file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_domain`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_verified`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`domain_proof_unavailable` or `unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`DELETE /v1/me/orgs/{org}/domain`: remove the proof (a verified one lapses in the registry,\nbehind the permanence notice).",
+        "operationId": "remove_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "`conflict`",
             "content": {
               "application/json": {
@@ -2740,6 +3208,209 @@
           },
           "422": {
             "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/domain/check": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`POST /v1/me/orgs/{org}/domain/check`: check the challenge and, when it is found, publish\nthe verification (behind the permanence notice).",
+        "operationId": "check_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified (or already verified)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainProofBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_proven` (with `probe`), `domain_taken` or `conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotProvenBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_soon`: checked less than a minute ago",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`domain_proof_unavailable` or `unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/forge-keys/{fingerprint}": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}`: designate one of the organisation's\nactive SSH signing keys for its forge, or withdraw the designation (FTR-036). Its SSH\nsignatures in the namespace `sigillr-forge-time` then attest when the forge recorded a push\nor merge. Published, permanently.",
+        "operationId": "set_forge_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "The key's fingerprint, `ssh:<hex>`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgeKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed, or `commit: null` when the designation already was as asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` or `too_many_forge_keys`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required` or `not_a_forge_key`: nothing was published",
             "content": {
               "application/json": {
                 "schema": {
@@ -2948,6 +3619,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "Why the member is removed: `removed` (the default), `left`, `ended` or `for_cause`.\nPublic.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "effective_from",
+            "in": "query",
+            "description": "For `for_cause` only: the UTC time from which the organisation stops vouching, a date\n(`YYYY-MM-DD`) or a date and time ending in `Z`; not before the member joined, not after\nthe removal. Public.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2992,7 +3681,89 @@
             }
           },
           "409": {
-            "description": "`conflict`",
+            "description": "`conflict` or `last_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`, `invalid_reason` or `effective_time_invalid` (the message names the rule): nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/membership": {
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`DELETE /v1/me/orgs/{org}/membership`: the logged-in member leaves the organisation with\ntheir own key (FTR-034).",
+        "operationId": "leave_organisation",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Left: the commit of the member-leave op",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_a_member` or `not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` or `last_admin`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3017,6 +3788,127 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orgs/{org}/former-members": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "List an organisation's former members.",
+        "description": "The memberships of an active organisation that ended, newest end first, a page at a time:\neach with the member's user_id, when it began, when it ended and how (`left`, `removed` by\nan admin, or `ended` when the member's own identity ended). No other field is held.",
+        "operationId": "list_former_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of former members",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormerMembersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -3108,6 +4000,108 @@
           },
           "409": {
             "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orgs/{org}/members/{user_id}/spans": {
+      "get": {
+        "tags": [
+          "orgs"
+        ],
+        "summary": "One identity's membership of one organisation over time.",
+        "description": "The current membership, if any, and every ended membership (newest end first, at most\n1,000) with when it began, when it ended, how and why it ended, and until when the\norganisation vouched for the member (earlier than the end only for a removal for cause). A\nverifier judges from it whether the identity was a member at a trusted time. Times are UTC.\nServed by a mirror too.",
+        "operationId": "membership_spans",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The identity's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The membership spans",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipSpansAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3751,6 +4745,66 @@
           }
         }
       },
+      "CountryCount": {
+        "type": "object",
+        "description": "A country and how many listed identities carry its tag.",
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The ISO 3166-1 alpha-2 code, upper case."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the country's `geo:` tag.",
+            "minimum": 0
+          }
+        }
+      },
+      "CountryCounts": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/countries`.",
+        "required": [
+          "countries",
+          "registry_commit"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountryCount"
+            },
+            "description": "The countries with at least 10 listed identities, most first, then by code."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
+      "CurrentMembership": {
+        "type": "object",
+        "description": "The current membership of an identity in an organisation (FTR-036).",
+        "required": [
+          "since",
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Whether the member holds the admin role."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it began. UTC."
+          }
+        }
+      },
       "DidDocument": {
         "type": "object",
         "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
@@ -4069,6 +5123,120 @@
           }
         }
       },
+      "DomainBody": {
+        "type": "object",
+        "description": "The body of `PUT /v1/me/orgs/{org}/domain`.",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain to prove, such as `example.org`."
+          }
+        }
+      },
+      "DomainChallenge": {
+        "type": "object",
+        "description": "What to place, and where, to prove the domain (`201` of `PUT /v1/me/orgs/{org}/domain`).",
+        "required": [
+          "domain",
+          "token",
+          "dns_name",
+          "dns_value",
+          "url",
+          "file_body",
+          "expires_at"
+        ],
+        "properties": {
+          "dns_name": {
+            "type": "string",
+            "description": "The name of the TXT record: `_sigillr.<domain>`."
+          },
+          "dns_value": {
+            "type": "string",
+            "description": "The value of the TXT record: `sigillr-verify=<token>`."
+          },
+          "domain": {
+            "type": "string",
+            "description": "The normalised domain."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the challenge can no longer be checked."
+          },
+          "file_body": {
+            "type": "string",
+            "description": "The content of the well-known file."
+          },
+          "token": {
+            "type": "string",
+            "description": "The challenge value."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address of the well-known file."
+          }
+        }
+      },
+      "DomainProofBody": {
+        "type": "object",
+        "description": "An organisation's domain proof as its admins see it.",
+        "required": [
+          "domain",
+          "state",
+          "verified_at",
+          "expires_at",
+          "failing_since",
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DomainChallenge",
+                "description": "The open challenge of a pending proof; null once verified."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domain": {
+            "type": "string",
+            "description": "The domain."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ends unless renewed; null while pending."
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the re-checks have failed; null while they pass."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending` or `verified`."
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was verified or last renewed; null while pending."
+          }
+        }
+      },
       "Entry": {
         "type": "object",
         "description": "One identity of a directory list.",
@@ -4138,6 +5306,10 @@
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "suppressed": {
+            "type": "boolean",
+            "description": "True when a combination of tags holds fewer identities than its threshold, so none is\nlisted (FTR-035); left out when false."
           }
         }
       },
@@ -4165,6 +5337,164 @@
               "null"
             ],
             "description": "A human-readable explanation (absent for certificate refusals)."
+          }
+        }
+      },
+      "FacetAnswer": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/tags/{tag}/facets`.",
+        "required": [
+          "tags",
+          "total",
+          "facets",
+          "too_broad",
+          "registry_commit"
+        ],
+        "properties": {
+          "facets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "The narrowing tags: the best 30 by count then tag, each at or above its threshold; none\nwhen three tags are selected or the selection is too broad."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The selection: the tag and its `also` tags, folded."
+          },
+          "too_broad": {
+            "type": "boolean",
+            "description": "The smallest tag of the selection holds more identities than the scan limit\n(`SIGILLR_DIRECTORY_FACET_SCAN_MAX`): nothing was counted."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the selection; null under its threshold or when it is too broad.",
+            "minimum": 0
+          }
+        }
+      },
+      "FacetCount": {
+        "type": "object",
+        "description": "A tag that narrows a selection, with the identities that would remain.",
+        "required": [
+          "tag",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the selection and this tag.",
+            "minimum": 0
+          },
+          "tag": {
+            "type": "string",
+            "description": "The folded tag."
+          }
+        }
+      },
+      "ForgeKeyBody": {
+        "type": "object",
+        "description": "The body of `PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}` (FTR-036).",
+        "required": [
+          "forge"
+        ],
+        "properties": {
+          "forge": {
+            "type": "boolean",
+            "description": "Whether the key is designated for the organisation's forge after the change."
+          },
+          "notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoticeAckBody",
+                "description": "The acknowledgement of the current permanence notice."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FormerMember": {
+        "type": "object",
+        "description": "A former member of an organisation (FTR-034): only the user_id, the span's dates and how it\nended, every one already public in the registry history.",
+        "required": [
+          "user_id",
+          "from",
+          "to",
+          "how",
+          "reason",
+          "vouched_until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership began."
+          },
+          "how": {
+            "type": "string",
+            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`. A removal recorded\nbefore reasons existed reads `removed`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The member's user_id."
+          },
+          "vouched_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when the organisation vouched for the member (FTR-036): for cause, the effective\ntime the admin set (possibly before `to`); otherwise `to`. UTC."
+          }
+        }
+      },
+      "FormerMembersPage": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/former-members` (FTR-034).",
+        "required": [
+          "former_members",
+          "next",
+          "registry_commit"
+        ],
+        "properties": {
+          "former_members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormerMember"
+            },
+            "description": "The former members, newest end first."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page (pass it as `after`); null on the last page."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
           }
         }
       },
@@ -4244,9 +5574,20 @@
             "$ref": "#/components/schemas/IdentityProfileState",
             "description": "Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves\n`status` alone."
           },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProofAnswer",
+                "description": "The proof behind a `verified` level; absent otherwise (FTR-030)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
-            "description": "The proofing level."
+            "description": "The proofing level at the time of the answer: `verified` only while its proof stands."
           },
           "pseudonym": {
             "type": [
@@ -4783,6 +6124,10 @@
             "type": "string",
             "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
           },
+          "forge_attestation": {
+            "type": "boolean",
+            "description": "Whether the organisation that owns the key designates it for its forge (FTR-036): its\nSSH signatures in the namespace `sigillr-forge-time` attest when the forge recorded a\npush. False when absent."
+          },
           "identity": {
             "$ref": "#/components/schemas/Identity",
             "description": "The identity the key is bound to."
@@ -5113,6 +6458,124 @@
           }
         }
       },
+      "MembershipSpan": {
+        "type": "object",
+        "description": "One ended membership of one identity in one organisation (FTR-036).",
+        "required": [
+          "from",
+          "to",
+          "how",
+          "reason",
+          "vouched_until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership began. UTC."
+          },
+          "how": {
+            "type": "string",
+            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it ended: `left`, `removed`, `ended` or `for_cause`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended. UTC."
+          },
+          "vouched_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when the organisation vouched for the member: for cause, the effective time;\notherwise `to`. UTC."
+          }
+        }
+      },
+      "MembershipSpansAnswer": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036): one identity's\nmembership of one organisation over time, from which a verifier judges whether it was a\nmember at a trusted time. Only user_ids, fixed words and UTC times.",
+        "required": [
+          "org_user_id",
+          "org_status",
+          "user_id",
+          "current",
+          "spans",
+          "truncated",
+          "registry_commit",
+          "checked_at",
+          "cache_max_age",
+          "instance"
+        ],
+        "properties": {
+          "cache_max_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many seconds the answer may be cached.",
+            "minimum": 0
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the answer was computed."
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CurrentMembership",
+                "description": "The current membership, or null when the identity is not listed now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instance": {
+            "type": "string",
+            "description": "The instance that answered: its origin, the same value as its OpenID Connect `iss`."
+          },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "org_status": {
+            "$ref": "#/components/schemas/IdentityStatus",
+            "description": "The organisation's status now."
+          },
+          "org_user_id": {
+            "type": "string",
+            "description": "The organisation's user_id."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipSpan"
+            },
+            "description": "The ended memberships, newest end first, at most 1,000."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when older ended memberships exist than `spans` holds."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The identity asked about."
+          }
+        }
+      },
       "Memberships": {
         "type": "object",
         "description": "The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).",
@@ -5283,6 +6746,29 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NotProvenBody": {
+        "type": "object",
+        "description": "The `409 not_proven` body: what the check found.",
+        "required": [
+          "error",
+          "message",
+          "probe"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`not_proven`."
+          },
+          "message": {
+            "type": "string",
+            "description": "What was wrong, in words."
+          },
+          "probe": {
+            "type": "string",
+            "description": "`absent`, `mismatch` or `unreachable`."
           }
         }
       },
@@ -5632,7 +7118,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,\n`bad_kind` and `rate_limited`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,\n`bad_kind` and `rate_limited`."
           },
           "detail": {
             "type": "string",
@@ -5674,6 +7160,43 @@
         "enum": [
           "active",
           "retired"
+        ]
+      },
+      "ProofAnswer": {
+        "type": "object",
+        "description": "The proof behind a `verified` level (FTR-030): present only while the proof stands.",
+        "required": [
+          "basis",
+          "basis_ref",
+          "verified_at",
+          "expires_at"
+        ],
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ProofBasis",
+            "description": "What the proof rests on."
+          },
+          "basis_ref": {
+            "type": "string",
+            "description": "For `domain`, the domain the organisation proved."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof ends unless it is renewed; from then the identity reads `self-asserted`."
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof was made or last renewed."
+          }
+        }
+      },
+      "ProofBasis": {
+        "type": "string",
+        "description": "What a proof rests on (FTR-030): `domain`, the organisation proved control of the domain.",
+        "enum": [
+          "domain"
         ]
       },
       "Proofing": {
@@ -6498,6 +8021,10 @@
     {
       "name": "directory",
       "description": "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"
+    },
+    {
+      "name": "orgs",
+      "description": "Public, anonymous membership of one identity in one organisation over time"
     }
   ]
 }

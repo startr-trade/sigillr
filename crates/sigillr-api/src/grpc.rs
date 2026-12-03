@@ -10,7 +10,7 @@ use crate::answer::{
     Identity, IdentityLookup, Issuer, Key, KeyLookup, Member, MembersPage, Membership, Memberships,
     MirrorFreshness, Problem, Revocation,
 };
-use crate::directory::{self, EntryPage, TagCounts};
+use crate::directory::{self, CountryCounts, EntryPage, FacetAnswer, TagCounts};
 use crate::lookup::{lookup_identity, lookup_key};
 use crate::orgs;
 use crate::ratelimit::{Class, ClientAddr, Key as LimitKey, Verdict};
@@ -68,6 +68,70 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         Ok(Response::new(members_page(page)))
     }
 
+    async fn list_former_members(
+        &self,
+        req: Request<pb::ListFormerMembersRequest>,
+    ) -> Result<Response<pb::FormerMembersPage>, Status> {
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (page, _) =
+            orgs::former_members(&self.state, &r.org, r.after.as_deref(), limit.as_deref())
+                .await
+                .map_err(status)?;
+        Ok(Response::new(pb::FormerMembersPage {
+            former_members: page
+                .former_members
+                .into_iter()
+                .map(|f| pb::FormerMember {
+                    user_id: f.user_id,
+                    from: Some(ts(f.from)),
+                    to: Some(ts(f.to)),
+                    how: f.how,
+                    reason: f.reason,
+                    vouched_until: Some(ts(f.vouched_until)),
+                })
+                .collect(),
+            next: page.next,
+            registry_commit: page.registry_commit,
+        }))
+    }
+
+    async fn membership_spans(
+        &self,
+        req: Request<pb::MembershipSpansRequest>,
+    ) -> Result<Response<pb::MembershipSpansReply>, Status> {
+        let r = req.get_ref();
+        let (a, _) = orgs::membership_spans(&self.state, &r.org, &r.user_id)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(pb::MembershipSpansReply {
+            org_user_id: a.org_user_id,
+            org_status: word(&a.org_status),
+            user_id: a.user_id,
+            current: a.current.map(|c| pb::CurrentMembership {
+                since: Some(ts(c.since)),
+                admin: c.admin,
+            }),
+            spans: a
+                .spans
+                .into_iter()
+                .map(|sp| pb::MembershipSpan {
+                    from: Some(ts(sp.from)),
+                    to: Some(ts(sp.to)),
+                    how: sp.how,
+                    reason: sp.reason,
+                    vouched_until: Some(ts(sp.vouched_until)),
+                })
+                .collect(),
+            truncated: a.truncated,
+            registry_commit: a.registry_commit,
+            checked_at: Some(ts(a.checked_at)),
+            cache_max_age_seconds: a.cache_max_age,
+            instance: a.instance,
+            mirror: a.mirror.map(mirror),
+        }))
+    }
+
     async fn get_memberships(
         &self,
         req: Request<pb::GetMembershipsRequest>,
@@ -97,9 +161,12 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         self.directory_limit(&req)?;
         let r = req.get_ref();
         let limit = r.limit.map(|n| n.to_string());
-        let (p, _) = directory::by_tag(
+        let also =
+            directory::also_list(r.also.iter().map(String::as_str), &r.tag).map_err(status)?;
+        let (p, _) = directory::by_tag_also(
             &self.state,
             &r.tag,
+            &also,
             r.kind.as_deref(),
             r.after.as_deref(),
             limit.as_deref(),
@@ -107,6 +174,29 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         .await
         .map_err(status)?;
         Ok(Response::new(entry_page(p)))
+    }
+
+    async fn list_facets(
+        &self,
+        req: Request<pb::ListFacetsRequest>,
+    ) -> Result<Response<pb::FacetAnswer>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let also =
+            directory::also_list(r.also.iter().map(String::as_str), &r.tag).map_err(status)?;
+        let (f, _) = directory::facets(&self.state, &r.tag, &also)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(facet_answer(f)))
+    }
+
+    async fn list_countries(
+        &self,
+        req: Request<pb::ListCountriesRequest>,
+    ) -> Result<Response<pb::CountryCounts>, Status> {
+        self.directory_limit(&req)?;
+        let (c, _) = directory::countries(&self.state).await.map_err(status)?;
+        Ok(Response::new(country_counts(c)))
     }
 
     async fn resolve_sigstore(
@@ -237,6 +327,12 @@ fn identity(i: Identity) -> pb::Identity {
             retired_at: i.profile_state.retired_at.map(ts),
         }),
         parked_since: i.parked_since.map(ts),
+        proof: i.proof.map(|p| pb::Proof {
+            basis: word(&p.basis),
+            basis_ref: p.basis_ref,
+            verified_at: Some(ts(p.verified_at)),
+            expires_at: Some(ts(p.expires_at)),
+        }),
     }
 }
 
@@ -298,6 +394,7 @@ fn key_lookup(k: KeyLookup) -> pb::KeyLookup {
         mirror: k.mirror.map(mirror),
         memberships: k.memberships.into_iter().map(membership).collect(),
         binding_until: k.binding_until.map(ts),
+        forge_attestation: k.forge_attestation,
     }
 }
 
@@ -369,6 +466,37 @@ fn tag_counts(t: TagCounts) -> pb::TagCounts {
     }
 }
 
+fn facet_answer(f: FacetAnswer) -> pb::FacetAnswer {
+    pb::FacetAnswer {
+        tags: f.tags,
+        total: f.total,
+        facets: f
+            .facets
+            .into_iter()
+            .map(|x| pb::FacetCount {
+                tag: x.tag,
+                count: x.count,
+            })
+            .collect(),
+        too_broad: f.too_broad,
+        registry_commit: f.registry_commit,
+    }
+}
+
+fn country_counts(c: CountryCounts) -> pb::CountryCounts {
+    pb::CountryCounts {
+        countries: c
+            .countries
+            .into_iter()
+            .map(|x| pb::CountryCount {
+                code: x.code,
+                count: x.count,
+            })
+            .collect(),
+        registry_commit: c.registry_commit,
+    }
+}
+
 fn entry_page(p: EntryPage) -> pb::EntryPage {
     pb::EntryPage {
         items: p
@@ -385,5 +513,6 @@ fn entry_page(p: EntryPage) -> pb::EntryPage {
             .collect(),
         next: p.next,
         registry_commit: p.registry_commit,
+        suppressed: p.suppressed,
     }
 }

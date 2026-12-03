@@ -26,6 +26,7 @@ mod ca_holds;
 mod ca_status;
 mod codes;
 mod disable_completion;
+mod domain_proofs;
 mod grants;
 mod key_challenges;
 mod key_tickets;
@@ -58,6 +59,7 @@ mod second_factor;
 pub use ca_holds::{CaHold, CaHolds, HoldReason};
 pub use ca_status::{CaKeyState, CaStatusTable};
 pub use disable_completion::{CompletionRow, DisableCompletion};
+pub use domain_proofs::{DomainProofRow, DomainProofState, DomainProofs, MarkError};
 pub use grants::{Grant, GrantId, Grants, NewGrant, RevokeReason};
 pub use key_challenges::{ConsumeOutcome, KeyChallenges, NewKeyChallenge};
 pub use key_tickets::{
@@ -66,8 +68,8 @@ pub use key_tickets::{
 pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use moderation::{
-    AppealRow, AppealStatus, DecisionKind, Moderation, NewAppeal, NewReport, PurgeCount,
-    ReportReason, ReportRow, ReportStatus, field_as_str, parse_field,
+    AppealRow, AppealStatus, DecisionKind, Moderation, NewAppeal, NewReport, OpenReports,
+    PurgeCount, ReportReason, ReportRow, ReportStatus, field_as_str, parse_field,
 };
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
@@ -381,6 +383,11 @@ impl PrivateStore {
             );
             deleted += tx.execute(sql.as_str(), &[&user_id.as_str()]).await?;
         }
+        // FTR-030: the domain proof is keyed by the organisation (`org`), not `user_id`.
+        let st = tx
+            .prepare_cached("DELETE FROM domain_proofs WHERE org = $1")
+            .await?;
+        deleted += tx.execute(&st, &[&user_id.as_str()]).await?;
         Ok(deleted)
     }
 
@@ -490,6 +497,11 @@ impl PrivateStore {
     /// hashes and the attempt counter.
     pub fn second_factor(&self) -> SecondFactorStore<'_> {
         SecondFactorStore::new(&self.pool)
+    }
+
+    /// The organisations' domain proofs (FTR-030); `delete_user` removes the organisation's row.
+    pub fn domain_proofs(&self) -> DomainProofs<'_> {
+        DomainProofs::new(&self.pool)
     }
 
     /// The passkey tables (FTR-010): credentials, user handles and ceremony challenges.

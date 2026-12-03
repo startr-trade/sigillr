@@ -76,6 +76,10 @@ pub struct KeyLookup {
     /// there are none or the server predates them.
     #[serde(default)]
     pub memberships: Vec<Membership>,
+    /// Whether the organisation owning the key designates it for its forge (FTR-036); false
+    /// when the server predates it.
+    #[serde(default)]
+    pub forge_attestation: bool,
 }
 
 /// A key, as listed in an [`IdentityLookup`].
@@ -468,4 +472,114 @@ pub enum MatchedVia {
     /// A value this client does not know.
     #[serde(other)]
     Other,
+}
+
+/// Why a membership ended (FTR-036).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalReason {
+    /// The member left, or an admin recorded that they left.
+    Left,
+    /// An admin removed the member.
+    Removed,
+    /// The member's identity ended.
+    Ended,
+    /// An admin removed the member for cause.
+    ForCause,
+    /// A reason this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+impl fmt::Display for RemovalReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RemovalReason::Left => "left",
+            RemovalReason::Removed => "removed",
+            RemovalReason::Ended => "identity ended",
+            RemovalReason::ForCause => "removed for cause",
+            RemovalReason::Other => "other",
+        })
+    }
+}
+
+/// How a membership ended (FTR-034).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndedHow {
+    /// The member left.
+    Left,
+    /// An admin removed the member.
+    Removed,
+    /// The member's own identity ended.
+    Ended,
+    /// A value this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// One ended membership of an identity in an organisation (FTR-036). Times are UTC.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    /// When it began.
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    /// When it ended: the member is not a member at `to`.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// How it ended.
+    pub how: EndedHow,
+    /// Why it ended.
+    pub reason: RemovalReason,
+    /// Until when the organisation vouched for the member: for cause, the effective time;
+    /// otherwise `to`.
+    #[serde(with = "time::serde::rfc3339")]
+    pub vouched_until: OffsetDateTime,
+}
+
+/// The current membership of an identity in an organisation (FTR-036).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CurrentMembership {
+    /// When it began.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the admin role.
+    pub admin: bool,
+}
+
+/// The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MembershipSpans {
+    /// The organisation.
+    pub org_user_id: String,
+    /// The organisation's status now.
+    pub org_status: IdentityStatus,
+    /// The identity asked about.
+    pub user_id: String,
+    /// The current membership, if the identity is listed now.
+    #[serde(default)]
+    pub current: Option<CurrentMembership>,
+    /// The ended memberships, newest end first.
+    #[serde(default)]
+    pub spans: Vec<Span>,
+    /// True when older ended memberships exist than `spans` holds.
+    #[serde(default)]
+    pub truncated: bool,
+    /// The registry commit the answer was read at.
+    pub registry_commit: String,
+    /// When the answer was computed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+    /// How many seconds the answer may be cached.
+    pub cache_max_age: u32,
+    /// The origin of the instance that answered.
+    pub instance: String,
+    /// The mirror's freshness; present only on answers from a mirror.
+    #[serde(default)]
+    pub mirror: Option<MirrorFreshness>,
 }

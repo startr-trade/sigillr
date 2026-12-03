@@ -6,10 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sigillr_model::caps::{self, CapError, FileKind};
 use sigillr_model::id::sha256;
 use sigillr_model::{
-    By, Fingerprint, IdentityRecord, IdentityStatus, KeyRecord, Mapping, OpKind, OpRecord, OpSeq,
-    ParkedRecord, UserId, from_yaml, to_yaml,
+    By, Fingerprint, IdentityRecord, IdentityStatus, KeyRecord, Kind, Mapping, OpKind, OpRecord,
+    OpSeq, ParkedRecord, UserId, from_yaml, to_yaml,
 };
 use time::OffsetDateTime;
 
@@ -163,9 +164,20 @@ impl<'a> Edit<'a> {
         if r.user_id != self.user_id {
             return Err(StoreError::UnknownIdentity(r.user_id));
         }
+        sigillr_model::check_proofing(r.proofing, r.proof.as_ref())
+            .map_err(|e| StoreError::ProofingRefused(e.to_string()))?;
+        if r.kind == sigillr_model::Kind::Person && r.proof.is_some() {
+            // FTR-030: people stay self-asserted; only an organisation proves a domain.
+            return Err(StoreError::ProofingRefused(
+                "a person carries no proof".to_owned(),
+            ));
+        }
+        caps::check_identity(&r)?;
+        let bytes = to_yaml(&r);
+        caps::check_file(FileKind::Identity, &bytes)?;
         self.removed.remove(&layout::identity_file(&self.user_id));
         self.staged
-            .insert(layout::identity_file(&self.user_id), to_yaml(&r));
+            .insert(layout::identity_file(&self.user_id), bytes);
         self.identity = Some(r);
         Ok(())
     }
@@ -184,7 +196,18 @@ impl<'a> Edit<'a> {
     /// (and one per subkey); if any of them was ever bound, to any identity, it fails with
     /// `KeyAlreadyBound`. Fingerprint files are never deleted.
     pub fn put_key(&mut self, r: KeyRecord) -> Result<(), StoreError> {
+        caps::check_key(&r)?;
+        let bytes = to_yaml(&r);
+        caps::check_file(FileKind::Key, &bytes)?;
         if !self.keys.contains_key(&r.fingerprint) {
+            if self.keys.len() >= caps::KEYS_MAX {
+                return Err(CapError {
+                    field: "identity.keys",
+                    cap: caps::KEYS_MAX,
+                    found: self.keys.len() + 1,
+                }
+                .into());
+            }
             let mut new = Vec::with_capacity(1 + r.subkeys.len());
             for fp in std::iter::once(&r.fingerprint).chain(&r.subkeys) {
                 if self.claimed.contains(fp) || new.contains(fp) {
@@ -208,7 +231,7 @@ impl<'a> Edit<'a> {
         self.removed
             .remove(&layout::key_file(&self.user_id, &r.fingerprint));
         self.staged
-            .insert(layout::key_file(&self.user_id, &r.fingerprint), to_yaml(&r));
+            .insert(layout::key_file(&self.user_id, &r.fingerprint), bytes);
         self.keys.insert(r.fingerprint, r);
         Ok(())
     }
@@ -222,6 +245,22 @@ impl<'a> Edit<'a> {
         key: Option<Fingerprint>,
         detail: Mapping,
     ) -> Result<OpSeq, StoreError> {
+        let held = self.ops.len();
+        let ledger_kind = self.identity.as_ref().map_or(Kind::Person, |i| i.kind);
+        let cap = caps::ops_cap(ledger_kind);
+        let cap = if caps::is_closing(&kind) {
+            cap + caps::OPS_CLOSING_RESERVE
+        } else {
+            cap
+        };
+        if held >= cap {
+            return Err(CapError {
+                field: "identity.ops",
+                cap,
+                found: held + 1,
+            }
+            .into());
+        }
         let seq = self.ops.last().map_or(OpSeq::FIRST, |o| o.seq.next());
         let op = OpRecord {
             seq,
@@ -234,6 +273,7 @@ impl<'a> Edit<'a> {
             prev: self.last_op_bytes.as_deref().map(sha256),
         };
         let bytes = to_yaml(&op);
+        caps::check_op_file(kind.as_str(), &bytes)?;
         let sig = self
             .signer
             .op(&bytes)
@@ -290,6 +330,7 @@ impl<'a> Edit<'a> {
     /// op's two. It never removes `parked.yaml`, a fingerprint file or the directory itself.
     /// Refuses (`PreconditionFailed`) unless the identity has `identity.yaml`.
     pub fn park(&mut self, mut rec: ParkedRecord) -> Result<OpSeq, StoreError> {
+        caps::check_parked(&rec)?;
         if self.identity.is_none() || rec.user_id != self.user_id {
             return Err(StoreError::PreconditionFailed(
                 Precondition::IdentityStatusIs(IdentityStatus::Active),

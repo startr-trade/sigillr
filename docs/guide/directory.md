@@ -6,11 +6,49 @@ registry already publishes.
 
 ## Browsing by tag
 
-`/directory` shows the most used tags with how many identities carry each. Choose one to see the
-identities that carry it, 50 to a page, ordered by user_id. Tags are compared without case, so
-`Rust` and `rust` are the same tag; `lang:` and `geo:` tags are listed like any other.
+`/directory` shows what the directory holds as a tag cloud in three groups: interests, languages
+and countries. Within a group the most used tags are the largest, in five sizes on a log scale;
+hover a tag, or open "All tags with counts", to see how many identities carry it. Interests show
+the 20 most used, languages and countries the 15 most used. A country or language reads by name
+("Germany", "German") and is listed like any other tag. Choose a tag to see the identities that
+carry it, 50 to a page, ordered by user_id. Tags are compared without case, so `Rust` and `rust`
+are the same tag.
+
+A tag appears only when enough identities carry it, so that no one stands out: at least 3 for an
+interest and at least 10 for a language or a country. The same limits apply to the JSON answer at
+`/v1/directory/tags`.
 
 ![The directory, listed by tag](images/screens/directory-1280.png)
+
+## Jumping to a user_id
+
+If you know a user_id, type it in the "Go to a user_id" box on any directory page. The box takes
+lower-case letters, digits, dots, dashes and underscores, up to 32 characters; capitals and spaces
+around it are ignored. It opens that identity's page, or the page that says no such identity
+exists. Anything else is refused with a message.
+
+## Combining tags
+
+On a tag page, add up to two more tags to narrow the list. Each selected tag is shown as a chip
+that removes it, and the tags that would narrow the list are shown with the number of identities
+each would leave: `+ Germany (12)`. Type a tag in "Add a tag" to add one that is not offered. A
+combination shows its list only when enough identities carry it (3 for interests, 10 when it holds
+a language or a country); below that the page says "Too few identities carry this combination to
+list." When one tag holds more identities than the instance counts combinations for
+(`SIGILLR_DIRECTORY_FACET_SCAN_MAX`, 50000 by default), no narrowing tags are offered and the page
+asks for a narrower tag. The same answers are `GET /v1/directory/tags/{tag}?also=...` and
+`GET /v1/directory/tags/{tag}/facets?also=...`.
+
+![A tag page with two tags selected](images/screens/directory-combined-1280.png)
+
+## The map
+
+`/directory/map` shows where listed identities are, by the country they declare, on a world map
+shaded in five steps. A table with the same numbers sits under it and each country links to its tag
+page. Only countries with at least 10 listed identities are shown. The same numbers are at
+`/v1/directory/countries`. The shapes come from Natural Earth (public domain).
+
+![The country map](images/screens/directory-map-1280.png)
 
 ## Searching by pseudonym
 

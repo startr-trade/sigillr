@@ -67,3 +67,16 @@ sigillr moderation appeals resolve <id> --outcome upheld|rejected [--note <text>
 Upholding an appeal asks for `--yes`, because the value is published for good once the person
 registers it. Every decision becomes an audit event within about a minute, written by the
 running service.
+
+### Watching for open reports
+
+The service exports the gauge `sigillr_reports_oldest_open_age_seconds`: how long the oldest
+impersonation report without a decision has been open, 0 when none is. It counts from the start of
+the day the report was filed, because the service keeps the day of a report and never the time,
+so the age can read up to a day longer than the real wait. The Service health dashboard shows it,
+with the number of open reports, in its Moderation row.
+
+The alert `ReportsLeftOpen` fires when the oldest open report is older than 3 days for an hour.
+When it fires, list the open reports, read each and decide it, with the commands above. The gauge
+falls to the age of the next-oldest open report within a minute of each decision. If no one is
+deciding, the fault is the maintainers' attention, not the service.

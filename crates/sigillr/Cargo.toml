@@ -19,7 +19,7 @@ rustls = { workspace = true }
 secrecy = { workspace = true }
 sigillr-account = { workspace = true }
 # FTR-005: allowed-signers and verify-commit read through the client and check SSH keys and signatures.
-sigillr-client = { workspace = true }
+sigillr-client = { workspace = true, features = ["trusted-time"] }
 ssh-key = { workspace = true, features = ["p256", "p384", "p521", "rsa"] }
 thiserror = { workspace = true }
 sigillr-api = { workspace = true }
@@ -41,6 +41,8 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
 http = { workspace = true }
+# FTR-030: the TXT lookup of organisations' domain proofs.
+hickory-resolver = { workspace = true }
 # FTR-008: the registry clone client (reqwest 0.12 over rustls with graviola) and its state file.
 reqwest = { workspace = true }
 rustls-native-certs = { workspace = true }
@@ -54,17 +56,17 @@ tempfile = { workspace = true }
 test-hooks = []
 
 [dev-dependencies]
-# FTR-005: tests/git_verify.rs serves the registry through sigillr_api::testing::LookupServer.
+# FTR-005: tests/all/git_verify.rs serves the registry through sigillr_api::testing::LookupServer.
 sigillr-api = { workspace = true, features = ["testing"] }
 # FTR-005: git_parsers_do_not_panic feeds arbitrary bytes to the commit and signature parsers.
 proptest = { workspace = true }
-# FEAT-032: the fake Transit server (tests/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
+# FEAT-032: the fake Transit server (tests/all/support/transit.rs) uses axum, base64, hyper-util and tokio-rustls.
 axum = { workspace = true }
 base64 = { workspace = true }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 data-encoding = { workspace = true }
-# FTR-008: tests/support/forge.rs writes forged commits straight into a registry.
+# FTR-008: tests/all/support/forge.rs writes forged commits straight into a registry.
 gix = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true, features = ["http2"] }
@@ -84,7 +86,7 @@ url = { workspace = true }
 sigillr-telemetry = { workspace = true }
 tower = { workspace = true }
 utoipa = { version = "6", features = ["time", "uuid"] }
-# FEAT-041: tests/keys.rs signs challenges with a generated SSH key (pure Rust, already in the lock).
+# FEAT-041: tests/all/keys.rs signs challenges with a generated SSH key (pure Rust, already in the lock).
 ssh-key = { workspace = true }
 # FEAT-025: the local Sigstore test parses Fulcio's certificate (pure Rust, already in the lock).
 der = { workspace = true }
@@ -101,3 +103,281 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "abuse"
+path = "tests/all/abuse.rs"
+test = false
+
+[[test]]
+name = "audit_gate"
+path = "tests/all/audit_gate.rs"
+test = false
+
+[[test]]
+name = "authorisations"
+path = "tests/all/authorisations.rs"
+test = false
+
+[[test]]
+name = "backchannel_logout"
+path = "tests/all/backchannel_logout.rs"
+test = false
+
+[[test]]
+name = "ca_hold"
+path = "tests/all/ca_hold.rs"
+test = false
+
+[[test]]
+name = "ca_revocation"
+path = "tests/all/ca_revocation.rs"
+test = false
+
+[[test]]
+name = "cli"
+path = "tests/all/cli.rs"
+test = false
+
+[[test]]
+name = "config"
+path = "tests/all/config.rs"
+test = false
+
+[[test]]
+name = "db_tls"
+path = "tests/all/db_tls.rs"
+test = false
+
+[[test]]
+name = "directory"
+path = "tests/all/directory.rs"
+test = false
+
+[[test]]
+name = "disable"
+path = "tests/all/disable.rs"
+test = false
+
+[[test]]
+name = "domain_check"
+path = "tests/all/domain_check.rs"
+test = false
+
+[[test]]
+name = "git_parse"
+path = "tests/all/git_parse.rs"
+test = false
+
+[[test]]
+name = "git_revocation_codes"
+path = "tests/all/git_revocation_codes.rs"
+test = false
+
+[[test]]
+name = "git_verify"
+path = "tests/all/git_verify.rs"
+test = false
+
+[[test]]
+name = "healthcheck"
+path = "tests/all/healthcheck.rs"
+test = false
+
+[[test]]
+name = "instance"
+path = "tests/all/instance.rs"
+test = false
+
+[[test]]
+name = "key_revocation"
+path = "tests/all/key_revocation.rs"
+test = false
+
+[[test]]
+name = "keys"
+path = "tests/all/keys.rs"
+test = false
+
+[[test]]
+name = "lifecycle"
+path = "tests/all/lifecycle.rs"
+test = false
+
+[[test]]
+name = "login"
+path = "tests/all/login.rs"
+test = false
+
+[[test]]
+name = "lookup_served"
+path = "tests/all/lookup_served.rs"
+test = false
+
+[[test]]
+name = "migrate_clone"
+path = "tests/all/migrate_clone.rs"
+test = false
+
+[[test]]
+name = "mirror"
+path = "tests/all/mirror.rs"
+test = false
+
+[[test]]
+name = "moderation_cli"
+path = "tests/all/moderation_cli.rs"
+test = false
+
+[[test]]
+name = "nip05"
+path = "tests/all/nip05.rs"
+test = false
+
+[[test]]
+name = "observability"
+path = "tests/all/observability.rs"
+test = false
+
+[[test]]
+name = "oidc_binding"
+path = "tests/all/oidc_binding.rs"
+test = false
+
+[[test]]
+name = "oidc_clients"
+path = "tests/all/oidc_clients.rs"
+test = false
+
+[[test]]
+name = "oidc_discovery"
+path = "tests/all/oidc_discovery.rs"
+test = false
+
+[[test]]
+name = "oidc_end_session"
+path = "tests/all/oidc_end_session.rs"
+test = false
+
+[[test]]
+name = "oidc_flow"
+path = "tests/all/oidc_flow.rs"
+test = false
+
+[[test]]
+name = "oidc_par"
+path = "tests/all/oidc_par.rs"
+test = false
+
+[[test]]
+name = "oidc_refresh"
+path = "tests/all/oidc_refresh.rs"
+test = false
+
+[[test]]
+name = "openapi_contract"
+path = "tests/all/openapi_contract.rs"
+test = false
+
+[[test]]
+name = "orgs"
+path = "tests/all/orgs.rs"
+test = false
+
+[[test]]
+name = "passkey"
+path = "tests/all/passkey.rs"
+test = false
+
+[[test]]
+name = "permanence"
+path = "tests/all/permanence.rs"
+test = false
+
+[[test]]
+name = "profile"
+path = "tests/all/profile.rs"
+test = false
+
+[[test]]
+name = "provisional"
+path = "tests/all/provisional.rs"
+test = false
+
+[[test]]
+name = "public_cas"
+path = "tests/all/public_cas.rs"
+test = false
+
+[[test]]
+name = "recovery"
+path = "tests/all/recovery.rs"
+test = false
+
+[[test]]
+name = "registration"
+path = "tests/all/registration.rs"
+test = false
+
+[[test]]
+name = "registry"
+path = "tests/all/registry.rs"
+test = false
+
+[[test]]
+name = "renewal"
+path = "tests/all/renewal.rs"
+test = false
+
+[[test]]
+name = "request_metrics"
+path = "tests/all/request_metrics.rs"
+test = false
+
+[[test]]
+name = "rollback"
+path = "tests/all/rollback.rs"
+test = false
+
+[[test]]
+name = "second_factor"
+path = "tests/all/second_factor.rs"
+test = false
+
+[[test]]
+name = "second_factor_renewal"
+path = "tests/all/second_factor_renewal.rs"
+test = false
+
+[[test]]
+name = "sigstore_local"
+path = "tests/all/sigstore_local.rs"
+test = false
+
+[[test]]
+name = "sync"
+path = "tests/all/sync.rs"
+test = false
+
+[[test]]
+name = "telemetry_start"
+path = "tests/all/telemetry_start.rs"
+test = false
+
+[[test]]
+name = "token_endpoints"
+path = "tests/all/token_endpoints.rs"
+test = false
+
+[[test]]
+name = "transit_sealer"
+path = "tests/all/transit_sealer.rs"
+test = false
+
+[[test]]
+name = "walkthrough_signup"
+path = "tests/all/walkthrough_signup.rs"
+test = false

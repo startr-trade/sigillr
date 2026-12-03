@@ -23,6 +23,7 @@
 - [Interoperability](interoperability.md)
 - [Reporting and appeals](reporting.md)
 - [Organisations](organisations.md)
+- [Verifying an organisation](verify-an-organisation.md)
 - [Directory](directory.md)
 - [OpenID Connect](oidc.md)
 
@@ -33,6 +34,7 @@
 - [The instance document](instance-document.md)
 - [Verifying the registry](verifying-the-registry.md)
 - [Verifying git commits](verifying-git-commits.md)
+- [Delegation](delegation.md)
 - [Threat model](threat-model.md)
 - [How Sigillr compares](comparison.md)
 

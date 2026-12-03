@@ -12,7 +12,7 @@ pub mod cache;
 pub mod did;
 pub mod directory;
 pub mod docs;
-mod fresh;
+pub mod fresh;
 pub mod grpc;
 pub mod health;
 pub mod instance;
@@ -191,7 +191,8 @@ impl ApiState {
         (name = "lookup", description = "Public, anonymous lookups"),
         (name = "instance", description = "The instance's name, TLS key pins and registry signing keys"),
         (name = "interop", description = "Documents for other ecosystems' tools: the did:web DID document"),
-        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym")
+        (name = "directory", description = "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"),
+        (name = "orgs", description = "Public, anonymous membership of one identity in one organisation over time")
     )
 )]
 struct ApiDoc;
@@ -207,6 +208,8 @@ fn lookup_api() -> OpenApiRouter<ApiState> {
         .routes(routes!(did::get_did_document))
         .routes(routes!(nip05::get_nostr_json))
         .routes(routes!(orgs::list_members))
+        .routes(routes!(orgs::list_former_members))
+        .routes(routes!(orgs::get_membership_spans))
         .routes(routes!(orgs::get_memberships))
 }
 
@@ -273,9 +276,13 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, did::DID_PATH),
         (Method::GET, nip05::NOSTR_PATH),
         (Method::GET, "/v1/orgs/{org}/members"),
+        (Method::GET, "/v1/orgs/{org}/former-members"),
+        (Method::GET, "/v1/orgs/{org}/members/{user_id}/spans"),
         (Method::GET, "/v1/identities/{user_id}/memberships"),
         (Method::GET, "/v1/directory/tags"),
         (Method::GET, "/v1/directory/tags/{tag}"),
+        (Method::GET, "/v1/directory/tags/{tag}/facets"),
+        (Method::GET, "/v1/directory/countries"),
         (Method::GET, "/v1/directory/search"),
     ]
 }

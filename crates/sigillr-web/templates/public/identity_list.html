@@ -4,6 +4,7 @@
 {% block content %}
 <p class="ui-eyebrow"><a class="ui-link" href="/directory">Directory</a></p>
 <h1 class="ui-h1 break-all">{{ title }}</h1>
+{% include "partials/jump_box.html" %}
 {% if let Some(q) = search %}
 <form method="get" action="/search" class="ui-field mt-6" role="search">
 <label for="sq" class="ui-label">Search pseudonyms</label>
@@ -17,8 +18,39 @@
 {% if let Some(e) = error %}
 <p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>
 {% else %}
+{% if let Some(sel) = selection %}
+<ul class="mt-4 flex flex-wrap gap-2" aria-label="Selected tags">
+{% for c in sel.chips %}<li data-chip><span class="ui-badge-neutral">{{ c.label }} <a class="ui-link" href="{{ c.remove_href }}" aria-label="Remove {{ c.label }}">remove</a></span></li>
+{% endfor %}
+</ul>
+{% if !sel.facets.is_empty() %}
+<h2 class="ui-h3 mt-4">Narrow it</h2>
+<ul class="mt-2 flex flex-wrap gap-2" aria-label="Tags that narrow the list">
+{% for f in sel.facets %}<li data-facet><a class="ui-badge-neutral" href="{{ f.href }}">+ {{ f.label }} ({{ f.count }})</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if sel.chips.len() < 3 %}
+<form method="get" action="{{ sel.action }}" class="ui-field mt-4" role="search" aria-label="Add a tag">
+{% for a in sel.also %}<input type="hidden" name="also" value="{{ a }}">
+{% endfor %}
+<label for="addtag" class="ui-label">Add a tag</label>
+<div class="flex flex-wrap gap-2">
+<input id="addtag" name="also" type="text" required maxlength="64" autocomplete="off" class="ui-control min-w-0 flex-1">
+<button type="submit" class="ui-btn-primary">Add</button>
+</div>
+</form>
+{% endif %}
+{% if sel.too_broad %}<p class="ui-hint mt-4">{{ sel.too_broad_text }}</p>{% endif %}
+{% endif %}
 {% if rows.is_empty() %}
+{% if let Some(sel) = selection %}{% if sel.suppressed %}
+<p class="ui-empty mt-4">{{ sel.too_few }}</p>
+{% else %}
 <p class="ui-empty mt-4">No active identity matches.</p>
+{% endif %}{% else %}
+<p class="ui-empty mt-4">No active identity matches.</p>
+{% endif %}
 {% else %}
 <div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Identities">
 <table class="ui-table">
@@ -39,5 +71,6 @@
 {% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
 <p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
 <p class="mt-2"><a class="ui-link" href="{{ json }}">The same answer as JSON</a></p>
+{% if let Some(sel) = selection %}<p class="mt-2"><a class="ui-link" href="{{ sel.facets_json }}">The narrowing tags as JSON</a></p>{% endif %}
 {% endif %}
 {% endblock %}

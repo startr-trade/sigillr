@@ -59,6 +59,9 @@ pub struct AppState {
     pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
     /// The two hosts' origins, so a page can link to the other host (FTR-019).
     pub origins: Origins,
+    /// How long a new identity stays out of the directory (`SIGILLR_DIRECTORY_PROBATION`,
+    /// FTR-031), for the profile page's listing date.
+    pub directory_probation: std::time::Duration,
 }
 
 /// The origins of the two hosts, each without a trailing `/`. In single-host mode both are the
@@ -217,15 +220,60 @@ pub fn cert_host_routes(state: AppState) -> Router {
             axum::routing::delete(api::orgs::remove),
         )
         .route(
+            "/v1/me/orgs/{org}/membership",
+            axum::routing::delete(api::orgs::leave),
+        )
+        .route(
             "/v1/me/orgs/{org}/admins/{member}",
             axum::routing::put(api::orgs::role),
+        )
+        .route(
+            "/v1/me/orgs/{org}/forge-keys/{fingerprint}",
+            axum::routing::put(api::orgs::set_forge_key),
+        )
+        .route("/o/{org}/admin/forge-keys", get(pages::orgs::forge_keys))
+        .route(
+            "/o/{org}/admin/forge-keys/{fingerprint}",
+            post(pages::orgs::forge_key_set),
         )
         .route(
             "/v1/me/org-codes",
             get(api::orgs::codes).post(api::orgs::issue_code),
         )
+        .route(
+            "/v1/me/orgs/{org}/domain",
+            get(api::orgs::domain_status)
+                .put(api::orgs::domain_start)
+                .delete(api::orgs::domain_remove),
+        )
+        .route(
+            "/v1/me/orgs/{org}/domain/check",
+            post(api::orgs::domain_check),
+        )
         .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/members/batch", get(pages::orgs::batch_form))
+        .route(
+            "/o/{org}/admin/members/batch/preview",
+            post(pages::orgs::batch_preview).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_UPLOAD_BYTES_MAX,
+            )),
+        )
+        .route(
+            "/o/{org}/admin/members/batch/confirm",
+            post(pages::orgs::batch_confirm).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_CONFIRM_BYTES_MAX,
+            )),
+        )
         .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
+        .route("/o/{org}/admin/domain", post(pages::orgs::domain_start))
+        .route(
+            "/o/{org}/admin/domain/check",
+            post(pages::orgs::domain_check),
+        )
+        .route(
+            "/o/{org}/admin/domain/remove",
+            post(pages::orgs::domain_remove),
+        )
         .route(
             "/o/{org}/admin/members/{member}/remove",
             get(pages::orgs::remove_confirm).post(pages::orgs::remove),
@@ -233,6 +281,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route(
             "/o/{org}/admin/members/{member}/role",
             post(pages::orgs::role),
+        )
+        .route("/me/orgs", get(pages::orgs::mine))
+        .route(
+            "/me/orgs/{org}/leave",
+            get(pages::orgs::leave_confirm).post(pages::orgs::leave),
         )
         .route("/me/invites", get(pages::orgs::invites))
         .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))

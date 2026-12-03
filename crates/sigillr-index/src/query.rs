@@ -34,6 +34,7 @@ pub(crate) async fn key(
             key,
             identity,
             commit,
+            forge_attestation: row.try_get("k_forge_attestation")?,
         }),
         commit,
     ))

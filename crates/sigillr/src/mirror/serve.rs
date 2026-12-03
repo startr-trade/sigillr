@@ -20,9 +20,10 @@ const READ_EXACT: [&str; 4] = ["/openapi.json", "/docs", "/healthz", "/readyz"];
 /// follow the prefix).
 const READ_PREFIXES: [&str; 4] = ["/v1/keys/", "/v1/identities/", "/docs/", "/registry.git/"];
 /// The gRPC calls (`POST`) a mirror serves.
-const RPCS: [&str; 2] = [
+const RPCS: [&str; 3] = [
     "/sigillr.lookup.v1.Lookup/GetKey",
     "/sigillr.lookup.v1.Lookup/GetIdentity",
+    "/sigillr.lookup.v1.Lookup/MembershipSpans",
 ];
 
 /// Whether a mirror serves `method` on `path`: an allowlist of paths, so a route added later is
@@ -38,10 +39,23 @@ pub fn served(method: &Method, path: &str) -> bool {
     if path.starts_with("/v1/identities/") && path.ends_with("/memberships") {
         return false;
     }
+    // one identity's membership spans in one organisation are read from the registry (FTR-036)
+    if is_spans_path(path) {
+        return true;
+    }
     READ_EXACT.contains(&path)
         || READ_PREFIXES
             .iter()
             .any(|p| path.len() > p.len() && path.starts_with(p))
+}
+
+/// `/v1/orgs/{org}/members/{user_id}/spans`, and nothing else under `/v1/orgs/`.
+fn is_spans_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/v1/orgs/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    matches!(parts.as_slice(), [org, "members", user, "spans"] if !org.is_empty() && !user.is_empty())
 }
 
 /// The guard around [`sigillr_api::router`] over `state` (a mirror's: a snapshot source and no
@@ -123,5 +137,23 @@ impl ReadinessSource for MirrorReadiness {
             vec!["registry: the copy is not verified; restart the mirror".to_owned()]
         };
         Readiness::new(registry, true, true, problems)
+    }
+}
+
+#[cfg(test)]
+mod spans_route_tests {
+    use super::*;
+
+    #[test]
+    fn mirror_serves_membership_spans() {
+        assert!(served(&Method::GET, "/v1/orgs/acme/members/bob/spans"));
+        assert!(served(
+            &Method::POST,
+            "/sigillr.lookup.v1.Lookup/MembershipSpans"
+        ));
+        assert!(!served(&Method::GET, "/v1/orgs/acme/members"));
+        assert!(!served(&Method::GET, "/v1/orgs/acme/members/bob"));
+        assert!(!served(&Method::GET, "/v1/orgs//members/bob/spans"));
+        assert!(!served(&Method::POST, "/v1/orgs/acme/members/bob/spans"));
     }
 }

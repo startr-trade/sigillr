@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "e2-thirtyfour_latest_bidi"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+thirtyfour = { version = "0.38", default-features = false, features = ["reqwest", "rustls", "bidi"] }
+tokio = { version = "1", features = ["rt", "macros"] }

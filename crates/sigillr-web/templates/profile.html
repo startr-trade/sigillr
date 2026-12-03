@@ -10,6 +10,7 @@
 <p class="ui-hint mt-2">Retired on {{ d }}.</p>
 {% else %}
 <p class="ui-lede">Your pseudonym and tags are public and permanent: every change is published, and earlier values stay in the registry's history.</p>
+{% if let Some(l) = listed_line %}<p class="ui-hint mt-2">{{ l }}</p>{% endif %}
 {% if !errors.is_empty() %}<div class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 {% if conflict %}<div class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<p>Your profile changed meanwhile: review and save again.</p></div>{% endif %}
 <form method="post" action="/me/profile" class="mt-6 space-y-4" data-publishes>

@@ -2,7 +2,7 @@
 name = "sigillr-client"
 description = "Look up keys and user_ids in a Sigillr identity registry, online or from a mirror, with a bounded cache"
 # Its own version line, bumped only when its API or behaviour changes (FTR-004 Decisions).
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -19,9 +19,23 @@ workspace = true
 [features]
 # Exports `testing::{FakeTransport, FakeClock}` for a dependent crate's tests; adds no dependency.
 testing = []
+# FTR-028: `delegation::*` and `Client::verify_delegation`, the check of a signed delegation
+# statement. Off by default: the default tree is unchanged (ADR-0039).
+delegation = ["dep:ssh-key", "dep:base64ct"]
+# FTR-036: `TrustedTime` from an RFC 3161 token, a Sigstore bundle or a forge statement, and
+# `Client::member_at`. Off by default: the default tree is unchanged (ADR-0039).
+trusted-time = [
+  "delegation",
+  "dep:x509-tsp",
+  "dep:cms",
+  "dep:x509-cert",
+  "dep:der",
+  "dep:rustls-webpki",
+  "dep:sha2",
+]
 
 [package.metadata.docs.rs]
-features = ["testing"]
+features = ["testing", "delegation", "trusted-time"]
 
 [dependencies]
 serde = { workspace = true }
@@ -35,6 +49,14 @@ rustls = { workspace = true }
 rustls-graviola = { workspace = true }
 rustls-native-certs = { workspace = true }
 rustls-pki-types = { workspace = true }
+ssh-key = { workspace = true, optional = true, features = ["p256", "p384", "p521", "rsa"] }
+base64ct = { workspace = true, optional = true }
+x509-tsp = { workspace = true, optional = true }
+cms = { workspace = true, optional = true }
+x509-cert = { workspace = true, optional = true }
+der = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own tests use the fakes it exports.
@@ -51,7 +73,67 @@ secrecy = { workspace = true }
 tokio = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }
+# FTR-028: the delegation tests sign statements and work with keys derived from fixed seeds.
+ssh-key = { workspace = true, features = ["ed25519", "p256", "rsa", "rand_core"] }
 
 [[bench]]
 name = "cache"
 harness = false
+
+[[bench]]
+name = "delegation"
+harness = false
+required-features = ["delegation"]
+
+[[bench]]
+name = "trusted_time"
+harness = false
+required-features = ["trusted-time", "testing"]
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-client --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "cache"
+path = "tests/all/cache.rs"
+test = false
+
+[[test]]
+name = "conformance"
+path = "tests/all/conformance.rs"
+test = false
+
+[[test]]
+name = "delegation"
+path = "tests/all/delegation.rs"
+test = false
+
+[[test]]
+name = "membership"
+path = "tests/all/membership.rs"
+test = false
+
+[[test]]
+name = "mirror"
+path = "tests/all/mirror.rs"
+test = false
+
+[[test]]
+name = "online"
+path = "tests/all/online.rs"
+test = false
+
+[[test]]
+name = "pin"
+path = "tests/all/pin.rs"
+test = false
+
+[[test]]
+name = "trusted_time"
+path = "tests/all/trusted_time.rs"
+test = false
+
+[[test]]
+name = "wire"
+path = "tests/all/wire.rs"
+test = false

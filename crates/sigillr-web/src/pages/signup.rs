@@ -611,7 +611,12 @@ pub(crate) mod tests {
         let html = rendered();
         let notice =
             &html[html.find("<strong>").unwrap()..html.find("name=\"notice_ack\"").unwrap()];
-        assert_eq!(notice.matches("</p>").count(), 2, "{notice}");
+        let paragraphs = sigillr_account::notice::CURRENT
+            .text
+            .trim()
+            .split("\n\n")
+            .count();
+        assert_eq!(notice.matches("</p>").count(), paragraphs, "{notice}");
         assert!(!html.contains(sigillr_account::notice::CURRENT.line.trim()));
         let field = html.find("name=\"user_id\"").unwrap();
         let pseudonym = html.find("name=\"pseudonym\"").unwrap();

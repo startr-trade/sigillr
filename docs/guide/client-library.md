@@ -128,6 +128,31 @@ The `testing` feature exports `testing::FakeTransport`, which plays back canned 
 sigillr-client = { version = "0.1", features = ["testing"] }
 ```
 
+## Checking a delegation
+
+The `delegation` feature adds `Client::verify_delegation`, which checks work signed on behalf of
+an identity under a signed statement: see [Delegation](delegation.md).
+
+```toml
+[dependencies]
+sigillr-client = { version = "0.1", features = ["delegation"] }
+```
+
+## Membership now and at a trusted time
+
+`Client::member_now(org, user_id)` reads the identity lookup's memberships.
+`Client::membership_spans` returns one identity's current and ended memberships, each ended one
+with its reason and the time until which the organisation vouched. The `trusted-time` feature
+adds `TrustedTime`, made only by verifying evidence against your own `TimeAnchors`:
+`TrustedTime::from_rfc3161`, `TrustedTime::from_sigstore_bundle` and
+`Client::trusted_time_from_forge`. `Client::member_at(org, user_id, &time)` then answers
+`MemberAtVerdict`; there is no way to make a `TrustedTime` from a date.
+
+```toml
+[dependencies]
+sigillr-client = { version = "0.2", features = ["trusted-time"] }
+```
+
 ## Logging privacy
 
 The crate logs nothing itself and sends only the queried fingerprint or user_id, with a

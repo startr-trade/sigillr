@@ -64,8 +64,12 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 fmt: ## cargo fmt --check.
 	cargo fmt --all -- --check
 
+# The client's optional `delegation` feature (FTR-028) is linted and tested with the rest; the
+# release build does not enable it.
+CLIENT_FEATURES := --features sigillr-client/delegation
+
 lint: ## cargo clippy over the workspace, warnings denied.
-	$(HEAVY) cargo clippy --workspace --all-targets --locked -j$(CARGO_JOBS) -- -D warnings
+	$(HEAVY) cargo clippy --workspace --all-targets --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) -- -D warnings
 
 deny: ## cargo-deny: advisories, licences, bans and sources (needs the advisory database).
 	cargo deny --locked check advisories licenses bans sources
@@ -73,7 +77,7 @@ deny: ## cargo-deny: advisories, licences, bans and sources (needs the advisory 
 cross: ## Clippy over every test for Windows and macOS (compiles, does not link or run).
 	@for t in $(TARGETS); do \
 		echo "== $$t"; \
-		$(HEAVY) cargo clippy --workspace --all-targets --locked -j$(CARGO_JOBS) --target $$t -- -D warnings || exit 1; \
+		$(HEAVY) cargo clippy --workspace --all-targets --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) --target $$t -- -D warnings || exit 1; \
 	done
 
 NEXTEST := $(shell cargo nextest --version >/dev/null 2>&1 && echo yes)
@@ -88,7 +92,7 @@ HOOKS_ARCHIVE ?= target/nextest/hooks.tar.zst
 test-archive: ## Build the test programs once and pack them: one archive without and one with sigillr/test-hooks.
 ifeq ($(NEXTEST),yes)
 	mkdir -p target/nextest
-	$(HEAVY) cargo nextest archive --workspace --locked --build-jobs $(CARGO_JOBS) --archive-file $(PLAIN_ARCHIVE)
+	$(HEAVY) cargo nextest archive --workspace --locked $(CLIENT_FEATURES) --build-jobs $(CARGO_JOBS) --archive-file $(PLAIN_ARCHIVE)
 	$(HEAVY) cargo nextest archive --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --archive-file $(HOOKS_ARCHIVE)
 	pwd > target/nextest/built-at.txt
 else
@@ -100,11 +104,11 @@ ifeq ($(NEXTEST),yes)
 	if [ -f $(PLAIN_ARCHIVE) ]; then \
 	  $(HEAVY) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --no-fail-fast; \
 	else \
-	  $(HEAVY) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --no-fail-fast; \
+	  $(HEAVY) cargo nextest run --workspace --locked $(CLIENT_FEATURES) --build-jobs $(CARGO_JOBS) --no-fail-fast; \
 	fi
-	$(HEAVY) cargo test --workspace --doc --locked -j$(CARGO_JOBS)
+	$(HEAVY) cargo test --workspace --doc --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS)
 else
-	$(HEAVY) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast
+	$(HEAVY) cargo test --workspace --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) --no-fail-fast
 endif
 
 # The PostgreSQL tests are `#[ignore]`d; they use the server named by SIGILLR_TEST_DATABASE_URL, or
@@ -120,9 +124,9 @@ endif
 test-pg: ## The PostgreSQL tests (the #[ignore]d ones, with sigillr/test-hooks for the restore test's crash step; needs Docker or SIGILLR_TEST_DATABASE_URL).
 ifeq ($(NEXTEST),yes)
 	if [ -f $(HOOKS_ARCHIVE) ]; then \
-	  $(HEAVY_PG) cargo nextest run --archive-file $(HOOKS_ARCHIVE) --workspace-remap . --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'; \
+	  $(HEAVY_PG) cargo nextest run --archive-file $(HOOKS_ARCHIVE) --workspace-remap . --run-ignored only --no-fail-fast -E 'not (binary_id(sigillr::all) and test(/^(observability|sigstore_local)::/))'; \
 	else \
-	  $(HEAVY_PG) cargo nextest run --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not binary(observability) and not binary(sigstore_local)'; \
+	  $(HEAVY_PG) cargo nextest run --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --run-ignored only --no-fail-fast -E 'not (binary_id(sigillr::all) and test(/^(observability|sigstore_local)::/))'; \
 	fi
 else
 	$(HEAVY_PG) cargo test --workspace --locked --features sigillr/test-hooks -j$(CARGO_JOBS) --no-fail-fast -- --ignored --skip cosign_signs_and_verifies_with_local_sigillr_issuer \
@@ -138,22 +142,22 @@ OBS_LEFTOVERS = docker ps -aq --filter label=sigillr-test=observability | xargs 
 obs-check: ## The observability check, local mode (FTR-007; needs Docker and the pinned otel-lgtm image).
 ifeq ($(NEXTEST),yes)
 	@rc=0; if [ -f $(PLAIN_ARCHIVE) ]; then \
-	   $(HEAVY_EXCL) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'binary(observability) and not test(=check_given_grafana_from_env)' || rc=$$?; \
+	   $(HEAVY_EXCL) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'binary_id(sigillr::all) and test(/^observability::/) and not test(=observability::check_given_grafana_from_env)' || rc=$$?; \
 	 else \
-	   $(HEAVY_EXCL) cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'not test(=check_given_grafana_from_env)' || rc=$$?; \
+	   $(HEAVY_EXCL) cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test all --run-ignored only --test-threads 1 --no-fail-fast --success-output immediate -E 'test(/^observability::/) and not test(=observability::check_given_grafana_from_env)' || rc=$$?; \
 	 fi; \
 	 $(OBS_LEFTOVERS); exit $$rc
 else
-	@rc=0; $(HEAVY_EXCL) cargo test -p sigillr --locked --test observability -- --ignored --test-threads 1 --nocapture --skip check_given_grafana_from_env || rc=$$?; \
+	@rc=0; $(HEAVY_EXCL) cargo test -p sigillr --locked --test all -- observability:: --ignored --test-threads 1 --nocapture --skip check_given_grafana_from_env || rc=$$?; \
 	 $(OBS_LEFTOVERS); exit $$rc
 endif
 
 # The SIGILLR_OBS_* settings come from the environment and pass through to the test as they are.
 obs-check-remote: ## The observability check against a given Grafana: SIGILLR_OBS_GRAFANA_URL, a Viewer token (FTR-007).
 ifeq ($(NEXTEST),yes)
-	cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test observability --run-ignored only --success-output immediate -E 'test(=check_given_grafana_from_env)'
+	cargo nextest run -p sigillr --locked --build-jobs $(CARGO_JOBS) --test all --run-ignored only --success-output immediate -E 'test(=observability::check_given_grafana_from_env)'
 else
-	cargo test -p sigillr --locked --test observability -- --ignored --nocapture --exact check_given_grafana_from_env
+	cargo test -p sigillr --locked --test all -- --ignored --nocapture --exact observability::check_given_grafana_from_env
 endif
 
 # MNT-008: the benches as a linux/arm64 test image for the cluster measurement's bench Job
@@ -257,7 +261,7 @@ sigstore-up: ## Start the local Sigstore stack and Sigillr on kind (scripts/sigs
 	$(HEAVY_DOCKER) scripts/sigstore/up.sh
 
 sigstore-test: sigstore-up ## Run the local Sigstore test against the stack sigstore-up starts.
-	$(HEAVY) cargo test -p sigillr --locked --test sigstore_local -- --ignored --nocapture
+	$(HEAVY) cargo test -p sigillr --locked --test all -- sigstore_local:: --ignored --nocapture
 
 sigstore-down: ## Stop the port-forwards and delete the local Sigstore kind cluster.
 	scripts/sigstore/down.sh

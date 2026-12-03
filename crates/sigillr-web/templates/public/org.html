@@ -5,13 +5,24 @@
 <p class="ui-eyebrow">Organisation</p>
 <h1 class="ui-h1">{{ name }}</h1>
 <p class="mt-2"><code class="font-mono break-all">{{ org }}</code> · <a class="ui-link" href="{{ org_page }}">Its identity and keys</a></p>
+{% let q = "" %}{% include "partials/org_find_form.html" %}
+{% if let Some((svg, table)) = timeline %}
+<h2 class="ui-h2 mt-8">Joins and endings, last 24 months</h2>
+<figure class="mt-4" data-timeline>{{ svg|safe }}</figure>
+{% include "partials/chart_table.html" %}
+{% endif %}
 <h2 class="ui-h2 mt-8">Members</h2>
+<nav class="mt-2 flex flex-wrap gap-3" aria-label="Joined">
+<a class="ui-link" href="/o/{{ org }}"{% if joined.is_none() %} aria-current="page"{% endif %}>All</a>
+<a class="ui-link" href="/o/{{ org }}?joined=30d"{% if joined.as_deref() == Some("30d") %} aria-current="page"{% endif %}>Joined in the last 30 days</a>
+<a class="ui-link" href="/o/{{ org }}?joined=1y"{% if joined.as_deref() == Some("1y") %} aria-current="page"{% endif %}>Joined in the last year</a>
+</nav>
 {% if members.is_empty() %}
 <p class="ui-empty mt-4">This organisation lists no member{% if first_page %}{% else %} after this point{% endif %}.</p>
 {% else %}
 <div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Members">
 <table class="ui-table">
-<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Since</th></tr></thead>
+<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Member since (UTC)</th></tr></thead>
 <tbody>
 {% for m in members %}
 <tr data-member>
@@ -25,6 +36,34 @@
 </div>
 {% endif %}
 {% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
+<h2 id="former" class="ui-h2 mt-8">Former members</h2>
+{% if let Some((svg, table)) = years %}
+<figure class="mt-4" data-years>{{ svg|safe }}</figure>
+{% include "partials/chart_table.html" %}
+{% endif %}
+<p class="mt-2"><a class="ui-link" href="/o/{{ org }}/former">Former members by year and month</a></p>
+{% if former.is_empty() %}
+<p class="ui-empty mt-4" data-no-former>No former members.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Former members">
+<table class="ui-table">
+<thead><tr><th scope="col">Member</th><th scope="col">From</th><th scope="col">To</th><th scope="col">How</th>{% if former_cause %}<th scope="col">Vouched until (UTC)</th>{% endif %}</tr></thead>
+<tbody>
+{% for f in former %}
+<tr data-former>
+<td><a class="ui-link font-mono" href="{{ f.href }}">{{ f.user_id }}</a></td>
+<td>{{ f.from }}</td>
+<td>{{ f.to }}</td>
+<td>{{ f.how }}</td>
+{% if former_cause %}<td>{% if let Some(v) = f.vouched_until %}{{ v }}{% endif %}</td>{% endif %}
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% if let Some(n) = former_next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" data-former-next>Next former members</a></p>{% endif %}
+<p class="mt-2"><a class="ui-link" href="{{ former_json }}">Former members as JSON</a></p>
 <p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
 <p class="mt-2"><a class="ui-link" href="{{ json }}">The same answer as JSON</a> · <a class="ui-link" href="/">Look up another</a></p>
 <p class="mt-2 text-sm" data-report-link><a class="ui-link" href="{{ nav.cert }}/report?target={{ org }}">Report impersonation</a></p>

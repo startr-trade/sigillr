@@ -107,6 +107,7 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         metrics: service.metrics.clone(),
         limiter: Arc::clone(&service.limiter),
         origins: origins(&service.config),
+        directory_probation: service.config.directory.probation,
     })
 }
 
@@ -372,6 +373,10 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
         &service.account,
     )));
     jobs.add(sigillr_account::provisional::purge_job(Arc::clone(
+        &service.account,
+    )));
+    // FTR-030: re-checking organisations' verified domains, under `job:domain-proof-recheck`.
+    jobs.add(sigillr_account::domain_proof::recheck_job(Arc::clone(
         &service.account,
     )));
     jobs

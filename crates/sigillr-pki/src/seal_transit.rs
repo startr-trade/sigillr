@@ -420,7 +420,7 @@ mod tests {
         let mut c = cfg("https://kms.example:8200");
         c.ca_file = Some(PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../sigillr/tests/fixtures/pki/root.cert.pem"
+            "/../sigillr/tests/all/fixtures/pki/root.cert.pem"
         )));
         let s = TransitSealer::new(c).unwrap();
         assert_eq!(
@@ -440,7 +440,7 @@ mod tests {
         let mut c = cfg("https://kms.example:8200");
         c.ca_file = Some(PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../sigillr/tests/fixtures/pki/root.cert.pem"
+            "/../sigillr/tests/all/fixtures/pki/root.cert.pem"
         )));
         let s = TransitSealer::new(c).unwrap();
         let local = Sealed {

@@ -5,13 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::answer::{NotFound, Source};
-use crate::wire::{IdentityLookup, KeyLookup};
+use crate::wire::{IdentityLookup, KeyLookup, MembershipSpans};
 
 /// Which route an entry answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     Key,
     Identity,
+    /// FTR-036: one identity's spans in one organisation.
+    Spans,
 }
 
 /// The cache key: the route and the folded query.
@@ -22,6 +24,7 @@ pub(crate) type CacheKey = (Kind, String);
 pub(crate) enum Stored {
     Key(Arc<KeyLookup>),
     Identity(Arc<IdentityLookup>),
+    Spans(Arc<MembershipSpans>),
     NotFound(NotFound),
 }
 
@@ -30,6 +33,7 @@ impl Stored {
         match self {
             Stored::Key(k) => Some(k.registry_commit.clone()),
             Stored::Identity(i) => Some(i.registry_commit.clone()),
+            Stored::Spans(s) => Some(s.registry_commit.clone()),
             Stored::NotFound(n) => n.registry_commit.clone(),
         }
     }

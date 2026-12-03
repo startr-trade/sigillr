@@ -81,6 +81,7 @@ pub(crate) async fn key_by_subkey(
             key,
             identity,
             commit,
+            forge_attestation: row.try_get("k_forge_attestation")?,
         }),
         commit,
     ))
@@ -136,6 +137,7 @@ pub(crate) async fn key_by_any(
                 key,
                 identity,
                 commit,
+                forge_attestation: row.try_get("k_forge_attestation")?,
             },
             how,
         )),

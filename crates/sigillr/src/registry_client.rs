@@ -133,6 +133,41 @@ pub fn client(
     ))
 }
 
+/// The verifier's trust anchors for trusted times (FTR-036): the TSA roots and transparency log
+/// keys of the flags, else of git config `sigillr.tsaRoots` and `sigillr.rekorKeys` (one path
+/// each). None is built in. A file that cannot be read or parsed is a configuration error.
+pub fn time_anchors(
+    tsa_roots: &[std::path::PathBuf],
+    rekor_keys: &[std::path::PathBuf],
+    git_config: &dyn Fn(&str) -> Option<String>,
+) -> Result<sigillr_client::TimeAnchors, String> {
+    let pick = |flag: &[std::path::PathBuf], key: &str| -> Vec<std::path::PathBuf> {
+        if flag.is_empty() {
+            git_config(key)
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .into_iter()
+                .collect()
+        } else {
+            flag.to_vec()
+        }
+    };
+    let mut anchors = sigillr_client::TimeAnchors::new();
+    for p in pick(tsa_roots, "sigillr.tsaRoots") {
+        let pem = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        anchors = anchors
+            .with_tsa_roots_pem(&pem)
+            .map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    for p in pick(rekor_keys, "sigillr.rekorKeys") {
+        let pem = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        anchors = anchors
+            .with_log_key_pem(&pem)
+            .map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(anchors)
+}
+
 /// The exit code and the one-line text of a lookup error: exit 3 for every variant, the error's text.
 pub fn lookup_failure(e: &sigillr_client::Error) -> (u8, String) {
     (3, e.to_string())

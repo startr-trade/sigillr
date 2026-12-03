@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "e2-webdriverbidi"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+webdriverbidi = "0.5"
+tokio = { version = "1", features = ["rt", "macros"] }

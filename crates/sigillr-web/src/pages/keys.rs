@@ -149,6 +149,25 @@ fn message(status: StatusCode, title: &str, reason: &str, next: &str) -> Respons
     )
 }
 
+/// `422` for a key the registry refused because the identity is at a record cap (FTR-032):
+/// the cap's text, in a page or, with `json`, `{"error": "record_cap", "detail": text}`.
+fn cap_refusal(text: &str, json: bool) -> Response {
+    if json {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": "record_cap", "detail": text })),
+        )
+            .into_response()
+    } else {
+        message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "At the most a record may hold",
+            text,
+            "Nothing was changed. Revoked keys count too: their records stay in the registry.",
+        )
+    }
+}
+
 fn form_expired() -> Response {
     message(
         StatusCode::FORBIDDEN,
@@ -432,6 +451,9 @@ fn ticket_error(e: TicketError, json: bool) -> Response {
             "Confirm the key on your account page and tick the box to acknowledge the notice.",
         ),
         TicketError::Store(err) => {
+            if let Some(text) = sigillr_account::cap_text(&err) {
+                return cap_refusal(&text, json);
+            }
             tracing::warn!(error = %err, "registry write failed: key not added");
             return refusal_response(&Refusal::Unavailable, json);
         }
@@ -698,6 +720,9 @@ fn renew_error(e: RenewError, json: bool) -> Response {
         RenewError::NotPublished => crate::pages::lifecycle::identity_provisional(json),
         RenewError::NoticeRequired(_) => notice::required_json(),
         RenewError::Store(err) => {
+            if let Some(text) = sigillr_account::cap_text(&err) {
+                return cap_refusal(&text, json);
+            }
             tracing::warn!(error = %err, "registry write failed: key not renewed");
             refusal_response(&Refusal::Unavailable, json)
         }
@@ -1076,6 +1101,34 @@ pub async fn mark_submit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FTR-032 R-4: a renewal the registry refused for a record cap answers `422` with the cap's
+    /// text, in the page and in JSON, not the generic failure.
+    #[tokio::test]
+    async fn key_renewal_over_the_key_cap_answers_422() {
+        let cap = || {
+            sigillr_store::StoreError::CapExceeded(sigillr_model::caps::CapError {
+                field: "identity.keys",
+                cap: 100,
+                found: 101,
+            })
+        };
+        let page = renew_error(RenewError::Store(cap()), false);
+        assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = axum::body::to_bytes(page.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&body);
+        assert!(
+            html.contains("identity.keys") && html.contains("101 of 100"),
+            "{html}"
+        );
+        let json = renew_error(RenewError::Store(cap()), true);
+        assert_eq!(json.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        // Another store error stays the generic failure.
+        let other = renew_error(RenewError::Store(sigillr_store::StoreError::Locked), false);
+        assert_ne!(other.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
 
     /// FTR-020 R-3: the ticket page shows the claim page's whole address, as text and link,
     /// with a copy button, and says to open it on the other device.

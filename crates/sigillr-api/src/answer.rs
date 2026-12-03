@@ -197,6 +197,29 @@ pub enum Proofing {
     Verified,
 }
 
+/// What a proof rests on (FTR-030): `domain`, the organisation proved control of the domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProofBasis {
+    /// The organisation proved control of the domain in `basis_ref`.
+    Domain,
+}
+
+/// The proof behind a `verified` level (FTR-030): present only while the proof stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProofAnswer {
+    /// What the proof rests on.
+    pub basis: ProofBasis,
+    /// For `domain`, the domain the organisation proved.
+    pub basis_ref: String,
+    /// When the proof was made or last renewed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub verified_at: OffsetDateTime,
+    /// When the proof ends unless it is renewed; from then the identity reads `self-asserted`.
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
 /// The identity's lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -226,8 +249,11 @@ pub struct Identity {
     /// The pseudonym; null once blanked by a retire or disable.
     #[schema(required = true)]
     pub pseudonym: Option<String>,
-    /// The proofing level.
+    /// The proofing level at the time of the answer: `verified` only while its proof stands.
     pub proofing: Proofing,
+    /// The proof behind a `verified` level; absent otherwise (FTR-030).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<ProofAnswer>,
     /// The lifecycle status.
     pub status: IdentityStatus,
     /// The recovery waiting for its deadline; null when none is pending.
@@ -471,6 +497,11 @@ pub struct KeyLookup {
     /// organisation user_id (FEAT-046); empty when there are none.
     #[serde(default)]
     pub memberships: Vec<Membership>,
+    /// Whether the organisation that owns the key designates it for its forge (FTR-036): its
+    /// SSH signatures in the namespace `sigillr-forge-time` attest when the forge recorded a
+    /// push. False when absent.
+    #[serde(default)]
+    pub forge_attestation: bool,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -558,6 +589,165 @@ pub struct MembersPage {
     pub registry_commit: String,
 }
 
+/// A former member of an organisation (FTR-034): only the user_id, the span's dates and how it
+/// ended, every one already public in the registry history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FormerMember {
+    /// The member's user_id.
+    pub user_id: String,
+    /// When the membership began.
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// `left`, `removed` (by an admin) or `ended` (the member's own identity ended).
+    pub how: String,
+    /// Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`. A removal recorded
+    /// before reasons existed reads `removed`.
+    pub reason: String,
+    /// Until when the organisation vouched for the member (FTR-036): for cause, the effective
+    /// time the admin set (possibly before `to`); otherwise `to`. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub vouched_until: OffsetDateTime,
+}
+
+impl From<&sigillr_index::FormerMember> for FormerMember {
+    fn from(f: &sigillr_index::FormerMember) -> FormerMember {
+        FormerMember {
+            user_id: f.user_id.as_str().to_owned(),
+            from: f.from,
+            to: f.to,
+            how: f.how.as_str().to_owned(),
+            reason: f.reason.as_str().to_owned(),
+            vouched_until: f.vouched_until,
+        }
+    }
+}
+
+/// One ended membership of one identity in one organisation (FTR-036).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembershipSpan {
+    /// When the membership began. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    /// When it ended. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// `left`, `removed` (by an admin) or `ended` (the member's own identity ended).
+    pub how: String,
+    /// Why it ended: `left`, `removed`, `ended` or `for_cause`.
+    pub reason: String,
+    /// Until when the organisation vouched for the member: for cause, the effective time;
+    /// otherwise `to`. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub vouched_until: OffsetDateTime,
+}
+
+impl From<&sigillr_index::FormerMember> for MembershipSpan {
+    fn from(f: &sigillr_index::FormerMember) -> MembershipSpan {
+        MembershipSpan {
+            from: f.from,
+            to: f.to,
+            how: f.how.as_str().to_owned(),
+            reason: f.reason.as_str().to_owned(),
+            vouched_until: f.vouched_until,
+        }
+    }
+}
+
+/// The current membership of an identity in an organisation (FTR-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CurrentMembership {
+    /// When it began. UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the admin role.
+    pub admin: bool,
+}
+
+/// The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036): one identity's
+/// membership of one organisation over time, from which a verifier judges whether it was a
+/// member at a trusted time. Only user_ids, fixed words and UTC times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembershipSpansAnswer {
+    /// The organisation's user_id.
+    pub org_user_id: String,
+    /// The organisation's status now.
+    pub org_status: IdentityStatus,
+    /// The identity asked about.
+    pub user_id: String,
+    /// The current membership, or null when the identity is not listed now.
+    #[schema(required = true)]
+    pub current: Option<CurrentMembership>,
+    /// The ended memberships, newest end first, at most 1,000.
+    pub spans: Vec<MembershipSpan>,
+    /// True when older ended memberships exist than `spans` holds.
+    pub truncated: bool,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+    /// When the answer was computed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+    /// How many seconds the answer may be cached.
+    pub cache_max_age: u32,
+    /// The instance that answered: its origin, the same value as its OpenID Connect `iss`.
+    pub instance: String,
+    /// Present only when a mirror answered (FTR-002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<MirrorFreshness>,
+}
+
+impl MembershipSpansAnswer {
+    /// The wire answer for `sp`, checked at `now`, cacheable for `cache_max_age` seconds, from
+    /// the instance `instance`.
+    pub fn from_spans(
+        sp: &sigillr_index::MembershipSpans,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> MembershipSpansAnswer {
+        MembershipSpansAnswer {
+            org_user_id: sp.org.as_str().to_owned(),
+            org_status: identity_status(sp.org_status),
+            user_id: sp.member.as_str().to_owned(),
+            current: sp.current.map(|c| CurrentMembership {
+                since: c.since,
+                admin: c.admin,
+            }),
+            spans: sp.ended.iter().map(MembershipSpan::from).collect(),
+            truncated: sp.truncated,
+            registry_commit: sp.commit.to_string(),
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+        }
+    }
+}
+
+/// The wire status of a registry status.
+fn identity_status(s: ModelIdentityStatus) -> IdentityStatus {
+    match s {
+        ModelIdentityStatus::Active => IdentityStatus::Active,
+        ModelIdentityStatus::Disabling => IdentityStatus::Disabling,
+        ModelIdentityStatus::Disabled => IdentityStatus::Disabled,
+        ModelIdentityStatus::Retired => IdentityStatus::Retired,
+    }
+}
+
+/// The answer to `GET /v1/orgs/{org}/former-members` (FTR-034).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FormerMembersPage {
+    /// The former members, newest end first.
+    pub former_members: Vec<FormerMember>,
+    /// The cursor of the next page (pass it as `after`); null on the last page.
+    #[schema(required = true)]
+    pub next: Option<String>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+}
+
 /// The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Memberships {
@@ -599,7 +789,7 @@ pub struct Problem {
     /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
     /// `registry_not_verified`; for the organisation routes (FEAT-046) also
     /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the
-    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,
+    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,
     /// `bad_kind` and `rate_limited`.
     pub code: String,
     /// The registry commit, when the index answered.
@@ -739,6 +929,17 @@ impl Problem {
         )
     }
 
+    /// 400 `too_many_tags` (FTR-035): a selection of more than three tags (the path tag and two
+    /// `also`).
+    pub fn too_many_tags() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "too_many_tags",
+            "A selection holds at most three tags: the tag and two also.",
+        )
+    }
+
     /// 400 `bad_kind` (FEAT-047): a `kind` other than `person` or `organisation`.
     pub fn bad_kind() -> Problem {
         Problem::new(
@@ -873,7 +1074,22 @@ fn identity_record(
     pending_recovery: Option<PendingRecovery>,
     pending_disable: Option<PendingDisable>,
     profile_retired_at: Option<OffsetDateTime>,
+    now: OffsetDateTime,
 ) -> Identity {
+    // FTR-030: the level at the request's time; a proof past its end reads self-asserted at
+    // once, whether or not its lapse is committed.
+    let effective = sigillr_model::effective_proofing(r, now);
+    let proof = match (effective, &r.proof) {
+        (ModelProofing::Verified, Some(p)) => Some(ProofAnswer {
+            basis: match p.basis {
+                sigillr_model::ProofBasis::Domain => ProofBasis::Domain,
+            },
+            basis_ref: p.basis_ref.clone(),
+            verified_at: p.verified_at,
+            expires_at: p.expires_at,
+        }),
+        _ => None,
+    };
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -881,10 +1097,11 @@ fn identity_record(
             ModelKind::Organisation => IdentityKind::Organisation,
         },
         pseudonym: r.pseudonym.as_ref().map(|p| p.as_str().to_owned()),
-        proofing: match r.proofing {
+        proofing: match effective {
             ModelProofing::SelfAsserted => Proofing::SelfAsserted,
             ModelProofing::Verified => Proofing::Verified,
         },
+        proof,
         status: match r.status {
             ModelIdentityStatus::Active => IdentityStatus::Active,
             ModelIdentityStatus::Disabling => IdentityStatus::Disabling,
@@ -898,8 +1115,9 @@ fn identity_record(
     }
 }
 
-impl From<&IdentityView> for Identity {
-    fn from(v: &IdentityView) -> Identity {
+impl Identity {
+    /// The identity of `v` as answered at `now` (the proofing level is the one at `now`).
+    pub fn from_view(v: &IdentityView, now: OffsetDateTime) -> Identity {
         identity_record(
             &v.record,
             v.pending_recovery
@@ -909,6 +1127,7 @@ impl From<&IdentityView> for Identity {
                 .as_ref()
                 .and_then(PendingDisable::from_index),
             v.profile_retired_at,
+            now,
         )
     }
 }
@@ -983,6 +1202,7 @@ fn parked_identity(
             ModelProofing::SelfAsserted => Proofing::SelfAsserted,
             ModelProofing::Verified => Proofing::Verified,
         },
+        proof: None,
         status: IdentityStatus::Parked,
         pending_recovery: None,
         pending_disable: None,
@@ -999,6 +1219,7 @@ fn provisional_identity(hit: &ProvisionalHit) -> Identity {
         kind: identity_kind(hit.kind),
         pseudonym: None,
         proofing: Proofing::SelfAsserted,
+        proof: None,
         status: IdentityStatus::Provisional,
         pending_recovery: None,
         pending_disable: None,
@@ -1049,13 +1270,14 @@ impl KeyLookup {
             ca_checked_at: k.ca_checked_at,
             public_key: k.public_key,
             user_id: a.identity.record.user_id.as_str().to_owned(),
-            identity: Identity::from(&a.identity),
+            identity: Identity::from_view(&a.identity, now),
             registry_commit: a.commit.to_string(),
             checked_at: now,
             cache_max_age,
             instance: instance.to_owned(),
             mirror: None,
             memberships: Vec::new(),
+            forge_attestation: a.forge_attestation,
         }
     }
 }
@@ -1071,7 +1293,7 @@ impl IdentityLookup {
     ) -> IdentityLookup {
         let now = checked_at(now);
         IdentityLookup {
-            identity: Identity::from(&a.identity),
+            identity: Identity::from_view(&a.identity, now),
             keys: a.keys.iter().map(|k| Key::from_record(k, now)).collect(),
             registry_commit: a.commit.to_string(),
             checked_at: now,
@@ -1118,6 +1340,7 @@ impl KeyLookup {
             instance: instance.to_owned(),
             mirror: None,
             memberships: Vec::new(),
+            forge_attestation: false,
         }
     }
 

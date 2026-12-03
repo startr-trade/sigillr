@@ -1,0 +1,14 @@
+{#- FTR-034: the numbers a chart draws, as a table behind it. `table` is a public::charts::Table. -#}
+<details class="mt-2" data-chart-table>
+<summary class="ui-link">The same numbers as a table</summary>
+<div class="ui-table-wrap mt-2" tabindex="0" role="region" aria-label="{{ table.caption }}">
+<table class="ui-table">
+<caption class="sr-only">{{ table.caption }}</caption>
+<thead><tr>{% for h in table.head %}<th scope="col">{{ h }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for r in table.rows %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</details>

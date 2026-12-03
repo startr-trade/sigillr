@@ -22,6 +22,9 @@ pub enum StoreError {
     /// address.
     #[error("{0}")]
     NameRefused(sigillr_model::names::Refusal),
+    /// The identity's proofing level and proof do not agree (FTR-030).
+    #[error("proofing refused: {0}")]
+    ProofingRefused(String),
     /// The user_id is already registered (user_ids are never reused).
     #[error("user_id `{0}` is taken")]
     UserIdTaken(UserId),
@@ -149,6 +152,10 @@ pub enum StoreError {
         /// The check it failed.
         reason: String,
     },
+    /// A write would give a record a field or a count past its cap (FTR-032); nothing was
+    /// written. The error names the field, the cap and the amount, never the value.
+    #[error("the record is over its cap: {0}")]
+    CapExceeded(#[from] sigillr_model::caps::CapError),
     /// A git object or ref error.
     #[error("git: {0}")]
     Git(String),

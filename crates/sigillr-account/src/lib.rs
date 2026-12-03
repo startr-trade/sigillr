@@ -18,6 +18,7 @@ use time::Duration;
 pub mod binding;
 pub mod ca_revocation;
 pub mod disable;
+pub mod domain_proof;
 pub mod factor_policy;
 pub mod guard;
 pub mod jobs;
@@ -27,6 +28,8 @@ pub mod login;
 pub mod moderation;
 pub mod nip05;
 pub mod notice;
+/// The index crate, for the pages that read its answers (FTR-034).
+pub use sigillr_index as index;
 pub mod orgs;
 pub mod park;
 pub mod passkey;
@@ -97,6 +100,8 @@ pub struct AccountConfig {
     pub disable: disable::DisableConfig,
     /// Binding life, parking and provisional registrations (FTR-022).
     pub lifecycle: binding::LifecycleConfig,
+    /// Organisations' domain proofs (FTR-030).
+    pub domain_proof: domain_proof::DomainProofConfig,
 }
 
 impl Default for AccountConfig {
@@ -112,6 +117,7 @@ impl Default for AccountConfig {
             orgs: orgs::OrgConfig::default(),
             disable: disable::DisableConfig::default(),
             lifecycle: binding::LifecycleConfig::default(),
+            domain_proof: domain_proof::DomainProofConfig::default(),
         }
     }
 }
@@ -142,6 +148,9 @@ pub struct AccountDeps {
     /// The CA revocation checker (FEAT-017); `None`: no CA source, so every CA-issued
     /// certificate's status is unknown and it cannot log in.
     pub ca_checks: Option<Arc<RevocationChecker>>,
+    /// The domain checker of organisations' domain proofs (FTR-030); `None`: the feature
+    /// answers `Unavailable`.
+    pub domain_checker: Option<Arc<dyn domain_proof::DomainChecker>>,
 }
 
 impl std::fmt::Debug for AccountDeps {
@@ -180,6 +189,18 @@ impl AccountDeps {
     }
 }
 
+/// The text a person sees when a registry write was refused for a record cap (FTR-032): the
+/// field, what they hold and the cap, never a value. `None` for any other store error.
+pub fn cap_text(e: &StoreError) -> Option<String> {
+    match e {
+        StoreError::CapExceeded(c) => Some(format!(
+            "this identity is at the most a record may hold: {} ({} of {})",
+            c.field, c.found, c.cap
+        )),
+        _ => None,
+    }
+}
+
 /// Runs a registry write on the blocking pool.
 pub(crate) async fn blocking<T, F>(f: F) -> Result<T, StoreError>
 where
@@ -189,4 +210,24 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| StoreError::Io(std::io::Error::other(e.to_string())))?
+}
+
+#[cfg(test)]
+mod cap_text_tests {
+    use super::*;
+
+    /// FTR-032 R-4: a cap error has text naming the cap; no other store error does.
+    #[test]
+    fn cap_text_names_the_cap_for_a_cap_error_only() {
+        let cap = StoreError::CapExceeded(sigillr_model::caps::CapError {
+            field: "identity.keys",
+            cap: 100,
+            found: 101,
+        });
+        let text = cap_text(&cap).expect("text for a cap error");
+        assert!(text.contains("identity.keys") && text.contains("101") && text.contains("100"));
+        assert_eq!(cap_text(&StoreError::Locked), None);
+        let user = UserId::from_registry("alice").unwrap();
+        assert_eq!(cap_text(&StoreError::UnknownIdentity(user)), None);
+    }
 }

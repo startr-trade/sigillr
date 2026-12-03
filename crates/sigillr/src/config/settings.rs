@@ -213,6 +213,7 @@ pub static SETTINGS: &[Setting] = &[
     s("logout deliveries in flight", "SIGILLR_LOGOUT_MAX_IN_FLIGHT", Kind::Count, Value("8"), false, "FEAT-028"),
     s("logout deliveries to private addresses", "SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", Kind::Text, Value("false"), false, "FEAT-028"),
     s("sign-ups per client", "SIGILLR_LIMIT_SIGNUP", Kind::Text, Value("5/3600"), false, "FEAT-048"),
+    s("sign-ups per IPv6 /48", "SIGILLR_LIMIT_SIGNUP_WIDE", Kind::Text, Value("50/3600"), false, "FTR-033"),
     s("impersonation reports per client", "SIGILLR_LIMIT_REPORT", Kind::Text, Value("10/86400"), false, "FEAT-048"),
     s("appeals per client", "SIGILLR_LIMIT_APPEAL", Kind::Text, Value("3/86400"), false, "FEAT-048"),
     s("directory requests per client", "SIGILLR_LIMIT_DIRECTORY", Kind::Text, Value("120/60"), false, "FEAT-048"),
@@ -227,8 +228,12 @@ pub static SETTINGS: &[Setting] = &[
     s("organisation invitations per organisation a day", "SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", Kind::Count, Value("50"), false, "FEAT-046"),
     s("organisation code lifetime (days)", "SIGILLR_ORG_CODE_TTL_DAYS", Kind::Count, Value("14"), false, "FEAT-046"),
     s("organisation codes per identity in 30 days", "SIGILLR_ORG_CODES_PER_IDENTITY", Kind::Count, Value("5"), false, "FEAT-046"),
+    s("days members see that an organisation ended or removed them (0 off)", "SIGILLR_ORG_END_NOTICE_DAYS", Kind::Count, Value("30"), false, "FTR-034"),
+    s("batch removals per organisation a day", "SIGILLR_ORG_BATCH_PER_ORG_PER_DAY", Kind::Count, Value("20"), false, "FTR-034"),
     s("directory page length", "SIGILLR_DIRECTORY_PAGE_SIZE", Kind::Count, Value("50"), false, "FEAT-047"),
     s("longest directory page", "SIGILLR_DIRECTORY_MAX_PAGE_SIZE", Kind::Count, Value("100"), false, "FEAT-047"),
+    s("directory probation", "SIGILLR_DIRECTORY_PROBATION", Kind::Duration, Value("7d"), false, "FTR-031"),
+    s("directory facet scan limit", "SIGILLR_DIRECTORY_FACET_SCAN_MAX", Kind::Count, Value("50000"), false, "FTR-035"),
     s("key binding life", "SIGILLR_BINDING_LIFE", Kind::Duration, Value("395d"), false, "FTR-022"),
     s("confirmation window before a binding ends", "SIGILLR_BINDING_CONFIRM_WINDOW", Kind::Duration, Value("60d"), false, "FTR-022"),
     s("time with no valid key before parking", "SIGILLR_PARK_AFTER", Kind::Duration, Value("365d"), false, "FTR-022"),
@@ -238,6 +243,10 @@ pub static SETTINGS: &[Setting] = &[
     s("provisional registration lifetime", "SIGILLR_PROVISIONAL_LIFETIME", Kind::Duration, Value("7d"), false, "FTR-022"),
     s("provisional registrations held at once", "SIGILLR_PROVISIONAL_MAX", Kind::Count, Value("50000"), false, "FTR-022"),
     s("reserved names before provisional identities stop", "SIGILLR_RESERVED_NAMES_MAX", Kind::Count, Value("1000000"), false, "FTR-022"),
+    s("domain proof re-check interval", "SIGILLR_DOMAIN_PROOF_RECHECK", Kind::Duration, Value("24h"), false, "FTR-030"),
+    s("domain proof grace window", "SIGILLR_DOMAIN_PROOF_GRACE", Kind::Duration, Value("7d"), false, "FTR-030"),
+    s("domain proof life", "SIGILLR_DOMAIN_PROOF_LIFE", Kind::Duration, Value("90d"), false, "FTR-030"),
+    s("domain proof checks to private addresses", "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES", Kind::Text, Value("false"), false, "FTR-030"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

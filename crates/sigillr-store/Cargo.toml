@@ -37,3 +37,41 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-store --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "caps"
+path = "tests/all/caps.rs"
+test = false
+
+[[test]]
+name = "layout"
+path = "tests/all/layout.rs"
+test = false
+
+[[test]]
+name = "names_reuse"
+path = "tests/all/names_reuse.rs"
+test = false
+
+[[test]]
+name = "pack"
+path = "tests/all/pack.rs"
+test = false
+
+[[test]]
+name = "pack_probe"
+path = "tests/all/pack_probe.rs"
+test = false
+
+[[test]]
+name = "registry"
+path = "tests/all/registry.rs"
+test = false
+
+[[test]]
+name = "verify_with_git"
+path = "tests/all/verify_with_git.rs"
+test = false

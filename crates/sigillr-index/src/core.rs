@@ -15,7 +15,7 @@ use crate::{IdentityView, IndexError};
 /// The identity columns, aliased `i_*`, of `identities i`.
 pub(crate) const IDENTITY_COLS: &str = "i.user_id AS i_user_id, i.kind AS i_kind, \
      i.pseudonym AS i_pseudonym, i.nip05_pubkey AS i_nip05_pubkey, i.tags AS i_tags, \
-     i.proofing AS i_proofing, i.status AS i_status, i.nip05 AS i_nip05, \
+     i.proofing AS i_proofing, i.proof AS i_proof, i.status AS i_status, i.nip05 AS i_nip05, \
      i.members AS i_members, i.admins AS i_admins, i.created AS i_created, i.pending_recovery AS i_pending_recovery, \
      i.pending_disable AS i_pending_disable, \
      i.profile_retired_at AS i_profile_retired_at";
@@ -26,7 +26,7 @@ pub(crate) const KEY_COLS: &str = "k.fingerprint AS k_fingerprint, k.user_id AS 
      k.public_key AS k_public_key, k.not_before AS k_not_before, k.not_after AS k_not_after, \
      k.subkeys AS k_subkeys, k.issuer AS k_issuer, k.status AS k_status, \
      k.bound_at AS k_bound_at, k.bound_op AS k_bound_op, k.revoked AS k_revoked, \
-     k.binding_until AS k_binding_until";
+     k.binding_until AS k_binding_until, k.forge_attestation AS k_forge_attestation";
 
 /// Deletes the identities `ids` (their keys cascade).
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {
@@ -72,14 +72,17 @@ pub(crate) async fn insert(
     let mut nip05_pubkey = Vec::new();
     let mut tags = Vec::new();
     let mut proofing = Vec::new();
+    let mut proof: Vec<Option<String>> = Vec::new();
     let mut status = Vec::new();
     let mut nip05 = Vec::new();
     let mut members = Vec::new();
     let mut admins = Vec::new();
     let mut created = Vec::new();
     let mut ivalid: Vec<Option<OffsetDateTime>> = Vec::new();
+    let mut ended: Vec<Option<OffsetDateTime>> = Vec::new();
     for d in dirs {
         let r = &d.identity;
+        ended.push(crate::memberships::ended_at(d));
         ivalid.push(identity_valid_until(&d.keys, policy));
         user_id.push(r.user_id.as_str().to_owned());
         kind.push(word_of(&r.kind)?);
@@ -87,6 +90,7 @@ pub(crate) async fn insert(
         nip05_pubkey.push(r.nip05_pubkey.clone());
         tags.push(json_text(&r.tags)?);
         proofing.push(word_of(&r.proofing)?);
+        proof.push(r.proof.as_ref().map(json_text).transpose()?);
         status.push(word_of(&r.status)?);
         nip05.push(r.nip05);
         let m: Vec<&str> = r.members.iter().map(UserId::as_str).collect();
@@ -98,14 +102,14 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
         "INSERT INTO identities (user_id, kind, pseudonym, nip05_pubkey, tags, proofing, status, \
-         nip05, members, created, pending_recovery, admins, valid_until) \
+         nip05, members, created, pending_recovery, admins, valid_until, proof, ended_at) \
          SELECT u, k, p, n, ARRAY(SELECT jsonb_array_elements_text(t::jsonb)), pr, st, n5, \
          ARRAY(SELECT jsonb_array_elements_text(mb::jsonb)), c, NULL, \
-         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)), vu \
+         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)), vu, pf::jsonb, ea \
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
          $7::text[], $8::bool[], $9::text[], $10::timestamptz[], $11::text[], \
-         $12::timestamptz[]) \
-         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad, vu)",
+         $12::timestamptz[], $13::text[], $14::timestamptz[]) \
+         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad, vu, pf, ea)",
     )
     .await?;
     tx.execute(
@@ -123,6 +127,8 @@ pub(crate) async fn insert(
             &created,
             &admins,
             &ivalid,
+            &proof,
+            &ended,
         ],
     )
     .await?;
@@ -211,6 +217,7 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
     let members: Vec<String> = row.try_get("i_members")?;
     let admins: Vec<String> = row.try_get("i_admins")?;
     let pseudonym: Option<String> = row.try_get("i_pseudonym")?;
+    let proof: Option<serde_json::Value> = row.try_get("i_proof")?;
     let record = IdentityRecord {
         user_id: user_id(row.try_get("i_user_id")?)?,
         kind: word(row.try_get("i_kind")?)?,
@@ -219,6 +226,10 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
             .transpose()?,
         tags,
         proofing: word(row.try_get("i_proofing")?)?,
+        proof: proof
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(corrupt)?,
         status: word(row.try_get("i_status")?)?,
         nip05: row.try_get("i_nip05")?,
         nip05_pubkey: row.try_get("i_nip05_pubkey")?,
@@ -262,7 +273,7 @@ pub(crate) fn key_from_row(row: &Row) -> Result<(UserId, KeyRecord), IndexError>
     Ok((user_id(row.try_get("k_user_id")?)?, key))
 }
 
-fn corrupt(e: impl std::fmt::Display) -> IndexError {
+pub(crate) fn corrupt(e: impl std::fmt::Display) -> IndexError {
     IndexError::Corrupt(e.to_string())
 }
 
