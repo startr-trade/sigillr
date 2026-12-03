@@ -34,6 +34,8 @@ organisation's own key is valid, its own login can always administer it.
 
 ![An organisation admin page: invite form, pending invitations, members and roles](images/screens/organisation-admin-1280.png)
 
+The refusal names what to do instead:
+
 ![The refusal when the only admin would leave an organisation without a valid key of its own](images/screens/organisation-last-admin-1280.png)
 
 ## Removing many members
@@ -46,6 +48,8 @@ listed. Confirming publishes one operation that names every removed member. The 
 not stored. An organisation can preview or confirm 20 batches a day.
 
 ![The form for removing many members from a CSV file](images/screens/organisation-batch-1280.png)
+
+The preview comes before anything is published:
 
 ![The preview of a batch, with Confirm](images/screens/organisation-batch-preview-1280.png)
 
@@ -68,6 +72,8 @@ published, it stays in the public history, also after the person is removed. See
 the organisation then no longer lists you. Your earlier membership stays in the public history.
 
 ![The organisations a person belongs to, with Leave](images/screens/organisations-mine-1280.png)
+
+Leave asks for the permanence notice first:
 
 ![Leaving an organisation, with the permanence notice](images/screens/organisation-leave-1280.png)
 
@@ -104,6 +110,8 @@ An organisation can authorise members to sign on its behalf: see [Delegation](de
 
 ![An organisation page listing its members](images/screens/organisation-1280.png)
 
+A larger organisation shows its timeline:
+
 ![An organisation page with admins first, member since, the joined filter and the timeline](images/screens/organisation-timeline-1280.png)
 
 ## Finding a member
@@ -122,6 +130,8 @@ memberships ended and to former admins. Each chart has a table of the same numbe
 A month with fewer than 3 reads "fewer than 3".
 
 ![Former members by year](images/screens/organisation-former-years-1280.png)
+
+A month opens to its memberships:
 
 ![A month's former members](images/screens/organisation-former-month-1280.png)
 
