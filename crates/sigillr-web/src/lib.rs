@@ -232,6 +232,19 @@ pub fn cert_host_routes(state: AppState) -> Router {
             get(api::orgs::codes).post(api::orgs::issue_code),
         )
         .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/members/batch", get(pages::orgs::batch_form))
+        .route(
+            "/o/{org}/admin/members/batch/preview",
+            post(pages::orgs::batch_preview).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_UPLOAD_BYTES_MAX,
+            )),
+        )
+        .route(
+            "/o/{org}/admin/members/batch/confirm",
+            post(pages::orgs::batch_confirm).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_CONFIRM_BYTES_MAX,
+            )),
+        )
         .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
         .route(
             "/o/{org}/admin/members/{member}/remove",

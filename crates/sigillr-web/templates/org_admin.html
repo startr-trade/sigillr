@@ -6,6 +6,8 @@
 <p class="ui-eyebrow">Organisation</p>
 <h1 class="ui-h1 font-mono break-all">{{ org }}</h1>
 <p class="ui-lede">Invite people, remove members and give or take the admin role. Members are listed publicly once they accept.</p>
+{% if let Some(d) = done %}<p class="ui-alert-ok mt-4" role="status" data-batch-done>{{ d }}</p>{% endif %}
+<p class="mt-4"><a class="ui-link" href="/o/{{ org }}/admin/members/batch">Remove many members from a CSV file</a></p>
 {% if let Some(e) = error %}<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>{% endif %}
 {% if let Some(m) = confirm_remove %}
 <section class="ui-card mt-6" data-confirm-remove>
