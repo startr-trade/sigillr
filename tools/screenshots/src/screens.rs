@@ -512,7 +512,7 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             "/o/shots-big-org/former/{year}/{month}",
             None,
             1280,
-            "Former members of shots-big-org in 2026-03",
+            "Former members of shots-big-org in {year}-{month}",
         )),
         public(load(
             "organisation-timeline-1280.png",
@@ -792,7 +792,7 @@ fn flow(file: &'static str, page: &'static str, step: Step, title: &'static str)
 
 /// The title a screen expects, with the user id filled in.
 pub fn expected_title(s: &Screen, user_id: &str) -> String {
-    s.title.replace("{user_id}", user_id)
+    route_now(&s.title.replace("{user_id}", user_id))
 }
 
 /// The page's text and title must hold no email address (except the refusal's fixed input) and the
@@ -1061,6 +1061,12 @@ mod tests {
     fn image_over_200_kilobytes_is_refused() {
         assert!(guard_size("a.png", &fake_png(1280, 800, 204_800), 1280).is_ok());
         assert!(guard_size("a.png", &fake_png(1280, 800, 204_801), 1280).is_err());
+    }
+
+    #[test]
+    fn titles_take_the_run_month() {
+        let t = route_at("in {year}-{month}", 1_772_582_400);
+        assert_eq!(t, "in 2026-03");
     }
 
     #[test]
