@@ -534,10 +534,8 @@ async fn facets_count_the_narrower_list() {
         .iter()
         .map(|x| (x.tag.as_str(), x.count))
         .collect();
-    assert_eq!(
-        got,
-        [("lang:de", 11), ("music", 5), ("rust", 5), ("chess", 4)]
-    );
+    // A place tag in the selection lifts the line to 10, so only `lang:de` (11) remains.
+    assert_eq!(got, [("lang:de", 11)]);
     assert_eq!(de.total, Some(14));
     let _ = (&f.tr, &f.db);
 }
