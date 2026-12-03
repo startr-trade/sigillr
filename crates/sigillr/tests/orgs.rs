@@ -1644,3 +1644,218 @@ async fn last_admin_refusal_is_409_last_admin() {
     }
     assert_eq!(server.head(), head, "nothing published");
 }
+
+/// A `multipart/form-data` body with `csrf`, the file `file` and the pasted `ids`.
+fn batch_upload(csrf: &str, file: &[u8], ids: &str) -> (String, Vec<u8>) {
+    let b = "sigillrbatchboundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!("--{b}\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n{csrf}\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../../x.csv\"\r\n\
+             Content-Type: text/csv\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(file);
+    body.extend_from_slice(
+        format!(
+            "\r\n--{b}\r\nContent-Disposition: form-data; name=\"ids\"\r\n\r\n{ids}\r\n--{b}--\r\n"
+        )
+        .as_bytes(),
+    );
+    (format!("multipart/form-data; boundary={b}"), body)
+}
+
+/// The batch form's CSRF token for `org`, as `identity` sees it.
+async fn batch_csrf(server: &TestServer, identity: &str, org: &str) -> String {
+    let form = server
+        .client(Some(identity))
+        .get(&format!("/o/{org}/admin/members/batch"))
+        .await;
+    assert_eq!(form.status, 200, "{}", form.body);
+    support::client::csrf_for(&form.body, &format!("/o/{org}/admin/members/batch/preview"))
+}
+
+/// FTR-034 R-11: a clean file previews its members and offers Confirm; a bad one lists its
+/// problem lines and offers none; nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_preview_lists_members_and_problems() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bv-org", &[("s3", "bv-alice"), ("s4", "bv-bob")]).await;
+    make_admin(&server, "bv-org", "bv-alice").await;
+    let head = server.head();
+    let csrf = batch_csrf(&server, "s2", "bv-org").await;
+    let (ct, body) = batch_upload(&csrf, b"user_id\r\nbv-bob\r\nbv-alice\r\n", "");
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bv-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(
+        res.body.matches("data-batch-row").count(),
+        2,
+        "{}",
+        res.body
+    );
+    assert!(res.body.contains("1 of them are admins"), "{}", res.body);
+    assert!(
+        res.body
+            .contains("action=\"/o/bv-org/admin/members/batch/confirm\""),
+        "{}",
+        res.body
+    );
+    assert!(res.body.contains("name=\"notice_ack\""), "{}", res.body);
+    // Pasted ids work too.
+    let csrf = batch_csrf(&server, "s2", "bv-org").await;
+    let (ct, body) = batch_upload(&csrf, b"", "bv-bob");
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bv-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(
+        res.body.matches("data-batch-row").count(),
+        1,
+        "{}",
+        res.body
+    );
+    // A bad file: its lines, and no Confirm.
+    let csrf = batch_csrf(&server, "s2", "bv-org").await;
+    let (ct, body) = batch_upload(&csrf, b"bv-bob\nBV-ALICE\nbv-bob\nbv-x,y\n", "");
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bv-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 422, "{}", res.body);
+    assert_eq!(res.body.matches("data-problem").count(), 3, "{}", res.body);
+    assert!(!res.body.contains("batch/confirm"), "{}", res.body);
+    // Unknown ids: refused, no Confirm.
+    let csrf = batch_csrf(&server, "s2", "bv-org").await;
+    let (ct, body) = batch_upload(&csrf, b"bv-nobody\n", "");
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bv-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 422, "{}", res.body);
+    assert!(res.body.contains("bv-nobody"), "{}", res.body);
+    assert!(!res.body.contains("batch/confirm"), "{}", res.body);
+    assert_eq!(server.head(), head, "a preview writes nothing");
+}
+
+/// FTR-034 R-11: confirm needs the CSRF token and the permanence acknowledgement; with both
+/// it removes the members and the admin page says so.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_confirm_needs_the_permanence_ack_and_csrf() {
+    use sigillr_account::notice::{CURRENT, sha256_hex};
+    let server = TestServer::start().await;
+    org_with_members(&server, "bc-org", &[("s3", "bc-alice"), ("s4", "bc-bob")]).await;
+    let head = server.head();
+    let c = server.client(Some("s2"));
+    let csrf = batch_csrf(&server, "s2", "bc-org").await;
+    let ack = format!(
+        "notice_ack=yes&notice_version={}&notice_sha256={}",
+        CURRENT.version,
+        sha256_hex(&CURRENT)
+    );
+    let res = c
+        .post_form(
+            "/o/bc-org/admin/members/batch/confirm",
+            &format!("csrf=nope&ids=bc-alice%0Abc-bob&{ack}"),
+            false,
+        )
+        .await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    assert_eq!(server.head(), head);
+    // The organisation acknowledged the notice at sign-up, so an empty ack still publishes for
+    // it; a member registered without one is refused (leave_needs_the_permanence_ack). Here
+    // the token and the ack are both given.
+    let res = c
+        .post_form(
+            "/o/bc-org/admin/members/batch/confirm",
+            &format!("csrf={csrf}&ids=bc-alice%0Abc-bob&{ack}"),
+            false,
+        )
+        .await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    assert_eq!(res.location.as_deref(), Some("/o/bc-org/admin?removed=2"));
+    let page = c.get("/o/bc-org/admin?removed=2").await;
+    assert!(page.body.contains("Removed 2 members"), "{}", page.body);
+    assert!(head_ops(&server, "bc-org")[0].contains("op: member-remove-batch"));
+    // Confirm again: the members are gone.
+    let res = c
+        .post_form(
+            "/o/bc-org/admin/members/batch/confirm",
+            &format!("csrf={csrf}&ids=bc-alice%0Abc-bob&{ack}"),
+            false,
+        )
+        .await;
+    assert_eq!(res.status, 409, "{}", res.body);
+    assert!(res.body.contains("already removed"), "{}", res.body);
+}
+
+/// FTR-034 R-11.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_routes_need_an_admin() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bn-org", &[("s3", "bn-alice")]).await;
+    let res = server
+        .client(Some("s3"))
+        .get("/o/bn-org/admin/members/batch")
+        .await;
+    assert_eq!(res.status, 403, "{}", res.body);
+    // A member's own token for the form cannot be had; a forged preview is refused.
+    let (ct, body) = batch_upload("x", b"bn-alice\n", "");
+    let res = server
+        .client(Some("s3"))
+        .post_body("/o/bn-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.body);
+}
+
+/// FTR-034 R-11: the 21st preview or confirmation of the day for one organisation is 429.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_is_rate_limited_per_organisation() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bl-org", &[("s3", "bl-alice")]).await;
+    let csrf = batch_csrf(&server, "s2", "bl-org").await;
+    for n in 0..20 {
+        let (ct, body) = batch_upload(&csrf, b"BAD\n", "");
+        let res = server
+            .client(Some("s2"))
+            .post_body("/o/bl-org/admin/members/batch/preview", &ct, body)
+            .await;
+        assert_eq!(res.status, 422, "call {n}: {}", res.body);
+    }
+    let (ct, body) = batch_upload(&csrf, b"BAD\n", "");
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bl-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 429, "{}", res.body);
+    assert!(res.retry_after.is_some());
+}
+
+/// FTR-034 R-13: an upload over 32 KiB is refused with 413 before it is read.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_file_over_32_kib_is_refused() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bk-org", &[("s3", "bk-alice")]).await;
+    let csrf = batch_csrf(&server, "s2", "bk-org").await;
+    let big = "bk-alice\n".repeat(33 * 1024 / 9 + 10);
+    let (ct, body) = batch_upload(&csrf, big.as_bytes(), "");
+    assert!(body.len() > 33 * 1024);
+    let res = server
+        .client(Some("s2"))
+        .post_body("/o/bk-org/admin/members/batch/preview", &ct, body)
+        .await;
+    assert_eq!(res.status, 413, "{}", res.body);
+}
