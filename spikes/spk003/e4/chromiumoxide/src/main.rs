@@ -107,10 +107,22 @@ document.documentElement.appendChild(b); return true; })()"#,
                 .await?
                 .click()
                 .await?;
+            let state = page
+                .evaluate("JSON.stringify([document.querySelector('#user_id').value, document.querySelector('input[name=notice_ack]').checked, document.querySelector('form[data-publishes]').checkValidity()])")
+                .await?
+                .into_value::<String>()?;
+            println!("form before submit [user_id, notice_ack, valid] = {state}");
             page.find_element("form[data-publishes] button[type=submit]")
                 .await?
                 .click()
                 .await?;
+            // A click's navigation starts after the click returns: wait for the URL to change.
+            for _ in 0..100 {
+                if !page.url().await?.unwrap_or_default().ends_with("/signup") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
             page.wait_for_navigation().await?;
             println!(
                 "submit url={:?} title={:?} h1={:?} {:.2}s",
