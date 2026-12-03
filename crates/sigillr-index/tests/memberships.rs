@@ -1125,7 +1125,7 @@ mod lifecycle {
             day(2026, 11, 15),
             day(2026, 3, 1),
         ];
-        for (n, m) in ["a1", "a2", "a3", "m1", "m2", "m3"].iter().enumerate() {
+        for (n, m) in ["ad1", "ad2", "ad3", "me1", "me2", "me3"].iter().enumerate() {
             let id = w.person(m, m).await;
             w.add(&org, &id, dates[n]).await;
             if m.starts_with('a') {
@@ -1144,7 +1144,7 @@ mod lifecycle {
             w.ix.members_by_role(&org, None, None, 100)
                 .await
                 .expect("page");
-        assert_eq!(ids(&p.members), vec!["a1", "a2", "a3", "m1", "m2", "m3"]);
+        assert_eq!(ids(&p.members), vec!["ad1", "ad2", "ad3", "me1", "me2", "me3"]);
         assert!(p.members[..3].iter().all(|m| m.admin));
         assert!(p.members[3..].iter().all(|m| !m.admin));
         assert_eq!(p.members[3].since, day(2025, 1, 1));
@@ -1161,12 +1161,12 @@ mod lifecycle {
             w.ix.members_by_role(&org, Some(now - Duration::days(30)), None, 100)
                 .await
                 .expect("30 days");
-        assert_eq!(ids(&p.members), vec!["a3", "m2"]);
+        assert_eq!(ids(&p.members), vec!["ad3", "me2"]);
         let p =
             w.ix.members_by_role(&org, Some(now - Duration::days(365)), None, 100)
                 .await
                 .expect("a year");
-        assert_eq!(ids(&p.members), vec!["a1", "a2", "a3", "m2", "m3"]);
+        assert_eq!(ids(&p.members), vec!["ad1", "ad2", "ad3", "me2", "me3"]);
     }
 
     /// FTR-034 R-9.
@@ -1189,7 +1189,7 @@ mod lifecycle {
             let text = RoleCursor::after(last).to_string();
             after = Some(RoleCursor::parse(&text).expect("cursor"));
         }
-        assert_eq!(seen, vec!["a1", "a2", "a3", "m1", "m2", "m3"]);
+        assert_eq!(seen, vec!["ad1", "ad2", "ad3", "me1", "me2", "me3"]);
     }
 
     /// FTR-034 R-10.
