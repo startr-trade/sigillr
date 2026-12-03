@@ -63,6 +63,10 @@ graviola = "0.4"
 rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
 x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 der = { version = "0.7", features = ["std"] }
+# FTR-036: RFC 3161 time-stamp tokens and their CMS signed data, for sigillr-client's
+# `trusted-time` feature only (pure Rust, Apache-2.0 OR MIT).
+x509-tsp = "0.1"
+cms = { version = "0.2", default-features = false, features = ["std"] }
 const-oid = { version = "0.9", features = ["db"] }
 # FEAT-018: sealing and the OIDC provider (pure Rust; crypto only through sigillr-pki::crypto, Q-2).
 async-trait = "0.1"

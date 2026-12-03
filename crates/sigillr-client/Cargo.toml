@@ -22,9 +22,21 @@ testing = []
 # FTR-028: `delegation::*` and `Client::verify_delegation`, the check of a signed delegation
 # statement. Off by default: the default tree is unchanged (ADR-0039).
 delegation = ["dep:ssh-key", "dep:base64ct"]
+# FTR-036: `TrustedTime` from an RFC 3161 token, a Sigstore bundle or a forge statement, and
+# `Client::member_at`. Off by default: the default tree is unchanged (ADR-0039).
+trusted-time = [
+  "delegation",
+  "dep:x509-tsp",
+  "dep:cms",
+  "dep:x509-cert",
+  "dep:der",
+  "dep:rustls-webpki",
+  "dep:sha2",
+  "dep:graviola",
+]
 
 [package.metadata.docs.rs]
-features = ["testing", "delegation"]
+features = ["testing", "delegation", "trusted-time"]
 
 [dependencies]
 serde = { workspace = true }
@@ -40,6 +52,13 @@ rustls-native-certs = { workspace = true }
 rustls-pki-types = { workspace = true }
 ssh-key = { workspace = true, optional = true, features = ["p256", "p384", "p521", "rsa"] }
 base64ct = { workspace = true, optional = true }
+x509-tsp = { workspace = true, optional = true }
+cms = { workspace = true, optional = true }
+x509-cert = { workspace = true, optional = true }
+der = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+graviola = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own tests use the fakes it exports.

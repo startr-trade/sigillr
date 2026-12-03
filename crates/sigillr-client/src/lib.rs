@@ -85,6 +85,8 @@ mod pin;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod transport;
+#[cfg(feature = "trusted-time")]
+pub mod trusted_time;
 pub mod wire;
 
 pub use answer::{Answer, Lookup, NotFound, Source};
@@ -94,6 +96,10 @@ pub use clock::{Clock, SystemClock};
 pub use delegation::{Accepted, DelegationError, Envelope, OnBehalf, Policy, Statement};
 pub use error::Error;
 pub use membership::{MemberAtVerdict, MemberNow};
+#[cfg(feature = "trusted-time")]
+pub use trusted_time::{
+    MemberAt, TimeAnchors, TimeError, TimeSource, TrustedTime, member_at_spans,
+};
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
     CaStatus, CurrentMembership, EndedHow, Identity, IdentityLookup, IdentityStatus, Issuer,
