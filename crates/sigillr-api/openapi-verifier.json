@@ -309,6 +309,98 @@
         }
       }
     },
+    "/v1/directory/countries": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the countries of the directory.",
+        "description": "The countries (`geo:` tags) with at least 10 listed identities, most first, then by code.\nIdentities published less than the probation period ago are not counted.",
+        "operationId": "list_countries",
+        "responses": {
+          "200": {
+            "description": "The countries",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryCounts"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/directory/search": {
       "get": {
         "tags": [
@@ -581,6 +673,20 @@
             }
           },
           {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags the identities must carry as well (repeat the parameter); a third is `too_many_tags`. A combination holding fewer identities than its threshold (3; 10 with a `lang:` or `geo:` tag) lists none and answers `suppressed`",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "kind",
             "in": "query",
             "description": "`person` or `organisation`; absent: both.",
@@ -634,7 +740,134 @@
             }
           },
           "400": {
-            "description": "`invalid_tag`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "description": "`invalid_tag`, `too_many_tags`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory/tags/{tag}/facets": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the tags that narrow a selection.",
+        "description": "For the tag and up to two `also` tags: the listed identities that carry them all, and the other\ntags those identities carry, each with the identities that would remain. A count under its\nthreshold (3; 10 for a `lang:` or `geo:` tag) is left out. When the smallest tag holds more\nidentities than the scan limit, nothing is counted and `too_broad` is true.",
+        "operationId": "list_facets",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The tag, folded; percent-encoded as one path segment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags of the selection (repeat the parameter)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The narrowing tags",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacetAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_tag` or `too_many_tags`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1263,108 +1496,6 @@
         }
       }
     },
-    "/v1/orgs/{org}/members/{user_id}/spans": {
-      "get": {
-        "tags": [
-          "orgs"
-        ],
-        "summary": "One identity's membership of one organisation over time.",
-        "description": "The current membership, if any, and every ended membership (newest end first, at most\n1,000) with when it began, when it ended, how and why it ended, and until when the\norganisation vouched for the member (earlier than the end only for a removal for cause). A\nverifier judges from it whether the identity was a member at a trusted time. Times are UTC.\nServed by a mirror too.",
-        "operationId": "membership_spans",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "description": "The organisation's user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "The identity's user_id, folded to lower case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The membership spans",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=<cache_max_age>`"
-              },
-              "Sigillr-Registry-Commit": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "The registry commit read at"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MembershipSpansAnswer"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_user_id`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_an_organisation`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`no-store`"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/sigstore/resolve": {
       "post": {
         "tags": [
@@ -1507,22 +1638,44 @@
           "held"
         ]
       },
-      "CurrentMembership": {
+      "CountryCount": {
         "type": "object",
-        "description": "The current membership of an identity in an organisation (FTR-036).",
+        "description": "A country and how many listed identities carry its tag.",
         "required": [
-          "since",
-          "admin"
+          "code",
+          "count"
         ],
         "properties": {
-          "admin": {
-            "type": "boolean",
-            "description": "Whether the member holds the admin role."
-          },
-          "since": {
+          "code": {
             "type": "string",
-            "format": "date-time",
-            "description": "When it began. UTC."
+            "description": "The ISO 3166-1 alpha-2 code, upper case."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the country's `geo:` tag.",
+            "minimum": 0
+          }
+        }
+      },
+      "CountryCounts": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/countries`.",
+        "required": [
+          "countries",
+          "registry_commit"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountryCount"
+            },
+            "description": "The countries with at least 10 listed identities, most first, then by code."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
           }
         }
       },
@@ -1719,6 +1872,74 @@
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "suppressed": {
+            "type": "boolean",
+            "description": "True when a combination of tags holds fewer identities than its threshold, so none is\nlisted (FTR-035); left out when false."
+          }
+        }
+      },
+      "FacetAnswer": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/tags/{tag}/facets`.",
+        "required": [
+          "tags",
+          "total",
+          "facets",
+          "too_broad",
+          "registry_commit"
+        ],
+        "properties": {
+          "facets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "The narrowing tags: the best 30 by count then tag, each at or above its threshold; none\nwhen three tags are selected or the selection is too broad."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The selection: the tag and its `also` tags, folded."
+          },
+          "too_broad": {
+            "type": "boolean",
+            "description": "The smallest tag of the selection holds more identities than the scan limit\n(`SIGILLR_DIRECTORY_FACET_SCAN_MAX`): nothing was counted."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the selection; null under its threshold or when it is too broad.",
+            "minimum": 0
+          }
+        }
+      },
+      "FacetCount": {
+        "type": "object",
+        "description": "A tag that narrows a selection, with the identities that would remain.",
+        "required": [
+          "tag",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the selection and this tag.",
+            "minimum": 0
+          },
+          "tag": {
+            "type": "string",
+            "description": "The folded tag."
           }
         }
       },
@@ -1729,9 +1950,7 @@
           "user_id",
           "from",
           "to",
-          "how",
-          "reason",
-          "vouched_until"
+          "how"
         ],
         "properties": {
           "from": {
@@ -1743,10 +1962,6 @@
             "type": "string",
             "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
           },
-          "reason": {
-            "type": "string",
-            "description": "Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`. A removal recorded\nbefore reasons existed reads `removed`."
-          },
           "to": {
             "type": "string",
             "format": "date-time",
@@ -1755,11 +1970,6 @@
           "user_id": {
             "type": "string",
             "description": "The member's user_id."
-          },
-          "vouched_until": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Until when the organisation vouched for the member (FTR-036): for cause, the effective\ntime the admin set (possibly before `to`); otherwise `to`. UTC."
           }
         }
       },
@@ -1868,9 +2078,20 @@
             "$ref": "#/components/schemas/IdentityProfileState",
             "description": "Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves\n`status` alone."
           },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProofAnswer",
+                "description": "The proof behind a `verified` level; absent otherwise (FTR-030)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
-            "description": "The proofing level."
+            "description": "The proofing level at the time of the answer: `verified` only while its proof stands."
           },
           "pseudonym": {
             "type": [
@@ -2222,10 +2443,6 @@
             "type": "string",
             "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
           },
-          "forge_attestation": {
-            "type": "boolean",
-            "description": "Whether the organisation that owns the key designates it for its forge (FTR-036): its\nSSH signatures in the namespace `sigillr-forge-time` attest when the forge recorded a\npush. False when absent."
-          },
           "identity": {
             "$ref": "#/components/schemas/Identity",
             "description": "The identity the key is bound to."
@@ -2430,124 +2647,6 @@
           }
         }
       },
-      "MembershipSpan": {
-        "type": "object",
-        "description": "One ended membership of one identity in one organisation (FTR-036).",
-        "required": [
-          "from",
-          "to",
-          "how",
-          "reason",
-          "vouched_until"
-        ],
-        "properties": {
-          "from": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the membership began. UTC."
-          },
-          "how": {
-            "type": "string",
-            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
-          },
-          "reason": {
-            "type": "string",
-            "description": "Why it ended: `left`, `removed`, `ended` or `for_cause`."
-          },
-          "to": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it ended. UTC."
-          },
-          "vouched_until": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Until when the organisation vouched for the member: for cause, the effective time;\notherwise `to`. UTC."
-          }
-        }
-      },
-      "MembershipSpansAnswer": {
-        "type": "object",
-        "description": "The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036): one identity's\nmembership of one organisation over time, from which a verifier judges whether it was a\nmember at a trusted time. Only user_ids, fixed words and UTC times.",
-        "required": [
-          "org_user_id",
-          "org_status",
-          "user_id",
-          "current",
-          "spans",
-          "truncated",
-          "registry_commit",
-          "checked_at",
-          "cache_max_age",
-          "instance"
-        ],
-        "properties": {
-          "cache_max_age": {
-            "type": "integer",
-            "format": "int32",
-            "description": "How many seconds the answer may be cached.",
-            "minimum": 0
-          },
-          "checked_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the answer was computed."
-          },
-          "current": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/CurrentMembership",
-                "description": "The current membership, or null when the identity is not listed now."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "instance": {
-            "type": "string",
-            "description": "The instance that answered: its origin, the same value as its OpenID Connect `iss`."
-          },
-          "mirror": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/MirrorFreshness",
-                "description": "Present only when a mirror answered (FTR-002)."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "org_status": {
-            "$ref": "#/components/schemas/IdentityStatus",
-            "description": "The organisation's status now."
-          },
-          "org_user_id": {
-            "type": "string",
-            "description": "The organisation's user_id."
-          },
-          "registry_commit": {
-            "type": "string",
-            "description": "The registry commit the answer was read at (40 hex)."
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MembershipSpan"
-            },
-            "description": "The ended memberships, newest end first, at most 1,000."
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "True when older ended memberships exist than `spans` holds."
-          },
-          "user_id": {
-            "type": "string",
-            "description": "The identity asked about."
-          }
-        }
-      },
       "Memberships": {
         "type": "object",
         "description": "The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).",
@@ -2696,7 +2795,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,\n`bad_kind` and `rate_limited`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,\n`bad_kind` and `rate_limited`."
           },
           "detail": {
             "type": "string",
@@ -2738,6 +2837,43 @@
         "enum": [
           "active",
           "retired"
+        ]
+      },
+      "ProofAnswer": {
+        "type": "object",
+        "description": "The proof behind a `verified` level (FTR-030): present only while the proof stands.",
+        "required": [
+          "basis",
+          "basis_ref",
+          "verified_at",
+          "expires_at"
+        ],
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ProofBasis",
+            "description": "What the proof rests on."
+          },
+          "basis_ref": {
+            "type": "string",
+            "description": "For `domain`, the domain the organisation proved."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof ends unless it is renewed; from then the identity reads `self-asserted`."
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof was made or last renewed."
+          }
+        }
+      },
+      "ProofBasis": {
+        "type": "string",
+        "description": "What a proof rests on (FTR-030): `domain`, the organisation proved control of the domain.",
+        "enum": [
+          "domain"
         ]
       },
       "Proofing": {
@@ -3002,10 +3138,6 @@
     {
       "name": "directory",
       "description": "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"
-    },
-    {
-      "name": "orgs",
-      "description": "Public, anonymous membership of one identity in one organisation over time"
     }
   ]
 }

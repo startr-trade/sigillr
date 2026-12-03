@@ -49,7 +49,7 @@ async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
 }
 
 fn pb_page(p: &pb::EntryPage) -> Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "items": p.items.iter().map(|e| {
             let mut v = serde_json::json!({
                 "user_id": e.user_id, "kind": e.kind, "tags": e.tags,
@@ -62,7 +62,11 @@ fn pb_page(p: &pb::EntryPage) -> Value {
         }).collect::<Vec<_>>(),
         "next": p.next,
         "registry_commit": p.registry_commit,
-    })
+    });
+    if p.suppressed {
+        v["suppressed"] = Value::Bool(true);
+    }
+    v
 }
 
 fn pb_tags(t: &pb::TagCounts) -> Value {
@@ -195,6 +199,7 @@ async fn grpc_directory_matches_rest() {
                 kind: kind.map(str::to_owned),
                 after: after.map(str::to_owned),
                 limit,
+                also: Vec::new(),
             })
             .await
             .expect("list_by_tag")
@@ -215,6 +220,7 @@ async fn grpc_directory_matches_rest() {
             kind: None,
             after: Some(next),
             limit: Some(1),
+            also: Vec::new(),
         })
         .await
         .expect("page 2")
@@ -294,6 +300,7 @@ async fn grpc_directory_matches_rest() {
             kind: None,
             after: None,
             limit: None,
+            also: Vec::new(),
         })
         .await
         .expect_err("invalid_tag");
@@ -422,12 +429,9 @@ async fn rest_directory_omits_young_identities() {
     assert_eq!(user_ids(&search), ["alice"]);
     let (_, none) = get(&app, "/v1/directory/search?q=bo").await;
     assert!(user_ids(&none).is_empty(), "{none}");
-    // The tag counts include the listed identity only.
+    // The tag counts include the listed identity only, so `rust` (1) is under its threshold.
     let (_, tags) = get(&app, "/v1/directory/tags").await;
-    assert_eq!(
-        tags["tags"][0],
-        serde_json::json!({"tag": "rust", "count": 1})
-    );
+    assert_eq!(tags["tags"], serde_json::json!([]));
 }
 
 /// FTR-031 R-1: the gRPC directory methods omit the same identity as REST does.
@@ -442,6 +446,7 @@ async fn grpc_directory_applies_probation() {
             kind: None,
             after: None,
             limit: None,
+            also: Vec::new(),
         })
         .await
         .expect("list_by_tag")
@@ -465,5 +470,260 @@ async fn grpc_directory_applies_probation() {
         .await
         .expect("list_tags")
         .into_inner();
-    assert_eq!(tags.tags[0].count, 1);
+    assert!(tags.tags.is_empty());
+}
+
+/// Four identities tagged `rust` and `chess`, three also `music`, one also `solo`.
+async fn combo_app() -> (Router, TempRegistry, TestDb) {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let created = now() - time::Duration::days(30);
+    for (id, extra) in [
+        ("ann", "music"),
+        ("ben", "music"),
+        ("cat", "music"),
+        ("dan", "solo"),
+    ] {
+        let c = reg
+            .register(
+                Register {
+                    user_id: uid(id),
+                    kind: Kind::Person,
+                    pseudonym: Some(Pseudonym::from_registry(id).expect("pseudonym")),
+                    tags: vec!["rust".to_owned(), "chess".to_owned(), extra.to_owned()],
+                    key: new_key(Alg::P256, created),
+                    notice_version: None,
+                    binding_until: None,
+                },
+                created,
+            )
+            .expect("register");
+        ix.apply(reg.reader(), c.commit).await.expect("apply");
+    }
+    let state = ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    );
+    (router(state), tr, db)
+}
+
+/// FTR-035 R-3: a selection holds at most three tags; a third `also` is `too_many_tags` in
+/// REST and gRPC alike, on the list and on the facets.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn a_fourth_tag_is_refused() {
+    let (app, _tr, _db) = combo_app().await;
+    for uri in [
+        "/v1/directory/tags/rust?also=chess&also=music&also=solo",
+        "/v1/directory/tags/rust/facets?also=chess&also=music&also=solo",
+    ] {
+        let (st, body) = get(&app, uri).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(body["code"], "too_many_tags", "{uri}");
+    }
+    // The path tag and a repeat do not count: three distinct tags in all are accepted.
+    let (st, body) = get(
+        &app,
+        "/v1/directory/tags/rust?also=rust&also=chess&also=chess",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let mut client = LookupClient::new(app.clone());
+    let also: Vec<String> = ["chess", "music", "solo"].map(str::to_owned).to_vec();
+    let e = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: "rust".into(),
+            kind: None,
+            after: None,
+            limit: None,
+            also: also.clone(),
+        })
+        .await
+        .expect_err("too_many_tags");
+    assert_eq!(
+        (e.code(), code_of(&e)),
+        (tonic::Code::InvalidArgument, "too_many_tags")
+    );
+    let e = client
+        .list_facets(pb::ListFacetsRequest {
+            tag: "rust".into(),
+            also,
+        })
+        .await
+        .expect_err("too_many_tags");
+    assert_eq!(code_of(&e), "too_many_tags");
+}
+
+/// FTR-035 R-3, R-4, R-5: the combined list, the facets and the countries answer the same in REST
+/// and gRPC; a count under its threshold is left out, also of the existing tags route.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn facets_route_and_grpc_agree() {
+    let (app, _tr, _db) = combo_app().await;
+    let mut client = LookupClient::new(app.clone());
+
+    let (st, rest) = get(&app, "/v1/directory/tags/rust/facets?also=chess").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    assert_eq!(rest["tags"], serde_json::json!(["rust", "chess"]));
+    assert_eq!(rest["total"], 4);
+    assert_eq!(rest["too_broad"], false);
+    assert_eq!(
+        rest["facets"],
+        serde_json::json!([{"tag": "music", "count": 3}])
+    );
+    let g = client
+        .list_facets(pb::ListFacetsRequest {
+            tag: "rust".into(),
+            also: vec!["chess".into()],
+        })
+        .await
+        .expect("list_facets")
+        .into_inner();
+    let as_json = serde_json::json!({
+        "tags": g.tags,
+        "total": g.total,
+        "facets": g.facets.iter().map(|f| serde_json::json!({"tag": f.tag, "count": f.count})).collect::<Vec<_>>(),
+        "too_broad": g.too_broad,
+        "registry_commit": g.registry_commit,
+    });
+    assert_eq!(as_json, rest);
+
+    // The combined list, and a combination under its threshold (rust + solo holds one).
+    let (_, rest) = get(&app, "/v1/directory/tags/rust?also=chess&also=music").await;
+    assert_eq!(user_ids(&rest), ["ann", "ben", "cat"]);
+    let g = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: "rust".into(),
+            kind: None,
+            after: None,
+            limit: None,
+            also: vec!["chess".into(), "music".into()],
+        })
+        .await
+        .expect("list_by_tag")
+        .into_inner();
+    assert_eq!(pb_page(&g), rest);
+    let (_, rest) = get(&app, "/v1/directory/tags/rust?also=solo").await;
+    assert_eq!(rest["items"], serde_json::json!([]));
+    assert_eq!(rest["suppressed"], true);
+    let g = client
+        .list_by_tag(pb::ListByTagRequest {
+            tag: "rust".into(),
+            kind: None,
+            after: None,
+            limit: None,
+            also: vec!["solo".into()],
+        })
+        .await
+        .expect("suppressed")
+        .into_inner();
+    assert_eq!(pb_page(&g), rest);
+
+    // The countries: none reaches 10.
+    let (st, rest) = get(&app, "/v1/directory/countries").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    assert_eq!(rest["countries"], serde_json::json!([]));
+    let g = client
+        .list_countries(pb::ListCountriesRequest {})
+        .await
+        .expect("list_countries")
+        .into_inner();
+    assert!(g.countries.is_empty());
+    assert_eq!(g.registry_commit, rest["registry_commit"]);
+
+    // The existing tags route: `solo` (1) is left out; `music` (3) stays.
+    let (_, tags) = get(&app, "/v1/directory/tags").await;
+    let names: Vec<&str> = tags["tags"]
+        .as_array()
+        .expect("tags")
+        .iter()
+        .map(|t| t["tag"].as_str().expect("tag"))
+        .collect();
+    assert_eq!(names, ["chess", "rust", "music"]);
+}
+
+/// DEF-042 R-2: an organisation whose proof has passed its expiry reads self-asserted in the
+/// directory before the re-check job writes the lapse, while one with a live proof stays
+/// verified.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn expired_proof_reads_self_asserted_before_the_job_runs() {
+    use sigillr_model::{Proof, ProofBasis, Proofing};
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let created = now() - time::Duration::days(200);
+    for (id, name, expires) in [
+        ("acme-old", "Acme Old", now() - time::Duration::days(10)),
+        ("acme-new", "Acme New", now() + time::Duration::days(10)),
+    ] {
+        reg.register(
+            Register {
+                user_id: uid(id),
+                kind: Kind::Organisation,
+                pseudonym: Some(Pseudonym::from_registry(name).expect("pseudonym")),
+                tags: vec![],
+                key: new_key(Alg::P256, created),
+                notice_version: None,
+                binding_until: None,
+            },
+            created,
+        )
+        .expect("register");
+        let c = reg
+            .commit(&uid(id), created, move |e| {
+                let mut r = e.identity().expect("org").clone();
+                r.proofing = Proofing::Verified;
+                r.proof = Some(Proof {
+                    basis: ProofBasis::Domain,
+                    basis_ref: "example.org".into(),
+                    verified_at: expires - time::Duration::days(90),
+                    expires_at: expires,
+                });
+                e.put_identity(r)
+            })
+            .expect("verify");
+        ix.apply(reg.reader(), c.commit).await.expect("apply");
+    }
+    let state = ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    )
+    .with_directory(DirectoryConfig {
+        probation: Duration::from_secs(0),
+        ..DirectoryConfig::default()
+    });
+    let app = router(state);
+    let (st, found) = get(&app, "/v1/directory/search?q=acme").await;
+    assert_eq!(st, StatusCode::OK, "{found}");
+    let level = |id: &str| {
+        found["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|e| e["user_id"] == id)
+            .unwrap_or_else(|| panic!("{id} listed: {found}"))["proofing"]
+            .clone()
+    };
+    assert_eq!(level("acme-old"), "self-asserted", "{found}");
+    assert_eq!(level("acme-new"), "verified", "{found}");
 }

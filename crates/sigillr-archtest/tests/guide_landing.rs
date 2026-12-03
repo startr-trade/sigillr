@@ -663,3 +663,129 @@ fn picture_problems(name: &str, page: &str, text: &str) -> Vec<String> {
     }
     out
 }
+
+/// DOC-012: the pairs of pictures in `text` with neither a heading nor at least 12 words of text
+/// between them. A picture is a Markdown image, an `<img>`, a `{{#include diagrams/` line or a
+/// mermaid block; a `<div class="brand-lockup">` (one picture in two themes) counts as one.
+/// Words inside fenced code, figure tags and captions do not count.
+fn adjacent_pictures(page: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fence: Option<bool> = None; // Some(is_mermaid) while inside a fence
+    let mut lockup = false;
+    let mut caption = false;
+    let mut last: Option<usize> = None;
+    let mut words = 0usize;
+    let mut picture = |n: usize, last: &mut Option<usize>, words: &mut usize| {
+        if let Some(prev) = *last {
+            if *words < 12 {
+                out.push(format!(
+                    "{page}:{n}: picture follows the one at line {prev} with {words} words and no heading between"
+                ));
+            }
+        }
+        *last = Some(n);
+        *words = 0;
+    };
+    for (i, line) in text.lines().enumerate() {
+        let n = i + 1;
+        let t = line.trim_start();
+        if let Some(mermaid) = fence {
+            if t.starts_with("```") {
+                fence = None;
+            }
+            let _ = mermaid;
+            continue;
+        }
+        if t.starts_with("```") {
+            let mermaid = t.trim_start_matches('`').trim().starts_with("mermaid");
+            fence = Some(mermaid);
+            if mermaid {
+                picture(n, &mut last, &mut words);
+            }
+            continue;
+        }
+        if lockup {
+            if t.starts_with("</div") {
+                lockup = false;
+            }
+            continue;
+        }
+        if t.starts_with("<div class=\"brand-lockup\"") {
+            lockup = true;
+            picture(n, &mut last, &mut words);
+            continue;
+        }
+        if caption {
+            caption = t.contains("</figcaption") == false;
+            continue;
+        }
+        if t.starts_with("<figcaption") {
+            caption = !t.contains("</figcaption");
+            continue;
+        }
+        if t.starts_with("<figure") || t.starts_with("</figure") {
+            continue;
+        }
+        if t.starts_with('#') {
+            last = None;
+            continue;
+        }
+        if t.contains("{{#include diagrams/") || t.starts_with("![") || t.contains("<img") {
+            picture(n, &mut last, &mut words);
+            continue;
+        }
+        words += t
+            .split_whitespace()
+            .filter(|w| w.chars().any(char::is_alphanumeric))
+            .count();
+    }
+    out
+}
+
+fn markdown_pages(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+    {
+        let p = e.expect("entry").path();
+        if p.is_dir() {
+            markdown_pages(&p, out);
+        } else if p.extension().is_some_and(|x| x == "md") {
+            out.push(p);
+        }
+    }
+}
+
+/// DOC-012 R-1: no two pictures follow each other without a heading or 12 words between them.
+#[test]
+fn guide_pictures_are_never_adjacent() {
+    let pair = "Intro.\n\n![One](a.png)\n\n![Two](b.png)\n";
+    assert!(
+        !adjacent_pictures("fault.md", pair).is_empty(),
+        "two pictures in a row pass"
+    );
+    let sentence = "![One](a.png)\n\nThis second picture shows the page you reach after the first step is done.\n\n![Two](b.png)\n";
+    assert!(adjacent_pictures("ok.md", sentence).is_empty());
+    let heading = "![One](a.png)\n\n## Next\n\n![Two](b.png)\n";
+    assert!(adjacent_pictures("ok.md", heading).is_empty());
+    let caption = "{{#include diagrams/a.svg}}\n<figcaption>A long caption that has many many words in it, more than twelve of them, truly.</figcaption>\n![Two](b.png)\n";
+    assert!(
+        !adjacent_pictures("fault.md", caption).is_empty(),
+        "caption words count as text"
+    );
+    let lockup =
+        "<div class=\"brand-lockup\">\n  <img src=\"a.svg\">\n  <img src=\"b.svg\">\n</div>\n";
+    assert!(adjacent_pictures("ok.md", lockup).is_empty());
+
+    let root = repo_root();
+    let mut pages = vec![root.join("README.md")];
+    markdown_pages(&root.join(GUIDE), &mut pages);
+    let mut found = Vec::new();
+    for p in pages {
+        let rel = p
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        found.extend(adjacent_pictures(&rel, &read(&rel)));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}

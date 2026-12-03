@@ -43,7 +43,8 @@ use sigillr_store::{Reader, Registry, StoreError};
 use sigillr_telemetry::{Metrics, Progress, StartPhase};
 use time::OffsetDateTime;
 
-pub use directory::{Entry, Page};
+pub use directory::tag_kind::{TagKind, aggregate_min, combo_min, tag_kind};
+pub use directory::{CountryCount, Entry, Facet, Facets, Page, TagsPage};
 pub use dump::IndexDump;
 pub use memberships::{CurrentSpan, MembershipSpans, SPANS_MAX, ended_at};
 pub use memberships::{
@@ -982,6 +983,58 @@ impl Index {
     ) -> Result<(Vec<(String, i64)>, CommitId), IndexError> {
         let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
         directory::top_tags(&self.pool(), limit, listed_by).await
+    }
+
+    /// One page of the active identities carrying every tag of `tags` (1 to 3, folded, distinct),
+    /// by user_id after `after`, at most `limit` (clamped to 1..=100), and the commit (FTR-035).
+    /// A combination of two or more tags holding fewer identities than `combo_min` lists none and
+    /// answers `suppressed`. `listed_by` as for `directory_by_tag`.
+    pub async fn directory_by_tags(
+        &self,
+        tags: &[String],
+        kind: Option<Kind>,
+        after: Option<&UserId>,
+        limit: u32,
+        listed_by: Option<OffsetDateTime>,
+    ) -> Result<TagsPage, IndexError> {
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::by_tags(&self.pool(), tags, kind, after, limit, listed_by).await
+    }
+
+    /// The tags that narrow the selection `tags` (1 to 3), each with the identities that would
+    /// remain, and the size of the selection (FTR-035). Nothing is counted (`too_broad`) when the
+    /// smallest selected tag holds more than `scan_max` identities. `listed_by` as above.
+    pub async fn directory_facets(
+        &self,
+        tags: &[String],
+        listed_by: Option<OffsetDateTime>,
+        scan_max: u32,
+    ) -> Result<Facets, IndexError> {
+        self.directory_facets_within(tags, listed_by, scan_max, directory::FACET_TIMEOUT_MS)
+            .await
+    }
+
+    /// `directory_facets` with the counting statement cut off after `timeout_ms` milliseconds: a
+    /// cut-off statement is `Unavailable`.
+    pub async fn directory_facets_within(
+        &self,
+        tags: &[String],
+        listed_by: Option<OffsetDateTime>,
+        scan_max: u32,
+        timeout_ms: u32,
+    ) -> Result<Facets, IndexError> {
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::facets(&self.pool(), tags, listed_by, scan_max, timeout_ms).await
+    }
+
+    /// The countries (`geo:` tags) with at least 10 listed identities, most first then by code,
+    /// and the commit (FTR-035). `listed_by` as for `directory_by_tag`.
+    pub async fn directory_country_counts(
+        &self,
+        listed_by: Option<OffsetDateTime>,
+    ) -> Result<(Vec<CountryCount>, CommitId), IndexError> {
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::country_counts(&self.pool(), listed_by).await
     }
 }
 

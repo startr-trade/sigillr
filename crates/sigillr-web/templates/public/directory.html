@@ -4,7 +4,8 @@
 {% block content %}
 <h1 class="ui-h1">Directory</h1>
 <p class="ui-lede">Every published, active identity, by tag or by pseudonym. Nobody here has an email address to find.</p>
-<form method="get" action="/search" class="ui-field mt-6" role="search">
+{% include "partials/jump_box.html" %}
+<form method="get" action="/search" class="ui-field mt-6" role="search" aria-label="Search pseudonyms">
 <label for="dq" class="ui-label">Search pseudonyms</label>
 <div class="flex flex-wrap gap-2">
 <input id="dq" name="q" type="text" required maxlength="128" autocomplete="off" aria-describedby="dq-hint" class="ui-control min-w-0 flex-1">
@@ -13,14 +14,32 @@
 <p id="dq-hint" class="ui-hint">Words match from their start: <code class="font-mono">jo</code> finds José, not Mojo.</p>
 </form>
 <h2 class="ui-h2 mt-8">Tags</h2>
-{% if tags.is_empty() %}
+{% if groups.is_empty() %}
 <p class="ui-empty mt-4">No identity carries a tag yet.</p>
 {% else %}
-<ul class="mt-4 flex flex-wrap gap-2" aria-label="Tags">
-{% for t in tags %}<li data-tag><a class="ui-badge-neutral" href="{{ t.href }}">{{ t.tag }} ({{ t.count }})</a></li>
+{% for g in groups %}
+<section class="mt-4" aria-labelledby="cloud-{{ loop.index }}">
+<h3 class="ui-h3" id="cloud-{{ loop.index }}">{{ g.title }}</h3>
+<ul class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-2" aria-label="{{ g.title }}">
+{% for t in g.items %}<li data-tag><a class="ui-link {{ t.size_class() }}" href="{{ t.href }}" title="{{ t.count }} identities">{{ t.label }}</a></li>
 {% endfor %}
 </ul>
+</section>
+{% endfor %}
+<details class="mt-6">
+<summary class="ui-link cursor-pointer">All tags with counts</summary>
+<div class="ui-table-wrap mt-2" tabindex="0" role="region" aria-label="All tags with counts">
+<table class="ui-table">
+<thead><tr><th scope="col">Tag</th><th scope="col">Kind</th><th scope="col">Identities</th></tr></thead>
+<tbody>
+{% for g in groups %}{% for t in g.items %}<tr data-tag-row><td><a class="ui-link" href="{{ t.href }}">{{ t.label }}</a></td><td>{{ g.title }}</td><td>{{ t.count }}</td></tr>
+{% endfor %}{% endfor %}
+</tbody>
+</table>
+</div>
+</details>
 {% endif %}
-<p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+<p class="mt-6"><a class="ui-link" href="/directory/map">Where listed identities are: the country map</a></p>
+<p class="ui-hint mt-4">A tag, language or country is shown only when enough identities carry it (3 for an interest, 10 for a language or country), so no one stands out. Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
 <p class="mt-2"><a class="ui-link" href="/v1/directory/tags">The same answer as JSON</a></p>
 {% endblock %}

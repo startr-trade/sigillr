@@ -43,6 +43,12 @@ service Lookup {
   // GET /v1/directory/tags/{tag}. Identities published less than the probation period ago
   // are not listed (FTR-031).
   rpc ListByTag(ListByTagRequest) returns (EntryPage);
+  // The tags that narrow a selection of up to three tags, each with the identities that
+  // would remain (FTR-035), as GET /v1/directory/tags/{tag}/facets. Counts under their
+  // thresholds (3; 10 for a language or country tag) are left out.
+  rpc ListFacets(ListFacetsRequest) returns (FacetAnswer);
+  // The countries with at least 10 listed identities (FTR-035), as GET /v1/directory/countries.
+  rpc ListCountries(ListCountriesRequest) returns (CountryCounts);
   // One page of the active identities whose pseudonym matches (FEAT-047), as
   // GET /v1/directory/search. Identities published less than the probation period ago are not
   // listed (FTR-031).
@@ -103,6 +109,19 @@ message Identity {
   ProfileState profile_state = 8;
   // When a parked identity was parked; absent otherwise (FTR-022).
   google.protobuf.Timestamp parked_since = 9;
+  // The proof behind a `verified` level; absent otherwise (FTR-030).
+  Proof proof = 10;
+}
+
+// The proof behind a `verified` level (FTR-030).
+message Proof {
+  // `domain`.
+  string basis = 1;
+  // For `domain`, the domain the organisation proved.
+  string basis_ref = 2;
+  google.protobuf.Timestamp verified_at = 3;
+  // From then the identity reads `self-asserted`.
+  google.protobuf.Timestamp expires_at = 4;
 }
 
 // The public profile's state.
@@ -377,6 +396,48 @@ message ListByTagRequest {
   optional string after = 3;
   // Entries per page: default 50, above the maximum read as the maximum, 0 refused.
   optional uint32 limit = 4;
+  // Up to two more tags the identities must carry as well (FTR-035); a third is refused
+  // (too_many_tags). A combination holding fewer identities than its threshold lists none.
+  repeated string also = 5;
+}
+
+message ListFacetsRequest {
+  string tag = 1;
+  // Up to two more tags of the selection.
+  repeated string also = 2;
+}
+
+// One tag that narrows a selection (FTR-035).
+message FacetCount {
+  string tag = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListFacets.
+message FacetAnswer {
+  // The selection: the tag and its `also` tags, folded.
+  repeated string tags = 1;
+  // The size of the selection; absent under its threshold or when it is too broad.
+  optional uint64 total = 2;
+  repeated FacetCount facets = 3;
+  // The smallest tag of the selection holds more identities than the scan limit: no facets.
+  bool too_broad = 4;
+  string registry_commit = 5;
+}
+
+message ListCountriesRequest {}
+
+// A country and how many listed identities carry its tag (FTR-035).
+message CountryCount {
+  // ISO 3166-1 alpha-2, upper case.
+  string code = 1;
+  uint64 count = 2;
+}
+
+// The answer to ListCountries.
+message CountryCounts {
+  repeated CountryCount countries = 1;
+  string registry_commit = 2;
 }
 
 message SearchRequest {
@@ -407,6 +468,8 @@ message EntryPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
+  // True when a combination of tags holds too few identities to list (FTR-035).
+  bool suppressed = 4;
 }
 
 // The request of ResolveSigstore: one PEM signing certificate.

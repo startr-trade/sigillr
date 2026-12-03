@@ -80,5 +80,9 @@ harness = false
 name = "key_revoke"
 harness = false
 
+[[bench]]
+name = "domain_proof"
+harness = false
+
 [lints]
 workspace = true

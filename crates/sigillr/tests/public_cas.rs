@@ -268,7 +268,7 @@ async fn certificate_subject_is_never_stored_or_published() {
 }
 
 /// R-4: the sign-up page of a public-CA certificate shows the highlighted line and the notice's
-/// paragraph about the certificate before the submit button; only version 2 is accepted.
+/// paragraph about the certificate before the submit button; only the current version (2 or later) is accepted.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn signup_warns_about_public_ca_certificate() {
@@ -299,7 +299,10 @@ async fn signup_warns_about_public_ca_certificate() {
         .await;
     assert_eq!(res.status, 422, "{}", res.body);
     assert_eq!(res.json()["error"], "notice_required");
-    assert_eq!(res.json()["notice"]["version"], 2);
+    assert_eq!(
+        res.json()["notice"]["version"],
+        sigillr_account::notice::CURRENT.version
+    );
     assert_eq!(s.head(), head, "nothing committed");
 
     let res = sign_up(&petra, "petra-v2").await;

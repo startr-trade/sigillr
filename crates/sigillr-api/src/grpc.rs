@@ -10,7 +10,7 @@ use crate::answer::{
     Identity, IdentityLookup, Issuer, Key, KeyLookup, Member, MembersPage, Membership, Memberships,
     MirrorFreshness, Problem, Revocation,
 };
-use crate::directory::{self, EntryPage, TagCounts};
+use crate::directory::{self, CountryCounts, EntryPage, FacetAnswer, TagCounts};
 use crate::lookup::{lookup_identity, lookup_key};
 use crate::orgs;
 use crate::ratelimit::{Class, ClientAddr, Key as LimitKey, Verdict};
@@ -161,9 +161,12 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         self.directory_limit(&req)?;
         let r = req.get_ref();
         let limit = r.limit.map(|n| n.to_string());
-        let (p, _) = directory::by_tag(
+        let also =
+            directory::also_list(r.also.iter().map(String::as_str), &r.tag).map_err(status)?;
+        let (p, _) = directory::by_tag_also(
             &self.state,
             &r.tag,
+            &also,
             r.kind.as_deref(),
             r.after.as_deref(),
             limit.as_deref(),
@@ -171,6 +174,29 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         .await
         .map_err(status)?;
         Ok(Response::new(entry_page(p)))
+    }
+
+    async fn list_facets(
+        &self,
+        req: Request<pb::ListFacetsRequest>,
+    ) -> Result<Response<pb::FacetAnswer>, Status> {
+        self.directory_limit(&req)?;
+        let r = req.get_ref();
+        let also =
+            directory::also_list(r.also.iter().map(String::as_str), &r.tag).map_err(status)?;
+        let (f, _) = directory::facets(&self.state, &r.tag, &also)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(facet_answer(f)))
+    }
+
+    async fn list_countries(
+        &self,
+        req: Request<pb::ListCountriesRequest>,
+    ) -> Result<Response<pb::CountryCounts>, Status> {
+        self.directory_limit(&req)?;
+        let (c, _) = directory::countries(&self.state).await.map_err(status)?;
+        Ok(Response::new(country_counts(c)))
     }
 
     async fn resolve_sigstore(
@@ -301,6 +327,12 @@ fn identity(i: Identity) -> pb::Identity {
             retired_at: i.profile_state.retired_at.map(ts),
         }),
         parked_since: i.parked_since.map(ts),
+        proof: i.proof.map(|p| pb::Proof {
+            basis: word(&p.basis),
+            basis_ref: p.basis_ref,
+            verified_at: Some(ts(p.verified_at)),
+            expires_at: Some(ts(p.expires_at)),
+        }),
     }
 }
 
@@ -434,6 +466,37 @@ fn tag_counts(t: TagCounts) -> pb::TagCounts {
     }
 }
 
+fn facet_answer(f: FacetAnswer) -> pb::FacetAnswer {
+    pb::FacetAnswer {
+        tags: f.tags,
+        total: f.total,
+        facets: f
+            .facets
+            .into_iter()
+            .map(|x| pb::FacetCount {
+                tag: x.tag,
+                count: x.count,
+            })
+            .collect(),
+        too_broad: f.too_broad,
+        registry_commit: f.registry_commit,
+    }
+}
+
+fn country_counts(c: CountryCounts) -> pb::CountryCounts {
+    pb::CountryCounts {
+        countries: c
+            .countries
+            .into_iter()
+            .map(|x| pb::CountryCount {
+                code: x.code,
+                count: x.count,
+            })
+            .collect(),
+        registry_commit: c.registry_commit,
+    }
+}
+
 fn entry_page(p: EntryPage) -> pb::EntryPage {
     pb::EntryPage {
         items: p
@@ -450,5 +513,6 @@ fn entry_page(p: EntryPage) -> pb::EntryPage {
             .collect(),
         next: p.next,
         registry_commit: p.registry_commit,
+        suppressed: p.suppressed,
     }
 }

@@ -5,7 +5,7 @@ anything about you is published, Sigillr shows you a notice and asks you to ackn
 
 ## The notice
 
-This is the current notice, version 2, word for word:
+This is the current notice, version 3, word for word:
 
 > **Everything you enter here is public and permanent.** It is published in a public git history
 > that anyone can copy, and it stays there even after you change it or retire your identity.
@@ -17,12 +17,18 @@ This is the current notice, version 2, word for word:
 > certificate itself: the name or email address in it is never stored. But anyone who has your
 > certificate, for example everyone who received an email you signed with it, can look up your
 > user_id from it.
+>
+> **A verified organisation's domain is published with its identity.** When an organisation
+> proves control of a domain, that domain and the dates of the proof are published in the same
+> history, and they stay there after the proof lapses or is removed.
 
 Pages also show its short form: "Everything you publish here is public
 and permanent. Don't enter anything that identifies you. Anyone with your certificate can find
-your user_id."
+your user_id. A verified organisation's domain is published too."
 
 Version 1 had only the first paragraph. Version 2 added the second, about your certificate.
+Version 3 added the third, about an organisation's verified domain
+([Verify an organisation](verify-an-organisation.md)).
 
 ## When you are asked
 

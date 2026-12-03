@@ -391,3 +391,347 @@ async fn probation_tag_counts_include_listed_identities_only() {
             .expect("top");
     assert_eq!(top, [("rust".to_owned(), 2)]);
 }
+
+// FTR-035: combined tags, facets and the country counts.
+
+/// The tags of fixture identity `n` (1 to 24): `rust` 1-5 and 24; `chess` 3-6 and 24; `music`
+/// 3-7; `go` 1-2 and 24; `geo:de` 1-14; `geo:fr` 15-24; `lang:de` 1-11. Identity 24 was created
+/// now (under probation), the others 8 days before.
+fn combo_tags(n: usize) -> Vec<String> {
+    let mut t: Vec<&str> = Vec::new();
+    let mut add = |tag: &'static str, on: bool| {
+        if on {
+            t.push(tag);
+        }
+    };
+    add("rust", (1..=5).contains(&n) || n == 24);
+    add("chess", (3..=6).contains(&n) || n == 24);
+    add("music", (3..=7).contains(&n));
+    add("go", (1..=2).contains(&n) || n == 24);
+    add("geo:de", (1..=14).contains(&n));
+    add("geo:fr", (15..=24).contains(&n));
+    add("lang:de", (1..=11).contains(&n));
+    t.into_iter().map(str::to_owned).collect()
+}
+
+struct Combo {
+    tr: TempRegistry,
+    db: TestDb,
+    ix: Index,
+    cutoff: OffsetDateTime,
+}
+
+async fn combo_fixture() -> Combo {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    let cutoff = now() - time::Duration::days(7);
+    let reg = tr.registry();
+    for n in 1..=24 {
+        let at = if n == 24 {
+            now()
+        } else {
+            now() - time::Duration::days(8)
+        };
+        let mut req = register_request(n, at);
+        req.tags = combo_tags(n);
+        reg.register(req, at).expect("register");
+    }
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    Combo { tr, db, ix, cutoff }
+}
+
+fn tags(t: &[&str]) -> Vec<String> {
+    t.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn nums(page: &Page<Entry>) -> Vec<usize> {
+    page.items
+        .iter()
+        .map(|e| e.user_id.as_str()[4..].parse().expect("a number"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn by_tags_intersects_up_to_three_tags() {
+    let f = combo_fixture().await;
+    let cut = Some(f.cutoff);
+    let one =
+        f.ix.directory_by_tags(&tags(&["rust"]), None, None, 50, cut)
+            .await
+            .expect("one");
+    assert_eq!(
+        (nums(&one.page), one.suppressed),
+        (vec![1, 2, 3, 4, 5], false)
+    );
+    let two =
+        f.ix.directory_by_tags(&tags(&["rust", "chess"]), None, None, 50, cut)
+            .await
+            .expect("two");
+    assert_eq!((nums(&two.page), two.suppressed), (vec![3, 4, 5], false));
+    let three =
+        f.ix.directory_by_tags(&tags(&["rust", "chess", "music"]), None, None, 50, cut)
+            .await
+            .expect("three");
+    assert_eq!(
+        (nums(&three.page), three.suppressed),
+        (vec![3, 4, 5], false)
+    );
+    // The order the tags are given in does not matter, and a cursor continues the list.
+    let p1 =
+        f.ix.directory_by_tags(&tags(&["chess", "rust"]), None, None, 2, cut)
+            .await
+            .expect("p1");
+    assert_eq!(
+        (nums(&p1.page), p1.page.next.clone()),
+        (vec![3, 4], Some(uid(4)))
+    );
+    let p2 =
+        f.ix.directory_by_tags(
+            &tags(&["chess", "rust"]),
+            None,
+            p1.page.next.as_ref(),
+            2,
+            cut,
+        )
+        .await
+        .expect("p2");
+    assert_eq!((nums(&p2.page), p2.page.next), (vec![5], None));
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn facets_count_the_narrower_list() {
+    let f = combo_fixture().await;
+    let cut = Some(f.cutoff);
+    let fx =
+        f.ix.directory_facets(&tags(&["rust"]), cut, 50_000)
+            .await
+            .expect("facets");
+    assert_eq!(fx.total, Some(5));
+    assert!(!fx.too_broad);
+    let got: Vec<(&str, u64)> = fx
+        .facets
+        .iter()
+        .map(|x| (x.tag.as_str(), x.count))
+        .collect();
+    assert_eq!(got, [("chess", 3), ("music", 3)]);
+    for facet in &fx.facets {
+        let list =
+            f.ix.directory_by_tags(&tags(&["rust", &facet.tag]), None, None, 100, cut)
+                .await
+                .expect("narrower");
+        assert_eq!(list.page.items.len() as u64, facet.count, "{}", facet.tag);
+    }
+    let de =
+        f.ix.directory_facets(&tags(&["geo:de"]), cut, 50_000)
+            .await
+            .expect("de");
+    let got: Vec<(&str, u64)> = de
+        .facets
+        .iter()
+        .map(|x| (x.tag.as_str(), x.count))
+        .collect();
+    // A place tag in the selection lifts the line to 10, so only `lang:de` (11) remains.
+    assert_eq!(got, [("lang:de", 11)]);
+    assert_eq!(de.total, Some(14));
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn facets_leave_out_counts_below_the_threshold() {
+    let f = combo_fixture().await;
+    let cut = Some(f.cutoff);
+    // `go` (2 listed) and the place tags (5 of 10 needed) are absent from `rust`'s facets.
+    let rust =
+        f.ix.directory_facets(&tags(&["rust"]), cut, 50_000)
+            .await
+            .expect("rust");
+    for absent in ["go", "geo:de", "lang:de"] {
+        assert!(rust.facets.iter().all(|x| x.tag != absent), "{absent}");
+    }
+    // Under a place tag the interests still need 3 and `lang:de` needs 10.
+    let chess =
+        f.ix.directory_facets(&tags(&["chess"]), cut, 50_000)
+            .await
+            .expect("chess");
+    assert!(
+        chess
+            .facets
+            .iter()
+            .all(|x| x.tag != "geo:de" && x.tag != "lang:de")
+    );
+    // A selection under its threshold has no total; three tags offer no facets.
+    let small =
+        f.ix.directory_facets(&tags(&["rust", "go"]), cut, 50_000)
+            .await
+            .expect("small");
+    assert_eq!(small.total, None);
+    let three =
+        f.ix.directory_facets(&tags(&["rust", "chess", "music"]), cut, 50_000)
+            .await
+            .expect("three");
+    assert_eq!((three.facets.len(), three.total), (0, Some(3)));
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn facets_respect_the_probation_cutoff() {
+    let f = combo_fixture().await;
+    let all =
+        f.ix.directory_facets(&tags(&["rust"]), None, 50_000)
+            .await
+            .expect("all");
+    let got: Vec<(&str, u64)> = all
+        .facets
+        .iter()
+        .map(|x| (x.tag.as_str(), x.count))
+        .collect();
+    assert_eq!(got, [("chess", 4), ("go", 3), ("music", 3)]);
+    assert_eq!(all.total, Some(6));
+    let cut =
+        f.ix.directory_facets(&tags(&["rust"]), Some(f.cutoff), 50_000)
+            .await
+            .expect("cut");
+    let got: Vec<(&str, u64)> = cut
+        .facets
+        .iter()
+        .map(|x| (x.tag.as_str(), x.count))
+        .collect();
+    assert_eq!(got, [("chess", 3), ("music", 3)]);
+    assert_eq!(cut.total, Some(5));
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn combination_over_the_scan_limit_offers_no_facets() {
+    let f = combo_fixture().await;
+    let cut = Some(f.cutoff);
+    // `rust` holds 6 identities in the counts: a limit of 5 refuses, a limit of 6 counts.
+    let broad =
+        f.ix.directory_facets(&tags(&["rust", "geo:de"]), cut, 5)
+            .await
+            .expect("broad");
+    assert_eq!(
+        (broad.too_broad, broad.facets.len(), broad.total),
+        (true, 0, None)
+    );
+    let ok =
+        f.ix.directory_facets(&tags(&["rust"]), cut, 6)
+            .await
+            .expect("ok");
+    assert!(!ok.too_broad);
+    assert_eq!(ok.facets.len(), 2);
+    // Listing the combination is not refused.
+    let list =
+        f.ix.directory_by_tags(&tags(&["rust", "geo:de"]), None, None, 50, cut)
+            .await
+            .expect("list");
+    assert!(list.suppressed);
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn country_counts_read_geo_tags_and_apply_the_threshold() {
+    let f = combo_fixture().await;
+    // Listed: `geo:de` has 14, `geo:fr` has 9 listed (10 with the young identity); `lang:de`
+    // is not a country.
+    let (cut, _) =
+        f.ix.directory_country_counts(Some(f.cutoff))
+            .await
+            .expect("cut");
+    let got: Vec<(&str, u64)> = cut.iter().map(|c| (c.code.as_str(), c.count)).collect();
+    assert_eq!(got, [("DE", 14)]);
+    let (all, _) = f.ix.directory_country_counts(None).await.expect("all");
+    let got: Vec<(&str, u64)> = all.iter().map(|c| (c.code.as_str(), c.count)).collect();
+    assert_eq!(got, [("DE", 14), ("FR", 10)]);
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn combination_below_the_threshold_lists_no_rows() {
+    let f = combo_fixture().await;
+    let cut = Some(f.cutoff);
+    // Two interests held by 2 listed identities: withheld; with the young identity there are 3.
+    let rg = tags(&["rust", "go"]);
+    let low =
+        f.ix.directory_by_tags(&rg, None, None, 50, cut)
+            .await
+            .expect("low");
+    assert_eq!((low.page.items.len(), low.suppressed), (0, true));
+    let up =
+        f.ix.directory_by_tags(&rg, None, None, 50, None)
+            .await
+            .expect("up");
+    assert_eq!((nums(&up.page), up.suppressed), (vec![1, 2, 24], false));
+    // With a place tag the line is 10: 5 identities are withheld, 11 are listed.
+    let place =
+        f.ix.directory_by_tags(&tags(&["rust", "geo:de"]), None, None, 50, cut)
+            .await
+            .expect("place");
+    assert_eq!((place.page.items.len(), place.suppressed), (0, true));
+    let both =
+        f.ix.directory_by_tags(&tags(&["geo:de", "lang:de"]), None, None, 50, cut)
+            .await
+            .expect("both");
+    assert_eq!((both.page.items.len(), both.suppressed), (11, false));
+    // A tag nobody carries is an empty combination, and the commit is still returned.
+    let none =
+        f.ix.directory_by_tags(&tags(&["rust", "nobody"]), None, None, 50, cut)
+            .await
+            .expect("none");
+    assert!(none.page.items.is_empty());
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn counts_respect_the_probation_cutoff() {
+    let f = combo_fixture().await;
+    let rc = tags(&["rust", "chess"]);
+    let all =
+        f.ix.directory_by_tags(&rc, None, None, 50, None)
+            .await
+            .expect("all");
+    assert_eq!(nums(&all.page), [3, 4, 5, 24]);
+    let cut =
+        f.ix.directory_by_tags(&rc, None, None, 50, Some(f.cutoff))
+            .await
+            .expect("cut");
+    assert_eq!(nums(&cut.page), [3, 4, 5]);
+    let (c_all, _) = f.ix.directory_country_counts(None).await.expect("c_all");
+    let (c_cut, _) =
+        f.ix.directory_country_counts(Some(f.cutoff))
+            .await
+            .expect("c_cut");
+    assert_eq!((c_all.len(), c_cut.len()), (2, 1));
+    let _ = (&f.tr, &f.db);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn facet_statement_is_cut_off_at_the_timeout() {
+    let f = combo_fixture().await;
+    // Another session holds `identity_tags` exclusively, so the counting statement waits and the
+    // time limit cancels it.
+    let holder = f.db.client().await;
+    holder
+        .batch_execute("BEGIN; LOCK TABLE sigillr_index.identity_tags IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("lock");
+    let started = std::time::Instant::now();
+    let r =
+        f.ix.directory_facets_within(&tags(&["rust"]), None, 50_000, 300)
+            .await;
+    assert!(matches!(r, Err(IndexError::Unavailable(_))), "{r:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    holder.batch_execute("ROLLBACK").await.expect("unlock");
+    let _ = (&f.tr, &f.db);
+}

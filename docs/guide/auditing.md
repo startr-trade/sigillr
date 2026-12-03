@@ -56,7 +56,9 @@ an operator decision). Subjects are public ids, fingerprints, client ids and com
 | `nip05.enabled`, `nip05.disabled` | the person turns the Nostr name on or off | user_id; the commit |
 | `profile.edited`, `profile.retired` | the profile is edited or retired | user_id; the commit, the edited fields |
 | `org.invite_created` | an administrator invites a member | user_id; the organisation, the member |
-| `org.member_added`, `org.member_removed`, `org.member_role` | a member joins, leaves or changes role | user_id; the organisation, the member |
+| `org.member_added`, `org.member_removed`, `org.member_left`, `org.member_role` | a member joins, is removed (once per member of a batch), leaves or changes role | user_id; the organisation, the member |
+| `org.domain_verified`, `org.domain_removed` | an administrator verifies or removes the organisation's domain | user_id; the organisation, the domain, the commit |
+| `org.domain_renewed`, `org.domain_lapsed` | the re-check job renews or lapses a domain proof | service; the organisation, the domain, the commit |
 | `org.code_issued` | an organisation issues a registration code | user_id; the issuer |
 | `org.code_used` | a registration with a code is stored | user_id; the issuer |
 | `2fa.renewed` | the second factor is renewed | user_id; the user |

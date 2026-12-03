@@ -519,7 +519,7 @@ fn pb_time(t: &Option<prost_types::Timestamp>) -> Value {
 }
 
 fn pb_identity(i: &pb::Identity) -> Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "user_id": i.user_id,
         "kind": i.kind,
         "pseudonym": i.pseudonym,
@@ -537,7 +537,16 @@ fn pb_identity(i: &pb::Identity) -> Value {
             "state": p.state,
             "retired_at": pb_time(&p.retired_at),
         })),
-    })
+    });
+    if let Some(p) = &i.proof {
+        v["proof"] = serde_json::json!({
+            "basis": p.basis,
+            "basis_ref": p.basis_ref,
+            "verified_at": pb_time(&p.verified_at),
+            "expires_at": pb_time(&p.expires_at),
+        });
+    }
+    v
 }
 
 fn pb_issuer(i: &Option<pb::Issuer>) -> Value {
@@ -930,6 +939,140 @@ async fn lookup_shows_retired_profile() {
         .await
         .expect("GetIdentity")
         .into_inner();
+    assert_same_answer(rest, pb_identity_lookup(&grpc));
+}
+
+/// FTR-030: an organisation registered and verified for `example.org` with a proof from
+/// `verified_at` to `expires_at`; the commits applied to the index.
+async fn verified_org(e: &Env, id: &str, verified_at: OffsetDateTime, expires_at: OffsetDateTime) {
+    let c = e
+        .reg()
+        .register(
+            Register {
+                user_id: uid(id),
+                kind: Kind::Organisation,
+                pseudonym: Some(Pseudonym::from_registry("Acme").expect("pseudonym")),
+                tags: Vec::new(),
+                key: new_key(Alg::P256, now()),
+                notice_version: None,
+                binding_until: None,
+            },
+            now(),
+        )
+        .expect("register");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    let c = e
+        .reg()
+        .commit(&uid(id), now(), move |ed| {
+            let mut r = ed.identity().expect("identity").clone();
+            r.proofing = sigillr_model::Proofing::Verified;
+            r.proof = Some(sigillr_model::Proof {
+                basis: sigillr_model::ProofBasis::Domain,
+                basis_ref: "example.org".to_owned(),
+                verified_at,
+                expires_at,
+            });
+            ed.put_identity(r)
+        })
+        .expect("verify");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+}
+
+/// FTR-030 R-5: a verified organisation's answer carries `verified` and its proof, in the
+/// identity and in the key answers.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_shows_proof_for_a_verified_organisation() {
+    let e = env().await;
+    let (made, ends) = (now(), now() + time::Duration::days(90));
+    verified_org(&e, "acme", made, ends).await;
+    let (status, _, body) = get(&e.app, "/v1/identities/acme").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let identity = &body["identity"];
+    assert_eq!(identity["proofing"], "verified");
+    assert_eq!(
+        identity["proof"],
+        serde_json::json!({
+            "basis": "domain",
+            "basis_ref": "example.org",
+            "verified_at": rfc3339(made),
+            "expires_at": rfc3339(ends),
+        })
+    );
+    let fp = body["keys"][0]["fingerprint"]
+        .as_str()
+        .expect("a key")
+        .to_owned();
+    let (_, _, key) = get(&e.app, &format!("/v1/keys/{fp}")).await;
+    assert_eq!(key["identity"]["proof"], identity["proof"]);
+
+    // A person's answer has no proof field at all.
+    register(&e, "alice", new_key(Alg::P256, now())).await;
+    let (_, _, alice) = get(&e.app, "/v1/identities/alice").await;
+    assert_eq!(alice["identity"]["proofing"], "self-asserted");
+    assert!(alice["identity"].get("proof").is_none(), "{alice}");
+}
+
+/// FTR-030 R-5: past the proof's end the answer is `self-asserted` without the proof, before
+/// any lapse is committed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_shows_self_asserted_after_expiry() {
+    let e = env().await;
+    let ends = now() + time::Duration::days(90);
+    verified_org(&e, "acme", now(), ends).await;
+    let (answer, _) = e.ix.identity(&uid("acme")).await.expect("identity");
+    let answer = answer.expect("indexed");
+    let before = sigillr_api::answer::IdentityLookup::from_answer(
+        &answer,
+        ends - time::Duration::seconds(1),
+        60,
+        TEST_ORIGIN,
+    );
+    assert_eq!(
+        before.identity.proofing,
+        sigillr_api::answer::Proofing::Verified
+    );
+    assert!(before.identity.proof.is_some());
+    let after = sigillr_api::answer::IdentityLookup::from_answer(&answer, ends, 60, TEST_ORIGIN);
+    assert_eq!(
+        after.identity.proofing,
+        sigillr_api::answer::Proofing::SelfAsserted
+    );
+    assert_eq!(after.identity.proof, None);
+
+    // Over HTTP: a record whose proof has already ended reads self-asserted.
+    let past = now() - time::Duration::days(100);
+    verified_org(&e, "oldco", past, past + time::Duration::days(90)).await;
+    let (_, _, body) = get(&e.app, "/v1/identities/oldco").await;
+    assert_eq!(body["identity"]["proofing"], "self-asserted", "{body}");
+    assert!(body["identity"].get("proof").is_none(), "{body}");
+}
+
+/// FTR-030 R-5: the gRPC identity answer carries the same proof as the REST one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn grpc_lookup_carries_the_proof() {
+    let e = env().await;
+    verified_org(&e, "acme", now(), now() + time::Duration::days(90)).await;
+    let mut client = LookupClient::new(e.app.clone());
+    let (_, _, rest) = get(&e.app, "/v1/identities/acme").await;
+    let grpc = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "acme".to_owned(),
+        })
+        .await
+        .expect("GetIdentity")
+        .into_inner();
+    let proof = grpc
+        .identity
+        .as_ref()
+        .and_then(|i| i.proof.as_ref())
+        .expect("the proof");
+    assert_eq!(
+        (proof.basis.as_str(), proof.basis_ref.as_str()),
+        ("domain", "example.org")
+    );
     assert_same_answer(rest, pb_identity_lookup(&grpc));
 }
 
