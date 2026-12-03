@@ -94,6 +94,49 @@ fn rfc3161_accuracy_widens_the_interval() {
     );
 }
 
+/// FTR-036 R-8, decided 2026-12-03: a genTime with a fraction of a second is accepted, kept
+/// at full precision, and compared at full precision against a membership span (UTC).
+#[test]
+fn rfc3161_gen_time_fraction_is_compared_at_full_precision() {
+    use sigillr_client::{MemberAtVerdict, MembershipSpans, member_at_spans};
+    let token = include_bytes!("fixtures/trusted-time/fraction.tsr");
+    let t = TrustedTime::from_rfc3161(token, SUBJECT, &anchors()).expect("a time");
+    assert_eq!(t.earliest(), t.latest());
+    let at = t.earliest();
+    assert_ne!(at.nanosecond(), 0, "the fixture's genTime has milliseconds");
+    let rfc = |x: time::OffsetDateTime| {
+        x.format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    };
+    let spans = |to: time::OffsetDateTime| -> MembershipSpans {
+        serde_json::from_value(serde_json::json!({
+            "org_user_id": "acme", "org_status": "active", "user_id": "alice", "current": null,
+            "spans": [{"from": "2026-01-01T00:00:00Z", "to": rfc(to), "how": "removed",
+                       "reason": "removed", "vouched_until": rfc(to)}],
+            "truncated": false, "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
+            "checked_at": "2026-12-01T00:00:00Z", "cache_max_age": 60,
+            "instance": "https://sigillr.provr.dev"
+        }))
+        .expect("spans")
+    };
+    let whole = at.replace_nanosecond(0).unwrap();
+    // Removed in the same second but before the fraction: not a member at the token's time.
+    assert!(matches!(
+        member_at_spans(&spans(whole), &t),
+        Ok(MemberAtVerdict::Ended { .. })
+    ));
+    // Removed exactly at the token's time: not a member (half-open at the end).
+    assert!(matches!(
+        member_at_spans(&spans(at), &t),
+        Ok(MemberAtVerdict::Ended { .. })
+    ));
+    // Removed a nanosecond later: a member.
+    assert!(matches!(
+        member_at_spans(&spans(at + time::Duration::nanoseconds(1)), &t),
+        Ok(MemberAtVerdict::Member { .. })
+    ));
+}
+
 /// FTR-036 R-8: with no TSA root configured, no RFC 3161 time is accepted.
 #[test]
 fn rfc3161_without_configured_tsa_is_refused() {

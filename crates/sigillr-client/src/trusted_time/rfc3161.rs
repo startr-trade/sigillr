@@ -12,7 +12,7 @@ use rustls_pki_types::{CertificateDer, UnixTime};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use time::{Duration, OffsetDateTime};
 use x509_cert::Certificate;
-use x509_tsp::{TimeStampResp, TstInfo};
+use x509_tsp::{Accuracy, MessageImprint, TimeStampResp};
 
 use super::{TimeAnchors, TimeError};
 
@@ -180,8 +180,94 @@ fn signing_cert_v2_matches(value: &Any, cert_der: &[u8]) -> bool {
         .is_some_and(|h| h.as_bytes() == hash.digest(cert_der).as_slice())
 }
 
+/// The parts of a TSTInfo the check reads. Read by hand rather than with `x509_tsp::TstInfo`,
+/// whose GeneralizedTime takes whole seconds only: a genTime with a fraction of a second is
+/// accepted and kept at full precision (decided 2026-12-03).
+struct Tst {
+    message_imprint: MessageImprint,
+    gen_time: OffsetDateTime,
+    accuracy: Option<Accuracy>,
+}
+
+/// `TSTInfo ::= SEQUENCE { version, policy, messageImprint, serialNumber, genTime, accuracy
+/// OPTIONAL, ... }`.
+fn tst_info(der: &[u8]) -> Result<Tst, TimeError> {
+    let bad = TimeError::Malformed("the TSTInfo does not parse");
+    let items = Vec::<Any>::from_der(der).map_err(|_| bad.clone())?;
+    if items.len() < 5
+        || items[0].tag() != der::Tag::Integer
+        || items[1].tag() != der::Tag::ObjectIdentifier
+        || items[3].tag() != der::Tag::Integer
+        || items[4].tag() != der::Tag::GeneralizedTime
+    {
+        return Err(bad);
+    }
+    let message_imprint = items[2]
+        .decode_as::<MessageImprint>()
+        .map_err(|_| bad.clone())?;
+    let gen_time = generalized_time(items[4].value())?;
+    let accuracy = match items.get(5) {
+        Some(a) if a.tag() == der::Tag::Sequence => {
+            Some(a.decode_as::<Accuracy>().map_err(|_| bad.clone())?)
+        }
+        _ => None,
+    };
+    Ok(Tst {
+        message_imprint,
+        gen_time,
+        accuracy,
+    })
+}
+
+/// A DER GeneralizedTime as RFC 3161 allows it: `YYYYMMDDHHMMSS[.f*]Z`, the fraction (when
+/// present) one or more digits with no trailing zero, at most nine.
+pub(crate) fn generalized_time(v: &[u8]) -> Result<OffsetDateTime, TimeError> {
+    let bad = TimeError::Malformed("the genTime is not a DER GeneralizedTime");
+    let s = std::str::from_utf8(v).map_err(|_| bad.clone())?;
+    let body = s.strip_suffix('Z').ok_or(bad.clone())?;
+    let (whole, frac) = match body.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (body, None),
+    };
+    if whole.len() != 14 || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad);
+    }
+    let n = |r: std::ops::Range<usize>| whole[r].parse::<u32>().map_err(|_| bad.clone());
+    let month = time::Month::try_from(u8::try_from(n(4..6)?).map_err(|_| bad.clone())?)
+        .map_err(|_| bad.clone())?;
+    let date = time::Date::from_calendar_date(
+        i32::try_from(n(0..4)?).map_err(|_| bad.clone())?,
+        month,
+        u8::try_from(n(6..8)?).map_err(|_| bad.clone())?,
+    )
+    .map_err(|_| bad.clone())?;
+    let nanos = match frac {
+        None => 0,
+        Some(f) => {
+            if f.is_empty()
+                || f.len() > 9
+                || f.ends_with('0')
+                || !f.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(TimeError::Malformed(
+                    "the genTime's fraction of a second is malformed",
+                ));
+            }
+            format!("{f:0<9}").parse::<u32>().map_err(|_| bad.clone())?
+        }
+    };
+    let t = time::Time::from_hms_nano(
+        u8::try_from(n(8..10)?).map_err(|_| bad.clone())?,
+        u8::try_from(n(10..12)?).map_err(|_| bad.clone())?,
+        u8::try_from(n(12..14)?).map_err(|_| bad.clone())?,
+        nanos,
+    )
+    .map_err(|_| bad.clone())?;
+    Ok(time::PrimitiveDateTime::new(date, t).assume_utc())
+}
+
 /// The accuracy as a duration.
-fn accuracy(tst: &TstInfo) -> Duration {
+fn accuracy(tst: &Tst) -> Duration {
     tst.accuracy.as_ref().map_or(Duration::ZERO, |a| {
         Duration::seconds(i64::try_from(a.seconds.unwrap_or(0)).unwrap_or(i64::MAX / 2))
             + Duration::milliseconds(i64::from(a.millis.unwrap_or(0).max(0)))
@@ -223,8 +309,7 @@ pub(crate) fn verify(
     let tst_der = econtent
         .decode_as::<OctetString>()
         .map_err(|_| TimeError::Malformed("the TSTInfo is not an octet string"))?;
-    let tst = TstInfo::from_der(tst_der.as_bytes())
-        .map_err(|_| TimeError::Malformed("the TSTInfo does not parse"))?;
+    let tst = tst_info(tst_der.as_bytes())?;
 
     // The imprint is the subject's digest.
     let imprint_hash = Hash::of_oid(&tst.message_imprint.hash_algorithm.oid)?;
@@ -243,7 +328,10 @@ pub(crate) fn verify(
         .map_err(|_| TimeError::Malformed("the signer certificate does not encode"))?;
 
     // The signer chains to a configured root at genTime, for time-stamping alone.
-    let generated = tst.gen_time.to_unix_duration();
+    let generated = std::time::Duration::from_nanos(
+        u64::try_from((tst.gen_time - OffsetDateTime::UNIX_EPOCH).whole_nanoseconds())
+            .map_err(|_| TimeError::Malformed("the genTime is before 1970"))?,
+    );
     if !time_stamping_only(&cert) {
         return Err(TimeError::NotTimestamping);
     }
@@ -310,11 +398,48 @@ pub(crate) fn verify(
         return Err(TimeError::BadSignature);
     }
 
-    let at = OffsetDateTime::UNIX_EPOCH + generated;
+    let at = tst.gen_time;
     let acc = accuracy(&tst);
     Ok(Verified {
         earliest: at - acc,
         latest: at + acc,
         tsa: cert.tbs_certificate.subject.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Decided 2026-12-03: a genTime with a fraction of a second is accepted at full precision;
+    /// a malformed fraction is refused.
+    #[test]
+    fn gen_time_fraction_is_kept_and_malformed_fraction_refused() {
+        let t = generalized_time(b"20261203101500.123Z").expect("a fraction");
+        assert_eq!(t.unix_timestamp(), 1_796_292_900);
+        assert_eq!(t.nanosecond(), 123_000_000);
+        let t = generalized_time(b"20261203101500.000000001Z").expect("nanoseconds");
+        assert_eq!(t.nanosecond(), 1);
+        assert_eq!(
+            generalized_time(b"20261203101500Z")
+                .expect("whole")
+                .nanosecond(),
+            0
+        );
+        for bad in [
+            &b"20261203101500.Z"[..],
+            b"20261203101500.120Z",
+            b"20261203101500,5Z",
+            b"20261203101500.1aZ",
+            b"20261203101500.1234567891Z",
+            b"20261203101500.5",
+            b"20261303101500Z",
+        ] {
+            assert!(
+                generalized_time(bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
 }

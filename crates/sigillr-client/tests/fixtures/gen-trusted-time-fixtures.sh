@@ -5,6 +5,7 @@
 #   trusted-time/tsa-root.pem           the test TSA root (the verifier's configured anchor)
 #   trusted-time/good.tsr               a granted TimeStampResp over subject.bin (SHA-256)
 #   trusted-time/accuracy.tsr           the same with accuracy 1 s 500 ms
+#   trusted-time/fraction.tsr           the same with a genTime holding milliseconds
 #   trusted-time/wrong-imprint.tsr      a token over other bytes
 #   trusted-time/tampered.tsr           good.tsr with the last signature byte flipped
 #   trusted-time/unknown-root.tsr       a token from a TSA under another root
@@ -80,8 +81,15 @@ stamp() { # conf data out
 conf good tsa ""
 conf acc tsa "accuracy = secs:1, millisecs:500"
 conf other othertsa ""
+conf frac tsa "clock_precision_digits = 3"
 stamp good "$out/subject.bin" "$out/good.tsr"
 stamp acc "$out/subject.bin" "$out/accuracy.tsr"
+# A genTime whose milliseconds are not all zero (DER then writes no fraction).
+for _ in 1 2 3 4 5; do
+    stamp frac "$out/subject.bin" "$out/fraction.tsr"
+    openssl ts -reply -in "$out/fraction.tsr" -text | grep -q '^Time stamp: .*:[0-9][0-9]\.[0-9]' && break
+    sleep 0.01
+done
 stamp good "$tmp/other.bin" "$out/wrong-imprint.tsr"
 stamp other "$out/subject.bin" "$out/unknown-root.tsr"
 python3 - "$out/good.tsr" "$out/tampered.tsr" <<'EOF'
