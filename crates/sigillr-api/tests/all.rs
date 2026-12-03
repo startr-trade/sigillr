@@ -5,6 +5,10 @@
 //! `cargo test -p sigillr-api --test all <file>::`. A new test file goes under `tests/all/`, with
 //! its module lines here and a `[[test]]` entry.
 
+// Each file declares its own helper modules, as it must to build alone, so the same helper
+// file is a module more than once in this program.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "all/client_contract.rs"]
 mod client_contract;
 
