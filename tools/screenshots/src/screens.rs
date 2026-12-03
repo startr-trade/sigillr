@@ -166,6 +166,12 @@ pub enum Action {
         field: &'static str,
         value: &'static str,
     },
+    /// Fill the element with id `field` and press the submit button of a form that has no
+    /// acknowledgement box, then wait for the page to change (a preview, not a refusal).
+    Paste {
+        field: &'static str,
+        value: &'static str,
+    },
     /// Click the element and wait for the page to change.
     Click(&'static str),
     /// A screen shown once: the page is reached by the two-factor flow, taken once for both
@@ -512,7 +518,7 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             "/o/shots-big-org/former/{year}/{month}",
             None,
             1280,
-            "Former members of shots-big-org in 2026-03",
+            "Former members of shots-big-org in {year}-{month}",
         )),
         public(load(
             "organisation-timeline-1280.png",
@@ -566,8 +572,8 @@ pub fn screens(forms: bool) -> Vec<Screen> {
         // capture pass pastes the seed's ids into the form's paste box (`ids`).
         v.push(Screen {
             forms: true,
-            action: Action::Submit {
-                field: "ids",
+            action: Action::Paste {
+                field: "batch-ids",
                 value: BATCH_IDS,
             },
             ..load(
@@ -792,7 +798,7 @@ fn flow(file: &'static str, page: &'static str, step: Step, title: &'static str)
 
 /// The title a screen expects, with the user id filled in.
 pub fn expected_title(s: &Screen, user_id: &str) -> String {
-    s.title.replace("{user_id}", user_id)
+    route_now(&s.title.replace("{user_id}", user_id))
 }
 
 /// The page's text and title must hold no email address (except the refusal's fixed input) and the
@@ -1064,6 +1070,12 @@ mod tests {
     }
 
     #[test]
+    fn titles_take_the_run_month() {
+        let t = route_at("in {year}-{month}", 1_772_582_400);
+        assert_eq!(t, "in 2026-03");
+    }
+
+    #[test]
     fn month_routes_take_the_run_month() {
         // 2026-03-04T00:00:00Z and 2024-12-31T23:59:59Z
         assert_eq!(
@@ -1080,15 +1092,15 @@ mod tests {
             for text in [s.file, s.page, s.route, s.title] {
                 assert!(!text.contains('@'), "{}: {text}", s.file);
             }
+            if let Action::Paste { value, .. } = s.action {
+                // FTR-034: only demonstration identities of the run's own registry
+                assert_eq!(s.file, "organisation-batch-preview-1280.png");
+                assert_eq!(value, BATCH_IDS);
+                assert!(value.lines().all(|l| l.starts_with("shots-")), "{value}");
+            }
             if let Action::Submit { value, .. } = s.action {
-                if s.file == "organisation-batch-preview-1280.png" {
-                    // FTR-034: only demonstration identities of the run's own registry
-                    assert_eq!(value, BATCH_IDS);
-                    assert!(value.lines().all(|l| l.starts_with("shots-")), "{value}");
-                } else {
-                    assert_eq!(value, REFUSED_USER_ID);
-                    assert_eq!(s.file, "sign-up-refused-1280.png");
-                }
+                assert_eq!(value, REFUSED_USER_ID);
+                assert_eq!(s.file, "sign-up-refused-1280.png");
             }
         }
         // The only identity a page can show is the quickstart's, passed in as the user id.

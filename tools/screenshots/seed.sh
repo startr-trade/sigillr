@@ -128,7 +128,7 @@ seed_lifecycle() {
   out="$(api multi DELETE /v1/me/orgs/shots-solo-org/membership "$(ack_json)")"
   ok "shots-multi leaving shots-solo-org" 200 "$out"
   fp="$(api soloorg GET /v1/me/keys | head -n -1 | jq -r '.keys[0].fingerprint')"
-  out="$(api soloorg POST "/v1/me/keys/$fp/revoke" "$(ack_json)")"
+  out="$(api soloorg POST "/v1/me/keys/$fp/revoke" "$(ack_json ',"reason":"user","confirm_last_key":true')")"
   ok "revoking shots-solo-org's own login key" 200 "$out"
   # shots-big-org: its admin, and shots-multi removed from it.
   org_signup bigorg
