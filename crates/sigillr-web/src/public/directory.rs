@@ -450,7 +450,11 @@ fn selection_view(selection: &[String], f: &FacetAnswer, suppressed: bool) -> Se
         .map(|t| Chip {
             label: tag_label(t),
             remove_href: selection_href(
-                &selection.iter().filter(|x| *x != t).cloned().collect::<Vec<_>>(),
+                &selection
+                    .iter()
+                    .filter(|x| *x != t)
+                    .cloned()
+                    .collect::<Vec<_>>(),
             ),
         })
         .collect();
@@ -467,7 +471,9 @@ fn selection_view(selection: &[String], f: &FacetAnswer, suppressed: bool) -> Se
             }
         })
         .collect();
-    let (first, rest) = selection.split_first().map_or(("", &[][..]), |(a, b)| (a.as_str(), b));
+    let (first, rest) = selection
+        .split_first()
+        .map_or(("", &[][..]), |(a, b)| (a.as_str(), b));
     Selection {
         chips,
         facets,
@@ -477,9 +483,13 @@ fn selection_view(selection: &[String], f: &FacetAnswer, suppressed: bool) -> Se
         too_broad: f.too_broad,
         too_few: TOO_FEW,
         too_broad_text: TOO_BROAD,
-        facets_json: format!("/v1/directory/tags/{}/facets?{}", enc(first), also_query(rest))
-            .trim_end_matches(['?', '&'])
-            .to_owned(),
+        facets_json: format!(
+            "/v1/directory/tags/{}/facets?{}",
+            enc(first),
+            also_query(rest)
+        )
+        .trim_end_matches(['?', '&'])
+        .to_owned(),
     }
 }
 
@@ -507,13 +517,9 @@ pub(crate) async fn tag(
     let mut selected = vec![folded.clone()];
     selected.extend(also.iter().cloned());
     let base = format!("{}?{}", tag_href(&folded), also_query(&also));
-    let json = format!(
-        "/v1/directory/tags/{}?{}",
-        enc(&folded),
-        also_query(&also)
-    )
-    .trim_end_matches(['?', '&'])
-    .to_owned();
+    let json = format!("/v1/directory/tags/{}?{}", enc(&folded), also_query(&also))
+        .trim_end_matches(['?', '&'])
+        .to_owned();
     let commit = p.registry_commit.clone();
     let mut list = IdentityListPage::of(Nav::of(&s), title.clone(), None, &p, &base, json);
     match facets(&s.api, &tag, &also).await {
@@ -548,7 +554,11 @@ pub(crate) async fn map(State(s): State<PublicState>) -> Response {
         .collect();
     let legend = (1..=5u8)
         .filter_map(|step| {
-            let of: Vec<u64> = shaded.iter().filter(|c| c.step == step).map(|c| c.count).collect();
+            let of: Vec<u64> = shaded
+                .iter()
+                .filter(|c| c.step == step)
+                .map(|c| c.count)
+                .collect();
             let (lo, hi) = (of.iter().min()?, of.iter().max()?);
             Some(LegendRow {
                 swatch: swatch_class(step),
@@ -644,12 +654,18 @@ mod tests {
             registry_commit: "0123456789abcdef".to_owned(),
         };
         let html = DirectoryPage::of(nav(), &t).render().unwrap();
-        assert!(html.contains(r#"href="/tags/c%23">c# (3)</a>"#), "{html}");
+        // The flat list of badges is gone: an interest is a link sized by its step, its count in
+        // the title and in the table; a country under 10 is left out.
         assert!(
-            html.contains(r#"href="/tags/geo%3Ain">geo:in (1)</a>"#),
+            html.contains(r#"href="/tags/c%23" title="3 identities">c#</a>"#),
             "{html}"
         );
+        assert!(!html.contains("geo%3Ain"), "{html}");
+        assert!(html.contains("<h3 class=\"ui-h3\" id=\"cloud-1\">Interests</h3>"));
+        assert!(html.contains("All tags with counts"));
         assert!(html.contains(r#"action="/search""#));
+        assert!(html.contains(r#"action="/go""#));
+        assert!(html.contains(r#"href="/directory/map""#));
         assert!(html.contains("from their start"));
         assert!(html.contains("0123456789ab"));
         assert!(!html.contains("data-report-link"));
@@ -733,5 +749,123 @@ mod tests {
         .unwrap();
         assert!(html.contains("each word at least 2 characters"), "{html}");
         assert!(html.contains(r#"class="ui-alert-danger mt-4" role="alert""#));
+    }
+
+    fn count(tag: &str, count: u64) -> TagCount {
+        TagCount {
+            tag: tag.to_owned(),
+            count,
+        }
+    }
+
+    /// FTR-035 R-1: the smallest count is step 1 and the largest step 5, on a log scale; equal
+    /// counts are step 3.
+    #[test]
+    fn size_step_spans_five_steps_on_a_log_scale() {
+        assert_eq!(size_step(3, 3, 300), 1);
+        assert_eq!(size_step(300, 3, 300), 5);
+        // Each quarter of the log range is one step: 3, 3 * 100^(1/4), 3 * 100^(1/2), ...
+        assert_eq!(size_step(9, 3, 300), 2);
+        assert_eq!(size_step(30, 3, 300), 3);
+        assert_eq!(size_step(95, 3, 300), 4);
+        assert_eq!(size_step(299, 3, 300), 4);
+        assert_eq!(size_step(5, 5, 5), 3);
+        // Out-of-range input is clamped.
+        assert_eq!(size_step(1, 3, 300), 1);
+        assert_eq!(size_step(9000, 3, 300), 5);
+    }
+
+    /// FTR-035 R-1: interests, languages and countries are separate groups in that order, an
+    /// empty group is dropped, a group is alphabetical by shown name, and 20, 15 and 15 are shown
+    /// at most.
+    #[test]
+    fn tag_cloud_groups_interests_languages_countries() {
+        let tags = vec![
+            count("geo:de", 40),
+            count("rust", 30),
+            count("lang:de", 12),
+            count("chess", 5),
+            count("geo:fr", 11),
+            count("go", 3),
+        ];
+        let g = cloud_groups(&tags);
+        let titles: Vec<&str> = g.iter().map(|g| g.title).collect();
+        assert_eq!(titles, ["Interests", "Languages", "Countries"]);
+        let names =
+            |i: usize| -> Vec<&str> { g[i].items.iter().map(|x| x.label.as_str()).collect() };
+        assert_eq!(names(0), ["chess", "go", "rust"]);
+        assert_eq!(names(1), ["German"]);
+        assert_eq!(names(2), ["France", "Germany"]);
+        assert_eq!(
+            g[0].items.iter().map(|x| x.step).collect::<Vec<_>>(),
+            [2, 1, 5]
+        );
+        assert_eq!(
+            g[1].items[0].step, 3,
+            "one tag in a group is the middle step"
+        );
+        assert_eq!(g[0].items[2].href, "/tags/rust");
+        assert_eq!(g[2].items[0].href, "/tags/geo%3Afr");
+        // A kind with nothing above its threshold shows no group.
+        let only = cloud_groups(&[count("rust", 4)]);
+        assert_eq!(only.len(), 1);
+        // The most used 20 interests, 15 languages and 15 countries are kept.
+        let many: Vec<TagCount> = (0..30)
+            .flat_map(|i| {
+                [
+                    count(&format!("t{i:02}"), 100 + i),
+                    count(&format!("lang:l{i:02}"), 100 + i),
+                    count(&format!("geo:g{i:02}"), 100 + i),
+                ]
+            })
+            .collect();
+        let g = cloud_groups(&many);
+        assert_eq!(
+            g.iter().map(|g| g.items.len()).collect::<Vec<_>>(),
+            [20, 15, 15]
+        );
+        // The least used were cut: t00 to t09 are gone.
+        assert!(g[0].items.iter().all(|x| x.label.as_str() >= "t10"));
+    }
+
+    /// FTR-035 R-5: a tag under its threshold (3 for an interest, 10 for a language or country)
+    /// is not in the cloud.
+    #[test]
+    fn tag_cloud_leaves_out_tags_below_the_threshold() {
+        let g = cloud_groups(&[
+            count("rare", 2),
+            count("rust", 3),
+            count("geo:de", 9),
+            count("lang:de", 9),
+            count("geo:fr", 10),
+        ]);
+        let all: Vec<&str> = g
+            .iter()
+            .flat_map(|g| g.items.iter().map(|x| x.label.as_str()))
+            .collect();
+        assert_eq!(all, ["rust", "France"]);
+    }
+
+    /// FTR-035 R-1: `geo:de` reads "Germany", `lang:de` "German", an unknown code stays raw.
+    #[test]
+    fn tag_labels_name_languages_and_countries() {
+        assert_eq!(tag_label("geo:de"), "Germany");
+        assert_eq!(tag_label("lang:de"), "German");
+        assert_eq!(tag_label("geo:zz"), "geo:zz");
+        assert_eq!(tag_label("lang:xx"), "lang:xx");
+        assert_eq!(tag_label("rust"), "rust");
+    }
+
+    /// FTR-035 R-2: the jump box input is trimmed and lower-cased; what cannot be a user_id is
+    /// refused.
+    #[test]
+    fn jump_trims_and_lower_cases_the_input() {
+        let id = |s: &str| jump_target(s).map(|u| u.as_str().to_owned());
+        assert_eq!(id(" Alice.B ").as_deref(), Some("alice.b"));
+        assert_eq!(id("a_b-c9").as_deref(), Some("a_b-c9"));
+        assert_eq!(id(&"a".repeat(32)).as_deref(), Some(&*"a".repeat(32)));
+        for bad in ["", "   ", &"a".repeat(33), "a/b", ".hidden", "a b", "é"] {
+            assert_eq!(id(bad), None, "{bad:?}");
+        }
     }
 }

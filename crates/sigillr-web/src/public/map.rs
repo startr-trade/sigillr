@@ -162,7 +162,11 @@ mod tests {
             ("fill-seal/60", 1),
             ("fill-seal/80", 1),
         ] {
-            assert_eq!(svg.matches(&format!("class=\"{class} ")).count(), n, "{class}");
+            assert_eq!(
+                svg.matches(&format!("class=\"{class} ")).count(),
+                n,
+                "{class}"
+            );
         }
         assert_eq!(svg.matches("class=\"fill-seal stroke-line").count(), 1);
         // Everything else keeps the neutral outline; there is no script and no style attribute.
@@ -173,7 +177,9 @@ mod tests {
         );
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
         assert!(svg.contains("role=\"img\"") && svg.contains("<title id=\"map-title\">"));
-        for banned in ["<script", "style=", " onclick", " onload", " onerror", " onmouse"] {
+        for banned in [
+            "<script", "style=", " onclick", " onload", " onerror", " onmouse",
+        ] {
             assert!(!svg.contains(banned), "{banned}");
         }
     }
