@@ -1081,6 +1081,33 @@ fn config_reads_org_settings() {
     }
 }
 
+/// FTR-032 R-3: the most members of an organisation may not exceed the record cap.
+#[test]
+fn org_max_members_above_the_cap_is_refused() {
+    let mut vars = required();
+    vars.insert("SIGILLR_ORG_MAX_MEMBERS".into(), "2001".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("SIGILLR_ORG_MAX_MEMBERS"), "{text}");
+    assert!(text.contains("2000"), "{text}");
+    vars.insert("SIGILLR_ORG_MAX_MEMBERS".into(), "2000".into());
+    Config::from_map(&vars).expect("a value at the cap starts");
+    Config::from_map(&required()).expect("the default starts");
+}
+
+/// FTR-032 R-3: the most keys of an identity may not exceed the record cap.
+#[test]
+fn max_keys_above_the_cap_is_refused() {
+    let mut vars = required();
+    vars.insert("SIGILLR_MAX_KEYS_PER_IDENTITY".into(), "101".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("SIGILLR_MAX_KEYS_PER_IDENTITY"), "{text}");
+    assert!(text.contains("100"), "{text}");
+    vars.insert("SIGILLR_MAX_KEYS_PER_IDENTITY".into(), "100".into());
+    Config::from_map(&vars).expect("a value at the cap starts");
+}
+
 /// FEAT-047 R-1: the directory's page sizes default to 50 and 100, are read, and refuse 0.
 #[test]
 fn directory_settings_defaults() {
