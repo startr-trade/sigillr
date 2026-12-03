@@ -1021,6 +1021,127 @@
         }
       }
     },
+    "/v1/orgs/{org}/former-members": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "List an organisation's former members.",
+        "description": "The memberships of an active organisation that ended, newest end first, a page at a time:\neach with the member's user_id, when it began, when it ended and how (`left`, `removed` by\nan admin, or `ended` when the member's own identity ended). No other field is held.",
+        "operationId": "list_former_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of former members",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormerMembersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/orgs/{org}/members": {
       "get": {
         "tags": [
@@ -1466,6 +1587,65 @@
               "$ref": "#/components/schemas/Entry"
             },
             "description": "The identities, by user_id."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page (pass it as `after`); null on the last page."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
+      "FormerMember": {
+        "type": "object",
+        "description": "A former member of an organisation (FTR-034): only the user_id, the span's dates and how it\nended, every one already public in the registry history.",
+        "required": [
+          "user_id",
+          "from",
+          "to",
+          "how"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership began."
+          },
+          "how": {
+            "type": "string",
+            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The member's user_id."
+          }
+        }
+      },
+      "FormerMembersPage": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/former-members` (FTR-034).",
+        "required": [
+          "former_members",
+          "next",
+          "registry_commit"
+        ],
+        "properties": {
+          "former_members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormerMember"
+            },
+            "description": "The former members, newest end first."
           },
           "next": {
             "type": [
