@@ -61,7 +61,6 @@ dir = $tmp
 serial = $tmp/$1.serial
 crypto_device = builtin
 signer_cert = $tmp/$2.pem
-certs = $tmp/$2.pem
 signer_key = $tmp/$2.key
 signer_digest = sha256
 default_policy = 1.2.3.4.1
