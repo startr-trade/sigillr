@@ -68,7 +68,7 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 ### Directory
 
-`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`.
+`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`. A new identity is verifiable at once by key or user_id, but it is listed and counted here only after a probation period (7 days by default) from its publication.
 
 ### Problems and headers
 

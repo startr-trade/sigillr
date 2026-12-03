@@ -1005,6 +1005,33 @@ fn limit_spec_parses() {
     );
 }
 
+/// FTR-033: the /48 sign-up limit defaults to 50 an hour and reads `<max>/<seconds>`.
+#[test]
+fn wide_signup_limit_defaults_to_fifty_an_hour() {
+    use sigillr_api::ratelimit::Class;
+    let at = |c: &Config| {
+        c.limits
+            .limits
+            .get(&Class::SignupWide)
+            .map(|l| (l.max, l.window.as_secs()))
+    };
+    let c = Config::from_map(&required()).expect("defaults");
+    assert_eq!(at(&c), Some((50, 3600)));
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP_WIDE".into(), "7/60".into());
+    let c = Config::from_map(&vars).expect("valid");
+    assert_eq!(at(&c), Some((7, 60)));
+}
+
+/// FTR-033: an unreadable /48 sign-up limit refuses to start and names the variable.
+#[test]
+fn wide_signup_limit_refused_when_unreadable() {
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP_WIDE".into(), "many".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    assert!(e.to_string().contains("SIGILLR_LIMIT_SIGNUP_WIDE"), "{e}");
+}
+
 /// FTR-002: `SIGILLR_MODE` is `service` (the default) or `mirror`; `--mirror` picks the mirror;
 /// any other value refuses to start (exit 78).
 #[test]
@@ -1081,6 +1108,59 @@ fn config_reads_org_settings() {
     }
 }
 
+/// FTR-032 R-3: the most members of an organisation may not exceed the record cap.
+#[test]
+fn org_max_members_above_the_cap_is_refused() {
+    let mut vars = required();
+    vars.insert("SIGILLR_ORG_MAX_MEMBERS".into(), "2001".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("SIGILLR_ORG_MAX_MEMBERS"), "{text}");
+    assert!(text.contains("2000"), "{text}");
+    vars.insert("SIGILLR_ORG_MAX_MEMBERS".into(), "2000".into());
+    Config::from_map(&vars).expect("a value at the cap starts");
+    Config::from_map(&required()).expect("the default starts");
+}
+
+/// FTR-032 R-3: the most keys of an identity may not exceed the record cap.
+#[test]
+fn max_keys_above_the_cap_is_refused() {
+    let mut vars = required();
+    vars.insert("SIGILLR_MAX_KEYS_PER_IDENTITY".into(), "101".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("SIGILLR_MAX_KEYS_PER_IDENTITY"), "{text}");
+    assert!(text.contains("100"), "{text}");
+    vars.insert("SIGILLR_MAX_KEYS_PER_IDENTITY".into(), "100".into());
+    Config::from_map(&vars).expect("a value at the cap starts");
+}
+
+/// FTR-031 R-3: the directory probation defaults to 7 days, is read, and `0s` turns it off.
+#[test]
+fn probation_defaults_to_seven_days() {
+    let probation = |vars: &BTreeMap<String, String>| {
+        Config::from_map(vars).expect("valid").directory.probation
+    };
+    assert_eq!(
+        probation(&required()),
+        std::time::Duration::from_secs(7 * 86_400)
+    );
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "36h".into());
+    assert_eq!(probation(&vars), std::time::Duration::from_secs(36 * 3600));
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "0s".into());
+    assert_eq!(probation(&vars), std::time::Duration::ZERO);
+}
+
+/// FTR-031 R-3: an unreadable probation refuses to start and names the variable.
+#[test]
+fn probation_refused_when_unreadable() {
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "soon".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    assert!(e.to_string().contains("SIGILLR_DIRECTORY_PROBATION"), "{e}");
+}
+
 /// FEAT-047 R-1: the directory's page sizes default to 50 and 100, are read, and refuse 0.
 #[test]
 fn directory_settings_defaults() {
@@ -1089,7 +1169,10 @@ fn directory_settings_defaults() {
     assert_eq!(c.directory.max_page_size, 100);
     assert_eq!(
         c.directory,
-        sigillr_api::directory::DirectoryConfig::default()
+        sigillr_api::directory::DirectoryConfig {
+            probation: std::time::Duration::from_secs(7 * 86_400),
+            ..sigillr_api::directory::DirectoryConfig::default()
+        }
     );
 
     let mut vars = required();

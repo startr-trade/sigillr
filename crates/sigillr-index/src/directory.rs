@@ -153,6 +153,12 @@ const ENTRY_COLS: &str = "i.user_id AS e_user_id, i.pseudonym AS e_pseudonym, i.
 /// The same columns, read back from the subquery `x`.
 const X_COLS: &str = "x.e_user_id, x.e_pseudonym, x.e_kind, x.e_tags, x.e_proofing";
 
+/// The SQL predicate over `identities i` that keeps the identities listed by the cutoff
+/// (FTR-031): parameter `$n` is unix seconds, or NULL for no cutoff.
+fn listed_clause(n: usize) -> String {
+    format!(" AND (${n}::bigint IS NULL OR i.created <= to_timestamp(${n}::bigint))")
+}
+
 fn clamp(limit: u32, max: u32) -> i64 {
     i64::from(limit.clamp(1, max))
 }
@@ -200,6 +206,7 @@ pub(crate) async fn by_tag(
     kind: Option<Kind>,
     after: Option<&UserId>,
     limit: u32,
+    listed_by: Option<i64>,
 ) -> Result<Page<Entry>, IndexError> {
     let tag = fold_tag(tag);
     let kind = kind_word(kind)?;
@@ -210,13 +217,14 @@ pub(crate) async fn by_tag(
            SELECT {ENTRY_COLS} FROM identity_tags t JOIN identities i ON i.user_id = t.user_id \
            WHERE t.tag = $1 AND i.status = 'active' \
              AND ($2::text IS NULL OR i.kind = $2::text) \
-             AND ($3::text IS NULL OR t.user_id > $3::text) \
+             AND ($3::text IS NULL OR t.user_id > $3::text){listed} \
            ORDER BY t.user_id LIMIT $4 \
-         ) x ON true ORDER BY x.e_user_id"
+         ) x ON true ORDER BY x.e_user_id",
+        listed = listed_clause(5)
     );
     let c = pool.get().await?;
     let rows = c
-        .query(sql.as_str(), &[&tag, &kind, &after, &limit])
+        .query(sql.as_str(), &[&tag, &kind, &after, &limit, &listed_by])
         .await?;
     page_from_rows(&rows, limit)
 }
@@ -257,6 +265,7 @@ pub(crate) async fn search(
     kind: Option<Kind>,
     after: Option<&UserId>,
     limit: u32,
+    listed_by: Option<i64>,
 ) -> Result<Page<Entry>, IndexError> {
     let terms = query_terms(query)?;
     let kind = kind_word(kind)?;
@@ -268,7 +277,7 @@ pub(crate) async fn search(
             format!(
                 " AND EXISTS (SELECT 1 FROM search_terms s WHERE s.user_id = i.user_id \
                  AND s.term LIKE ${} || '%' ESCAPE '\\')",
-                n + 4
+                n + 5
             )
         })
         .collect();
@@ -277,11 +286,13 @@ pub(crate) async fn search(
            SELECT {ENTRY_COLS} FROM identities i \
            WHERE i.status = 'active' \
              AND ($1::text IS NULL OR i.kind = $1::text) \
-             AND ($2::text IS NULL OR i.user_id > $2::text){exists} \
+             AND ($2::text IS NULL OR i.user_id > $2::text){listed}{exists} \
            ORDER BY i.user_id LIMIT $3 \
-         ) x ON true ORDER BY x.e_user_id"
+         ) x ON true ORDER BY x.e_user_id",
+        listed = listed_clause(4)
     );
-    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&kind, &after, &limit];
+    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+        vec![&kind, &after, &limit, &listed_by];
     for p in &patterns {
         params.push(p);
     }
@@ -295,17 +306,34 @@ pub(crate) async fn search(
 pub(crate) async fn top_tags(
     pool: &Pool,
     limit: u32,
+    listed_by: Option<i64>,
 ) -> Result<(Vec<(String, i64)>, CommitId), IndexError> {
     let limit = clamp(limit, MAX_TAGS_LIMIT);
     let c = pool.get().await?;
-    let rows = c
-        .query(
-            "SELECT mt.commit AS commit, x.tag, x.n FROM index_meta mt LEFT JOIN ( \
-               SELECT tag, n FROM tag_counts ORDER BY n DESC, tag LIMIT $1 \
-             ) x ON true ORDER BY x.n DESC, x.tag",
-            &[&limit],
-        )
-        .await?;
+    let rows = match listed_by {
+        // No cutoff: the precomputed counts are the same answer and cheaper.
+        None => {
+            c.query(
+                "SELECT mt.commit AS commit, x.tag, x.n FROM index_meta mt LEFT JOIN ( \
+                   SELECT tag, n FROM tag_counts ORDER BY n DESC, tag LIMIT $1 \
+                 ) x ON true ORDER BY x.n DESC, x.tag",
+                &[&limit],
+            )
+            .await?
+        }
+        Some(_) => {
+            let sql = format!(
+                "SELECT mt.commit AS commit, x.tag, x.n FROM index_meta mt LEFT JOIN ( \
+                   SELECT t.tag AS tag, count(*)::int AS n FROM identity_tags t \
+                   JOIN identities i ON i.user_id = t.user_id \
+                   WHERE i.status = 'active'{listed} \
+                   GROUP BY t.tag ORDER BY n DESC, t.tag LIMIT $1 \
+                 ) x ON true ORDER BY x.n DESC, x.tag",
+                listed = listed_clause(2)
+            );
+            c.query(sql.as_str(), &[&limit, &listed_by]).await?
+        }
+    };
     let first = rows.first().ok_or(IndexError::Empty)?;
     let commit = commit_id(first.try_get("commit")?)?;
     let mut out = Vec::new();
@@ -322,6 +350,14 @@ pub(crate) async fn top_tags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_clause_names_its_parameter() {
+        assert_eq!(
+            listed_clause(5),
+            " AND ($5::bigint IS NULL OR i.created <= to_timestamp($5::bigint))"
+        );
+    }
 
     #[test]
     fn escape_like_escapes_the_three_metacharacters() {

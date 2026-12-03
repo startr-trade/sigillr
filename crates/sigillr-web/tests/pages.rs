@@ -102,6 +102,7 @@ impl Site {
                 public: PUBLIC_ORIGIN.to_owned(),
                 cert: "https://cert.sigillr.test".to_owned(),
             },
+            directory_probation: std::time::Duration::ZERO,
         };
         Site {
             app: cert_host_routes(state),

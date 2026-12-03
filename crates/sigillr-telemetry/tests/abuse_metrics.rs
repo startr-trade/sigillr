@@ -84,6 +84,36 @@ fn abuse_metrics_have_no_client_label() {
     assert_eq!(seen.len(), 4, "{seen:?}");
 }
 
+/// FTR-033: a refusal of the outer sign-up class is counted under `signup_wide`, and the series
+/// exists at zero from the start.
+#[test]
+fn wide_refusal_is_counted_under_signup_wide() {
+    let exporter = InMemoryMetricExporter::default();
+    let reader = PeriodicReader::builder(exporter.clone())
+        .with_interval(Duration::from_secs(3600))
+        .build();
+    let provider = SdkMeterProvider::builder().with_reader(reader).build();
+    let m = Metrics::new(&provider.meter("sigillr"));
+    let wide = |provider: &SdkMeterProvider, exporter: &InMemoryMetricExporter| -> Option<u64> {
+        provider.force_flush().expect("flush");
+        let rm = exporter.get_finished_metrics().expect("metrics").pop()?;
+        rm.scope_metrics()
+            .flat_map(|s| s.metrics())
+            .filter(|metric| metric.name() == RATELIMIT_REFUSED)
+            .find_map(|metric| match metric.data() {
+                AggregatedMetrics::U64(MetricData::Sum(s)) => s.data_points().find_map(|p| {
+                    p.attributes()
+                        .any(|kv| kv.value.as_str() == "signup_wide")
+                        .then(|| p.value())
+                }),
+                _ => None,
+            })
+    };
+    assert_eq!(wide(&provider, &exporter), Some(0));
+    m.ratelimit_refused(RateClass::SignupWide);
+    assert_eq!(wide(&provider, &exporter), Some(1));
+}
+
 /// FTR-029 (R-2): the oldest-open-age gauge carries no label and nothing that identifies a report.
 #[test]
 fn oldest_open_age_gauge_has_no_label() {

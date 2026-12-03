@@ -322,6 +322,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         },
     )?;
     drop(fetcher);
+    block_in_place(|| warn_over_cap(opts, local, remote));
     tracing::info!(
         upstream = %opts.upstream, head = %remote, new_commits = n, objects, bytes,
         full_clone = local.is_none(), "registry copy synced"
@@ -335,6 +336,74 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         bytes,
         restore: followed,
     })
+}
+
+/// The caps a record directory is over (FTR-032): never refused on reading, only reported.
+fn over_cap(dir: &sigillr_store::IdentityDir) -> Vec<sigillr_model::caps::CapError> {
+    use sigillr_model::caps::{self, CapError};
+    let mut out = Vec::new();
+    out.extend(caps::check_identity(&dir.identity).err());
+    out.extend(dir.keys.iter().filter_map(|k| caps::check_key(k).err()));
+    let ops = caps::ops_cap(dir.identity.kind) + caps::OPS_CLOSING_RESERVE;
+    if dir.ops.len() > ops {
+        out.push(CapError {
+            field: "identity.ops",
+            cap: ops,
+            found: dir.ops.len(),
+        });
+    }
+    if dir.keys.len() > caps::KEYS_MAX {
+        out.push(CapError {
+            field: "identity.keys",
+            cap: caps::KEYS_MAX,
+            found: dir.keys.len(),
+        });
+    }
+    out
+}
+
+/// Logs one warning for each record directory that is over a cap and returns how many (FTR-032):
+/// a mirror follows what its upstream committed, so it reads such a record and says so, once
+/// per record per sync. The warning names the user_id, the first cap and the amount, never a
+/// value.
+fn warn_records<'a>(dirs: impl IntoIterator<Item = &'a sigillr_store::IdentityDir>) -> usize {
+    let mut warned = 0;
+    for dir in dirs {
+        if let Some(first) = over_cap(dir).first() {
+            tracing::warn!(
+                user_id = %dir.identity.user_id, field = first.field, cap = first.cap,
+                found = first.found, "the mirror read a record over its cap"
+            );
+            warned += 1;
+        }
+    }
+    warned
+}
+
+/// After a sync: the records the new head changed (all of them on a first clone), checked
+/// against the caps. A failure to read is not a sync failure.
+fn warn_over_cap(opts: &SyncOptions, local: Option<CommitId>, remote: CommitId) {
+    let Ok(copy) = LocalCopy::open_or_init(&opts.clone) else {
+        return;
+    };
+    let Ok(reader) = copy.reader(&opts.trusted) else {
+        return;
+    };
+    let Ok(snap) = reader.snapshot(remote) else {
+        return;
+    };
+    let ids = match local {
+        Some(from) => reader.changed_identities(from, remote),
+        None => snap.user_ids(),
+    };
+    let Ok(ids) = ids else {
+        return;
+    };
+    let dirs: Vec<_> = ids
+        .iter()
+        .filter_map(|id| snap.identity(id).ok().flatten())
+        .collect();
+    warn_records(&dirs);
 }
 
 /// Steps 3 to 6b: the commit walk, the chain check, the content walk, the origin check, and
@@ -541,6 +610,38 @@ mod tests {
 
     fn id(n: u8) -> ObjectId {
         ObjectId::from_bytes_or_panic(&[n; 20])
+    }
+
+    /// FTR-032: a record over a cap is read and warned about once; a record within the caps is not.
+    #[test]
+    fn mirror_warns_on_over_cap_record() {
+        use sigillr_model::{IdentityRecord, Kind, Pseudonym, UserId};
+        use sigillr_store::IdentityDir;
+        let now = time::OffsetDateTime::from_unix_timestamp(1_795_000_000).unwrap();
+        let dir = |name: &str, tags: usize, long_tag: bool| {
+            let mut r = IdentityRecord::new(
+                UserId::from_registry(name).unwrap(),
+                Kind::Person,
+                Pseudonym::from_registry("Quiet Heron").unwrap(),
+                (0..tags).map(|i| format!("tag{i}")).collect(),
+                now,
+            );
+            if long_tag {
+                r.tags
+                    .push("x".repeat(sigillr_model::caps::TAG_BYTES_MAX + 1));
+            }
+            IdentityDir {
+                identity: r,
+                keys: vec![],
+                ops: vec![],
+            }
+        };
+        let fine = dir("fine", 3, false);
+        // A record over a cap gives one warning, however many of its fields break one.
+        let over = dir("over", sigillr_model::caps::TAGS_MAX + 1, true);
+        assert_eq!(over_cap(&over).len(), 1);
+        assert_eq!(warn_records([&fine, &over, &fine]), 1);
+        assert_eq!(warn_records([&fine]), 0);
     }
 
     #[test]

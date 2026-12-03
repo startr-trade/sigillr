@@ -59,6 +59,8 @@ struct ProfilePage {
     notice: Option<NoticeView>,
     permanence_line: &'static str,
     recovery: Option<RecoveryNotice>,
+    /// When the identity is listed in the directory (FTR-031); `None` on a retired profile.
+    listed_line: Option<String>,
 }
 
 #[derive(Template)]
@@ -244,6 +246,7 @@ async fn show_form(st: &AppState, who: &LoggedIn, s: Shown) -> Response {
             notice,
             permanence_line: notice::line(),
             recovery: crate::pages::recover::notice(st, who),
+            listed_line: listed_line(st, who).await,
         },
     )
 }
@@ -257,6 +260,18 @@ fn common_error(e: &ProfileError) -> Response {
             refusal_response(&Refusal::Unavailable, false)
         }
     }
+}
+
+/// "Listed in the directory from <date>" while the identity is on probation, else "Listed in the
+/// directory." (FTR-031).
+async fn listed_line(st: &AppState, who: &LoggedIn) -> Option<String> {
+    let cur = profile::current(&st.account, &who.user_id).await.ok()?;
+    let from = sigillr_api::directory::listed_from(cur.created, st.directory_probation);
+    Some(if from > st.clock.now() {
+        format!("Listed in the directory from {}", day(from))
+    } else {
+        "Listed in the directory.".to_owned()
+    })
 }
 
 fn day(t: time::OffsetDateTime) -> String {
@@ -286,6 +301,7 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
                 notice: None,
                 permanence_line: notice::line(),
                 recovery: crate::pages::recover::notice(&st, &who),
+                listed_line: None,
             },
         );
     }

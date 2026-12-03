@@ -813,36 +813,45 @@ impl Index {
 
     /// One page of the active identities carrying `tag` (folded), of `kind` if given, ordered by
     /// user_id after `after`, at most `limit` (clamped to 1..=100), and the commit (FEAT-047).
+    /// `listed_by`: `None` lists every active identity; `Some(t)` leaves out an identity created
+    /// after `t` (FTR-031).
     pub async fn directory_by_tag(
         &self,
         tag: &str,
         kind: Option<Kind>,
         after: Option<&UserId>,
         limit: u32,
+        listed_by: Option<OffsetDateTime>,
     ) -> Result<Page<Entry>, IndexError> {
-        directory::by_tag(&self.pool(), tag, kind, after, limit).await
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::by_tag(&self.pool(), tag, kind, after, limit, listed_by).await
     }
 
     /// One page of the active identities whose pseudonym has, for each of the first 4 terms of
     /// `query`, a word starting with it; `QueryTooShort` for no term or a term under 2
-    /// characters (FEAT-047).
+    /// characters (FEAT-047). `listed_by` as for `directory_by_tag`.
     pub async fn directory_search(
         &self,
         query: &str,
         kind: Option<Kind>,
         after: Option<&UserId>,
         limit: u32,
+        listed_by: Option<OffsetDateTime>,
     ) -> Result<Page<Entry>, IndexError> {
-        directory::search(&self.pool(), query, kind, after, limit).await
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::search(&self.pool(), query, kind, after, limit, listed_by).await
     }
 
     /// The tags with the most active identities and their counts, at most `limit` (clamped to
-    /// 1..=200), and the commit (FEAT-047).
+    /// 1..=200), and the commit (FEAT-047). `listed_by`: `Some(t)` counts only identities created
+    /// at or before `t` (FTR-031).
     pub async fn directory_top_tags(
         &self,
         limit: u32,
+        listed_by: Option<OffsetDateTime>,
     ) -> Result<(Vec<(String, i64)>, CommitId), IndexError> {
-        directory::top_tags(&self.pool(), limit).await
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        directory::top_tags(&self.pool(), limit, listed_by).await
     }
 }
 

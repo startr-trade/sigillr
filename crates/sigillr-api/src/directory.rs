@@ -37,13 +37,16 @@ pub const TAGS_DEFAULT_LIMIT: u32 = 50;
 pub const TAGS_MAX_LIMIT: u32 = 200;
 
 /// The page sizes of the list routes (`SIGILLR_DIRECTORY_PAGE_SIZE`,
-/// `SIGILLR_DIRECTORY_MAX_PAGE_SIZE`).
+/// `SIGILLR_DIRECTORY_MAX_PAGE_SIZE`) and the probation period (`SIGILLR_DIRECTORY_PROBATION`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryConfig {
     /// Entries a page holds when `limit` is not given.
     pub page_size: u32,
     /// The most entries a page holds; a larger `limit` is clamped to it.
     pub max_page_size: u32,
+    /// How long a new identity stays out of listings and tag counts, counted from its
+    /// publication; zero: no probation (FTR-031).
+    pub probation: std::time::Duration,
 }
 
 impl Default for DirectoryConfig {
@@ -51,8 +54,33 @@ impl Default for DirectoryConfig {
         DirectoryConfig {
             page_size: 50,
             max_page_size: 100,
+            // Zero: tests and benches that build the struct by hand see every identity.
+            probation: std::time::Duration::ZERO,
         }
     }
+}
+
+/// The creation time at or before which an identity is listed: `now - probation`, or `None`
+/// (no cutoff) when `probation` is zero. Never earlier than the Unix epoch.
+pub(crate) fn cutoff_at(
+    now: OffsetDateTime,
+    probation: std::time::Duration,
+) -> Option<OffsetDateTime> {
+    if probation.is_zero() {
+        return None;
+    }
+    let secs = i64::try_from(probation.as_secs()).unwrap_or(i64::MAX);
+    let cutoff = now.unix_timestamp().saturating_sub(secs).max(0);
+    Some(OffsetDateTime::from_unix_timestamp(cutoff).unwrap_or(OffsetDateTime::UNIX_EPOCH))
+}
+
+/// When an identity created at `created` is listed in the directory: `created + probation`.
+pub fn listed_from(created: OffsetDateTime, probation: std::time::Duration) -> OffsetDateTime {
+    created.saturating_add(time::Duration::try_from(probation).unwrap_or(time::Duration::MAX))
+}
+
+fn cutoff(s: &ApiState) -> Option<OffsetDateTime> {
+    cutoff_at(OffsetDateTime::now_utc(), s.directory.probation)
 }
 
 /// A cursor this API did not give.
@@ -243,7 +271,7 @@ pub async fn tags(s: &ApiState, limit: Option<&str>) -> Result<(TagCounts, u32),
     let limit = limit_of(limit, TAGS_DEFAULT_LIMIT, TAGS_MAX_LIMIT)?;
     fresh(s).await?;
     let (tags, commit) = index
-        .directory_top_tags(limit)
+        .directory_top_tags(limit, cutoff(s))
         .await
         .map_err(|e| problem(&e))?;
     Ok((
@@ -279,7 +307,7 @@ pub async fn by_tag(
     let limit = limit_of(limit, s.directory.page_size, s.directory.max_page_size)?;
     fresh(s).await?;
     let p = index
-        .directory_by_tag(&tag, kind, after.as_ref(), limit)
+        .directory_by_tag(&tag, kind, after.as_ref(), limit, cutoff(s))
         .await
         .map_err(|e| problem(&e))?;
     Ok((page(&p), cache(s)))
@@ -308,7 +336,7 @@ pub async fn search(
     let limit = limit_of(limit, s.directory.page_size, s.directory.max_page_size)?;
     fresh(s).await?;
     let p = index
-        .directory_search(q, kind, after.as_ref(), limit)
+        .directory_search(q, kind, after.as_ref(), limit, cutoff(s))
         .await
         .map_err(|e| problem(&e))?;
     Ok((page(&p), cache(s)))
@@ -326,6 +354,8 @@ pub fn routes() -> OpenApiRouter<ApiState> {
 /// List the most used directory tags.
 ///
 /// The tags active identities carry, most used first, then by tag, with their counts.
+/// Identities published less than the probation period ago are neither listed nor counted;
+/// lookups still answer.
 #[utoipa::path(
     get,
     path = "/v1/directory/tags",
@@ -364,6 +394,8 @@ pub(crate) async fn list_tags(
 /// List the active identities carrying a tag.
 ///
 /// The active identities whose tags fold to `tag`, by user_id, a page at a time.
+/// Identities published less than the probation period ago are neither listed nor counted;
+/// lookups still answer.
 #[utoipa::path(
     get,
     path = "/v1/directory/tags/{tag}",
@@ -414,6 +446,8 @@ pub(crate) async fn list_by_tag(
 ///
 /// The active identities whose pseudonym has, for each of the first four words of `q`, a word
 /// that starts with it (accents and case ignored), by user_id, a page at a time.
+/// Identities published less than the probation period ago are neither listed nor counted;
+/// lookups still answer.
 #[utoipa::path(
     get,
     path = "/v1/directory/search",
@@ -459,6 +493,29 @@ pub(crate) async fn search_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probation_cutoff_is_now_minus_the_period() {
+        let now = OffsetDateTime::from_unix_timestamp(1_795_000_000).unwrap();
+        let seven_days = std::time::Duration::from_secs(7 * 86_400);
+        assert_eq!(
+            cutoff_at(now, seven_days),
+            Some(OffsetDateTime::from_unix_timestamp(1_795_000_000 - 604_800).unwrap())
+        );
+        // A period longer than the clock's age stops at the epoch, never before it.
+        assert_eq!(
+            cutoff_at(now, std::time::Duration::from_secs(u64::MAX / 2)),
+            Some(OffsetDateTime::UNIX_EPOCH)
+        );
+        assert_eq!(listed_from(now, seven_days), now + time::Duration::days(7));
+    }
+
+    #[test]
+    fn zero_probation_has_no_cutoff() {
+        let now = OffsetDateTime::from_unix_timestamp(1_795_000_000).unwrap();
+        assert_eq!(cutoff_at(now, std::time::Duration::ZERO), None);
+        assert_eq!(listed_from(now, std::time::Duration::ZERO), now);
+    }
 
     #[test]
     fn cursor_round_trips_and_refuses_garbage() {

@@ -6,8 +6,8 @@ mod support;
 use sigillr_model::{By, Clock as _, IdentityStatus, Kind, Mapping, OpKind, Pseudonym, UserId};
 use sigillr_store::Register;
 use sigillr_testkit::keys::{Alg, new_key};
-use support::TestServer;
 use support::public::PublicAnswer;
+use support::{Options, TestServer};
 
 // ---- helpers ----
 
@@ -99,7 +99,7 @@ async fn search_short_query_is_400() {
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn directory_route_errors() {
     let server = TestServer::start_with_env(
-        support::Options::default(),
+        Options::default(),
         &[("SIGILLR_LIMIT_DIRECTORY", "60/3600")],
     )
     .await;
@@ -529,4 +529,101 @@ async fn register_tags_follow_the_rules() {
         "nothing committed"
     );
     assert_eq!(stored_tags(&server, "tagged-two"), None);
+}
+
+// ---- FTR-031: probation ----
+
+/// Registers `user_id` as created at `created`, as a fixture. Probation counts against the
+/// wall clock (the API reads `now_utc`), not the test server's fixed clock.
+fn register_at(
+    server: &TestServer,
+    user_id: &str,
+    pseudonym: &str,
+    tags: &[&str],
+    created: time::OffsetDateTime,
+) -> sigillr_model::Fingerprint {
+    let key = new_key(Alg::P256, created);
+    let fp = key.fingerprint;
+    server
+        .service
+        .account
+        .registry
+        .register(
+            Register {
+                user_id: user(user_id),
+                kind: Kind::Person,
+                pseudonym: Some(Pseudonym::from_registry(pseudonym).expect("pseudonym")),
+                tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+                key,
+                notice_version: None,
+                binding_until: None,
+            },
+            created,
+        )
+        .expect("register");
+    fp
+}
+
+/// A server with probation `probation`, one identity eight days old (`prob-old`) and one just
+/// registered (`prob-new`), both tagged `rust`.
+async fn probation_server(probation: &str) -> (TestServer, sigillr_model::Fingerprint) {
+    let server = TestServer::start_with_env(
+        Options::default(),
+        &[("SIGILLR_DIRECTORY_PROBATION", probation)],
+    )
+    .await;
+    let now = time::OffsetDateTime::now_utc();
+    register_at(
+        &server,
+        "prob-old",
+        "Probe Old",
+        &["rust"],
+        now - time::Duration::days(8),
+    );
+    let fp = register_at(&server, "prob-new", "Probe New", &["rust"], now);
+    (server, fp)
+}
+
+/// R-1: a just-registered identity is absent from the tag page and the search page; one eight
+/// days old is listed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn probation_hides_new_identity_from_the_pages() {
+    let (server, _) = probation_server("1h").await;
+    for path in ["/tags/rust", "/search?q=probe"] {
+        let page = get(&server, path).await;
+        assert_eq!(page.status, 200, "{path}");
+        assert!(
+            page.body.contains(r#"href="/id/prob-old""#),
+            "{path}: {}",
+            page.body
+        );
+        assert!(!page.body.contains("prob-new"), "{path}: {}", page.body);
+    }
+}
+
+/// R-2: the identity under probation is still found by its key and by its user_id, active, and
+/// is in neither listing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn probation_identity_is_still_found_by_key_and_user_id() {
+    let (server, fp) = probation_server("1h").await;
+    let by_id = get(&server, "/v1/identities/prob-new").await;
+    assert_eq!(by_id.status, 200, "{}", by_id.body);
+    assert_eq!(by_id.json()["identity"]["status"], "active");
+    let by_key = get(&server, &format!("/v1/keys/{fp}")).await;
+    assert_eq!(by_key.status, 200, "{}", by_key.body);
+    let tag = get(&server, "/v1/directory/tags/rust").await;
+    assert_eq!(ids(&tag), vec!["prob-old"]);
+    let search = get(&server, "/v1/directory/search?q=probe").await;
+    assert_eq!(ids(&search), vec!["prob-old"]);
+}
+
+/// R-2: with probation `0s` the fresh identity is listed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn probation_off_lists_every_identity() {
+    let (server, _) = probation_server("0s").await;
+    let tag = get(&server, "/v1/directory/tags/rust").await;
+    assert_eq!(ids(&tag), vec!["prob-new", "prob-old"]);
 }

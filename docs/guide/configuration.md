@@ -144,6 +144,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | logout deliveries in flight | `SIGILLR_LOGOUT_MAX_IN_FLIGHT` | `8` | read |
 | logout deliveries to private addresses | `SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS` | `false` | read |
 | sign-ups per client | `SIGILLR_LIMIT_SIGNUP` | `5/3600` | read |
+| sign-ups per IPv6 /48 | `SIGILLR_LIMIT_SIGNUP_WIDE` | `50/3600` | read |
 | impersonation reports per client | `SIGILLR_LIMIT_REPORT` | `10/86400` | read |
 | appeals per client | `SIGILLR_LIMIT_APPEAL` | `3/86400` | read |
 | directory requests per client | `SIGILLR_LIMIT_DIRECTORY` | `120/60` | read |
@@ -160,6 +161,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
 | directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
 | longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
+| directory probation | `SIGILLR_DIRECTORY_PROBATION` | `7d` | read |
 | key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
 | confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
 | time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |
@@ -193,7 +195,10 @@ connection's address, grouped by the first `SIGILLR_LIMIT_V4_PREFIX` bits of an 
 `SIGILLR_LIMIT_V6_PREFIX` bits of an IPv6 one; no forwarded-for header is read. The counters are
 kept in memory, per replica, and never stored or logged. A client over a limit is answered `429`
 with `Retry-After` until its window ends. Past `SIGILLR_LIMIT_MAX_ENTRIES` live windows, a new
-client is refused for its window.
+client is refused for its window. `SIGILLR_LIMIT_SIGNUP_WIDE` is an outer sign-up limit beside the
+per-client one: it counts IPv6 clients by their first 48 bits, so one holder of a whole /48 cannot
+open a fresh window on each of its networks. It does not apply to IPv4 clients, or when
+`SIGILLR_LIMIT_V6_PREFIX` is 48 or less.
 
 Two-factor (TOTP and recovery codes) is available only when `SIGILLR_TRANSIT_ADDR` names an
 OpenBao or Vault Transit engine (`https://…`); `SIGILLR_TRANSIT_TOKEN_FILE` is then required. The
