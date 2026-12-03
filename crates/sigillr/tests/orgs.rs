@@ -1578,3 +1578,69 @@ async fn me_page_shows_the_removal_notice() {
     );
     assert!(me.body.contains("removed you on"), "{}", me.body);
 }
+
+/// FTR-034 R-1: `DELETE /v1/me/orgs/{org}/membership` publishes the leave and answers the
+/// commit; without the acknowledgement it is 422 and nothing is published.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn leave_json_route_publishes_and_answers_changed() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "lj-org", &[("s3", "lj-alice")]).await;
+    let res = server
+        .client(Some("s3"))
+        .send_json("DELETE", "/v1/me/orgs/lj-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    assert_eq!(res.json()["commit"], server.head().to_string());
+    assert!(!identity_yaml(&server, "lj-org").contains("lj-alice"));
+    let res = server
+        .client(Some("s3"))
+        .send_json("DELETE", "/v1/me/orgs/lj-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 404, "{}", res.body);
+    assert_eq!(res.error(), "not_a_member");
+    let res = server
+        .client(Some("s3"))
+        .send_json("DELETE", "/v1/me/orgs/nobody-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 404, "{}", res.body);
+    assert_eq!(res.error(), "not_an_organisation");
+}
+
+/// FTR-034 R-3: the three routes that can take the only admin away answer 409 `last_admin`
+/// with its text while the organisation has no valid key of its own.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn last_admin_refusal_is_409_last_admin() {
+    let server = TestServer::start().await;
+    org_with_members(
+        &server,
+        "la9-org",
+        &[("s3", "la9-alice"), ("s4", "la9-bob")],
+    )
+    .await;
+    make_admin(&server, "la9-org", "la9-alice").await;
+    revoke_keys(&server, "la9-org");
+    let head = server.head();
+    let mut demote = ack();
+    demote["admin"] = false.into();
+    for (method, path, body) in [
+        ("DELETE", "/v1/me/orgs/la9-org/members/la9-alice", ack()),
+        ("PUT", "/v1/me/orgs/la9-org/admins/la9-alice", demote),
+        ("DELETE", "/v1/me/orgs/la9-org/membership", ack()),
+    ] {
+        let res = server
+            .client(Some("s3"))
+            .send_json(method, path, body)
+            .await;
+        assert_eq!(res.status, 409, "{path}: {}", res.body);
+        assert_eq!(res.error(), "last_admin", "{path}");
+        assert!(
+            res.body
+                .contains("Give another member the admin role first"),
+            "{}",
+            res.body
+        );
+    }
+    assert_eq!(server.head(), head, "nothing published");
+}
