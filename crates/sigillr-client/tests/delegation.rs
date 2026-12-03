@@ -584,3 +584,254 @@ fn delegation_window_cap_configurable() {
         Err(DelegationError::Expired { .. })
     ));
 }
+
+// R-2
+
+/// An organisation's delegation: `signer` signs for `org`, and `member` signs `WORK` in `git`.
+fn org_delegation(org: &str, signer: &PrivateKey, member: &PrivateKey) -> (Envelope, String) {
+    let bytes = statement(org, signer, member, 500, 4100);
+    let sig = sign_statement(signer, &bytes);
+    (Envelope::new(bytes, sig), sign_work(member, "git", WORK))
+}
+
+/// Bob's key, an admin (or not) of acme.
+fn admin_answer(bob: &PrivateKey, admin: bool) -> Value {
+    key_answer(
+        &fp(bob),
+        "bob",
+        "person",
+        "active",
+        "active",
+        json!([membership("acme", admin)]),
+    )
+}
+
+/// Carol's key, listing `memberships`.
+fn member_answer(carol: &PrivateKey, memberships: Value) -> Value {
+    key_answer(
+        &fp(carol),
+        "carol",
+        "person",
+        "active",
+        "active",
+        memberships,
+    )
+}
+
+#[test]
+fn org_delegation_by_admin_to_member_accepted() {
+    let f = fixture();
+    let (bob, carol) = (ed25519(10), ed25519(11));
+    f.transport.push(ok(admin_answer(&bob, true)));
+    f.transport
+        .push(ok(identity_answer("acme", "organisation", "active")));
+    f.transport.push(ok(member_answer(
+        &carol,
+        json!([membership("acme", false)]),
+    )));
+    let (env, work_sig) = org_delegation("ACME", &bob, &carol);
+    let a = verify(&f, &env, &work_sig).unwrap();
+    assert_eq!(a.on_behalf, OnBehalf::OrganisationByAdmin);
+    assert_eq!(a.delegator, "acme");
+    assert_eq!(a.delegate_user_id.as_deref(), Some("carol"));
+    assert_eq!(a.delegate_fingerprint, fp(&carol));
+    assert_eq!(a.registry_commits.len(), 3);
+    assert_eq!(f.transport.calls(), 3);
+    let urls = f.transport.urls();
+    assert!(urls[0].contains(&fp(&bob)));
+    assert!(urls[1].contains("/v1/identities/"));
+    assert!(urls[2].contains(&fp(&carol)));
+}
+
+#[test]
+fn org_delegation_to_non_member_refused() {
+    let f = fixture();
+    let (bob, carol) = (ed25519(10), ed25519(11));
+    f.transport.push(ok(admin_answer(&bob, true)));
+    f.transport
+        .push(ok(identity_answer("acme", "organisation", "active")));
+    f.transport.push(ok(member_answer(
+        &carol,
+        json!([membership("other-org", false)]),
+    )));
+    let (env, work_sig) = org_delegation("acme", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegateNotMember)
+    );
+
+    // An unregistered delegate key.
+    let f = fixture();
+    let agent = ed25519(12);
+    f.transport.push(ok(admin_answer(&bob, true)));
+    f.transport
+        .push(ok(identity_answer("acme", "organisation", "active")));
+    f.transport.push(not_found("key_not_found"));
+    let (env, work_sig) = org_delegation("acme", &bob, &agent);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegateNotMember)
+    );
+}
+
+#[test]
+fn org_delegation_by_non_admin_refused() {
+    let f = fixture();
+    let (bob, carol) = (ed25519(10), ed25519(11));
+    f.transport.push(ok(admin_answer(&bob, false)));
+    let (env, work_sig) = org_delegation("acme", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::NotOnBehalfOf)
+    );
+    assert_eq!(f.transport.calls(), 1);
+
+    // A person naming another person.
+    let f = fixture();
+    f.transport.push(ok(key_answer(
+        &fp(&bob),
+        "bob",
+        "person",
+        "active",
+        "active",
+        json!([]),
+    )));
+    let (env, work_sig) = org_delegation("alice", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::NotOnBehalfOf)
+    );
+}
+
+// R-2, supporting
+
+#[test]
+fn org_delegation_by_org_key_to_member_accepted() {
+    let f = fixture();
+    let (acme, carol) = (ed25519(20), ed25519(11));
+    f.transport.push(ok(key_answer(
+        &fp(&acme),
+        "acme",
+        "organisation",
+        "active",
+        "active",
+        json!([]),
+    )));
+    f.transport.push(ok(member_answer(
+        &carol,
+        json!([membership("acme", false)]),
+    )));
+    let (env, work_sig) = org_delegation("acme", &acme, &carol);
+    let a = verify(&f, &env, &work_sig).unwrap();
+    assert_eq!(a.on_behalf, OnBehalf::Organisation);
+    assert_eq!(a.delegator, "acme");
+    assert_eq!(a.delegate_user_id.as_deref(), Some("carol"));
+    assert_eq!(f.transport.calls(), 2);
+}
+
+#[test]
+fn org_delegation_by_org_key_to_agent_refused() {
+    let f = fixture();
+    let (acme, agent) = (ed25519(20), ed25519(12));
+    f.transport.push(ok(key_answer(
+        &fp(&acme),
+        "acme",
+        "organisation",
+        "active",
+        "active",
+        json!([]),
+    )));
+    f.transport.push(not_found("key_not_found"));
+    let (env, work_sig) = org_delegation("acme", &acme, &agent);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegateNotMember)
+    );
+    assert_eq!(f.transport.calls(), 2);
+}
+
+#[test]
+fn org_delegation_org_not_active_refused() {
+    let f = fixture();
+    let (bob, carol) = (ed25519(10), ed25519(11));
+    f.transport.push(ok(admin_answer(&bob, true)));
+    f.transport
+        .push(ok(identity_answer("acme", "organisation", "disabled")));
+    let (env, work_sig) = org_delegation("acme", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegatorIdentityNotActive(
+            sigillr_client::IdentityStatus::Disabled
+        ))
+    );
+    assert_eq!(f.transport.calls(), 2);
+
+    // The organisation's own key, its identity disabled.
+    let f = fixture();
+    let acme = ed25519(20);
+    f.transport.push(ok(key_answer(
+        &fp(&acme),
+        "acme",
+        "organisation",
+        "active",
+        "disabled",
+        json!([]),
+    )));
+    let (env, work_sig) = org_delegation("acme", &acme, &carol);
+    assert!(matches!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegatorIdentityNotActive(_))
+    ));
+
+    // A member whose own key is revoked.
+    let f = fixture();
+    f.transport.push(ok(admin_answer(&bob, true)));
+    f.transport
+        .push(ok(identity_answer("acme", "organisation", "active")));
+    let mut member = member_answer(&carol, json!([membership("acme", false)]));
+    member["revoked"] = json!({"at": at(900), "by": "user", "reason": "user"});
+    f.transport.push(ok(member));
+    let (env, work_sig) = org_delegation("acme", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::DelegateKeyNotValid(KeyStatus::Revoked))
+    );
+}
+
+#[test]
+fn org_delegation_named_person_refused() {
+    let f = fixture();
+    let (bob, carol) = (ed25519(10), ed25519(11));
+    f.transport.push(ok(key_answer(
+        &fp(&bob),
+        "bob",
+        "person",
+        "active",
+        "active",
+        json!([membership("dave", true)]),
+    )));
+    f.transport
+        .push(ok(identity_answer("dave", "person", "active")));
+    let (env, work_sig) = org_delegation("dave", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::NotAnOrganisation)
+    );
+
+    // A user_id the registry does not hold.
+    let f = fixture();
+    f.transport.push(ok(key_answer(
+        &fp(&bob),
+        "bob",
+        "person",
+        "active",
+        "active",
+        json!([membership("dave", true)]),
+    )));
+    f.transport.push(not_found("identity_not_found"));
+    let (env, work_sig) = org_delegation("dave", &bob, &carol);
+    assert_eq!(
+        verify(&f, &env, &work_sig),
+        Err(DelegationError::NotAnOrganisation)
+    );
+}
