@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerates the trusted-time fixtures of tests/trusted_time.rs (FTR-036 T8, T9). Run by hand,
+# Regenerates the trusted-time fixtures of tests/all/trusted_time.rs (FTR-036 T8, T9). Run by hand,
 # never by cargo; the outputs are committed. Every key here is a test key and is thrown away.
 #   trusted-time/subject.bin            the subject bytes the tokens are over
 #   trusted-time/tsa-root.pem           the test TSA root (the verifier's configured anchor)

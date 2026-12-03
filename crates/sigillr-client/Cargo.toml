@@ -89,3 +89,51 @@ required-features = ["delegation"]
 name = "trusted_time"
 harness = false
 required-features = ["trusted-time", "testing"]
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-client --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "cache"
+path = "tests/all/cache.rs"
+test = false
+
+[[test]]
+name = "conformance"
+path = "tests/all/conformance.rs"
+test = false
+
+[[test]]
+name = "delegation"
+path = "tests/all/delegation.rs"
+test = false
+
+[[test]]
+name = "membership"
+path = "tests/all/membership.rs"
+test = false
+
+[[test]]
+name = "mirror"
+path = "tests/all/mirror.rs"
+test = false
+
+[[test]]
+name = "online"
+path = "tests/all/online.rs"
+test = false
+
+[[test]]
+name = "pin"
+path = "tests/all/pin.rs"
+test = false
+
+[[test]]
+name = "trusted_time"
+path = "tests/all/trusted_time.rs"
+test = false
+
+[[test]]
+name = "wire"
+path = "tests/all/wire.rs"
+test = false

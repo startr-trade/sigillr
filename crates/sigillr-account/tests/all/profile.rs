@@ -7,8 +7,8 @@ use sigillr_account::profile::{
 };
 use sigillr_model::names;
 
-const PLACES: &str = include_str!("../data/places.txt");
-const GEOGRAPHY: &str = include_str!("../data/geography.txt");
+const PLACES: &str = include_str!("../../data/places.txt");
+const GEOGRAPHY: &str = include_str!("../../data/geography.txt");
 
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| (*x).to_owned()).collect()
@@ -41,7 +41,7 @@ fn places_list_is_sorted_folded_and_sourced() {
     for p in ["london", "bengaluru", "tokyo"] {
         assert!(lines.binary_search(&p).is_ok(), "{p} missing");
     }
-    let notice = include_str!("../data/PLACES-NOTICE.txt");
+    let notice = include_str!("../../data/PLACES-NOTICE.txt");
     assert!(notice.contains("GeoNames") && notice.contains("CC BY 4.0"));
 }
 

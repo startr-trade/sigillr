@@ -47,3 +47,61 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-private --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "ca_revocation"
+path = "tests/all/ca_revocation.rs"
+test = false
+
+[[test]]
+name = "domain_proofs"
+path = "tests/all/domain_proofs.rs"
+test = false
+
+[[test]]
+name = "hashing"
+path = "tests/all/hashing.rs"
+test = false
+
+[[test]]
+name = "moderation"
+path = "tests/all/moderation.rs"
+test = false
+
+[[test]]
+name = "oidc_flow"
+path = "tests/all/oidc_flow.rs"
+test = false
+
+[[test]]
+name = "org_invites"
+path = "tests/all/org_invites.rs"
+test = false
+
+[[test]]
+name = "passkeys"
+path = "tests/all/passkeys.rs"
+test = false
+
+[[test]]
+name = "private"
+path = "tests/all/private.rs"
+test = false
+
+[[test]]
+name = "provisional"
+path = "tests/all/provisional.rs"
+test = false
+
+[[test]]
+name = "refresh_lock_order"
+path = "tests/all/refresh_lock_order.rs"
+test = false
+
+[[test]]
+name = "second_factor"
+path = "tests/all/second_factor.rs"
+test = false

@@ -1,5 +1,5 @@
 //! FTR-036: trusted times from RFC 3161 tokens, Sigstore bundles and forge statements, verified
-//! against the verifier's own anchors. Fixtures: `tests/fixtures/gen-trusted-time-fixtures.sh`.
+//! against the verifier's own anchors. Fixtures: `tests/all/fixtures/gen-trusted-time-fixtures.sh`.
 #![cfg(feature = "trusted-time")]
 
 use sigillr_client::{TimeAnchors, TimeError, TimeSource, TrustedTime};

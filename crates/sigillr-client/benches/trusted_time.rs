@@ -3,7 +3,7 @@
 //! 3 ms; a forge statement's signature check (offline part, its key lookup a cache hit) at most
 //! 1 ms; `member_at_spans` over 1,000 spans at most 50 µs.
 //!
-//! The fixtures are those of `tests/trusted_time.rs`; the bundle's proof is the fixture's (a
+//! The fixtures are those of `tests/all/trusted_time.rs`; the bundle's proof is the fixture's (a
 //! 5-leaf tree), shorter than the budget's 40 hashes. Written in T13; measured once at the
 //! release's consolidation. Compile under `heavy`, run outside it:
 //! `nice -n 19 timeout 30m cargo bench -p sigillr-client --features trusted-time,testing --bench trusted_time`.
@@ -21,11 +21,11 @@ use ssh_key::private::Ed25519Keypair;
 use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey};
 
 const INSTANCE: &str = "https://sigillr.provr.dev";
-const SUBJECT: &[u8] = include_bytes!("../tests/fixtures/trusted-time/subject.bin");
-const ROOT: &[u8] = include_bytes!("../tests/fixtures/trusted-time/tsa-root.pem");
-const TOKEN: &[u8] = include_bytes!("../tests/fixtures/trusted-time/good.tsr");
-const BUNDLE: &[u8] = include_bytes!("../tests/fixtures/trusted-time/bundle-v1.json");
-const LOG: &[u8] = include_bytes!("../tests/fixtures/trusted-time/rekor-log.pem");
+const SUBJECT: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/subject.bin");
+const ROOT: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/tsa-root.pem");
+const TOKEN: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/good.tsr");
+const BUNDLE: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/bundle-v1.json");
+const LOG: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/rekor-log.pem");
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()

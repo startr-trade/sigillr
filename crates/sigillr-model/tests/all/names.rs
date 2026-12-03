@@ -6,9 +6,9 @@ use sigillr_model::names::{
     check_user_id_allowing, screen_text,
 };
 
-const MAIL_DOMAINS: &str = include_str!("../src/names/mail_domains.txt");
-const TLDS: &str = include_str!("../src/names/tlds.txt");
-const RESERVED: &str = include_str!("../src/names/reserved.txt");
+const MAIL_DOMAINS: &str = include_str!("../../src/names/mail_domains.txt");
+const TLDS: &str = include_str!("../../src/names/tlds.txt");
+const RESERVED: &str = include_str!("../../src/names/reserved.txt");
 
 fn user_id_reason(input: &str) -> Option<Reason> {
     check_user_id(input).err().map(|r| {

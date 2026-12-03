@@ -44,7 +44,7 @@
 //! mirror.push(Ok(HttpResponse::new(
 //!     200,
 //!     vec![],
-//!     include_bytes!("../tests/fixtures/mirror_key.json").to_vec(),
+//!     include_bytes!("../tests/all/fixtures/mirror_key.json").to_vec(),
 //! )));
 //! let client = Client::builder("https://sigillr.provr.dev")
 //!     .mirror("https://sigillr-mirror.example.org")

@@ -364,10 +364,10 @@ mod tests {
     use super::*;
 
     /// The pin of fixture A, as openssl gives it:
-    /// `openssl x509 -in tests/fixtures/pin_a.cert.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`
+    /// `openssl x509 -in tests/all/fixtures/pin_a.cert.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`
     const PIN_A: &str = "sha256//kQ0Dg2NlQ1BqgjWl/9HCtS99SPp2edqtyzC4nHPz1OM=";
 
-    const CERT_A: &[u8] = include_bytes!("../tests/fixtures/pin_a.cert.pem");
+    const CERT_A: &[u8] = include_bytes!("../tests/all/fixtures/pin_a.cert.pem");
 
     fn sha256() -> &'static dyn Hash {
         provider_sha256(&rustls_graviola::default_provider()).unwrap()

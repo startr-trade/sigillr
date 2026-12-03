@@ -2,7 +2,7 @@
 //! object for everyone else, 503 when the index cannot answer, 409 without a NIP-05 source.
 //!
 //! The tests read a real index and need PostgreSQL, as `make test-pg` does. The `Env`,
-//! `register` and `get` helpers follow `tests/lookup.rs`.
+//! `register` and `get` helpers follow `tests/all/lookup.rs`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

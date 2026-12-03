@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const INPUT: &str = include_str!("../tailwind/input.css");
-const APP_CSS: &str = include_str!("../assets/app.css");
+const INPUT: &str = include_str!("../../tailwind/input.css");
+const APP_CSS: &str = include_str!("../../assets/app.css");
 
 /// The backgrounds a text or control may sit on when its own element sets none.
 const PAGE_BGS: [&str; 3] = ["canvas", "surface", "sunken"];
@@ -678,9 +678,9 @@ fn app_css_stays_small() {
 // R-5, R-11, R-13
 // ---------------------------------------------------------------------------------------------
 
-const LAYOUT: &str = include_str!("../templates/layout.html");
-const THEME_JS: &str = include_str!("../assets/theme.js");
-const SWITCH: &str = include_str!("../templates/partials/theme_switch.html");
+const LAYOUT: &str = include_str!("../../templates/layout.html");
+const THEME_JS: &str = include_str!("../../assets/theme.js");
+const SWITCH: &str = include_str!("../../templates/partials/theme_switch.html");
 
 /// The heading levels of `html`, in order.
 fn heading_levels(html: &str) -> Vec<u8> {
@@ -767,8 +767,8 @@ fn pages_have_one_h1_skip_link_and_landmarks() {
     }
     problems.extend(layout_problems(LAYOUT));
     for nav in [
-        include_str!("../templates/partials/account_nav.html"),
-        include_str!("../templates/partials/public_nav.html"),
+        include_str!("../../templates/partials/account_nav.html"),
+        include_str!("../../templates/partials/public_nav.html"),
     ] {
         if !nav.contains(r#" aria-current="page""#) || !nav.contains("{% if current ==") {
             problems.push("a navigation does not mark the current page".into());
@@ -996,7 +996,7 @@ fn logo_has_no_plate_and_the_plate_token_stays_white() {
     }
     let problems = plate_problems(INPUT, LAYOUT);
     assert!(problems.is_empty(), "{problems:#?}");
-    let logo = include_bytes!("../assets/brand/sigillr-lockup-compact.svg");
+    let logo = include_bytes!("../../assets/brand/sigillr-lockup-compact.svg");
     let sha = sha2::Sha256::digest(logo);
     let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(hex, LOGO_SHA256, "the logo file changed");
@@ -1428,7 +1428,7 @@ fn form_fields_are_labelled_and_described() {
     assert!(fields > 30, "{fields}");
     assert!(found.is_empty(), "{found:#?}");
     // the check itself: the User ID label loses its `for`
-    let signup = include_str!("../templates/signup.html");
+    let signup = include_str!("../../templates/signup.html");
     let broken = signup.replacen(
         r#"<label for="user_id" class="ui-label">"#,
         r#"<label class="ui-label">"#,
@@ -1664,7 +1664,7 @@ fn activity_named(src: &str) -> Vec<&'static str> {
 /// grants, and names no activity record; the theme script sends nothing.
 #[test]
 fn dashboard_reads_no_activity() {
-    let dashboard = include_str!("../src/pages/dashboard.rs");
+    let dashboard = include_str!("../../src/pages/dashboard.rs");
     assert!(dashboard.contains("pub(crate) fn build("));
     let named = activity_named(dashboard);
     assert!(named.is_empty(), "{named:?}");
@@ -1736,7 +1736,7 @@ fn layout_logo_follows_theme() {
 /// page itself has no second logo image.
 #[test]
 fn home_page_shows_the_logo_once() {
-    let home = include_str!("../templates/public/home.html");
+    let home = include_str!("../../templates/public/home.html");
     assert!(!home.contains("lockup"), "the home page repeats the logo");
     assert!(!home.contains("logo-on-"), "the home page repeats the logo");
     assert!(!home.contains("<img"), "the home page repeats the logo");
@@ -1772,7 +1772,7 @@ fn account_header_keeps_the_theme_switch_on_its_line() {
         .unwrap();
     assert!(logo.contains("shrink-0"), "the logo may shrink");
     assert!(header.contains(r#"{% include "partials/theme_switch.html" %}"#));
-    let switch = include_str!("../templates/partials/theme_switch.html");
+    let switch = include_str!("../../templates/partials/theme_switch.html");
     assert!(switch.contains("ui-theme-switch"));
     let css = without_comments(INPUT);
     let switch_rule = css.split("@utility ui-theme-switch").nth(1).unwrap();

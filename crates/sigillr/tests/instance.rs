@@ -66,7 +66,7 @@ fn environment(dir: &std::path::Path) -> BTreeMap<String, String> {
     let key = dir.join("service_ed25519");
     sigillr_testkit::write_ed25519_key(&key);
     let next = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../sigillr-client/tests/fixtures/pin_b.cert.pem");
+        .join("../sigillr-client/tests/all/fixtures/pin_b.cert.pem");
     let csrf = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
     [
         (

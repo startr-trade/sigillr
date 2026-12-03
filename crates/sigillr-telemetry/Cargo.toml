@@ -34,3 +34,21 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-telemetry --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "abuse_metrics"
+path = "tests/all/abuse_metrics.rs"
+test = false
+
+[[test]]
+name = "domain_proof_metrics"
+path = "tests/all/domain_proof_metrics.rs"
+test = false
+
+[[test]]
+name = "metrics_exposed"
+path = "tests/all/metrics_exposed.rs"
+test = false

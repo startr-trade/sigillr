@@ -58,3 +58,51 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-web --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "a11y"
+path = "tests/all/a11y.rs"
+test = false
+
+[[test]]
+name = "abuse_pages"
+path = "tests/all/abuse_pages.rs"
+test = false
+
+[[test]]
+name = "directory_pages"
+path = "tests/all/directory_pages.rs"
+test = false
+
+[[test]]
+name = "domain_proof"
+path = "tests/all/domain_proof.rs"
+test = false
+
+[[test]]
+name = "icons"
+path = "tests/all/icons.rs"
+test = false
+
+[[test]]
+name = "identicon"
+path = "tests/all/identicon.rs"
+test = false
+
+[[test]]
+name = "org_find"
+path = "tests/all/org_find.rs"
+test = false
+
+[[test]]
+name = "pages"
+path = "tests/all/pages.rs"
+test = false
+
+[[test]]
+name = "public"
+path = "tests/all/public.rs"
+test = false

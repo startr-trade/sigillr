@@ -102,7 +102,7 @@ async fn passkey_tables_migrate_twice() {
     let db = TestDb::new();
     let s = store(&db).await;
     s.migrate().await.expect("migrate again");
-    let sql = include_str!("../migrations/0910_passkeys.sql");
+    let sql = include_str!("../../migrations/0910_passkeys.sql");
     let conn = raw(&db).await;
     conn.batch_execute(sql).await.expect("0910 runs twice");
     s.check_migrated().await.expect("still migrated");

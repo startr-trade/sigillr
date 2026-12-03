@@ -266,7 +266,7 @@ fn outside_tools_rule_covers_archtest_and_audit() {
     let code = test_code();
     for path in [
         "crates/sigillr-archtest/tests/image.rs",
-        "crates/sigillr-audit/tests/support/versitygw.rs",
+        "crates/sigillr-audit/tests/all/support/versitygw.rs",
     ] {
         assert!(code.iter().any(|(p, _)| p == path), "{path} is not checked");
     }

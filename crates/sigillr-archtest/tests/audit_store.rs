@@ -16,7 +16,7 @@ const FILES: [&str; 6] = [
 
 /// The digest the audit tests pin (`IMAGE` in the versitygw harness).
 fn harness_digest() -> String {
-    let h = read("crates/sigillr-audit/tests/support/versitygw.rs");
+    let h = read("crates/sigillr-audit/tests/all/support/versitygw.rs");
     let at = h
         .find("versity/versitygw@sha256:")
         .expect("IMAGE in the harness");

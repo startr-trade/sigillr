@@ -1,6 +1,6 @@
 //! Server key pinning (FTR-004 R-5), against a loopback TLS server in the test that presents
 //! fixture certificate A or B (both for `localhost`, issued by the fixture CA). The fixtures
-//! are made by `tests/fixtures/gen-pin-fixtures.sh`.
+//! are made by `tests/all/fixtures/gen-pin-fixtures.sh`.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -22,7 +22,7 @@ const KEY_A: &[u8] = include_bytes!("fixtures/pin_a.test-key.pem");
 const CERT_B: &[u8] = include_bytes!("fixtures/pin_b.cert.pem");
 const KEY_B: &[u8] = include_bytes!("fixtures/pin_b.test-key.pem");
 
-/// `openssl x509 -in tests/fixtures/pin_<n>.cert.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`
+/// `openssl x509 -in tests/all/fixtures/pin_<n>.cert.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`
 const PIN_A: &str = "sha256//kQ0Dg2NlQ1BqgjWl/9HCtS99SPp2edqtyzC4nHPz1OM=";
 const PIN_B: &str = "sha256//EuRJqysZkQ2eFqBiqvs4qZA1vhdR59e8yPJ50XByH/U=";
 

@@ -11,7 +11,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use sigillr_client::testing::{FakeClock, FakeTransport};
 use sigillr_client::{Client, HttpResponse};
 
-const KEY: &str = include_str!("../tests/fixtures/key.json");
+const KEY: &str = include_str!("../tests/all/fixtures/key.json");
 const INSTANCE: &str = "https://sigillr.provr.dev";
 
 fn fingerprint(i: usize) -> String {

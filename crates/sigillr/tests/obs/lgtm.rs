@@ -1,6 +1,6 @@
 //! The one-container Grafana stack (`grafana/otel-lgtm`: Grafana, Prometheus, Loki, Tempo and an
 //! OpenTelemetry collector) in docker, for the local mode of the observability check (FTR-007
-//! T5). Driven with the `docker` CLI, as `crates/sigillr-audit/tests/support/versitygw.rs` is,
+//! T5). Driven with the `docker` CLI, as `crates/sigillr-audit/tests/all/support/versitygw.rs` is,
 //! never with `testcontainers`. Bound to 127.0.0.1 only; the telemetry pipeline's config is never
 //! overridden (decision Q-3). Only Grafana's anonymous access is turned off, so the API needs a
 //! credential as a real Grafana does (coordinator, 2026-11-28).

@@ -420,7 +420,7 @@ pub(crate) mod tests {
         //  | openssl dgst -sha256 -binary | base64`
         let pem = std::fs::read(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../sigillr-client/tests/fixtures/pin_a.cert.pem"),
+                .join("../sigillr-client/tests/all/fixtures/pin_a.cert.pem"),
         )
         .expect("fixture");
         assert_eq!(

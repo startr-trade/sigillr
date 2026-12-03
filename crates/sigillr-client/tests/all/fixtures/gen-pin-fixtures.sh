@@ -1,10 +1,10 @@
 #!/bin/sh
-# Regenerates the server key pinning fixtures of tests/pin.rs (FTR-004 T10, R-5):
+# Regenerates the server key pinning fixtures of tests/all/pin.rs (FTR-004 T10, R-5):
 #   pin_ca.cert.pem                        a fixture CA the test adds as a trust root
 #   pin_a.cert.pem, pin_a.test-key.pem     server certificate A for localhost, and its key
 #   pin_b.cert.pem, pin_b.test-key.pem     server certificate B for localhost, and its key
 # Every key here is a test key. The CA key is thrown away once A and B are signed.
-# After regenerating, update PIN_A in src/pin.rs and tests/pin.rs with the command there.
+# After regenerating, update PIN_A in src/pin.rs and tests/all/pin.rs with the command there.
 set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)

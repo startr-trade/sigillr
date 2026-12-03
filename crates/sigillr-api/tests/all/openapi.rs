@@ -179,7 +179,7 @@ async fn docs_page_serves_vendored_renderer() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let sums = include_str!("../assets/SHA256SUMS");
+    let sums = include_str!("../../assets/SHA256SUMS");
     let listed = sums
         .lines()
         .find_map(|l| l.strip_suffix("  redoc.standalone.js"))

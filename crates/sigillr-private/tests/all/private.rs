@@ -202,7 +202,7 @@ async fn migrations_run_twice() {
     s.check_migrated().await.expect("migrated");
 
     // The SQL itself is idempotent too: rerunning 0001 by hand changes nothing.
-    let sql = include_str!("../migrations/0001_grants.sql");
+    let sql = include_str!("../../migrations/0001_grants.sql");
     db.client()
         .await
         .batch_execute(&format!(
@@ -795,7 +795,7 @@ async fn delete_user_leaves_nothing() {
 
 /// FEAT-036 R-3: every base table of `sigillr_private` is reached by `delete_user` (a `user_id`
 /// column, or a foreign key to a table that has one) or is listed, with its reason, in
-/// `tests/fixtures/tables_without_user.txt`. A new table fails until it is classified; a listed
+/// `tests/all/fixtures/tables_without_user.txt`. A new table fails until it is classified; a listed
 /// table must exist.
 #[tokio::test]
 #[ignore = "needs PostgreSQL: make test-pg"]

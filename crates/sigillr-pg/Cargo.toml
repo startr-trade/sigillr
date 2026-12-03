@@ -26,3 +26,16 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-pg --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "pool_status"
+path = "tests/all/pool_status.rs"
+test = false
+
+[[test]]
+name = "tls"
+path = "tests/all/tls.rs"
+test = false

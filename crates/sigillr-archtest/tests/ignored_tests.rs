@@ -548,7 +548,7 @@ mod archtest {
     fn ci_pulls_the_versitygw_image_the_harness_pins() {
         let root = repo_root();
         let harness =
-            fs::read_to_string(root.join("crates/sigillr-audit/tests/support/versitygw.rs"))
+            fs::read_to_string(root.join("crates/sigillr-audit/tests/all/support/versitygw.rs"))
                 .expect("the versitygw harness");
         let image = harness
             .split('"')
