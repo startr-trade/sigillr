@@ -42,6 +42,12 @@ pub const OPS_MAX_ORGANISATION: usize = 20_000;
 pub const OPS_CLOSING_RESERVE: usize = 200;
 /// A serialised op, in bytes.
 pub const OP_FILE_BYTES_MAX: usize = 4_096;
+/// A `member-remove-batch` op file may be this long (500 user_ids of 32 characters need about
+/// 18 KB; FTR-034).
+pub const OP_FILE_BYTES_MAX_BATCH: usize = 20_480;
+/// The op kinds that may use [`OP_FILE_BYTES_MAX_BATCH`]; every other kind keeps
+/// [`OP_FILE_BYTES_MAX`].
+pub const BATCH_OP_KINDS: [&str; 1] = ["member-remove-batch"];
 /// A serialised `identity.yaml`, in bytes.
 pub const IDENTITY_FILE_BYTES_MAX: usize = 262_144;
 /// A serialised key file, in bytes.
@@ -190,6 +196,16 @@ pub fn check_file(kind: FileKind, bytes: &[u8]) -> Result<(), CapError> {
     over(field, cap, bytes.len())
 }
 
+/// The whole-file cap of an op of `kind`: [`OP_FILE_BYTES_MAX_BATCH`] for the kinds in
+/// [`BATCH_OP_KINDS`], [`OP_FILE_BYTES_MAX`] for every other.
+pub fn check_op_file(kind: &str, bytes: &[u8]) -> Result<(), CapError> {
+    if BATCH_OP_KINDS.contains(&kind) {
+        over("op.file", OP_FILE_BYTES_MAX_BATCH, bytes.len())
+    } else {
+        check_file(FileKind::Op, bytes)
+    }
+}
+
 /// The most ops a ledger of `kind` holds before only closing ops are accepted.
 pub const fn ops_cap(kind: Kind) -> usize {
     match kind {
@@ -201,4 +217,49 @@ pub const fn ops_cap(kind: Kind) -> usize {
 /// Whether `op` is a closing op, accepted past the ops cap up to [`OPS_CLOSING_RESERVE`] more.
 pub fn is_closing(op: &OpKind) -> bool {
     CLOSING_OPS.contains(&op.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+    use crate::{By, Fingerprint, Mapping, OpRecord, OpSeq, UserId, Value, to_yaml};
+
+    /// FTR-034 R-11, R-13: 500 user_ids of the longest length serialise within the batch cap;
+    /// every other kind keeps the ordinary cap.
+    #[test]
+    fn batch_op_of_500_longest_ids_fits_the_batch_cap() {
+        let ids: Vec<String> = (0..500).map(|i| format!("{i:0>32}")).collect();
+        let mut detail = Mapping::new();
+        detail.insert(
+            "members",
+            Value::Seq(ids.iter().map(|s| Value::from(s.as_str())).collect()),
+        );
+        detail.insert("count", 500_u64);
+        detail.insert("acting", "a".repeat(32).as_str());
+        let op = OpRecord {
+            seq: OpSeq::new(19_999),
+            op: OpKind::new_static("member-remove-batch"),
+            at: datetime!(2026-12-03 10:00:00 UTC),
+            user_id: UserId::from_registry(&"o".repeat(32)).expect("user_id"),
+            by: By::User,
+            key: Some(Fingerprint::of_spki(b"admin")),
+            detail,
+            prev: Some([7; 32]),
+        };
+        let bytes = to_yaml(&op);
+        assert!(bytes.len() > OP_FILE_BYTES_MAX, "{} bytes", bytes.len());
+        assert!(
+            bytes.len() <= OP_FILE_BYTES_MAX_BATCH,
+            "{} bytes",
+            bytes.len()
+        );
+        assert!(check_op_file("member-remove-batch", &bytes).is_ok());
+        for other in ["member-remove", "member-add", "member-leave", "bind"] {
+            let e = check_op_file(other, &bytes).expect_err("ordinary cap");
+            assert_eq!(e.cap, OP_FILE_BYTES_MAX);
+        }
+        assert!(check_op_file("member-remove", &bytes[..OP_FILE_BYTES_MAX]).is_ok());
+    }
 }

@@ -265,7 +265,7 @@ impl<'a> Edit<'a> {
             prev: self.last_op_bytes.as_deref().map(sha256),
         };
         let bytes = to_yaml(&op);
-        caps::check_file(FileKind::Op, &bytes)?;
+        caps::check_op_file(kind.as_str(), &bytes)?;
         let sig = self
             .signer
             .op(&bytes)

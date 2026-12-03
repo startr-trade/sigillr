@@ -11,8 +11,8 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use sigillr_index::IndexError;
 use sigillr_model::{
-    Actor, AuditEvent, By, IdentityRecord, IdentityStatus, Kind, Mapping, OpKind, OpSeq, Subject,
-    UserId,
+    Actor, AuditEvent, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, KeyRecord, KeyUsage,
+    Kind, LifecyclePolicy, Mapping, OpKind, OpSeq, Subject, UserId, Value, from_yaml,
 };
 use sigillr_private::{Invite, IssueError, OrgCodeRow, PrivateError, TakeError};
 use sigillr_store::{Committed, Precondition, StoreError};
@@ -30,6 +30,16 @@ pub const MEMBER_ADD: OpKind = OpKind::new_static("member-add");
 pub const MEMBER_REMOVE: OpKind = OpKind::new_static("member-remove");
 /// The op that gives or takes a member's admin role.
 pub const MEMBER_ROLE: OpKind = OpKind::new_static("member-role");
+/// The op a member publishes to leave an organisation (FTR-034).
+pub const MEMBER_LEAVE: OpKind = OpKind::new_static("member-leave");
+/// The op that removes many members at once (FTR-034). Its `detail` is `{members, count,
+/// acting}`; a later item may add optional fields beside them, which readers ignore.
+pub const MEMBER_REMOVE_BATCH: OpKind = OpKind::new_static("member-remove-batch");
+
+/// The most members one batch removes.
+pub const BATCH_MAX: usize = 500;
+/// The longest batch file, in bytes (the web layer's body limit).
+pub const BATCH_FILE_BYTES_MAX: usize = 32_768;
 
 /// Audit: an invitation was stored.
 pub const ORG_INVITE_CREATED: &str = "org.invite_created";
@@ -37,6 +47,8 @@ pub const ORG_INVITE_CREATED: &str = "org.invite_created";
 pub const ORG_MEMBER_ADDED: &str = "org.member_added";
 /// Audit: a member was removed.
 pub const ORG_MEMBER_REMOVED: &str = "org.member_removed";
+/// Audit: a member left (FTR-034).
+pub const ORG_MEMBER_LEFT: &str = "org.member_left";
 /// Audit: a member's admin role changed.
 pub const ORG_MEMBER_ROLE: &str = "org.member_role";
 /// Audit: an invite code was issued (never the code).
@@ -137,6 +149,50 @@ pub enum OrgError {
     /// The index failed.
     #[error(transparent)]
     Index(IndexError),
+    /// The only admin may not go while the organisation has no valid login key of its own.
+    #[error("the organisation would have no admin")]
+    LastAdmin,
+    /// A batch file names no member.
+    #[error("the batch names no member")]
+    BatchEmpty,
+    /// A batch file names more members than one batch may remove.
+    #[error("the batch names more than {max} members")]
+    BatchTooLarge {
+        /// [`BATCH_MAX`].
+        max: usize,
+    },
+    /// Lines of a batch file that are not one user_id each, or repeat one.
+    #[error("the batch file has bad lines")]
+    BatchBadLines(Vec<BatchLineProblem>),
+    /// Ids of a batch that are unknown or not members now (at most [`BATCH_NAMED_MAX`] named).
+    #[error("the batch names identities that are not members")]
+    BatchNotMembers(Vec<UserId>),
+}
+
+/// The longest user_id a batch line may hold.
+const USER_ID_CHARS_MAX: usize = 32;
+
+/// The most ids [`OrgError::BatchNotMembers`] names.
+pub const BATCH_NAMED_MAX: usize = 50;
+
+/// What is wrong with one line of a batch file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchProblem {
+    /// Not one user_id (a second column, an upper-case letter, a bad character or too long).
+    BadId,
+    /// The id was on an earlier line.
+    Duplicate,
+}
+
+/// One bad line of a batch file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchLineProblem {
+    /// The line number, from 1.
+    pub line: usize,
+    /// The line as read (trimmed, at most 64 characters).
+    pub text: String,
+    /// What is wrong with it.
+    pub problem: BatchProblem,
 }
 
 /// Why an organisation's sign-up code was refused.
@@ -280,6 +336,142 @@ pub fn plan_remove(org: &IdentityRecord, member: &UserId) -> Result<IdentityReco
     out.members.retain(|m| m != member);
     out.admins.retain(|m| m != member);
     Ok(out)
+}
+
+/// `org` without `member` (member and admin role), for the member's own leave; `NotAMember`
+/// when not listed. The same edit as [`plan_remove`].
+pub fn plan_leave(org: &IdentityRecord, member: &UserId) -> Result<IdentityRecord, OrgError> {
+    plan_remove(org, member)
+}
+
+/// Whether one of `keys` is a login key valid at `now` (effective status Active).
+pub fn own_key_valid(
+    keys: &[KeyRecord],
+    now: OffsetDateTime,
+    policy: Option<&LifecyclePolicy>,
+) -> bool {
+    keys.iter().any(|k| {
+        k.usage == KeyUsage::Login && k.effective_status(now, policy) == EffectiveKeyStatus::Active
+    })
+}
+
+/// Refuses with `LastAdmin` when `member` is the organisation's only admin and the organisation
+/// has no valid login key of its own. A member who is not an admin, or one of several admins,
+/// always passes.
+pub fn last_admin_check(
+    org: &IdentityRecord,
+    member: &UserId,
+    own_key_valid: bool,
+) -> Result<(), OrgError> {
+    if !own_key_valid && org.admins.len() == 1 && org.admins[0] == *member {
+        return Err(OrgError::LastAdmin);
+    }
+    Ok(())
+}
+
+/// The user_ids of a batch CSV file: UTF-8 (a leading BOM is dropped), lines split on LF or
+/// CRLF, each trimmed (one pair of surrounding double quotes is removed), empty lines skipped,
+/// a first line equal to `user_id` (any case) taken as the header. Every other line must be one
+/// user_id in its stored form; a line with a comma, a second column or an upper-case letter is
+/// `BadId`, a repeat is `Duplicate`. More than [`BATCH_MAX`] ids is `BatchTooLarge`, none is
+/// `BatchEmpty`. Pure; every bad line is returned together.
+pub fn parse_batch_csv(bytes: &[u8]) -> Result<Vec<UserId>, OrgError> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = String::from_utf8_lossy(bytes);
+    let mut ids: Vec<UserId> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut problems = Vec::new();
+    let mut first = true;
+    for (n, raw) in text.split('\n').enumerate() {
+        let mut line = raw.trim();
+        if let Some(inner) = line.strip_prefix('"').and_then(|l| l.strip_suffix('"')) {
+            line = inner.trim();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let is_header = first && line.eq_ignore_ascii_case("user_id");
+        first = false;
+        if is_header {
+            continue;
+        }
+        let problem = |p| BatchLineProblem {
+            line: n + 1,
+            text: line.chars().take(64).collect(),
+            problem: p,
+        };
+        let id = (line.chars().count() <= USER_ID_CHARS_MAX)
+            .then(|| UserId::from_registry(line).ok())
+            .flatten();
+        match id {
+            None => problems.push(problem(BatchProblem::BadId)),
+            Some(id) if !seen.insert(id.clone()) => problems.push(problem(BatchProblem::Duplicate)),
+            Some(id) => ids.push(id),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(OrgError::BatchBadLines(problems));
+    }
+    if ids.len() > BATCH_MAX {
+        return Err(OrgError::BatchTooLarge { max: BATCH_MAX });
+    }
+    if ids.is_empty() {
+        return Err(OrgError::BatchEmpty);
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+/// `org` without every id of `members` (members and admin roles out); `BatchNotMembers`
+/// naming the ids (at most [`BATCH_NAMED_MAX`]) not in `org.members`. Pure.
+pub fn plan_remove_batch(
+    org: &IdentityRecord,
+    members: &[UserId],
+) -> Result<IdentityRecord, OrgError> {
+    if members.is_empty() {
+        return Err(OrgError::BatchEmpty);
+    }
+    if members.len() > BATCH_MAX {
+        return Err(OrgError::BatchTooLarge { max: BATCH_MAX });
+    }
+    let missing: Vec<UserId> = members
+        .iter()
+        .filter(|m| !org.members.contains(m))
+        .take(BATCH_NAMED_MAX)
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(OrgError::BatchNotMembers(missing));
+    }
+    let gone: std::collections::HashSet<&UserId> = members.iter().collect();
+    let mut out = org.clone();
+    out.members.retain(|m| !gone.contains(m));
+    out.admins.retain(|m| !gone.contains(m));
+    Ok(out)
+}
+
+/// `LastAdmin` when the organisation has no valid login key of its own and removing `members`
+/// takes away every admin whose own identity is active (`admin_active`: the admins still
+/// listed, read by the caller); else Ok. A batch that removes no such admin always passes. Pure.
+pub fn last_admin_check_batch(
+    org: &IdentityRecord,
+    members: &[UserId],
+    admin_active: &[UserId],
+    own_key_valid: bool,
+) -> Result<(), OrgError> {
+    if own_key_valid {
+        return Ok(());
+    }
+    let active: Vec<&UserId> = org
+        .admins
+        .iter()
+        .filter(|a| admin_active.contains(a))
+        .collect();
+    let removed = active.iter().filter(|a| members.contains(a)).count();
+    if removed > 0 && removed == active.len() {
+        return Err(OrgError::LastAdmin);
+    }
+    Ok(())
 }
 
 /// `org` with `member`'s admin role set to `admin`; `None` when it already is.
@@ -559,44 +751,146 @@ pub async fn decline(d: &AccountDeps, who: &LoggedIn, invite: Uuid) -> Result<()
     }
 }
 
-/// An admin's change to `org`: read at head, authorised, planned by `plan`, published with
-/// `kind` and `detail` (plus `acting` for an admin member), retried once on a concurrent change.
+/// The organisation at the registry head, with what the admin rules need.
+struct OrgAtHead {
+    rec: IdentityRecord,
+    ops_head: Option<OpSeq>,
+    /// What the plan of a change sees.
+    facts: HeadFacts,
+    commit: sigillr_model::CommitId,
+}
+
+/// What a change's plan sees beside the organisation's record, read at the same head.
+#[derive(Debug, Clone, Default)]
+pub struct HeadFacts {
+    /// Whether the organisation has a login key of its own valid now ([`own_key_valid`]).
+    pub own_key_valid: bool,
+    /// The admins whose own identity is still listed (active or disabling); read only for a
+    /// batch, empty otherwise.
+    pub admins_listed: Vec<UserId>,
+}
+
+/// The active organisation `org` at the registry head, its own-key flag and, when
+/// `with_admins`, which of its admins are still listed.
+async fn read_org_at_head(
+    d: &AccountDeps,
+    org: &UserId,
+    with_admins: bool,
+) -> Result<Option<OrgAtHead>, StoreError> {
+    let reader = d.reader.clone();
+    let org = org.clone();
+    let now = d.clock.now();
+    blocking(move || {
+        let head = reader.head()?;
+        let snap = reader.snapshot(head)?;
+        let Some(dir) = snap.identity(&org)? else {
+            return Ok(None);
+        };
+        if !is_active_org(&dir.identity) {
+            return Ok(None);
+        }
+        let policy = snap.lifecycle()?;
+        let own = own_key_valid(&dir.keys, now, policy.as_ref());
+        let mut admins_listed = Vec::new();
+        if with_admins {
+            for a in &dir.identity.admins {
+                let path = sigillr_store::layout::identity_file(a);
+                let Some(bytes) = snap.read(&path)? else {
+                    continue;
+                };
+                let listed = from_yaml::<IdentityRecord>(&bytes).is_ok_and(|r| {
+                    matches!(r.status, IdentityStatus::Active | IdentityStatus::Disabling)
+                });
+                if listed {
+                    admins_listed.push(a.clone());
+                }
+            }
+        }
+        Ok(Some(OrgAtHead {
+            ops_head: dir.ops.last().map(|o| o.seq),
+            rec: dir.identity,
+            facts: HeadFacts {
+                own_key_valid: own,
+                admins_listed,
+            },
+            commit: head,
+        }))
+    })
+    .await
+}
+
+/// Who makes a change to an organisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangeBy {
+    /// An admin member or the organisation's own login ([`authorise_admin`]).
+    Admin,
+    /// The logged-in member, about themselves (a leave).
+    SelfMember,
+}
+
+/// One change to an organisation's record: the op it publishes and who makes it.
+struct Change {
+    kind: OpKind,
+    detail: Mapping,
+    by: ChangeBy,
+    /// Read which admins are still listed ([`HeadFacts::admins_listed`]).
+    with_admins: bool,
+}
+
+/// A change to `org`: read at head, authorised, planned by `plan` (which sees the record and
+/// the [`HeadFacts`] of the same head), published with the change's kind and detail (plus
+/// `acting` for an admin member), retried once on a concurrent change, every check re-run.
 async fn admin_change<P>(
     d: &AccountDeps,
     who: &LoggedIn,
     org: &UserId,
     ack: &NoticeAck,
-    kind: OpKind,
-    mut detail: Mapping,
+    change: Change,
     plan: P,
 ) -> Result<Option<Committed>, OrgError>
 where
-    P: Fn(&IdentityRecord) -> Result<Option<IdentityRecord>, OrgError>,
+    P: Fn(&IdentityRecord, &HeadFacts) -> Result<Option<IdentityRecord>, OrgError>,
 {
+    let Change {
+        kind,
+        mut detail,
+        by,
+        with_admins,
+    } = change;
     let mut retried = false;
     loop {
-        let (mut recs, _) = read_at_head(d, vec![org.clone()])
+        let Some(at) = read_org_at_head(d, org, with_admins)
             .await
-            .map_err(OrgError::Store)?;
-        let Some((org_rec, ops_head)) = recs.pop().flatten().filter(|(o, _)| is_active_org(o))
+            .map_err(OrgError::Store)?
         else {
             return Err(OrgError::NotAnOrganisation);
         };
-        let acting = authorise_admin(who, &org_rec)?;
-        let Some(planned) = plan(&org_rec)? else {
-            return Ok(None);
-        };
-        let target = match acting {
-            Acting::OrgLogin => PublishTarget::Existing(org.clone()),
-            Acting::AdminMember => {
-                detail.insert("acting", who.user_id.as_str());
+        let target = match by {
+            ChangeBy::Admin => match authorise_admin(who, &at.rec)? {
+                Acting::OrgLogin => PublishTarget::Existing(org.clone()),
+                Acting::AdminMember => {
+                    detail.insert("acting", who.user_id.as_str());
+                    PublishTarget::OnBehalfOf {
+                        target: org.clone(),
+                        acting: who.user_id.clone(),
+                    }
+                }
+            },
+            ChangeBy::SelfMember => {
+                if who.user_id == at.rec.user_id || !at.rec.members.contains(&who.user_id) {
+                    return Err(OrgError::NotAMember);
+                }
                 PublishTarget::OnBehalfOf {
                     target: org.clone(),
                     acting: who.user_id.clone(),
                 }
             }
         };
+        let Some(planned) = plan(&at.rec, &at.facts)? else {
+            return Ok(None);
+        };
         let key = who.key_fingerprint;
+        let ops_head = at.ops_head;
         let (k, det) = (kind.clone(), detail.clone());
         let out = publish(d, target, Some(ack), move |edit| {
             edit.require(&Precondition::OpsHeadIs(ops_head))?;
@@ -616,7 +910,8 @@ where
     }
 }
 
-/// Removes `member` from `org` (and from its admins).
+/// Removes `member` from `org` (and from its admins). The only admin may not be removed while
+/// the organisation has no valid login key of its own ([`last_admin_check`]).
 pub async fn remove_member(
     d: &AccountDeps,
     who: &LoggedIn,
@@ -627,8 +922,16 @@ pub async fn remove_member(
     let mut detail = Mapping::new();
     detail.insert("member", member.as_str());
     let m = member.clone();
-    let c = admin_change(d, who, org, ack, MEMBER_REMOVE, detail, move |o| {
-        plan_remove(o, &m).map(Some)
+    let change = Change {
+        kind: MEMBER_REMOVE,
+        detail,
+        by: ChangeBy::Admin,
+        with_admins: false,
+    };
+    let c = admin_change(d, who, org, ack, change, move |o, f| {
+        let planned = plan_remove(o, &m)?;
+        last_admin_check(o, &m, f.own_key_valid)?;
+        Ok(Some(planned))
     })
     .await?
     .ok_or(OrgError::NotAMember)?;
@@ -642,6 +945,7 @@ pub async fn remove_member(
 }
 
 /// Gives (`admin`) or takes the admin role of `member` of `org`; `None` when nothing changes.
+/// Taking the role of the only admin follows [`last_admin_check`].
 pub async fn set_admin(
     d: &AccountDeps,
     who: &LoggedIn,
@@ -654,8 +958,18 @@ pub async fn set_admin(
     detail.insert("member", member.as_str());
     detail.insert("admin", admin);
     let m = member.clone();
-    let c = admin_change(d, who, org, ack, MEMBER_ROLE, detail, move |o| {
-        plan_set_admin(o, &m, admin)
+    let change = Change {
+        kind: MEMBER_ROLE,
+        detail,
+        by: ChangeBy::Admin,
+        with_admins: false,
+    };
+    let c = admin_change(d, who, org, ack, change, move |o, f| {
+        let planned = plan_set_admin(o, &m, admin)?;
+        if planned.is_some() && !admin {
+            last_admin_check(o, &m, f.own_key_valid)?;
+        }
+        Ok(planned)
     })
     .await?;
     if c.is_some() {
@@ -664,6 +978,137 @@ pub async fn set_admin(
             ORG_MEMBER_ROLE,
             &who.user_id,
             vec![Subject::User(org.clone()), Subject::User(member.clone())],
+        );
+    }
+    Ok(c)
+}
+
+/// The logged-in member leaves `org`: read at head, `who` must be listed (the organisation's
+/// own login cannot leave itself), [`last_admin_check`], then `member-leave` is published on
+/// behalf of `who` with `detail {member, left_with}`, signed with `who`'s key; one retry on a
+/// concurrent change; audited `org.member_left`.
+pub async fn leave(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    ack: &NoticeAck,
+) -> Result<Committed, OrgError> {
+    let mut detail = Mapping::new();
+    detail.insert("member", who.user_id.as_str());
+    detail.insert("left_with", who.key_fingerprint.to_string());
+    let m = who.user_id.clone();
+    let change = Change {
+        kind: MEMBER_LEAVE,
+        detail,
+        by: ChangeBy::SelfMember,
+        with_admins: false,
+    };
+    let c = admin_change(d, who, org, ack, change, move |o, f| {
+        let planned = plan_leave(o, &m)?;
+        last_admin_check(o, &m, f.own_key_valid)?;
+        Ok(Some(planned))
+    })
+    .await?
+    .ok_or(OrgError::NotAMember)?;
+    audit(
+        d,
+        ORG_MEMBER_LEFT,
+        &who.user_id,
+        vec![
+            Subject::User(org.clone()),
+            Subject::User(who.user_id.clone()),
+        ],
+    );
+    Ok(c)
+}
+
+/// A batch removal as it would be made now, read at the registry head; nothing is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchPreview {
+    /// The members to remove, sorted.
+    pub members: Vec<UserId>,
+    /// How many of them are admins.
+    pub admins_among: usize,
+    /// The commit read at.
+    pub commit: sigillr_model::CommitId,
+}
+
+/// The preview of a batch file for `org`: the same parse and checks as [`remove_members`],
+/// against a read at head (no lock, no write).
+pub async fn preview_batch(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    bytes: &[u8],
+) -> Result<BatchPreview, OrgError> {
+    let members = parse_batch_csv(bytes)?;
+    let Some(at) = read_org_at_head(d, org, true)
+        .await
+        .map_err(OrgError::Store)?
+    else {
+        return Err(OrgError::NotAnOrganisation);
+    };
+    authorise_admin(who, &at.rec)?;
+    plan_remove_batch(&at.rec, &members)?;
+    last_admin_check_batch(
+        &at.rec,
+        &members,
+        &at.facts.admins_listed,
+        at.facts.own_key_valid,
+    )?;
+    let admins_among = members.iter().filter(|m| at.rec.admins.contains(m)).count();
+    Ok(BatchPreview {
+        members,
+        admins_among,
+        commit: at.commit,
+    })
+}
+
+/// The admin removes `members` from `org` in one `member-remove-batch` op with detail
+/// `{members, count, acting}`; [`plan_remove_batch`] and [`last_admin_check_batch`] run on the
+/// read at head and again inside the retry. Audits `org.member_removed` once per member.
+pub async fn remove_members(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    members: &[UserId],
+    ack: &NoticeAck,
+) -> Result<Committed, OrgError> {
+    let mut sorted = members.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    if sorted.is_empty() {
+        return Err(OrgError::BatchEmpty);
+    }
+    if sorted.len() > BATCH_MAX {
+        return Err(OrgError::BatchTooLarge { max: BATCH_MAX });
+    }
+    let mut detail = Mapping::new();
+    detail.insert(
+        "members",
+        Value::Seq(sorted.iter().map(|m| Value::from(m.as_str())).collect()),
+    );
+    detail.insert("count", sorted.len() as u64);
+    let change = Change {
+        kind: MEMBER_REMOVE_BATCH,
+        detail,
+        by: ChangeBy::Admin,
+        with_admins: true,
+    };
+    let ms = sorted.clone();
+    let c = admin_change(d, who, org, ack, change, move |o, f| {
+        let planned = plan_remove_batch(o, &ms)?;
+        last_admin_check_batch(o, &ms, &f.admins_listed, f.own_key_valid)?;
+        Ok(Some(planned))
+    })
+    .await?
+    .ok_or(OrgError::BatchEmpty)?;
+    for m in &sorted {
+        audit(
+            d,
+            ORG_MEMBER_REMOVED,
+            &who.user_id,
+            vec![Subject::User(org.clone()), Subject::User(m.clone())],
         );
     }
     Ok(c)
@@ -1031,5 +1476,228 @@ mod tests {
         // Debug never shows the code.
         let dbg = format!("{typed:?}");
         assert_eq!(dbg, "OrgCode(..)");
+    }
+
+    fn key(n: u8, usage: KeyUsage) -> KeyRecord {
+        use sigillr_model::{Bound, Issuer, KeyStatus, KeyType};
+        KeyRecord {
+            fingerprint: Fingerprint::of_spki(&[n; 8]),
+            key_type: KeyType::X509,
+            usage,
+            algorithm: "ecdsa-p256".into(),
+            public_key: String::new(),
+            not_before: NOW - time::Duration::days(10),
+            not_after: Some(NOW + time::Duration::days(300)),
+            issuer: Issuer::SelfSigned,
+            status: KeyStatus::Active,
+            bound: Bound {
+                at: NOW - time::Duration::days(10),
+                op: OpSeq::FIRST,
+            },
+            binding_until: Some(NOW + time::Duration::days(300)),
+            revoked: None,
+            subkeys: vec![],
+        }
+    }
+
+    /// FTR-034 R-1.
+    #[test]
+    fn plan_leave_removes_member_and_admin_role() {
+        let org = org_with(&["alice", "bob"], &["alice", "bob"]);
+        let out = plan_leave(&org, &uid("alice")).expect("left");
+        assert_eq!(out.members, vec![uid("bob")]);
+        assert_eq!(out.admins, vec![uid("bob")]);
+        assert!(matches!(
+            plan_leave(&org, &uid("carol")),
+            Err(OrgError::NotAMember)
+        ));
+    }
+
+    /// FTR-034 R-3: revoked, expired, lapsed and not-yet-valid keys and signing keys are not
+    /// valid own login keys.
+    #[test]
+    fn own_key_valid_reads_status_and_dates() {
+        let ok = key(1, KeyUsage::Login);
+        assert!(own_key_valid(std::slice::from_ref(&ok), NOW, None));
+        assert!(!own_key_valid(&[], NOW, None));
+        assert!(!own_key_valid(&[key(2, KeyUsage::Signing)], NOW, None));
+        let mut revoked = ok.clone();
+        revoked.status = sigillr_model::KeyStatus::Revoked;
+        assert!(!own_key_valid(std::slice::from_ref(&revoked), NOW, None));
+        let mut expired = ok.clone();
+        expired.not_after = Some(NOW - time::Duration::seconds(1));
+        assert!(!own_key_valid(std::slice::from_ref(&expired), NOW, None));
+        let mut lapsed = ok.clone();
+        lapsed.binding_until = Some(NOW);
+        assert!(!own_key_valid(std::slice::from_ref(&lapsed), NOW, None));
+        let mut early = ok.clone();
+        early.not_before = NOW + time::Duration::days(1);
+        assert!(!own_key_valid(std::slice::from_ref(&early), NOW, None));
+        // One valid key among invalid ones is enough.
+        assert!(own_key_valid(&[revoked, expired, ok], NOW, None));
+    }
+
+    /// FTR-034 R-3.
+    #[test]
+    fn last_admin_cannot_be_removed_without_org_key() {
+        let org = org_with(&["alice", "bob"], &["alice"]);
+        assert!(plan_remove(&org, &uid("alice")).is_ok());
+        assert!(matches!(
+            last_admin_check(&org, &uid("alice"), false),
+            Err(OrgError::LastAdmin)
+        ));
+        // A member who is not an admin may go.
+        assert!(last_admin_check(&org, &uid("bob"), false).is_ok());
+    }
+
+    /// FTR-034 R-3.
+    #[test]
+    fn last_admin_cannot_be_demoted_without_org_key() {
+        let org = org_with(&["alice", "bob"], &["alice"]);
+        assert!(
+            plan_set_admin(&org, &uid("alice"), false)
+                .expect("plan")
+                .is_some()
+        );
+        assert!(matches!(
+            last_admin_check(&org, &uid("alice"), false),
+            Err(OrgError::LastAdmin)
+        ));
+    }
+
+    /// FTR-034 R-3.
+    #[test]
+    fn last_admin_cannot_leave_without_org_key() {
+        let org = org_with(&["alice"], &["alice"]);
+        assert!(plan_leave(&org, &uid("alice")).is_ok());
+        assert!(matches!(
+            last_admin_check(&org, &uid("alice"), false),
+            Err(OrgError::LastAdmin)
+        ));
+    }
+
+    /// FTR-034 R-3.
+    #[test]
+    fn last_admin_may_go_while_org_key_is_valid() {
+        let org = org_with(&["alice"], &["alice"]);
+        let valid = own_key_valid(&[key(1, KeyUsage::Login)], NOW, None);
+        assert!(valid);
+        assert!(last_admin_check(&org, &uid("alice"), valid).is_ok());
+    }
+
+    /// FTR-034 R-3.
+    #[test]
+    fn another_admin_may_go_without_org_key() {
+        let org = org_with(&["alice", "bob"], &["alice", "bob"]);
+        assert!(last_admin_check(&org, &uid("alice"), false).is_ok());
+        assert!(last_admin_check(&org, &uid("bob"), false).is_ok());
+    }
+
+    fn bad_lines(r: Result<Vec<UserId>, OrgError>) -> Vec<(usize, BatchProblem)> {
+        match r {
+            Err(OrgError::BatchBadLines(p)) => p.into_iter().map(|p| (p.line, p.problem)).collect(),
+            other => panic!("expected bad lines, got {other:?}"),
+        }
+    }
+
+    /// FTR-034 R-11.
+    #[test]
+    fn batch_csv_parses_header_blank_lines_and_crlf() {
+        let file = b"\xEF\xBB\xBFUser_ID\r\n\r\ncarol\r\n  \"alice\"  \r\n\nbob";
+        assert_eq!(
+            parse_batch_csv(file).expect("parsed"),
+            vec![uid("alice"), uid("bob"), uid("carol")]
+        );
+        // No header.
+        assert_eq!(
+            parse_batch_csv(b"dave\n").expect("parsed"),
+            vec![uid("dave")]
+        );
+        // A header later than the first line is a bad line.
+        assert_eq!(
+            bad_lines(parse_batch_csv(b"dave\nuser_id\n")),
+            vec![(2, BatchProblem::BadId)]
+        );
+        assert!(matches!(
+            parse_batch_csv(b"user_id\n\n"),
+            Err(OrgError::BatchEmpty)
+        ));
+        assert!(matches!(parse_batch_csv(b""), Err(OrgError::BatchEmpty)));
+    }
+
+    /// FTR-034 R-11.
+    #[test]
+    fn batch_csv_refuses_over_500_duplicates_and_bad_lines() {
+        let many: String = (0..501).map(|i| format!("m{i:03}\n")).collect();
+        assert!(matches!(
+            parse_batch_csv(many.as_bytes()),
+            Err(OrgError::BatchTooLarge { max: 500 })
+        ));
+        let five_hundred: String = (0..500).map(|i| format!("m{i:03}\n")).collect();
+        assert_eq!(
+            parse_batch_csv(five_hundred.as_bytes()).expect("500").len(),
+            500
+        );
+        let file = b"user_id\nalice\nBob\nalice\ncarol,x\ndave eve\n";
+        let r = parse_batch_csv(file);
+        let Err(OrgError::BatchBadLines(p)) = &r else {
+            panic!("expected bad lines");
+        };
+        assert_eq!(p[0].text, "Bob");
+        assert_eq!(
+            bad_lines(r),
+            vec![
+                (3, BatchProblem::BadId),
+                (4, BatchProblem::Duplicate),
+                (5, BatchProblem::BadId),
+                (6, BatchProblem::BadId),
+            ]
+        );
+        let long = format!("{}\n", "a".repeat(33));
+        assert_eq!(
+            bad_lines(parse_batch_csv(long.as_bytes())),
+            vec![(1, BatchProblem::BadId)]
+        );
+    }
+
+    /// FTR-034 R-11.
+    #[test]
+    fn plan_remove_batch_removes_members_and_admin_roles() {
+        let org = org_with(&["alice", "bob", "carol", "dave"], &["alice", "dave"]);
+        let out = plan_remove_batch(&org, &[uid("alice"), uid("bob")]).expect("planned");
+        assert_eq!(out.members, vec![uid("carol"), uid("dave")]);
+        assert_eq!(out.admins, vec![uid("dave")]);
+        match plan_remove_batch(&org, &[uid("alice"), uid("zed"), uid("yan")]) {
+            Err(OrgError::BatchNotMembers(ids)) => assert_eq!(ids, vec![uid("zed"), uid("yan")]),
+            other => panic!("expected not members, got {other:?}"),
+        }
+        assert!(matches!(
+            plan_remove_batch(&org, &[]),
+            Err(OrgError::BatchEmpty)
+        ));
+    }
+
+    /// FTR-034 R-11: the last-admin rule on the batch as a whole.
+    #[test]
+    fn last_admin_rule_applies_to_the_batch() {
+        let org = org_with(&["alice", "bob", "carol"], &["alice", "bob"]);
+        let both = [uid("alice"), uid("bob")];
+        let active = [uid("alice"), uid("bob")];
+        // Every active admin removed, no valid key: refused.
+        assert!(matches!(
+            last_admin_check_batch(&org, &both, &active, false),
+            Err(OrgError::LastAdmin)
+        ));
+        // A valid own key: passes.
+        assert!(last_admin_check_batch(&org, &both, &active, true).is_ok());
+        // One active admin left: passes.
+        assert!(last_admin_check_batch(&org, &[uid("alice")], &active, false).is_ok());
+        // Bob's own identity ended: removing Alice removes every active admin.
+        assert!(matches!(
+            last_admin_check_batch(&org, &[uid("alice"), uid("carol")], &[uid("alice")], false),
+            Err(OrgError::LastAdmin)
+        ));
+        // No admin in the batch: passes.
+        assert!(last_admin_check_batch(&org, &[uid("carol")], &active, false).is_ok());
     }
 }
