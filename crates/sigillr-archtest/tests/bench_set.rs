@@ -310,3 +310,42 @@ fn bench_x86_script_runs_outside_the_lock() {
     // The set the run reads is the one file; nothing is hard-coded per bench.
     assert!(script.contains("deploy/measure/bench-set.txt"));
 }
+
+/// R-3. The arm64 image is built from every crate the set names: the `-p` list of
+/// `bench-arm64.sh` is the set's crates, each crate with a bench is in it, and the script reads the
+/// set file rather than a list of its own.
+#[cfg(unix)]
+#[test]
+fn bench_image_holds_every_bench_of_the_set() {
+    let script = read("scripts/bench-arm64.sh");
+    assert!(script.contains("deploy/measure/bench-set.txt"));
+    assert!(
+        !script.contains("-p sigillr-store -p sigillr-index"),
+        "bench-arm64.sh keeps a fixed crate list"
+    );
+    assert!(script.contains("$BENCH_PKGS"));
+    let out = match sigillr_testkit::tool::run_tool(
+        std::process::Command::new("bash")
+            .arg("scripts/bench-arm64.sh")
+            .arg("--packages")
+            .current_dir(repo_root()),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
+        Ok(out) => out,
+        Err(e) => {
+            println!("bench_image_holds_every_bench_of_the_set: skipped, no bash: {e}");
+            return;
+        }
+    };
+    assert!(out.status.success(), "--packages failed");
+    let listed: BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .filter(|w| *w != "-p")
+        .map(str::to_string)
+        .collect();
+    let with_benches: BTreeSet<String> = bench_files().into_iter().map(|(c, _)| c).collect();
+    assert_eq!(
+        listed, with_benches,
+        "the image's crates are the crates with a bench"
+    );
+}

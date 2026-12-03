@@ -223,6 +223,36 @@ fn measure_manifests_are_namespaced_and_pinned() {
             }
         }
     }
+    // MNT-012: the container template of the bench set Job is pinned, non-root, read-only and has
+    // requests; the Job document it is rendered into has the two marker lines.
+    let tpl = read("deploy/measure/bench-container.tpl");
+    for needle in [
+        "image: BENCH_IMAGE@sha256:BENCH_DIGEST",
+        "runAsNonRoot: true",
+        "readOnlyRootFilesystem: true",
+        "allowPrivilegeEscalation: false",
+        "drop: [\"ALL\"]",
+        "requests:",
+        "BENCH_ENV\n",
+        "BENCH_PG\n",
+    ] {
+        assert!(tpl.contains(needle), "bench-container.tpl lacks `{needle}`");
+    }
+    for bad in ["hostNetwork", "hostPath", "privileged: true"] {
+        assert!(!tpl.contains(bad), "bench-container.tpl has `{bad}`");
+    }
+    let jobs = files
+        .iter()
+        .find(|(n, _)| n == "bench-job.yaml")
+        .expect("bench-job.yaml");
+    let set_job = jobs
+        .1
+        .split("\n---\n")
+        .find(|d| d.contains("name: sigillr-measure-bench-set\n"))
+        .expect("the bench set Job");
+    assert!(set_job.contains("\nBENCH_CONTAINERS\n"));
+    assert!(set_job.contains("\nBENCH_VOLUMES"));
+    assert!(set_job.contains("automountServiceAccountToken: false"));
 }
 
 /// R-1. `measure-cluster.sh selftest` renders its fixture into the expected report and checks its

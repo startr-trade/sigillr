@@ -670,6 +670,124 @@ pack_field() {
 	grep -E "^bench $2 n=$3 " "$1" 2>/dev/null | head -n 1 | tr ' ' '\n' | sed -n "s/^$4=//p"
 }
 
+# ---------------------------------------------------------------------------------------------
+# MNT-012: the bench set, every bench of deploy/measure/bench-set.txt in one Job per class.
+
+BENCH_SET_FILE="$repo/deploy/measure/bench-set.txt"
+
+# set_rows CLASS: the set rows of a class (quick, pg, sized: the default runs; large: the large
+# runs of every class), in file order.
+set_rows() {
+	grep -v '^#' "$BENCH_SET_FILE" | tail -n +2 | awk -F '\t' -v c="$1" '
+		c == "large" { if ($5 ~ /^large:/) print; next }
+		$3 == c && $5 !~ /^large:/ { print }'
+}
+
+# render_bench_container BENCH ENV PG REGISTRY: the template with one bench's placeholders filled.
+# ENV is the row's env field; `{REG:n}` is the registry claim's mount (/registry).
+render_bench_container() {
+	local bench="$1" env="$2" pg="$3" registry="$4" line kv name value
+	while IFS= read -r line; do
+		case "$line" in
+		BENCH_ENV)
+			while IFS= read -r kv; do
+				[ -n "$kv" ] || continue
+				name="${kv%%=*}"
+				value="${kv#*=}"
+				value="$(sed 's#{REG:[0-9]*}#/registry#' <<<"$value")"
+				printf '            - { name: %s, value: "%s" }\n' "$name" "$value"
+			done < <(tr ';' '\n' <<<"${env#large:}" | grep '=' || true)
+			;;
+		BENCH_PG)
+			if [ "$pg" = yes ]; then
+				printf '            - name: SIGILLR_TEST_DATABASE_URL\n              valueFrom:\n                secretKeyRef: { name: sigillr-measure-db, key: url }\n'
+			fi
+			;;
+		BENCH_MOUNT)
+			if [ "$registry" = yes ]; then
+				printf '            - { name: registry, mountPath: /registry }\n'
+			fi
+			;;
+		*) printf '%s\n' "$line" ;;
+		esac
+	done <"$repo/deploy/measure/bench-container.tpl" |
+		sed -e "s/BENCH_CONTAINER/${bench//_/-}/" -e "s#BENCH_NAME#$bench#"
+}
+
+# bench_set_doc CLASS: the Job document with one container per bench of the class.
+bench_set_doc() {
+	local class="$1" rows b env pg registry="no" containers="" seen=" " row
+	rows="$(set_rows "$class")"
+	[ -n "$rows" ] || die "no rows of class $class in the set"
+	while IFS= read -r row; do
+		b="$(cut -f2 <<<"$row")"
+		case "$seen" in *" $b "*) continue ;; esac
+		seen="$seen$b "
+		env="$(cut -f5 <<<"$row")"
+		pg="$(cut -f4 <<<"$row")"
+		case "$env" in *'{REG:'*) registry=yes ;; esac
+		containers+="$(render_bench_container "$b" "$env" "$pg" "$(case "$env" in *'{REG:'*) echo yes ;; *) echo no ;; esac)")"$'\n'
+	done <<<"$rows"
+	job_doc sigillr-measure-bench-set | awk -v c="$containers" -v reg="$registry" '
+		$0 == "BENCH_CONTAINERS" { printf "%s", c; next }
+		$0 == "BENCH_VOLUMES" {
+			if (reg == "yes") {
+				print "        - name: registry"
+				print "          persistentVolumeClaim: { claimName: sigillr-measure-registry }"
+			}
+			next
+		}
+		{ print }'
+}
+
+# place_of_job JOB: `arm64 <shape> <storage class> pg17-in-namespace` from the node the Job ran on.
+place_of_job() {
+	local node arch shape
+	node="$(k get pod -l "job-name=$1" -o jsonpath='{.items[0].spec.nodeName}')"
+	arch="$(kubectl get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')"
+	shape="$(kubectl get node "$node" -o jsonpath='{.metadata.labels.node\.kubernetes\.io/instance-type}')"
+	printf '%s %s %s pg17-in-namespace' "$arch" "${shape:-unknown}" "$(k get pvc sigillr-measure-scratch -o jsonpath='{.spec.storageClassName}')"
+}
+
+# emit_bench_set CLASS: one emit line per set row of the class, from the logs in raw/.
+emit_bench_set() {
+	local class="$1" row b log suffix="" n fig value unit dir lim verdict note kind thr
+	[ "$class" != large ] || suffix=-large
+	while IFS= read -r row; do
+		b="$(cut -f2 <<<"$row")"
+		log="$out/raw/bench-set-$b$suffix.log"
+		n="$(env_size "$(cut -f5 <<<"$row")")"
+		IFS=$'\t' read -r fig value unit dir lim verdict note <<<"$(figures_from_log "$log" "$row" "$n")"
+		case "$dir" in le) thr="<=$lim" ;; ge) thr=">=$lim" ;; *) thr=- ;; esac
+		kind=gate
+		[ "$dir" != record ] && ! grep -qE 'below|extrapolated' <<<"$(cut -f5 <<<"$row")" || kind=record
+		[ "$value" != - ] || value=""
+		emit "$b/$fig" "$value" "$unit" "$thr" "$kind" "${note:+$note; }owner $(cut -f10 <<<"$row"), doc $(cut -f11 <<<"$row")"
+	done < <(set_rows "$class")
+}
+
+# step_bench_set CLASS: quick, pg, sized or large: one Job, then its figures.
+step_bench_set() {
+	local class="${1:?usage: measure-cluster.sh bench-set <quick|pg|sized|large>}" name=sigillr-measure-bench-set row b suffix="" timeout=3600s
+	case "$class" in quick | pg | sized | large) ;; *) die "bench-set class: quick, pg, sized or large" ;; esac
+	case "$class" in pg) timeout=7200s ;; sized) timeout=10800s ;; large) timeout=21600s ;; esac
+	[ "$class" != large ] || suffix=-large
+	[ -n "${SIGILLR_MEASURE_BENCH_IMAGE:-}" ] && [ -n "${SIGILLR_MEASURE_BENCH_DIGEST:-}" ] ||
+		die "set SIGILLR_MEASURE_BENCH_IMAGE (the pushed sigillr-bench repository) and SIGILLR_MEASURE_BENCH_DIGEST (its sha256 hex)"
+	k get secret sigillr-measure-db >/dev/null 2>&1 ||
+		die "create Secret sigillr-measure-db (key url: postgres://…/sigillr_bench) first"
+	k delete job "$name" --ignore-not-found >/dev/null
+	bench_set_doc "$class" | manifest /dev/stdin | k apply -f -
+	k wait --for=condition=complete "job/$name" --timeout="$timeout"
+	while IFS= read -r b; do
+		k logs "job/$name" -c "${b//_/-}" >"$out/raw/bench-set-$b$suffix.log" 2>&1 || true
+	done < <(set_rows "$class" | cut -f2 | awk '!seen[$0]++')
+	SIGILLR_MEASURE_PLACE="${SIGILLR_MEASURE_PLACE:-$(place_of_job "$name")}"
+	SIGILLR_MEASURE_COMMIT="${SIGILLR_MEASURE_COMMIT:-$(git -C "$repo" rev-parse --short=8 HEAD)}"
+	export SIGILLR_MEASURE_PLACE SIGILLR_MEASURE_COMMIT
+	emit_bench_set "$class"
+}
+
 step_benches() {
 	run_bench_job "1000,10000"
 	local d="$out/raw"
@@ -798,7 +916,7 @@ step_report() {
 
 step_clean() {
 	local f
-	k delete job sigillr-measure-bench sigillr-measure-bench-rebuild --ignore-not-found
+	k delete job sigillr-measure-bench sigillr-measure-bench-rebuild sigillr-measure-bench-pack sigillr-measure-bench-set --ignore-not-found
 	for f in bench-scratch-pvc metrics load; do
 		manifest "$repo/deploy/measure/$f.yaml" | k delete --ignore-not-found -f -
 	done
@@ -819,6 +937,22 @@ step_selftest() {
 		[ "$(judge 0 '<=0')" = pass ] || die "selftest: judge <=0"
 		# MNT-012: the bench figures of the three output shapes (criterion, printed p95, key=value).
 		figures_selftest "$fixtures" || die "selftest: bench figures differ from $fixtures/bench/figures.expected"
+		# MNT-012: the bench set Job renders one container per bench of each class, named as a DNS label.
+		local c d want have names
+		export SIGILLR_MEASURE_NAMESPACE=selftest SIGILLR_MEASURE_BENCH_IMAGE=registry.test/sigillr-bench SIGILLR_MEASURE_BENCH_DIGEST=0123
+		for c in quick pg sized large; do
+			d="$(bench_set_doc "$c" | manifest /dev/stdin)" ||
+				die "selftest: bench set doc of class $c"
+			want="$(set_rows "$c" | cut -f2 | sort -u | wc -l)"
+			have="$(grep -c '^          command: \["/bench/[a-z_0-9]*", "--bench"\]' <<<"$d" || true)"
+			[ "$want" = "$have" ] || die "selftest: class $c renders $have containers for $want benches"
+			names="$(sed -n 's/^        - name: //p' <<<"$d" | grep -v '^done$' || true)"
+			[ -z "$(grep -vE '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' <<<"$names" || true)" ] ||
+				die "selftest: a container name of class $c is not a DNS label"
+			! grep -qE 'BENCH_(CONTAINER|NAME|ENV|PG|MOUNT|IMAGE|DIGEST|VOLUMES|CONTAINERS)|SIGILLR_MEASURE_NAMESPACE' <<<"$d" || die "selftest: placeholder left in class $c"
+			grep -q 'namespace: selftest$' <<<"$d" || die "selftest: class $c not in the namespace"
+			grep -q 'claimName: sigillr-measure-registry' <<<"$d" && [ "$c" != large ] && die "selftest: class $c holds the registry claim"
+		done
 		local tmp
 		tmp="$(mktemp -d)"
 		out="$tmp" SIGILLR_MEASURE_PLACE="arm64 test oci-bv pg17-in-namespace" SIGILLR_MEASURE_COMMIT=0000000 \
@@ -840,7 +974,7 @@ step_selftest() {
 
 main() {
 	local step="${1:-}"
-	[ -n "$step" ] || die "usage: measure-cluster.sh <check|deploy|lookups|registrations|second-factor|handshakes|start|benches|benches-large|ftr-025|storage|def-026|waits|report|clean|selftest>"
+	[ -n "$step" ] || die "usage: measure-cluster.sh <check|deploy|lookups|registrations|second-factor|handshakes|start|benches|bench-set|benches-large|ftr-025|storage|def-026|waits|report|clean|selftest>"
 	shift
 	if [ "$step" = selftest ]; then
 		step_selftest
@@ -858,6 +992,7 @@ main() {
 	handshakes) step_handshakes ;;
 	start) step_start ;;
 	benches) step_benches ;;
+	bench-set) step_bench_set "$@" ;;
 	benches-large) step_benches_large ;;
 	ftr-025) step_ftr_025 ;;
 	storage) step_storage ;;
