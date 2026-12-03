@@ -5,9 +5,10 @@ mod support;
 
 use base64::Engine as _;
 use sigillr_pki::{SealError, SealPurpose, Sealer, SealerKind, TRANSIT_SCHEME};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use support::transit::FakeTransit;
 use support::{Options, TestServer};
+use tracing::instrument::WithSubscriber as _;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -142,24 +143,18 @@ impl std::io::Write for Capture {
     }
 }
 
-/// Every log line any test of this binary writes, captured at `trace`.
-fn captured_logs() -> Arc<Mutex<Vec<u8>>> {
-    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        // MNT-005: one buffer per process, shared with the other files of tests/all.rs.
-        let buf = sigillr_testkit::log_buffer();
-        let sink = Arc::clone(&buf);
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || Capture(Arc::clone(&sink)))
-            .finish();
-        // Another file of the same program may have installed its capture already: it writes
-        // to the same buffer.
-        let _ = tracing::subscriber::set_global_default(subscriber);
-        buf
-    })
-    .clone()
+/// A capture of the log lines, at `trace`, of the futures run under the returned dispatcher only:
+/// under `cargo test` the files of `tests/all.rs` share one process, and other files' servers log
+/// the same start lines to the global subscriber (MNT-005).
+fn captured_logs() -> (tracing::Dispatch, Arc<Mutex<Vec<u8>>>) {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&buf);
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || Capture(Arc::clone(&sink)))
+        .finish();
+    (tracing::Dispatch::new(subscriber), buf)
 }
 
 fn log_text(logs: &Arc<Mutex<Vec<u8>>>) -> String {
@@ -176,9 +171,11 @@ const AVAILABLE: &str =
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn start_says_whether_two_factor_is_available() {
-    let logs = captured_logs();
+    let (dispatch, logs) = captured_logs();
 
-    let plain = TestServer::start_with_env::<String>(Options::default(), &[]).await;
+    let plain = TestServer::start_with_env::<String>(Options::default(), &[])
+        .with_subscriber(dispatch.clone())
+        .await;
     let text = log_text(&logs);
     let lines: Vec<&str> = text.lines().filter(|l| l.contains(UNAVAILABLE)).collect();
     assert_eq!(lines.len(), 1, "one unavailable line per start:\n{text}");
@@ -199,7 +196,9 @@ async fn start_says_whether_two_factor_is_available() {
             kms.ca_file.to_str().expect("utf-8").to_owned(),
         ),
     ];
-    let _with = TestServer::start_with_env(Options::default(), &env).await;
+    let _with = TestServer::start_with_env(Options::default(), &env)
+        .with_subscriber(dispatch)
+        .await;
     let text = log_text(&logs);
     let lines: Vec<&str> = text.lines().filter(|l| l.contains(AVAILABLE)).collect();
     assert_eq!(lines.len(), 1, "one available line:\n{text}");
