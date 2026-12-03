@@ -252,8 +252,6 @@ message MembersPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
-  // True when a combination of tags holds too few identities to list (FTR-035).
-  bool suppressed = 4;
 }
 
 message GetMembershipsRequest {
@@ -375,6 +373,8 @@ message EntryPage {
   // The cursor of the next page; absent on the last page.
   optional string next = 2;
   string registry_commit = 3;
+  // True when a combination of tags holds too few identities to list (FTR-035).
+  bool suppressed = 4;
 }
 
 // The request of ResolveSigstore: one PEM signing certificate.
