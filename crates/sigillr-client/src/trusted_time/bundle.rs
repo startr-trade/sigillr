@@ -176,7 +176,9 @@ fn rekor_v1(
     let v: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| TimeError::Malformed("the entry body is not JSON"))?;
     if v["kind"] != "hashedrekord" {
-        return Err(TimeError::Malformed("only hashedrekord entries give a time"));
+        return Err(TimeError::Malformed(
+            "only hashedrekord entries give a time",
+        ));
     }
     let hash = &v["spec"]["data"]["hash"];
     if hash["algorithm"] != "sha256" {
@@ -194,15 +196,15 @@ fn rekor_v1(
         "logIndex": log_index,
     });
     let payload = serde_json::to_vec(&payload).map_err(|_| TimeError::BadPromise)?;
-    let set = e
-        .inclusion_promise
-        .as_ref()
-        .ok_or(TimeError::BadPromise)?;
+    let set = e.inclusion_promise.as_ref().ok_or(TimeError::BadPromise)?;
     if !log_signed(key, &payload, &b64(&set.signed_entry_timestamp)?) {
         return Err(TimeError::BadPromise);
     }
     // The inclusion proof and its checkpoint.
-    let p = e.inclusion_proof.as_ref().ok_or(TimeError::BadInclusionProof)?;
+    let p = e
+        .inclusion_proof
+        .as_ref()
+        .ok_or(TimeError::BadInclusionProof)?;
     if p.hashes.len() > PROOF_HASHES_MAX {
         return Err(TimeError::TooLarge {
             what: "inclusion proof",
@@ -222,8 +224,13 @@ fn rekor_v1(
         .try_into()
         .map_err(|_| TimeError::Malformed("the root hash is not 32 bytes"))?;
     let size = p.tree_size.get()?;
-    if !merkle::verify_inclusion(p.log_index.get()?, size, merkle::leaf_hash(&body), &hashes, &root)
-    {
+    if !merkle::verify_inclusion(
+        p.log_index.get()?,
+        size,
+        merkle::leaf_hash(&body),
+        &hashes,
+        &root,
+    ) {
         return Err(TimeError::BadInclusionProof);
     }
     checkpoint(&p.checkpoint.envelope, key, size, &root)?;
@@ -259,15 +266,18 @@ fn checkpoint(env: &str, key: &LogKey, size: u64, root: &[u8; 32]) -> Result<(),
     if n != size || r.as_slice() != root {
         return Err(TimeError::BadCheckpoint);
     }
-    let signed = sigs.lines().filter_map(|l| l.strip_prefix("\u{2014} ")).any(|l| {
-        let Some((_, sig)) = l.rsplit_once(' ') else {
-            return false;
-        };
-        match Base64::decode_vec(sig) {
-            Ok(raw) if raw.len() > 4 => log_signed(key, text.as_bytes(), &raw[4..]),
-            _ => false,
-        }
-    });
+    let signed = sigs
+        .lines()
+        .filter_map(|l| l.strip_prefix("\u{2014} "))
+        .any(|l| {
+            let Some((_, sig)) = l.rsplit_once(' ') else {
+                return false;
+            };
+            match Base64::decode_vec(sig) {
+                Ok(raw) if raw.len() > 4 => log_signed(key, text.as_bytes(), &raw[4..]),
+                _ => false,
+            }
+        });
     if signed {
         Ok(())
     } else {
@@ -283,22 +293,23 @@ fn bundle_timestamp(
     subject: &[u8],
     anchors: &TimeAnchors,
 ) -> Result<TrustedTime, TimeError> {
-    let cert = match (&b.verification_material.certificate, &b.verification_material.x509_certificate_chain) {
+    let cert = match (
+        &b.verification_material.certificate,
+        &b.verification_material.x509_certificate_chain,
+    ) {
         (Some(c), _) => b64(&c.raw_bytes)?,
-        (None, Some(ch)) => b64(
-            &ch.certificates
-                .first()
-                .ok_or(TimeError::Malformed("the bundle has no certificate"))?
-                .raw_bytes,
-        )?,
+        (None, Some(ch)) => b64(&ch
+            .certificates
+            .first()
+            .ok_or(TimeError::Malformed("the bundle has no certificate"))?
+            .raw_bytes)?,
         (None, None) => return Err(TimeError::Malformed("the bundle has no certificate")),
     };
-    let sig = b64(
-        &b.message_signature
-            .as_ref()
-            .ok_or(TimeError::Malformed("the bundle has no message signature"))?
-            .signature,
-    )?;
+    let sig = b64(&b
+        .message_signature
+        .as_ref()
+        .ok_or(TimeError::Malformed("the bundle has no message signature"))?
+        .signature)?;
     let der = CertificateDer::from(cert.as_slice());
     let ee = webpki::EndEntityCert::try_from(&der)
         .map_err(|_| TimeError::Malformed("the bundle certificate does not parse"))?;
@@ -333,10 +344,13 @@ pub(crate) fn verify(
     }
     let b: Bundle = serde_json::from_slice(bundle)
         .map_err(|_| TimeError::Malformed("not a Sigstore bundle"))?;
-    if !b.media_type.starts_with("application/vnd.dev.sigstore.bundle")
-        || !["0.1", "0.2", "0.3"]
-            .iter()
-            .any(|v| b.media_type.contains(&format!("v{v}")) || b.media_type.ends_with(&format!("version={v}")))
+    if !b
+        .media_type
+        .starts_with("application/vnd.dev.sigstore.bundle")
+        || !["0.1", "0.2", "0.3"].iter().any(|v| {
+            b.media_type.contains(&format!("v{v}"))
+                || b.media_type.ends_with(&format!("version={v}"))
+        })
     {
         return Err(TimeError::Malformed("an unsupported bundle media type"));
     }
@@ -344,7 +358,12 @@ pub(crate) fn verify(
     if let Some(e) = b.verification_material.tlog_entries.first() {
         match rekor_v1(e, subject, anchors)? {
             Some(t) => return Ok(t),
-            None => unknown_log = e.integrated_time.as_ref().is_some_and(|t| !matches!(t.get(), Ok(0))),
+            None => {
+                unknown_log = e
+                    .integrated_time
+                    .as_ref()
+                    .is_some_and(|t| !matches!(t.get(), Ok(0)))
+            }
         }
     }
     let token = b

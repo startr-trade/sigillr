@@ -20,8 +20,7 @@ use super::{TimeAnchors, TimeError};
 pub(crate) const TOKEN_MAX: usize = 16 * 1024;
 
 const ID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
-const ID_CT_TST_INFO: ObjectIdentifier =
-    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
+const ID_CT_TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
 const ID_CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
 const ID_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
 const ID_SIGNING_CERT_V2: ObjectIdentifier =
@@ -78,11 +77,13 @@ fn content_info(token: &[u8]) -> Result<ContentInfo, TimeError> {
     }
     if let Ok(resp) = TimeStampResp::from_der(token) {
         if resp.status.status as u8 > 1 {
-            return Err(TimeError::Malformed("the time-stamp response was not granted"));
+            return Err(TimeError::Malformed(
+                "the time-stamp response was not granted",
+            ));
         }
-        return resp
-            .time_stamp_token
-            .ok_or(TimeError::Malformed("the time-stamp response holds no token"));
+        return resp.time_stamp_token.ok_or(TimeError::Malformed(
+            "the time-stamp response holds no token",
+        ));
     }
     ContentInfo::from_der(token).map_err(|_| TimeError::Malformed("not a time-stamp token"))
 }
@@ -117,7 +118,9 @@ fn signer_cert(sd: &SignedData, si: &SignerInfo) -> Result<(Certificate, Vec<Vec
     let signer = certs
         .iter()
         .find(|c| is_signer(c))
-        .ok_or(TimeError::Malformed("the token carries no signer certificate"))?;
+        .ok_or(TimeError::Malformed(
+            "the token carries no signer certificate",
+        ))?;
     let others = certs
         .iter()
         .filter(|c| !is_signer(c))
@@ -240,7 +243,7 @@ pub(crate) fn verify(
         .map_err(|_| TimeError::Malformed("the signer certificate does not encode"))?;
 
     // The signer chains to a configured root at genTime, for time-stamping alone.
-    let gen = tst.gen_time.to_unix_duration();
+    let generated = tst.gen_time.to_unix_duration();
     if !time_stamping_only(&cert) {
         return Err(TimeError::NotTimestamping);
     }
@@ -254,12 +257,15 @@ pub(crate) fn verify(
     let algs = rustls_graviola::default_provider()
         .signature_verification_algorithms
         .all;
-    #[allow(deprecated, reason = "webpki 0.103 still returns the older variant on some paths")]
+    #[allow(
+        deprecated,
+        reason = "webpki 0.103 still returns the older variant on some paths"
+    )]
     ee.verify_for_usage(
         algs,
         &anchors.tsa_roots,
         &intermediates,
-        UnixTime::since_unix_epoch(gen),
+        UnixTime::since_unix_epoch(generated),
         webpki::KeyUsage::required(EKU_TIME_STAMPING),
         None,
         None,
@@ -304,7 +310,7 @@ pub(crate) fn verify(
         return Err(TimeError::BadSignature);
     }
 
-    let at = OffsetDateTime::UNIX_EPOCH + gen;
+    let at = OffsetDateTime::UNIX_EPOCH + generated;
     let acc = accuracy(&tst);
     Ok(Verified {
         earliest: at - acc,

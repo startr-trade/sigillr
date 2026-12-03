@@ -90,8 +90,17 @@ mod tests {
             let root = mth(&leaves);
             for m in 0..n {
                 let p = path(m, &leaves);
-                assert!(verify_inclusion(m as u64, n as u64, leaves[m], &p, &root), "{n} {m}");
-                assert!(!verify_inclusion(m as u64, n as u64, leaf_hash(b"x"), &p, &root));
+                assert!(
+                    verify_inclusion(m as u64, n as u64, leaves[m], &p, &root),
+                    "{n} {m}"
+                );
+                assert!(!verify_inclusion(
+                    m as u64,
+                    n as u64,
+                    leaf_hash(b"x"),
+                    &p,
+                    &root
+                ));
             }
         }
     }

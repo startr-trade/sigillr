@@ -96,11 +96,11 @@ pub use clock::{Clock, SystemClock};
 pub use delegation::{Accepted, DelegationError, Envelope, OnBehalf, Policy, Statement};
 pub use error::Error;
 pub use membership::{MemberAtVerdict, MemberNow};
+pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 #[cfg(feature = "trusted-time")]
 pub use trusted_time::{
     MemberAt, TimeAnchors, TimeError, TimeSource, TrustedTime, member_at_spans,
 };
-pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
     CaStatus, CurrentMembership, EndedHow, Identity, IdentityLookup, IdentityStatus, Issuer,
     KeyEntry, KeyLookup, KeyStatus, KeyType, KeyUsage, MatchedVia, Membership, MembershipSpans,
