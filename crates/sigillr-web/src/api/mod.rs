@@ -42,6 +42,7 @@ fn route_list() -> Vec<OpenApiRouter<AppState>> {
         OpenApiRouter::new().routes(routes!(orgs::remove)),
         OpenApiRouter::new().routes(routes!(orgs::leave)),
         OpenApiRouter::new().routes(routes!(orgs::role)),
+        OpenApiRouter::new().routes(routes!(orgs::set_forge_key)),
         OpenApiRouter::new().routes(routes!(orgs::issue_code)),
         OpenApiRouter::new().routes(routes!(orgs::codes)),
         OpenApiRouter::new().routes(routes!(key_revocation::list)),

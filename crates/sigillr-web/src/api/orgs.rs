@@ -132,6 +132,74 @@ pub struct RoleBody {
     notice: Option<NoticeAckBody>,
 }
 
+/// The body of `PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}` (FTR-036).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ForgeKeyBody {
+    /// Whether the key is designated for the organisation's forge after the change.
+    forge: bool,
+    /// The acknowledgement of the current permanence notice.
+    #[serde(default)]
+    notice: Option<NoticeAckBody>,
+}
+
+/// The optional query of `DELETE /v1/me/orgs/{org}/members/{member}` (FTR-036).
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemovalQuery {
+    /// Why the member is removed: `removed` (the default), `left`, `ended` or `for_cause`.
+    /// Public.
+    #[serde(default)]
+    reason: Option<String>,
+    /// For `for_cause` only: the UTC time from which the organisation stops vouching, a date
+    /// (`YYYY-MM-DD`) or a date and time ending in `Z`; not before the member joined, not after
+    /// the removal. Public.
+    #[serde(default)]
+    effective_from: Option<String>,
+}
+
+/// Why a removal's reason or effective time could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemovalInputError {
+    /// Not one of the four reasons.
+    Reason,
+    /// The effective time is not a UTC date or date-time.
+    Time(sigillr_model::EffectiveTimeError),
+}
+
+/// A removal's input from its form or query fields: no reason is `removed`; an empty time is
+/// none. The account layer checks the time against the member's join and the removal.
+pub(crate) fn removal_input(
+    reason: Option<&str>,
+    effective_from: Option<&str>,
+) -> Result<orgs::RemovalInput, RemovalInputError> {
+    let reason = match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        None => sigillr_model::RemovalReason::Removed,
+        Some(r) => sigillr_model::RemovalReason::parse(r).ok_or(RemovalInputError::Reason)?,
+    };
+    let effective_from = match effective_from.map(str::trim).filter(|t| !t.is_empty()) {
+        None => None,
+        Some(t) => {
+            Some(sigillr_model::membership::parse_utc_input(t).map_err(RemovalInputError::Time)?)
+        }
+    };
+    Ok(orgs::RemovalInput {
+        reason,
+        effective_from,
+    })
+}
+
+/// The JSON answer to an unreadable removal input.
+fn removal_input_error(e: RemovalInputError) -> Response {
+    match e {
+        RemovalInputError::Reason => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_reason",
+            "the reason is one of removed, left, ended or for_cause",
+        ),
+        RemovalInputError::Time(t) => org_error(&OrgError::EffectiveTime(t)),
+    }
+}
+
 /// The `201` body of `POST /v1/me/org-codes`: the code, shown once.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CodeIssued {
@@ -566,7 +634,8 @@ pub async fn decline(
     operation_id = "remove_member",
     params(
         ("org" = String, Path, description = "The organisation's user_id"),
-        ("member" = String, Path, description = "The member's user_id")
+        ("member" = String, Path, description = "The member's user_id"),
+        RemovalQuery
     ),
     request_body(content = PublishBody, content_type = "application/json"),
     responses(
@@ -574,7 +643,7 @@ pub async fn decline(
         (status = 403, description = "`not_admin`", body = ErrorBody),
         (status = 404, description = "`not_a_member` or `not_an_organisation`", body = ErrorBody),
         (status = 409, description = "`conflict` or `last_admin`", body = ErrorBody),
-        (status = 422, description = "`notice_required`: nothing was published", body = ErrorBody),
+        (status = 422, description = "`notice_required`, `invalid_reason` or `effective_time_invalid` (the message names the rule): nothing was published", body = ErrorBody),
         (status = 503, description = "`unavailable`", body = ErrorBody)
     )
 )]
@@ -582,6 +651,7 @@ pub async fn remove(
     State(st): State<AppState>,
     who: LoggedIn,
     Path((org, member)): Path<(String, String)>,
+    axum::extract::Query(q): axum::extract::Query<RemovalQuery>,
     body: Option<Json<PublishBody>>,
 ) -> Response {
     let Some(org) = path_user(&org) else {
@@ -590,17 +660,12 @@ pub async fn remove(
     let Some(member) = path_user(&member) else {
         return org_error(&OrgError::NotAMember);
     };
+    let input = match removal_input(q.reason.as_deref(), q.effective_from.as_deref()) {
+        Ok(i) => i,
+        Err(e) => return removal_input_error(e),
+    };
     let ack = ack_of(body.and_then(|Json(b)| b.notice));
-    match orgs::remove_member(
-        &st.account,
-        &who,
-        &org,
-        &member,
-        orgs::RemovalInput::default(),
-        &ack,
-    )
-    .await
-    {
+    match orgs::remove_member(&st.account, &who, &org, &member, input, &ack).await {
         Ok(c) => Json(Changed {
             commit: Some(c.commit.to_string()),
         })
@@ -679,6 +744,51 @@ pub async fn role(
     };
     let ack = ack_of(b.notice);
     match orgs::set_admin(&st.account, &who, &org, &member, b.admin, &ack).await {
+        Ok(c) => Json(Changed {
+            commit: c.map(|c| c.commit.to_string()),
+        })
+        .into_response(),
+        Err(e) => org_error(&e),
+    }
+}
+
+/// `PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}`: designate one of the organisation's
+/// active SSH signing keys for its forge, or withdraw the designation (FTR-036). Its SSH
+/// signatures in the namespace `sigillr-forge-time` then attest when the forge recorded a push
+/// or merge. Published, permanently.
+#[utoipa::path(
+    put,
+    path = "/v1/me/orgs/{org}/forge-keys/{fingerprint}",
+    tag = "organisations",
+    operation_id = "set_forge_key",
+    params(
+        ("org" = String, Path, description = "The organisation's user_id"),
+        ("fingerprint" = String, Path, description = "The key's fingerprint, `ssh:<hex>`")
+    ),
+    request_body(content = ForgeKeyBody, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Changed, or `commit: null` when the designation already was as asked", body = Changed),
+        (status = 403, description = "`not_admin`", body = ErrorBody),
+        (status = 404, description = "`not_an_organisation`", body = ErrorBody),
+        (status = 409, description = "`conflict` or `too_many_forge_keys`", body = ErrorBody),
+        (status = 422, description = "`notice_required` or `not_a_forge_key`: nothing was published", body = ErrorBody),
+        (status = 503, description = "`unavailable`", body = ErrorBody)
+    )
+)]
+pub async fn set_forge_key(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path((org, fingerprint)): Path<(String, String)>,
+    Json(b): Json<ForgeKeyBody>,
+) -> Response {
+    let Some(org) = path_user(&org) else {
+        return org_error(&OrgError::NotAnOrganisation);
+    };
+    let Ok(fp) = fingerprint.trim().parse::<sigillr_model::Fingerprint>() else {
+        return org_error(&OrgError::NotAForgeKey);
+    };
+    let ack = ack_of(b.notice);
+    match orgs::set_forge_key(&st.account, &who, &org, &fp, b.forge, &ack).await {
         Ok(c) => Json(Changed {
             commit: c.map(|c| c.commit.to_string()),
         })

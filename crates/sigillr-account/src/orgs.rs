@@ -1147,6 +1147,46 @@ pub fn plan_forge_key(
     Ok(true)
 }
 
+/// One SSH signing key of an organisation, as its forge-key page lists it (FTR-036).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeKeyRow {
+    /// The key.
+    pub fingerprint: Fingerprint,
+    /// Its algorithm, e.g. `ssh-ed25519`.
+    pub algorithm: String,
+    /// Whether its effective status is active now.
+    pub active: bool,
+    /// Whether the organisation designates it for its forge.
+    pub designated: bool,
+}
+
+/// The SSH signing keys of `org` at the registry head, each with whether it is active and
+/// designated for the organisation's forge; `who` must administer it.
+pub async fn forge_keys(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+) -> Result<Vec<ForgeKeyRow>, OrgError> {
+    let Some(at) = read_org_at_head(d, org, false, &[])
+        .await
+        .map_err(OrgError::Store)?
+    else {
+        return Err(OrgError::NotAnOrganisation);
+    };
+    authorise_admin(who, &at.rec)?;
+    let f = &at.facts;
+    Ok(f.keys
+        .iter()
+        .filter(|k| k.key_type == KeyType::Ssh && k.usage == KeyUsage::Signing)
+        .map(|k| ForgeKeyRow {
+            fingerprint: k.fingerprint,
+            algorithm: k.algorithm.clone(),
+            active: k.effective_status(f.now, f.policy.as_ref()) == EffectiveKeyStatus::Active,
+            designated: f.forge_keys.contains(&k.fingerprint),
+        })
+        .collect())
+}
+
 /// Publishes `forge-key-set` (`detail {forge_key, forge, acting?}`) through the admin change
 /// path (an admin with their key, or the organisation's own login), with the permanence notice;
 /// [`plan_forge_key`] runs on the keys and designations read at head, inside the retry. Audits

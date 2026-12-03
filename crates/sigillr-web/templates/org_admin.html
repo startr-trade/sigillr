@@ -8,6 +8,7 @@
 <p class="ui-lede">Invite people, remove members and give or take the admin role. Members are listed publicly once they accept.</p>
 {% if let Some(d) = done %}<p class="ui-alert-ok mt-4" role="status" data-batch-done>{{ d }}</p>{% endif %}
 <p class="mt-4"><a class="ui-link" href="/o/{{ org }}/admin/members/batch">Remove many members from a CSV file</a></p>
+<p class="mt-2"><a class="ui-link" href="/o/{{ org }}/admin/forge-keys">Forge keys</a></p>
 {% if let Some(e) = error %}<p class="ui-alert-danger mt-4" role="alert">{{ crate::ui::ICON_DANGER|safe }}<span>{{ e }}</span></p>{% endif %}
 {% if let Some(m) = confirm_remove %}
 <section class="ui-card mt-6" data-confirm-remove>
@@ -15,6 +16,16 @@
 <p class="mt-2">The removal is published. The earlier listing stays in the public history.</p>
 <form method="post" action="/o/{{ org }}/admin/members/{{ m }}/remove" class="mt-4 space-y-4" data-publishes>
 <input type="hidden" name="csrf" value="{{ member_csrf }}">
+<div class="ui-field">
+<label for="reason" class="ui-label">Reason</label>
+<select id="reason" name="reason" class="ui-control">{% for r in reasons %}<option value="{{ r.0 }}">{{ r.1 }}</option>{% endfor %}</select>
+</div>
+<div class="ui-field">
+<label for="effective_from" class="ui-label">Stops vouching from (UTC)</label>
+<input id="effective_from" name="effective_from" maxlength="20" autocomplete="off" spellcheck="false" class="ui-control font-mono" aria-describedby="effective-hint">
+<p id="effective-hint" class="ui-hint">For a removal for cause only: a date (YYYY-MM-DD) or a date and time ending in Z{% if let Some(since) = confirm_since %}; not before {{ since }} UTC{% endif %}. Leave it empty to take the removal's own time.</p>
+</div>
+<p class="ui-hint">{{ crate::pages::orgs::REASON_PUBLIC_LINE }}</p>
 {% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
 {% include "partials/permanence_line.html" %}
 <button type="submit" class="ui-btn-danger">Remove {{ m }}</button>

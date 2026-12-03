@@ -71,6 +71,10 @@ struct AdminPage {
     member_csrf: String,
     /// The member a removal is being confirmed for.
     confirm_remove: Option<String>,
+    /// When that member's current membership began, UTC (FTR-036's hint).
+    confirm_since: Option<String>,
+    /// The reasons the removal form offers: (word, label).
+    reasons: &'static [(&'static str, &'static str)],
     notice: Option<NoticeView>,
     permanence_line: &'static str,
     error: Option<String>,
@@ -151,6 +155,18 @@ pub struct InviteForm {
     member: String,
 }
 
+/// The reasons a removal form offers (FTR-036): the word published, and its label.
+pub(crate) const REASONS: &[(&str, &str)] = &[
+    ("removed", "Removed"),
+    ("left", "Left the organisation"),
+    ("ended", "Identity ended"),
+    ("for_cause", "Removed for cause"),
+];
+
+/// The line under the reason and time fields.
+pub(crate) const REASON_PUBLIC_LINE: &str =
+    "The reason and this time are public and stay in the registry's history.";
+
 /// A form that may publish: the token and the notice acknowledgement.
 #[derive(Debug, Deserialize)]
 pub struct PublishForm {
@@ -158,6 +174,12 @@ pub struct PublishForm {
     csrf: String,
     #[serde(default)]
     admin: Option<String>,
+    /// A removal's reason (FTR-036).
+    #[serde(default)]
+    reason: Option<String>,
+    /// A removal for cause's effective time, UTC (FTR-036).
+    #[serde(default)]
+    effective_from: Option<String>,
     #[serde(default)]
     notice_ack: Option<String>,
     #[serde(default)]
@@ -332,6 +354,33 @@ fn org_page_error(e: &OrgError, back: (&str, &str)) -> Response {
     message(status, title, reason, back)
 }
 
+/// `2026-11-20 08:30:00`, a UTC time as the removal forms show it.
+fn utc_time(t: time::OffsetDateTime) -> String {
+    t.to_offset(time::UtcOffset::UTC)
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second]"
+        ))
+        .unwrap_or_default()
+}
+
+/// The removal input of a form, or the page answering why it cannot be read.
+fn form_removal(
+    reason: Option<&str>,
+    effective_from: Option<&str>,
+    back: (&str, &str),
+) -> Result<orgs::RemovalInput, Response> {
+    use crate::api::orgs::RemovalInputError;
+    crate::api::orgs::removal_input(reason, effective_from).map_err(|e| match e {
+        RemovalInputError::Reason => message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Not a reason",
+            "Choose one of the reasons the form lists.",
+            back,
+        ),
+        RemovalInputError::Time(t) => org_page_error(&OrgError::EffectiveTime(t), back),
+    })
+}
+
 fn user(s: &str) -> Option<UserId> {
     UserId::from_registry(&s.trim().to_lowercase()).ok()
 }
@@ -348,6 +397,18 @@ async fn admin_page(
     error: Option<String>,
     done: Option<String>,
 ) -> Response {
+    let confirm_since = match confirm_remove.as_deref().and_then(user) {
+        Some(m) => st
+            .account
+            .index
+            .membership_spans(org, &m)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|sp| sp.current)
+            .map(|c| utc_time(c.since)),
+        None => None,
+    };
     let back = ("/me", "Back to your account");
     let (record, _) = match orgs::administered(&st.account, who, org).await {
         Ok(r) => r,
@@ -384,6 +445,8 @@ async fn admin_page(
             invite_csrf: csrf::issue(&st.csrf, &session, FORM_INVITE, now),
             member_csrf: csrf::issue(&st.csrf, &session, FORM_MEMBER, now),
             confirm_remove,
+            confirm_since,
+            reasons: REASONS,
             notice: shown,
             permanence_line: notice::line(),
             error,
@@ -498,6 +561,10 @@ pub async fn remove(
     {
         return form_expired(back);
     }
+    let input = match form_removal(f.reason.as_deref(), f.effective_from.as_deref(), back) {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     let ack = notice::form_ack(
         f.notice_ack.as_deref(),
         f.notice_version,
@@ -507,16 +574,7 @@ pub async fn remove(
         version: 0,
         sha256: String::new(),
     });
-    match orgs::remove_member(
-        &st.account,
-        &who,
-        &org,
-        &member,
-        orgs::RemovalInput::default(),
-        &ack,
-    )
-    .await
-    {
+    match orgs::remove_member(&st.account, &who, &org, &member, input, &ack).await {
         Ok(_) => to(back_path.clone()),
         Err(e) => org_page_error(&e, back),
     }
@@ -1075,6 +1133,12 @@ pub struct BatchConfirmForm {
     csrf: String,
     #[serde(default)]
     ids: String,
+    /// The batch's one reason (FTR-036).
+    #[serde(default)]
+    reason: Option<String>,
+    /// For cause: the batch's one effective time, UTC (FTR-036).
+    #[serde(default)]
+    effective_from: Option<String>,
     #[serde(default)]
     notice_ack: Option<String>,
     #[serde(default)]
@@ -1117,6 +1181,10 @@ pub async fn batch_confirm(
         Ok(ids) => ids,
         Err(e) => return org_page_error(&e, back),
     };
+    let input = match form_removal(f.reason.as_deref(), f.effective_from.as_deref(), back) {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
     let ack = notice::form_ack(
         f.notice_ack.as_deref(),
         f.notice_version,
@@ -1126,19 +1194,128 @@ pub async fn batch_confirm(
         version: 0,
         sha256: String::new(),
     });
-    match orgs::remove_members(
-        &st.account,
-        &who,
-        &org,
-        &ids,
-        orgs::RemovalInput::default(),
-        &ack,
-    )
-    .await
-    {
+    match orgs::remove_members(&st.account, &who, &org, &ids, input, &ack).await {
         Ok(_) => to(format!("/o/{}/admin?removed={}", org.as_str(), ids.len())),
         Err(e) => org_page_error(&e, back),
     }
+}
+
+/// One key of the forge-key page.
+pub(crate) struct ForgeKeyLine {
+    pub(crate) fingerprint: String,
+    pub(crate) algorithm: String,
+    pub(crate) active: bool,
+    pub(crate) designated: bool,
+}
+
+#[derive(Template)]
+#[template(path = "org_forge_keys.html")]
+struct ForgeKeysPage {
+    org: String,
+    keys: Vec<ForgeKeyLine>,
+    csrf: String,
+    notice: Option<NoticeView>,
+    permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// `GET /o/{org}/admin/forge-keys` (FTR-036): the organisation's SSH signing keys, each with a
+/// Designate or Withdraw button behind the permanence notice.
+pub async fn forge_keys(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+) -> Response {
+    let back = ("/me", "Back to your account");
+    let Some(org) = user(&org) else {
+        return org_page_error(&OrgError::NotAnOrganisation, back);
+    };
+    let rows = match orgs::forge_keys(&st.account, &who, &org).await {
+        Ok(r) => r,
+        Err(e) => return org_page_error(&e, back),
+    };
+    let shown = notice::needed(&st, &who.user_id)
+        .await
+        .then(|| NoticeView::current(false));
+    page(
+        StatusCode::OK,
+        &ForgeKeysPage {
+            org: org.as_str().to_owned(),
+            keys: rows
+                .into_iter()
+                .map(|r| ForgeKeyLine {
+                    fingerprint: r.fingerprint.to_string(),
+                    algorithm: r.algorithm,
+                    active: r.active,
+                    designated: r.designated,
+                })
+                .collect(),
+            csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_MEMBER, st.clock.now()),
+            notice: shown,
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// `POST /o/{org}/admin/forge-keys/{fingerprint}` (`forge=true|false`, FTR-036).
+pub async fn forge_key_set(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path((org, fingerprint)): Path<(String, String)>,
+    Form(f): Form<ForgeKeyForm>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    let back_path = format!("/o/{}/admin/forge-keys", org.as_str());
+    let back = (back_path.as_str(), "Back to the forge keys");
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_MEMBER,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired(back);
+    }
+    let Ok(fp) = fingerprint.trim().parse::<sigillr_model::Fingerprint>() else {
+        return org_page_error(&OrgError::NotAForgeKey, back);
+    };
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    )
+    .unwrap_or_else(|| sigillr_account::NoticeAck {
+        version: 0,
+        sha256: String::new(),
+    });
+    let forge = f.forge.as_deref() == Some("true");
+    match orgs::set_forge_key(&st.account, &who, &org, &fp, forge, &ack).await {
+        Ok(_) => to(back_path.clone()),
+        Err(e) => org_page_error(&e, back),
+    }
+}
+
+/// The form of `POST /o/{org}/admin/forge-keys/{fingerprint}`.
+#[derive(Debug, Deserialize)]
+pub struct ForgeKeyForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    forge: Option<String>,
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
 }
 
 #[cfg(test)]
