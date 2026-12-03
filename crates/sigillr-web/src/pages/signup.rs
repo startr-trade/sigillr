@@ -277,8 +277,8 @@ struct Typed {
 
 /// The appeal form for a refused name, unless its rule is one no appeal overrides (FEAT-048).
 fn appeal_link(n: &sigillr_model::names::Refusal) -> Option<&'static str> {
-    use sigillr_model::names::{Field, Reason};
-    if matches!(n.reason, Reason::Syntax | Reason::HiddenCharacters) {
+    use sigillr_model::names::Field;
+    if !n.reason.is_allowable() {
         return None;
     }
     Some(match n.field {
