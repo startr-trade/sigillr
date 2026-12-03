@@ -1246,6 +1246,7 @@ async fn org_key_revocation_races_the_removal() {
         &login_of(&server, "s3", "rk-alice"),
         &user("rk-org"),
         &user("rk-bob"),
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1278,6 +1279,7 @@ async fn batch_refuses_unknown_and_non_members() {
         &login_of(&server, "s2", "bu-org"),
         &user("bu-org"),
         &batch_ids(&["bu-alice", "bu-bob", "bu-nobody"]),
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1295,6 +1297,7 @@ async fn batch_refuses_unknown_and_non_members() {
         &login_of(&server, "s3", "bu-alice"),
         &user("bu-org"),
         &batch_ids(&["bu-alice"]),
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1334,6 +1337,7 @@ async fn batch_removal_publishes_one_op_naming_every_member() {
         &login_of(&server, "s3", "bp-alice"),
         &user("bp-org"),
         &preview.members,
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1446,6 +1450,7 @@ async fn batch_removal_audits_each_member() {
         &login_of(&server, "s2", "ba-org"),
         &user("ba-org"),
         &batch_ids(&["ba-alice", "ba-bob"]),
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1476,6 +1481,7 @@ async fn batch_op_is_read_back_by_the_ordinary_reader() {
         &login_of(&server, "s2", "bo-org"),
         &user("bo-org"),
         &batch_ids(&["bo-alice", "bo-bob"]),
+        orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
@@ -1858,4 +1864,223 @@ async fn batch_file_over_32_kib_is_refused() {
         .post_body("/o/bk-org/admin/members/batch/preview", &ct, body)
         .await;
     assert_eq!(res.status, 413, "{}", res.body);
+}
+
+// ---- FTR-036: removal reasons, the for-cause effective time, forge keys ----
+
+/// FTR-036 R-1: a batch removal records one reason for every member it names.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_removal_records_one_reason() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "br-org", &[("s3", "br-alice"), ("s4", "br-bob")]).await;
+    orgs::remove_members(
+        &server.service.account,
+        &login_of(&server, "s2", "br-org"),
+        &user("br-org"),
+        &batch_ids(&["br-alice", "br-bob"]),
+        orgs::RemovalInput {
+            reason: sigillr_model::RemovalReason::Left,
+            effective_from: None,
+        },
+        &ack_now(),
+    )
+    .await
+    .expect("removed");
+    let ops = head_ops(&server, "br-org");
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(ops[0].contains("op: member-remove-batch"), "{}", ops[0]);
+    assert_eq!(ops[0].matches("reason: left").count(), 1, "{}", ops[0]);
+    assert!(!ops[0].contains("effective_from"), "{}", ops[0]);
+    // The default reason is written too.
+    org_with_members(&server, "br-org2", &[("s_short", "br-carol")]).await;
+    orgs::remove_members(
+        &server.service.account,
+        &login_of(&server, "s2", "br-org2"),
+        &user("br-org2"),
+        &batch_ids(&["br-carol"]),
+        orgs::RemovalInput::default(),
+        &ack_now(),
+    )
+    .await
+    .expect("removed");
+    let ops = head_ops(&server, "br-org2");
+    assert!(ops[0].contains("reason: removed"), "{}", ops[0]);
+}
+
+/// FTR-036 R-2: a removal for cause publishes its reason and an effective time earlier than the
+/// removal; a time before the member joined or after the removal is refused and nothing is
+/// written.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn for_cause_removal_is_published_with_effective_time() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "fc-org", &[("s3", "fc-alice")]).await;
+    let joined = server.clock.now();
+    server.clock.advance(Duration::days(20));
+    let account = &server.service.account;
+    let org_login = login_of(&server, "s2", "fc-org");
+    let cause = |t| orgs::RemovalInput {
+        reason: sigillr_model::RemovalReason::ForCause,
+        effective_from: Some(t),
+    };
+    let head = server.head();
+    for (t, want_before) in [
+        (joined - Duration::seconds(1), true),
+        (server.clock.now() + Duration::seconds(1), false),
+    ] {
+        let err = orgs::remove_member(
+            account,
+            &org_login,
+            &user("fc-org"),
+            &user("fc-alice"),
+            cause(t),
+            &ack_now(),
+        )
+        .await
+        .expect_err("refused");
+        match err {
+            orgs::OrgError::EffectiveTime(sigillr_model::EffectiveTimeError::BeforeJoin {
+                ..
+            }) => assert!(want_before),
+            orgs::OrgError::EffectiveTime(sigillr_model::EffectiveTimeError::AfterRemoval) => {
+                assert!(!want_before)
+            }
+            e => panic!("{e:?}"),
+        }
+    }
+    let err = orgs::remove_member(
+        account,
+        &org_login,
+        &user("fc-org"),
+        &user("fc-alice"),
+        orgs::RemovalInput {
+            reason: sigillr_model::RemovalReason::Removed,
+            effective_from: Some(joined),
+        },
+        &ack_now(),
+    )
+    .await
+    .expect_err("only for cause");
+    assert!(
+        matches!(
+            err,
+            orgs::OrgError::EffectiveTime(sigillr_model::EffectiveTimeError::OnlyForCause)
+        ),
+        "{err:?}"
+    );
+    assert_eq!(server.head(), head, "nothing written");
+    let t = joined + Duration::days(5);
+    orgs::remove_member(
+        account,
+        &org_login,
+        &user("fc-org"),
+        &user("fc-alice"),
+        cause(t),
+        &ack_now(),
+    )
+    .await
+    .expect("removed for cause");
+    let ops = head_ops(&server, "fc-org");
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    let op = &ops[0];
+    assert!(op.contains("op: member-remove"), "{op}");
+    assert!(op.contains("reason: for_cause"), "{op}");
+    let want = sigillr_model::format::rfc3339(t).unwrap();
+    assert!(want.ends_with('Z'), "{want}");
+    assert!(op.contains(&format!("effective_from: {want}")), "{op}");
+    assert!(!identity_yaml(&server, "fc-org").contains("fc-alice"));
+}
+
+/// Binds an SSH signing key to `id` by a fixture commit; returns its fingerprint.
+fn bind_ssh_signing(server: &TestServer, id: &str, seed: &[u8]) -> sigillr_model::Fingerprint {
+    use sigillr_model::{Bound, By, Issuer, KeyRecord, KeyStatus, KeyType, KeyUsage, OpKind};
+    let mut blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20".to_vec();
+    let mut body = [b'k'; 32];
+    body[..seed.len().min(32)].copy_from_slice(&seed[..seed.len().min(32)]);
+    blob.extend_from_slice(&body);
+    let fp = sigillr_model::Fingerprint::of_ssh_blob(&blob);
+    let t = server.clock.now();
+    server
+        .service
+        .account
+        .registry
+        .commit(&user(id), t, move |e| {
+            let seq = e.push_op(
+                OpKind::BIND,
+                By::User,
+                Some(fp),
+                sigillr_model::Mapping::new(),
+            )?;
+            e.put_key(KeyRecord {
+                fingerprint: fp,
+                key_type: KeyType::Ssh,
+                usage: KeyUsage::Signing,
+                algorithm: "ssh-ed25519".into(),
+                public_key: "ssh-ed25519 AAAA".into(),
+                not_before: t,
+                not_after: None,
+                issuer: Issuer::SelfSigned,
+                status: KeyStatus::Active,
+                bound: Bound { at: t, op: seq },
+                binding_until: None,
+                revoked: None,
+                subkeys: Vec::new(),
+            })
+        })
+        .expect("bind");
+    fp
+}
+
+/// FTR-036 R-11: the organisation's login designates its SSH signing key for its forge with a
+/// signed `forge-key-set` op; designating it again changes nothing; a login key is refused;
+/// an admin member may withdraw it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn admin_designates_forge_key() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "fk-org", &[("s3", "fk-alice")]).await;
+    make_admin(&server, "fk-org", "fk-alice").await;
+    let fp = bind_ssh_signing(&server, "fk-org", b"fk-org forge key");
+    let account = &server.service.account;
+    let org_login = login_of(&server, "s2", "fk-org");
+    let c = orgs::set_forge_key(account, &org_login, &user("fk-org"), &fp, true, &ack_now())
+        .await
+        .expect("designated");
+    assert!(c.is_some());
+    let ops = head_ops(&server, "fk-org");
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    let op = &ops[0];
+    assert!(op.contains("op: forge-key-set"), "{op}");
+    assert!(op.contains(&format!("forge_key: {fp}")), "{op}");
+    assert!(op.contains("forge: true"), "{op}");
+    assert!(
+        op.contains(&format!("key: {}", TestCa::fingerprint("s2"))),
+        "{op}"
+    );
+    let head = server.head();
+    let again = orgs::set_forge_key(account, &org_login, &user("fk-org"), &fp, true, &ack_now())
+        .await
+        .expect("no change");
+    assert!(again.is_none());
+    assert_eq!(server.head(), head);
+    let err = orgs::set_forge_key(
+        account,
+        &org_login,
+        &user("fk-org"),
+        &TestCa::fingerprint("s2"),
+        true,
+        &ack_now(),
+    )
+    .await
+    .expect_err("a login key");
+    assert!(matches!(err, orgs::OrgError::NotAForgeKey), "{err:?}");
+    let alice = login_of(&server, "s3", "fk-alice");
+    orgs::set_forge_key(account, &alice, &user("fk-org"), &fp, false, &ack_now())
+        .await
+        .expect("withdrawn")
+        .expect("changed");
+    let ops = head_ops(&server, "fk-org");
+    assert!(ops[0].contains("forge: false"), "{}", ops[0]);
+    assert!(ops[0].contains("acting: fk-alice"), "{}", ops[0]);
 }

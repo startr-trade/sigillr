@@ -465,7 +465,16 @@ pub async fn remove(
         version: 0,
         sha256: String::new(),
     });
-    match orgs::remove_member(&st.account, &who, &org, &member, &ack).await {
+    match orgs::remove_member(
+        &st.account,
+        &who,
+        &org,
+        &member,
+        orgs::RemovalInput::default(),
+        &ack,
+    )
+    .await
+    {
         Ok(_) => to(back_path.clone()),
         Err(e) => org_page_error(&e, back),
     }
@@ -1075,7 +1084,16 @@ pub async fn batch_confirm(
         version: 0,
         sha256: String::new(),
     });
-    match orgs::remove_members(&st.account, &who, &org, &ids, &ack).await {
+    match orgs::remove_members(
+        &st.account,
+        &who,
+        &org,
+        &ids,
+        orgs::RemovalInput::default(),
+        &ack,
+    )
+    .await
+    {
         Ok(_) => to(format!("/o/{}/admin?removed={}", org.as_str(), ids.len())),
         Err(e) => org_page_error(&e, back),
     }

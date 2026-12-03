@@ -565,7 +565,16 @@ pub async fn remove(
         return org_error(&OrgError::NotAMember);
     };
     let ack = ack_of(body.and_then(|Json(b)| b.notice));
-    match orgs::remove_member(&st.account, &who, &org, &member, &ack).await {
+    match orgs::remove_member(
+        &st.account,
+        &who,
+        &org,
+        &member,
+        orgs::RemovalInput::default(),
+        &ack,
+    )
+    .await
+    {
         Ok(c) => Json(Changed {
             commit: Some(c.commit.to_string()),
         })
