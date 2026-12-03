@@ -14,8 +14,10 @@
 # Every name exists only in the run's local registry; none is a real person.
 
 LOGINH="login.sigillr.localhost"
-PERSONAS="org admin member pending leaver parkee"
-declare -A SHOTS_ID=([org]=shots-org [admin]=shots-admin [member]=shots-member [pending]=shots-guest [leaver]=shots-leaver [parkee]=shots-parked)
+PERSONAS="org admin member pending leaver parkee soloorg soloadmin parkedorg stranded multi bigorg bigadmin removed samcur samold"
+declare -A SHOTS_ID=([org]=shots-org [admin]=shots-admin [member]=shots-member [pending]=shots-guest [leaver]=shots-leaver [parkee]=shots-parked
+  [soloorg]=shots-solo-org [soloadmin]=shots-solo [parkedorg]=shots-parked-org [stranded]=shots-stranded [multi]=shots-multi
+  [bigorg]=shots-big-org [bigadmin]=shots-big-admin [removed]=shots-removed [samcur]=sam-current [samold]=sam-former)
 
 persona_dir() { if [ "$1" = registered ]; then echo "$STATE/client"; else echo "$STATE/$1"; fi; }
 
@@ -80,6 +82,78 @@ invite() {
   ok "inviting ${SHOTS_ID[$1]}" 201 "$out"
 }
 
+# FTR-034: invite_to <org persona> <persona>; join <org persona> <persona> (invite and accept).
+invite_to() {
+  local o="${SHOTS_ID[$1]}" out
+  out="$(api "$1" POST "/v1/me/orgs/$o/invites" "{\"member\":\"${SHOTS_ID[$2]}\"}")"
+  ok "inviting ${SHOTS_ID[$2]} to $o" 201 "$out"
+}
+join() { invite_to "$1" "$2"; accept "$2"; }
+ack_json() { printf '{"notice":{"version":%s,"sha256":"%s"}%s}' "$NOTICE_V" "$NOTICE_S" "${1:-}"; }
+org_signup() { # org_signup <org persona>: a code from the quickstart identity, then the sign-up
+  local out code
+  out="$(api registered POST /v1/me/org-codes '{}')"; ok "issuing a code for ${SHOTS_ID[$1]}" 201 "$out"
+  code="$(printf '%s' "$out" | head -n -1 | jq -r .code)"
+  signup "$1" ",\"kind\":\"organisation\",\"org_code\":\"$code\""
+}
+
+# FTR-034: members that leave, are removed and drop out; an organisation whose only admin cannot
+# go; a parked organisation; a person with memberships over time; a large organisation for the
+# batch screens. Spans at fixed dates over three years (the drill-down screens) cannot be made
+# through the API, which dates every op by the service clock: see the item's build report.
+seed_lifecycle() {
+  [ -f "$STATE/seeded-ftr034" ] && return 0
+  notice_fields
+  local out p fp
+  for p in soloadmin multi removed samcur samold bigadmin; do signup "$p"; done
+  # shots-org: two members whose user_ids start with "sam", one of whom leaves; one removed.
+  for p in samcur samold removed multi; do invite "$p"; accept "$p"; done
+  out="$(api samold DELETE /v1/me/orgs/shots-org/membership "$(ack_json)")"
+  ok "sam-former leaving shots-org" 200 "$out"
+  out="$(api org DELETE /v1/me/orgs/shots-org/members/shots-removed "$(ack_json)")"
+  ok "removing shots-removed from shots-org" 200 "$out"
+  # shots-solo-org: one admin, and the organisation's own login key revoked.
+  org_signup soloorg
+  join soloorg soloadmin
+  join soloorg multi
+  out="$(api soloorg PUT /v1/me/orgs/shots-solo-org/admins/shots-solo "$(ack_json ',"admin":true')")"
+  ok "giving shots-solo the admin role" 200 "$out"
+  out="$(api multi DELETE /v1/me/orgs/shots-solo-org/membership "$(ack_json)")"
+  ok "shots-multi leaving shots-solo-org" 200 "$out"
+  fp="$(api soloorg GET /v1/me/keys | head -n -1 | jq -r '.keys[0].fingerprint')"
+  out="$(api soloorg POST "/v1/me/keys/$fp/revoke" "$(ack_json)")"
+  ok "revoking shots-solo-org's own login key" 200 "$out"
+  # shots-big-org: its admin, and shots-multi removed from it.
+  org_signup bigorg
+  join bigorg bigadmin
+  join bigorg multi
+  out="$(api bigorg PUT /v1/me/orgs/shots-big-org/admins/shots-big-admin "$(ack_json ',"admin":true')")"
+  ok "giving shots-big-admin the admin role" 200 "$out"
+  out="$(api bigorg DELETE /v1/me/orgs/shots-big-org/members/shots-multi "$(ack_json)")"
+  ok "removing shots-multi from shots-big-org" 200 "$out"
+  # shots-parked-org: signed up under short binding and parking times, with one member, parked.
+  park_org
+  touch "$STATE/seeded-ftr034"
+}
+
+# FTR-034: the parked organisation, made as park_one makes the parked identity.
+park_org() {
+  signup stranded
+  compose_up "$HERE/park.override.yaml"
+  org_signup parkedorg
+  join parkedorg stranded
+  local i
+  for i in $(seq 1 60); do
+    sleep 2
+    if [ "$(api parkedorg GET /me/unpark | tail -n1)" = 200 ]; then
+      compose_up
+      return 0
+    fi
+  done
+  echo "seed: ${SHOTS_ID[parkedorg]} was not parked in 120 s" >&2
+  exit 1
+}
+
 compose_up() { # compose_up [extra compose file]: restarts the service with the run's settings
   local qs_uid qs_gid; qs_uid="$(id -u)"; qs_gid="$(id -g)"
   case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in *rootless*) qs_uid=0; qs_gid=0 ;; esac
@@ -109,6 +183,7 @@ seed_registry() {
   invite pending
   park_one
   touch "$STATE/seeded-v1"
+  seed_lifecycle
 }
 
 # The parked identity: the service restarts with short binding and parking times, the identity signs

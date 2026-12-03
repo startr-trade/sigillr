@@ -23,6 +23,16 @@ pub enum Persona {
     Leaver,
     /// An identity that the park job has parked (`PARKEE_ID`).
     Parkee,
+    /// The only admin of `SOLO_ORG_ID`, whose own login key the seed revoked (FTR-034).
+    SoloAdmin,
+    /// A member of `PARKED_ORG_ID`, which the seed parks (FTR-034).
+    Stranded,
+    /// A member of three organisations: one left, one removed (FTR-034).
+    Multi,
+    /// An admin of `BIG_ORG_ID` (FTR-034).
+    BigAdmin,
+    /// A member the seed removed from `ORG_ID` (FTR-034).
+    Removed,
 }
 
 /// The demonstration identities `capture.sh` makes for the run: pseudonyms that exist only in the
@@ -33,12 +43,25 @@ pub const MEMBER_ID: &str = "shots-member";
 pub const PENDING_ID: &str = "shots-guest";
 pub const LEAVER_ID: &str = "shots-leaver";
 pub const PARKEE_ID: &str = "shots-parked";
+/// FTR-034: the organisation whose only admin cannot go, and that admin.
+pub const SOLO_ORG_ID: &str = "shots-solo-org";
+pub const SOLO_ADMIN_ID: &str = "shots-solo";
+/// FTR-034: the organisation the seed parks, and its member.
+pub const PARKED_ORG_ID: &str = "shots-parked-org";
+pub const STRANDED_ID: &str = "shots-stranded";
+/// FTR-034: the person with memberships over time.
+pub const MULTI_ID: &str = "shots-multi";
+/// FTR-034: the large organisation with former members over three years, and its admin.
+pub const BIG_ORG_ID: &str = "shots-big-org";
+pub const BIG_ADMIN_ID: &str = "shots-big-admin";
+/// FTR-034: the member removed from `ORG_ID`.
+pub const REMOVED_ID: &str = "shots-removed";
 /// A public Nostr key (the first BIP-340 test vector's), used for the NIP-05 screen.
 pub const NOSTR_KEY: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
 
 impl Persona {
     /// Every persona, in the order the tool runs them.
-    pub const ALL: [Persona; 9] = [
+    pub const ALL: [Persona; 14] = [
         Persona::Registered,
         Persona::Newcomer,
         Persona::None,
@@ -48,6 +71,11 @@ impl Persona {
         Persona::Pending,
         Persona::Leaver,
         Persona::Parkee,
+        Persona::SoloAdmin,
+        Persona::Stranded,
+        Persona::Multi,
+        Persona::BigAdmin,
+        Persona::Removed,
     ];
 
     /// The name `grid/persona.sh` takes.
@@ -62,6 +90,11 @@ impl Persona {
             Persona::Pending => "pending",
             Persona::Leaver => "leaver",
             Persona::Parkee => "parkee",
+            Persona::SoloAdmin => "soloadmin",
+            Persona::Stranded => "stranded",
+            Persona::Multi => "multi",
+            Persona::BigAdmin => "bigadmin",
+            Persona::Removed => "removed",
         }
     }
 }
@@ -208,11 +241,29 @@ pub const RELEASE_SCREENS: &[&str] = &[
     "key-revoke-1280.png",
     "nostr-name-1280.png",
     "unpark-1280.png",
+    // FTR-034
+    "organisations-mine-1280.png",
+    "organisation-leave-1280.png",
+    "organisation-last-admin-1280.png",
+    "account-org-ended-1280.png",
+    "organisation-find-1280.png",
+    "organisation-former-years-1280.png",
+    "organisation-former-month-1280.png",
+    "organisation-timeline-1280.png",
+    "identity-memberships-1280.png",
+    "organisation-batch-1280.png",
+    "organisation-batch-preview-1280.png",
+    "account-removed-1280.png",
 ];
 
 /// The permanence notice's wrapper inside the sign-up form
 /// (`crates/sigillr-web/templates/partials/permanence_notice.html`).
 pub const NOTICE_BLOCK: &str = "form[data-publishes] [data-notice]";
+
+/// FTR-034: the twelve members of `BIG_ORG_ID` the seed's `batch.csv` names, one per line.
+pub const BATCH_IDS: &str = "shots-big-m01\nshots-big-m02\nshots-big-m03\nshots-big-m04\n\
+shots-big-m05\nshots-big-m06\nshots-big-m07\nshots-big-m08\nshots-big-m09\nshots-big-m10\n\
+shots-big-m11\nshots-big-m12";
 
 /// The one address-looking string allowed on screen: the refusal screen's input.
 pub const REFUSED_USER_ID: &str = "someone@example.org";
@@ -241,9 +292,12 @@ const fn load(
     }
 }
 
-/// The screens, sorted by persona then file. `forms` adds the two that submit a form.
+/// The screens, sorted by persona then file. `forms` adds the four that submit a form.
 pub fn screens(forms: bool) -> Vec<Screen> {
-    use Persona::{Admin, Leaver, Member, Newcomer, None, Org, Parkee, Pending, Registered};
+    use Persona::{
+        Admin, BigAdmin, Leaver, Member, Newcomer, None, Org, Parkee, Pending, Registered, Removed,
+        SoloAdmin, Stranded,
+    };
     let mut v = vec![
         Screen {
             host: Host::Public,
@@ -375,7 +429,126 @@ pub fn screens(forms: bool) -> Vec<Screen> {
             "No certificate",
         ),
     ];
+    // FTR-034: memberships over their life, the search, the drill-down and the batch removal.
+    // Captured only in the release's single capture pass.
+    let public = |s: Screen| Screen {
+        host: Host::Public,
+        ..s
+    };
+    v.extend([
+        load(
+            "organisations-mine-1280.png",
+            "the organisations a person belongs to, with Leave",
+            "/me/orgs",
+            Member,
+            1280,
+            "Your organisations",
+        ),
+        load(
+            "organisation-leave-1280.png",
+            "leaving an organisation, with the permanence notice",
+            "/me/orgs/shots-org/leave",
+            Member,
+            1280,
+            "Leave shots-org",
+        ),
+        load(
+            "account-org-ended-1280.png",
+            "the account page naming an organisation that was parked",
+            "/me",
+            Stranded,
+            1280,
+            STRANDED_ID,
+        ),
+        public(load(
+            "organisation-find-1280.png",
+            "the member search, with current and former members",
+            "/o/shots-org/find?q=sam",
+            None,
+            1280,
+            "Find a member of shots-org",
+        )),
+        public(load(
+            "organisation-former-years-1280.png",
+            "former members by year: bars, counts and filters",
+            "/o/shots-big-org/former",
+            None,
+            1280,
+            "Former members of shots-big-org",
+        )),
+        public(load(
+            "organisation-former-month-1280.png",
+            "a month's former members, 50 a page",
+            "/o/shots-big-org/former/2026/03",
+            None,
+            1280,
+            "Former members of shots-big-org in 2026-03",
+        )),
+        public(load(
+            "organisation-timeline-1280.png",
+            "an organisation's page: admins first, member since, the joined filter and the timeline",
+            "/o/shots-big-org",
+            None,
+            1280,
+            "Members of shots-big-org",
+        )),
+        public(load(
+            "identity-memberships-1280.png",
+            "a person's memberships over time, current ones open-ended",
+            "/id/shots-multi",
+            None,
+            1280,
+            MULTI_ID,
+        )),
+        load(
+            "organisation-batch-1280.png",
+            "the CSV upload form for removing many members",
+            "/o/shots-big-org/admin/members/batch",
+            BigAdmin,
+            1280,
+            "Remove many members of shots-big-org",
+        ),
+        load(
+            "account-removed-1280.png",
+            "the account page with the removal notice",
+            "/me",
+            Removed,
+            1280,
+            REMOVED_ID,
+        ),
+    ]);
     if forms {
+        // FTR-034: the refusal when the only admin of an organisation without a valid key of
+        // its own tries to leave (the leave form, submitted as the refusal screen is).
+        v.push(Screen {
+            forms: true,
+            action: Action::Click("button[type=submit]"),
+            ..load(
+                "organisation-last-admin-1280.png",
+                "the refusal when the only admin would leave an organisation without a valid key",
+                "/me/orgs/shots-solo-org/leave",
+                SoloAdmin,
+                1280,
+                "",
+            )
+        });
+        // FTR-034: the preview of the seed's batch.csv. The tool cannot attach a file, so the
+        // capture pass pastes the seed's ids into the form's paste box (`ids`).
+        v.push(Screen {
+            forms: true,
+            action: Action::Submit {
+                field: "ids",
+                value: BATCH_IDS,
+            },
+            ..load(
+                "organisation-batch-preview-1280.png",
+                "the preview listing who a batch removes, with Confirm",
+                "/o/shots-big-org/admin/members/batch",
+                BigAdmin,
+                1280,
+                "Preview: remove members of shots-big-org",
+            )
+        });
         v.push(Screen {
             forms: true,
             action: Action::Submit {
@@ -640,18 +813,18 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 31);
-        assert_eq!(screens(true).len(), 33);
+        assert_eq!(screens(false).len(), 41);
+        assert_eq!(screens(true).len(), 45);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 33, "file names are unique");
+        assert_eq!(files.len(), 45, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
         }
-        assert_eq!(all.iter().filter(|s| s.forms).count(), 2);
+        assert_eq!(all.iter().filter(|s| s.forms).count(), 4);
     }
 
     #[test]
@@ -737,7 +910,15 @@ mod tests {
             .filter(|s| s.forms)
             .map(|s| s.file)
             .collect();
-        assert_eq!(on, ["add-key-ticket-1280.png", "sign-up-refused-1280.png"]);
+        assert_eq!(
+            on,
+            [
+                "add-key-ticket-1280.png",
+                "sign-up-refused-1280.png",
+                "organisation-last-admin-1280.png",
+                "organisation-batch-preview-1280.png"
+            ]
+        );
     }
 
     #[test]
@@ -770,14 +951,19 @@ mod tests {
                 "directory-1280.png",
                 "home-1280.png",
                 "home-390.png",
-                "organisation-1280.png"
+                "identity-memberships-1280.png",
+                "organisation-1280.png",
+                "organisation-find-1280.png",
+                "organisation-former-month-1280.png",
+                "organisation-former-years-1280.png",
+                "organisation-timeline-1280.png"
             ]
         );
         for s in all.iter().filter(|s| s.host == Host::Public) {
             assert_eq!(s.persona, Persona::None);
         }
         // every other screen is on the login host
-        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 29);
+        assert_eq!(all.iter().filter(|s| s.host == Host::Login).count(), 36);
     }
 
     #[test]
@@ -796,7 +982,7 @@ mod tests {
         files.sort();
         files.dedup();
         assert_eq!(files.len(), n, "every file name once");
-        assert_eq!(n, 66);
+        assert_eq!(n, 90);
         assert_eq!(THEME_KEY, "sigillr-theme");
     }
 
