@@ -71,7 +71,7 @@ impl Drop for FakeTransit {
 }
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all/fixtures/pki")
 }
 
 fn derived_key(context: &[u8]) -> [u8; 32] {

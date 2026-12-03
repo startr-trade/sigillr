@@ -1,6 +1,6 @@
 //! FEAT-017 at the private-store level: `revocation_inputs` and `ca_status` against PostgreSQL,
 //! and a `RevocationChecker` sharing its answers through `ca_status`. The login-level tests
-//! (`GET /me` answering 503) are in `crates/sigillr/tests/ca_revocation.rs` (T6).
+//! (`GET /me` answering 503) are in `crates/sigillr/tests/all/ca_revocation.rs` (T6).
 //! Every test here needs PostgreSQL (`make test-pg`).
 
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ const CRL_HOST: &str = "crl.sigillr-test.invalid";
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../sigillr/tests/fixtures/pki")
+        .join("../sigillr/tests/all/fixtures/pki")
         .join(name)
 }
 

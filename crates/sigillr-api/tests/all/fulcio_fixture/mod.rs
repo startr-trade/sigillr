@@ -10,7 +10,7 @@ use sigillr_api::sigstore::{SigstoreCfg, TrustRoots};
 
 /// The fixtures' directory.
 pub fn dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sigillr/tests/fixtures/sigstore")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sigillr/tests/all/fixtures/sigstore")
 }
 
 /// The PEM text of `<name>.pem`.

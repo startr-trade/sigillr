@@ -303,7 +303,7 @@ jobs:
           echo "built at $built, running at $PWD"
           test "$built" = "$PWD"
       # FTR-007: the observability check's one-container Grafana stack; the harness
-      # (crates/sigillr/tests/obs/lgtm.rs) starts it with the docker CLI, by this digest
+      # (crates/sigillr/tests/all/obs/lgtm.rs) starts it with the docker CLI, by this digest
       # (grafana/otel-lgtm 0.36.0).
       - name: docker pull otel-lgtm
         run: docker pull grafana/otel-lgtm@sha256:57c04cbd8e7022f32bb84c4ac005d79baf8b08e2c5be44facf11f5f1f9944ba2

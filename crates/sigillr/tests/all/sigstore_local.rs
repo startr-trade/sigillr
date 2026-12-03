@@ -171,7 +171,7 @@ fn pem(label: &str, der: &[u8]) -> String {
 /// FEAT-043 T0: with `SIGILLR_SIGSTORE_CAPTURE` set, writes the signing certificate
 /// (`leaf.pem`) and the local Fulcio's chain from its trust bundle (`chain.pem`, intermediates
 /// then root) to `.sigstore/captured/`. They become the fixtures of
-/// `fixture_matches_real_fulcio_certificate` under `crates/sigillr/tests/fixtures/sigstore/real/`.
+/// `fixture_matches_real_fulcio_certificate` under `crates/sigillr/tests/all/fixtures/sigstore/real/`.
 async fn capture(stack: &Stack, leaf_der: &[u8]) {
     let out = stack.state.join("captured");
     std::fs::create_dir_all(&out).expect("create .sigstore/captured");

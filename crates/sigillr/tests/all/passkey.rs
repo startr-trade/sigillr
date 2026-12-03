@@ -44,14 +44,17 @@ impl std::io::Write for Capture {
 fn captured_logs() -> Arc<Mutex<Vec<u8>>> {
     static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
     LOGS.get_or_init(|| {
-        let buf = Arc::new(Mutex::new(Vec::new()));
+        // MNT-005: one buffer per process, shared with the other files of tests/all.rs.
+        let buf = sigillr_testkit::log_buffer();
         let sink = Arc::clone(&buf);
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_ansi(false)
             .with_writer(move || Capture(Arc::clone(&sink)))
             .finish();
-        tracing::subscriber::set_global_default(subscriber).expect("one subscriber");
+        // Another file of the same program may have installed its capture already: it writes
+        // to the same buffer.
+        let _ = tracing::subscriber::set_global_default(subscriber);
         buf
     })
     .clone()

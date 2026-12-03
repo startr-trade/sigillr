@@ -35,14 +35,17 @@ impl std::io::Write for Captured {
 fn logs() -> &'static Captured {
     static LOGS: OnceLock<Captured> = OnceLock::new();
     LOGS.get_or_init(|| {
-        let out = Captured::default();
+        // MNT-005: one buffer per process, shared with the other files of tests/all.rs.
+        let out = Captured(sigillr_testkit::log_buffer());
         let sink = out.clone();
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_ansi(false)
             .with_writer(move || sink.clone())
             .finish();
-        tracing::subscriber::set_global_default(subscriber).expect("one global subscriber");
+        // Another file of the same program may have installed its capture already: it writes
+        // to the same buffer.
+        let _ = tracing::subscriber::set_global_default(subscriber);
         out
     })
 }

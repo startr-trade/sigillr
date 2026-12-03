@@ -739,7 +739,7 @@ async fn public_roots_defaults_on_with_builtin_bundle() {
 /// A CA certificate file: the test PKI's root.
 fn ca_file() -> String {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/pki/root.cert.pem")
+        .join("tests/all/fixtures/pki/root.cert.pem")
         .to_str()
         .expect("utf-8")
         .to_owned()

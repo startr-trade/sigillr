@@ -305,7 +305,7 @@ pub(crate) mod tests {
 
     pub(crate) fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sigillr/tests/fixtures/pki")
+            .join("../sigillr/tests/all/fixtures/pki")
             .join(name)
     }
 

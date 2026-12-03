@@ -635,7 +635,7 @@ mod tests {
 
     fn sigstore(name: &str) -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sigillr/tests/fixtures/sigstore")
+            .join("../sigillr/tests/all/fixtures/sigstore")
             .join(name)
     }
 

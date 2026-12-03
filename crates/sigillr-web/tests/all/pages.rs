@@ -40,7 +40,7 @@ struct Site {
 
 fn chain(name: &str) -> Arc<PresentedChain> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../sigillr/tests/fixtures/pki/{name}.cert.pem"));
+        .join(format!("../sigillr/tests/all/fixtures/pki/{name}.cert.pem"));
     Arc::new(PresentedChain {
         leaf: CertificateDer::from_pem_file(path).expect("fixture"),
         intermediates: Vec::new(),

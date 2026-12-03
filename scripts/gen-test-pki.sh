@@ -7,7 +7,7 @@
 #   file as committed (ca_dual is signed by int without touching int's CA database).
 # --hold-only makes only FTR-013's hold files (below) over the committed CA files.
 # --renewal-only makes only FTR-011's renewal files (below) over the committed keys and CA files.
-# Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/fixtures/pki/ is committed.
+# Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/all/fixtures/pki/ is committed.
 # Every key here is a test-only key, named *.test-key.pem, and excluded from secret scanning by path.
 #
 # What it makes (all P-256 unless named otherwise, fixed validity windows so tests are reproducible):
@@ -72,7 +72,7 @@
 set -eu
 
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
-OUT="$ROOT_DIR/crates/sigillr/tests/fixtures/pki"
+OUT="$ROOT_DIR/crates/sigillr/tests/all/fixtures/pki"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 

@@ -503,7 +503,7 @@ fn measure_script_covers_every_planned_figure() {
 #[test]
 fn lgtm_option_is_pinned_and_wired() {
     let lgtm = read("deploy/k8s/observability/otel-lgtm.yaml");
-    let pin = read("crates/sigillr/tests/obs/lgtm.rs");
+    let pin = read("crates/sigillr/tests/all/obs/lgtm.rs");
     let digest = pin
         .split("grafana/otel-lgtm@")
         .nth(1)

@@ -2,10 +2,10 @@
 //! attribute in the workspace's Rust code gives a reason that names PostgreSQL, or is
 //! `needs docker: versitygw` (the audit sink's object store, FTR-001), so `make test-pg` (which
 //! runs the ignored tests except the observability binary and the local Sigstore test) stays
-//! that suite. Only `crates/sigillr/tests/observability.rs` may also give
+//! that suite. Only `crates/sigillr/tests/all/observability.rs` may also give
 //! `needs docker: otel-lgtm` or `needs a Grafana: SIGILLR_OBS_GRAFANA_URL` (FTR-007;
 //! `make obs-check` and `make obs-check-remote` run those), and only
-//! `crates/sigillr/tests/sigstore_local.rs` may give the local Sigstore test's
+//! `crates/sigillr/tests/all/sigstore_local.rs` may give the local Sigstore test's
 //! `needs kind: sigstore` (FEAT-025; skipped by `make test-pg`). And the index's
 //! migration files are append-only: each matches the hash `migrations/HASHES` records for it.
 
@@ -46,14 +46,14 @@ mod archtest {
     ];
 
     /// The file allowed the [`OBSERVABILITY`] reasons.
-    const OBSERVABILITY_FILE: &str = "crates/sigillr/tests/observability.rs";
+    const OBSERVABILITY_FILE: &str = "crates/sigillr/tests/all/observability.rs";
 
     /// The reason of the local Sigstore test (FEAT-025): its own tier, run by
     /// `make sigstore-test` and the sigstore workflow, never by `make test-pg`.
     const SIGSTORE: &str = "\"needs kind: sigstore\"";
 
     /// The one file that may use [`SIGSTORE`].
-    const SIGSTORE_FILE: &str = "crates/sigillr/tests/sigstore_local.rs";
+    const SIGSTORE_FILE: &str = "crates/sigillr/tests/all/sigstore_local.rs";
 
     /// The ignore attributes in `src` that do not give a reason naming PostgreSQL (or the
     /// versitygw reason), as `line: text`.

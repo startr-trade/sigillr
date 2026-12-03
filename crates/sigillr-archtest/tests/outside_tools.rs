@@ -17,7 +17,7 @@ const HELPER: &str = "crates/sigillr-testkit/src/tool.rs";
 /// `Command::new` sites that build a command for their callers to run through `run_tool`, with
 /// the reason: (repository path, the text after `Command::new(`, reason).
 const BUILDERS: &[(&str, &str, &str)] = &[(
-    "crates/sigillr/tests/support/sigstore.rs",
+    "crates/sigillr/tests/all/support/sigstore.rs",
     "&stack.cosign)",
     "cosign() builds the pinned cosign command; sigstore_local.rs runs every one through run_tool",
 )];

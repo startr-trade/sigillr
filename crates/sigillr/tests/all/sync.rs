@@ -473,7 +473,7 @@ async fn sync_refuses_over_byte_limit_exits_5() {
 async fn tls_upstream(app: axum::Router) -> u16 {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki");
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/fixtures/pki");
     let certs: Vec<CertificateDer<'static>> =
         CertificateDer::pem_file_iter(fixtures.join("server_public.chain.pem"))
             .expect("chain")
@@ -523,7 +523,7 @@ async fn sync_verifies_tls_name_through_connect_to() {
         fx.tr.registry().reader().clone(),
     ))
     .await;
-    let ca = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki/root.cert.pem");
+    let ca = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/fixtures/pki/root.cert.pem");
     let mut opts = fx.opts();
     // the URL names the public origin's own port (here 1); connect_to's port is the one used
     opts.upstream = Url::parse("https://sigillr.test:1/registry.git").expect("url");

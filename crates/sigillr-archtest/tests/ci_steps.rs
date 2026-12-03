@@ -415,7 +415,7 @@ fn ci_runs_observability_check() {
         timeout <= 30,
         "the observability job's timeout is {timeout} > 30 minutes"
     );
-    let harness = read("crates/sigillr/tests/obs/lgtm.rs");
+    let harness = read("crates/sigillr/tests/all/obs/lgtm.rs");
     let image = harness
         .split('"')
         .find(|s| s.starts_with("grafana/otel-lgtm@sha256:"))

@@ -1,4 +1,4 @@
-//! The test PKI committed under `tests/fixtures/pki/` (made by `scripts/gen-test-pki.sh`): a
+//! The test PKI committed under `tests/all/fixtures/pki/` (made by `scripts/gen-test-pki.sh`): a
 //! root and an intermediate CA, the leaves `ca_good`, `ca_revoked` and `ca_unknown`, the
 //! self-signed `s1` to `s4`, `s_rsa`, `expired` and `rsa1024`, and the two server certificates;
 //! and FEAT-017's OCSP responses and CRLs, with the responder URLs the CA leaves name; and FTR-012's
@@ -36,7 +36,7 @@ pub struct TestCa;
 impl TestCa {
     /// The fixture directory.
     pub fn dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/fixtures/pki")
     }
 
     /// A file of the fixture directory.

@@ -1,6 +1,6 @@
 //! The NIP-05 name end to end (FEAT-044): a person turns the name on at `/me/nostr` with an
 //! npub, and the public host answers `/.well-known/nostr.json` with the key in hex. Over the
-//! real listener, as `tests/keys.rs`; needs PostgreSQL.
+//! real listener, as `tests/all/keys.rs`; needs PostgreSQL.
 
 mod support;
 
