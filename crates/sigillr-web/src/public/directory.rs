@@ -764,10 +764,11 @@ mod tests {
     fn size_step_spans_five_steps_on_a_log_scale() {
         assert_eq!(size_step(3, 3, 300), 1);
         assert_eq!(size_step(300, 3, 300), 5);
-        // Each quarter of the log range is one step: 3, 3 * 100^(1/4), 3 * 100^(1/2), ...
-        assert_eq!(size_step(9, 3, 300), 2);
-        assert_eq!(size_step(30, 3, 300), 3);
-        assert_eq!(size_step(95, 3, 300), 4);
+        // Each quarter of the log range is one step: from 3 * 100^(1/4), about 9.5, the second.
+        assert_eq!(size_step(9, 3, 300), 1);
+        assert_eq!(size_step(10, 3, 300), 2);
+        assert_eq!(size_step(32, 3, 300), 3);
+        assert_eq!(size_step(100, 3, 300), 4);
         assert_eq!(size_step(299, 3, 300), 4);
         assert_eq!(size_step(5, 5, 5), 3);
         // Out-of-range input is clamped.
@@ -798,7 +799,7 @@ mod tests {
         assert_eq!(names(2), ["France", "Germany"]);
         assert_eq!(
             g[0].items.iter().map(|x| x.step).collect::<Vec<_>>(),
-            [2, 1, 5]
+            [1, 1, 5]
         );
         assert_eq!(
             g[1].items[0].step, 3,

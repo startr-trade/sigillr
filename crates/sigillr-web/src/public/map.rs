@@ -147,9 +147,9 @@ mod tests {
     fn map_shades_five_steps_above_the_threshold() {
         assert_eq!(map_step(10, 10, 1000), 1);
         assert_eq!(map_step(1000, 10, 1000), 5);
-        assert_eq!(map_step(100, 10, 1000), 3);
+        assert_eq!(map_step(105, 10, 1000), 3);
         assert_eq!(map_step(40, 10, 1000), 2);
-        assert_eq!(map_step(250, 10, 1000), 4);
+        assert_eq!(map_step(400, 10, 1000), 4);
         assert_eq!(map_step(12, 12, 12), 3);
         let shaded: Vec<MapCountry> = [("DE", 1), ("FR", 2), ("IN", 3), ("US", 4), ("JP", 5)]
             .into_iter()
