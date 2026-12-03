@@ -158,14 +158,16 @@ fn armour(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use ssh_key::private::Ed25519Keypair;
-    use ssh_key::{HashAlg, LineEnding, SshSig};
+    use ssh_key::{HashAlg, LineEnding, PrivateKey, SshSig};
 
     use super::*;
 
     fn signed() -> Envelope {
-        let key = Ed25519Keypair::from_seed(&[9; 32]);
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]));
         let statement = br#"{"v":1}"#.to_vec();
-        let sig = SshSig::sign(&key, "sigillr-delegation", HashAlg::Sha512, &statement).unwrap();
+        let sig = key
+            .sign("sigillr-delegation", HashAlg::Sha512, &statement)
+            .unwrap();
         Envelope::new(statement, sig.to_pem(LineEnding::LF).unwrap())
     }
 
