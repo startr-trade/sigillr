@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "e2-fantoccini_rustls"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+fantoccini = { version = "0.22", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "macros"] }
