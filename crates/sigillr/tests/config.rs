@@ -1005,6 +1005,33 @@ fn limit_spec_parses() {
     );
 }
 
+/// FTR-033: the /48 sign-up limit defaults to 50 an hour and reads `<max>/<seconds>`.
+#[test]
+fn wide_signup_limit_defaults_to_fifty_an_hour() {
+    use sigillr_api::ratelimit::Class;
+    let at = |c: &Config| {
+        c.limits
+            .limits
+            .get(&Class::SignupWide)
+            .map(|l| (l.max, l.window.as_secs()))
+    };
+    let c = Config::from_map(&required()).expect("defaults");
+    assert_eq!(at(&c), Some((50, 3600)));
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP_WIDE".into(), "7/60".into());
+    let c = Config::from_map(&vars).expect("valid");
+    assert_eq!(at(&c), Some((7, 60)));
+}
+
+/// FTR-033: an unreadable /48 sign-up limit refuses to start and names the variable.
+#[test]
+fn wide_signup_limit_refused_when_unreadable() {
+    let mut vars = required();
+    vars.insert("SIGILLR_LIMIT_SIGNUP_WIDE".into(), "many".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    assert!(e.to_string().contains("SIGILLR_LIMIT_SIGNUP_WIDE"), "{e}");
+}
+
 /// FTR-002: `SIGILLR_MODE` is `service` (the default) or `mirror`; `--mirror` picks the mirror;
 /// any other value refuses to start (exit 78).
 #[test]

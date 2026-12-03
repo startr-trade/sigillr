@@ -13,7 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use sigillr_api::ratelimit::{
     Class, Key, Limit, RateLimitConfig, RateLimiter, SystemMonotonic, Verdict,
 };
@@ -80,6 +80,23 @@ fn ratelimit(c: &mut Criterion) {
             let ip = Ipv6Addr::from((0x2001_0db8_u128 << 96) | (u128::from(n) << 64));
             black_box(l.check(Class::Directory, &Key::Client(IpAddr::V6(ip))))
         })
+    });
+    // FTR-033: an allowed IPv6 sign-up counted by the /64 limit and then the /48 limit; budget
+    // under 2 times `ratelimit_check_v6_new_key`. A fresh table each iteration, so every call
+    // is allowed, from rotating /64s inside rotating /48s.
+    let mut m = 0u64;
+    c.bench_function("check_signup_v6_with_outer", |b| {
+        b.iter_batched(
+            limiter,
+            |l| {
+                m += 1;
+                let ip = Ipv6Addr::from(
+                    (0x2001_0db8_u128 << 96) | (u128::from(m % 4096) << 80) | (u128::from(m) << 64),
+                );
+                black_box(l.check_with_outer(Class::Signup, &Key::Client(IpAddr::V6(ip))))
+            },
+            BatchSize::SmallInput,
+        )
     });
 }
 
