@@ -15,28 +15,10 @@ const CONFIGURATION: &str = "docs/guide/configuration.md";
 const AUDITING: &str = "docs/guide/auditing.md";
 
 /// Settings the shipped code names but an operator never sets, each with its reason.
-const SETTINGS_EXEMPT: &[(&str, &str)] = &[
-    (
-        "SIGILLR_INDEX_SCHEMA_HASH",
-        "a build-time variable read with env!, set by the build script",
-    ),
-    (
-        "SIGILLR_PORT",
-        "a Kubernetes service-link variable the server ignores",
-    ),
-    (
-        "SIGILLR_SERVICE_HOST",
-        "a Kubernetes service-link variable the server ignores",
-    ),
-    (
-        "SIGILLR_SERVICE_PORT",
-        "a Kubernetes service-link variable the server ignores",
-    ),
-    (
-        "SIGILLR_SERVICE_PORT_HTTPS",
-        "a Kubernetes service-link variable the server ignores",
-    ),
-];
+const SETTINGS_EXEMPT: &[(&str, &str)] = &[(
+    "SIGILLR_INDEX_SCHEMA_HASH",
+    "a build-time variable read with env!, set by the build script",
+)];
 
 const FAMILIES: &[&str] = &[
     "key",
