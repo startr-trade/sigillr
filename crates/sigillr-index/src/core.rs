@@ -270,7 +270,7 @@ pub(crate) fn key_from_row(row: &Row) -> Result<(UserId, KeyRecord), IndexError>
     Ok((user_id(row.try_get("k_user_id")?)?, key))
 }
 
-fn corrupt(e: impl std::fmt::Display) -> IndexError {
+pub(crate) fn corrupt(e: impl std::fmt::Display) -> IndexError {
     IndexError::Corrupt(e.to_string())
 }
 

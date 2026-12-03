@@ -138,9 +138,12 @@ impl From<&IndexEntry> for Entry {
                 ModelKind::Organisation => IdentityKind::Organisation,
             },
             tags: e.tags.clone(),
-            proofing: match e.proofing {
-                ModelProofing::SelfAsserted => Proofing::SelfAsserted,
-                ModelProofing::Verified => Proofing::Verified,
+            // verified only while its proof stands, whatever the stored level (DEF-042)
+            proofing: match (e.proofing, e.proof_expires_at) {
+                (ModelProofing::Verified, Some(end)) if end > OffsetDateTime::now_utc() => {
+                    Proofing::Verified
+                }
+                _ => Proofing::SelfAsserted,
             },
             icon: format!("/icons/v1/{}.svg", e.user_id.as_str()),
         }
