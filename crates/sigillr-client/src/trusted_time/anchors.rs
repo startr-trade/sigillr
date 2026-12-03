@@ -9,14 +9,9 @@ use sha2::{Digest, Sha256};
 
 use super::TimeError;
 
-/// A transparency log's public key.
+/// A transparency log's public key (ECDSA P-256 or Ed25519): its DER SubjectPublicKeyInfo.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LogKey {
-    /// ECDSA P-256: the DER SubjectPublicKeyInfo.
-    P256(Vec<u8>),
-    /// Ed25519: the 32-byte public key.
-    Ed25519([u8; 32]),
-}
+pub(crate) struct LogKey(pub(crate) Vec<u8>);
 
 /// The verifier's TSA roots and transparency log keys. Empty by default: a trusted time is
 /// only as good as the anchors the verifier chose.
@@ -89,13 +84,13 @@ pub(crate) fn log_key_of(der: &[u8]) -> Result<LogKey, TimeError> {
         .as_bytes()
         .ok_or(TimeError::Malformed("a log key does not parse"))?;
     if alg == OID_EC_PUBLIC_KEY && params.is_some_and(|p| p.as_bytes() == OID_P256) {
-        return Ok(LogKey::P256(der.to_vec()));
+        return Ok(LogKey(der.to_vec()));
     }
     if alg == OID_ED25519 {
-        let k: [u8; 32] = bits
-            .try_into()
-            .map_err(|_| TimeError::Malformed("an Ed25519 log key is not 32 bytes"))?;
-        return Ok(LogKey::Ed25519(k));
+        if bits.len() != 32 {
+            return Err(TimeError::Malformed("an Ed25519 log key is not 32 bytes"));
+        }
+        return Ok(LogKey(der.to_vec()));
     }
     Err(TimeError::Malformed(
         "a log key is neither ECDSA P-256 nor Ed25519",

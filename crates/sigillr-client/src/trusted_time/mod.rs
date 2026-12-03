@@ -28,7 +28,9 @@
 //! certificate revocation is not checked.
 
 mod anchors;
+mod bundle;
 mod error;
+mod merkle;
 mod rfc3161;
 
 use sha2::{Digest, Sha256};
@@ -154,6 +156,18 @@ impl TrustedTime {
             TimeSource::Rfc3161 { tsa: v.tsa },
             subject,
         ))
+    }
+
+    /// R-9: the time of a Sigstore bundle (JSON, media types v0.1 to v0.3, at most 128 KiB)
+    /// over `subject`: a Rekor v1 entry's integrated time when one of `anchors`' log keys signed
+    /// its promise and checkpoint and its inclusion proof holds; otherwise the bundle's RFC 3161
+    /// timestamp over its message signature, which must verify over `subject`.
+    pub fn from_sigstore_bundle(
+        bundle: &[u8],
+        subject: &[u8],
+        anchors: &TimeAnchors,
+    ) -> Result<TrustedTime, TimeError> {
+        bundle::verify(bundle, subject, anchors)
     }
 }
 

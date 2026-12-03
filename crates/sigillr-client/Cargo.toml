@@ -32,7 +32,6 @@ trusted-time = [
   "dep:der",
   "dep:rustls-webpki",
   "dep:sha2",
-  "dep:graviola",
 ]
 
 [package.metadata.docs.rs]
@@ -58,7 +57,6 @@ x509-cert = { workspace = true, optional = true }
 der = { workspace = true, optional = true }
 rustls-webpki = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-graviola = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own tests use the fakes it exports.

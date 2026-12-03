@@ -14,6 +14,11 @@
 #                                       message signature over subject.bin and an RFC 3161
 #                                       timestamp over that signature
 #   trusted-time/bundle-foreign.json    the same, its timestamp over another signature
+#   trusted-time/rekor-log.pem          a test transparency log key (ECDSA P-256)
+#   trusted-time/other-log.pem          another log key, configured by no bundle
+#   trusted-time/bundle-v1.json         a Rekor v1 style bundle over subject.bin: a hashedrekord
+#                                       entry at index 3 of a 5-leaf tree, its signed entry
+#                                       timestamp, inclusion proof and signed checkpoint
 set -eu
 cd "$(dirname "$0")"
 out=trusted-time
@@ -126,4 +131,74 @@ def bundle(tst):
     }
 json.dump(bundle(f'{tmp}/sig.tst'), open(f'{out}/bundle-v2.json', 'w'), indent=2)
 json.dump(bundle(f'{tmp}/sig2.tst'), open(f'{out}/bundle-foreign.json', 'w'), indent=2)
+EOF
+
+# A Rekor v1 style bundle, signed by a test log key.
+for k in rekor-log other-log; do
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/$k.key"
+    openssl pkey -in "$tmp/$k.key" -pubout -out "$out/$k.pem"
+done
+python3 - "$out" "$tmp" <<'EOF'
+import base64, hashlib, json, subprocess, sys
+out, tmp = sys.argv[1], sys.argv[2]
+b64e = lambda b: base64.b64encode(b).decode()
+def sign(data):
+    open(f'{tmp}/msg', 'wb').write(data)
+    subprocess.run(['openssl', 'dgst', '-sha256', '-sign', f'{tmp}/rekor-log.key', '-out',
+                    f'{tmp}/msg.sig', f'{tmp}/msg'], check=True)
+    return open(f'{tmp}/msg.sig', 'rb').read()
+spki = subprocess.run(['openssl', 'pkey', '-pubin', '-in', f'{out}/rekor-log.pem', '-outform',
+                       'DER'], capture_output=True, check=True).stdout
+log_id = hashlib.sha256(spki).digest()
+subject = open(f'{out}/subject.bin', 'rb').read()
+sig = open(f'{tmp}/sig.bin', 'rb').read()
+cert_pem = open(f'{tmp}/signer.pem', 'rb').read()
+body = json.dumps({"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
+    "data": {"hash": {"algorithm": "sha256", "value": hashlib.sha256(subject).hexdigest()}},
+    "signature": {"content": b64e(sig), "publicKey": {"content": b64e(cert_pem)}}}},
+    separators=(',', ':')).encode()
+H = lambda b: hashlib.sha256(b).digest()
+leaf = lambda d: H(b'\x00' + d)
+node = lambda l, r: H(b'\x01' + l + r)
+def mth(ls):
+    if len(ls) == 1: return ls[0]
+    k = 1
+    while k * 2 < len(ls): k *= 2
+    return node(mth(ls[:k]), mth(ls[k:]))
+def path(m, ls):
+    if len(ls) == 1: return []
+    k = 1
+    while k * 2 < len(ls): k *= 2
+    return path(m, ls[:k]) + [mth(ls[k:])] if m < k else path(m - k, ls[k:]) + [mth(ls[:k])]
+leaves = [leaf(b'entry %d' % i) for i in range(5)]
+index, size = 3, 5
+leaves[index] = leaf(body)
+root = mth(leaves)
+proof = path(index, leaves)
+integrated = 1764547300
+cbody = b64e(body)
+payload = json.dumps({"body": cbody, "integratedTime": integrated, "logID": log_id.hex(),
+                      "logIndex": index}, separators=(',', ':'), sort_keys=True).encode()
+note = f"rekor.test - 1\n{size}\n{b64e(root)}\n".encode()
+note_sig = b64e(log_id[:4] + sign(note))
+bundle = {
+    "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.2",
+    "verificationMaterial": {
+        "certificate": {"rawBytes": b64e(subprocess.run(['openssl', 'x509', '-in', f'{tmp}/signer.pem', '-outform', 'DER'], capture_output=True, check=True).stdout)},
+        "tlogEntries": [{
+            "logIndex": str(index),
+            "logId": {"keyId": b64e(log_id)},
+            "kindVersion": {"kind": "hashedrekord", "version": "0.0.1"},
+            "integratedTime": str(integrated),
+            "inclusionPromise": {"signedEntryTimestamp": b64e(sign(payload))},
+            "inclusionProof": {"logIndex": str(index), "rootHash": b64e(root), "treeSize": str(size),
+                               "hashes": [b64e(h) for h in proof],
+                               "checkpoint": {"envelope": note.decode() + "\n\u2014 rekor.test " + note_sig + "\n"}},
+            "canonicalizedBody": cbody,
+        }],
+    },
+    "messageSignature": {"messageDigest": {"algorithm": "SHA2_256", "digest": b64e(H(subject))},
+                         "signature": b64e(sig)},
+}
+json.dump(bundle, open(f'{out}/bundle-v1.json', 'w'), indent=2)
 EOF
