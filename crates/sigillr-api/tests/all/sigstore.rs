@@ -106,6 +106,13 @@ impl LookupSource for Untouched {
     ) -> Result<(Option<sigillr_index::ParkedIdentityAnswer>, CommitId), Problem> {
         panic!("the resolver read a parked identity")
     }
+    async fn membership_spans(
+        &self,
+        _: &UserId,
+        _: &UserId,
+    ) -> Result<Option<sigillr_index::MembershipSpans>, Problem> {
+        panic!("the resolver read membership spans")
+    }
 }
 
 /// The router over a temporary registry and a source that is never read, with `sigstore`.
