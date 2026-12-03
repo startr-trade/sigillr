@@ -22,6 +22,7 @@ use sigillr_private::{DomainProofRow, DomainProofState, MarkError, PrivateError}
 use sigillr_store::{Committed, Precondition, StoreError};
 use time::{Duration, OffsetDateTime};
 
+pub use async_trait::async_trait;
 pub use sigillr_model::DomainRefusal;
 
 use crate::login::LoggedIn;
