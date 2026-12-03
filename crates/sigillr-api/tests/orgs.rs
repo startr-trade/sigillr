@@ -228,3 +228,291 @@ async fn grpc_orgs_match_rest() {
     let (st, rest) = get(&app, "/v1/orgs/acme/members?limit=500").await;
     assert_eq!(st, StatusCode::OK, "clamped, not refused: {rest}");
 }
+
+// ---- FTR-034 ----
+
+/// Registers `ids` (organisation `acme`, the rest persons) and lists the persons in `acme`
+/// with a member-add op each; returns the registry, the index and the API over the index.
+async fn acme_with(tr: &TempRegistry, db: &TestDb, members: &[&str]) -> (Index, Router) {
+    let reg = tr.registry();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let mut all = vec![("acme", Kind::Organisation)];
+    all.extend(members.iter().map(|m| (*m, Kind::Person)));
+    for (id, kind) in all {
+        reg.register(
+            Register {
+                user_id: uid(id),
+                kind,
+                pseudonym: Some(Pseudonym::from_registry("Name").expect("pseudonym")),
+                tags: Vec::new(),
+                key: new_key(Alg::P256, now()),
+                notice_version: None,
+                binding_until: None,
+            },
+            now(),
+        )
+        .expect("register");
+    }
+    let ms: Vec<UserId> = members.iter().map(|m| uid(m)).collect();
+    reg.commit(&uid("acme"), now(), move |e| {
+        let mut r = e.identity().expect("acme").clone();
+        r.members = ms.clone();
+        r.members.sort();
+        e.put_identity(r)?;
+        for m in &ms {
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            e.push_op(OpKind::new_static("member-add"), By::User, None, d)?;
+        }
+        Ok(())
+    })
+    .expect("members");
+    ix.apply(reg.reader(), reg.head()).await.expect("apply");
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    (ix, app)
+}
+
+/// Ends `member`'s membership of `acme` with op `kind` (member-leave or member-remove).
+fn end_membership(tr: &TempRegistry, member: &str, kind: &'static str, at: OffsetDateTime) {
+    let m = uid(member);
+    tr.registry()
+        .commit(&uid("acme"), at, move |e| {
+            let mut r = e.identity().expect("acme").clone();
+            r.members.retain(|x| *x != m);
+            e.put_identity(r)?;
+            let mut d = Mapping::new();
+            d.insert("member", m.as_str());
+            e.push_op(OpKind::new_static(kind), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("end");
+}
+
+fn set_status(tr: &TempRegistry, id: &str, status: sigillr_model::IdentityStatus) {
+    tr.registry()
+        .commit(&uid(id), now(), move |e| {
+            let mut r = e.identity().expect("identity").clone();
+            r.status = status;
+            e.put_identity(r)
+        })
+        .expect("status");
+}
+
+fn park(tr: &TempRegistry, id: &str) {
+    tr.registry()
+        .commit(&uid(id), now(), |e| {
+            let r = e.identity().expect("identity").clone();
+            let from = e.snapshot().commit;
+            e.park(sigillr_model::ParkedRecord {
+                user_id: r.user_id,
+                kind: r.kind,
+                proofing: r.proofing,
+                parked_at: now(),
+                no_valid_key_since: now(),
+                parked_from: from,
+                last_op: sigillr_model::OpSeq::FIRST,
+                keys: vec![],
+            })
+            .map(|_| ())
+        })
+        .expect("park");
+}
+
+/// FTR-034 R-2: the index and a mirror over the same registry agree on who is listed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn mirror_and_index_agree_on_ended_members() {
+    use sigillr_api::LookupSource;
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (ix, _) = acme_with(&tr, &db, &["alice", "bob", "carol"]).await;
+    set_status(&tr, "bob", sigillr_model::IdentityStatus::Disabled);
+    park(&tr, "carol");
+    let reg = tr.registry();
+    ix.apply(reg.reader(), reg.head()).await.expect("apply");
+    let index =
+        sigillr_api::IndexSource::new(ix.clone(), reg.reader().clone(), Duration::from_secs(2));
+    let mirror = sigillr_api::SnapshotSource::for_tests(
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_model::SystemClock),
+        "https://upstream.example",
+        now(),
+    );
+    for (who, listed) in [("alice", true), ("bob", false), ("carol", false)] {
+        let (a, ca) = index.memberships_of(&uid(who)).await.expect("index");
+        let (b, cb) = mirror.memberships_of(&uid(who)).await.expect("mirror");
+        assert_eq!(a, b, "{who}");
+        assert_eq!(ca, cb, "{who}");
+        assert_eq!(!a.is_empty(), listed, "{who}");
+    }
+}
+
+/// FTR-034 R-5.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn former_members_route_pages_and_clamps_the_limit() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (ix, app) = acme_with(&tr, &db, &["alice", "bob", "carol"]).await;
+    let t = now();
+    end_membership(&tr, "alice", "member-leave", t + time::Duration::seconds(1));
+    end_membership(&tr, "bob", "member-remove", t + time::Duration::seconds(2));
+    ix.apply(tr.registry().reader(), tr.registry().head())
+        .await
+        .expect("apply");
+    let (st, all) = get(&app, "/v1/orgs/ACME/former-members").await;
+    assert_eq!(st, StatusCode::OK, "{all}");
+    assert_eq!(all["former_members"][0]["user_id"], "bob");
+    assert_eq!(all["former_members"][0]["how"], "removed");
+    assert_eq!(all["former_members"][1]["user_id"], "alice");
+    assert_eq!(all["former_members"][1]["how"], "left");
+    assert_eq!(all["next"], Value::Null);
+    assert_eq!(all["registry_commit"], tr.registry().head().to_string());
+    let (_, p1) = get(&app, "/v1/orgs/acme/former-members?limit=1").await;
+    assert_eq!(p1["former_members"].as_array().map(Vec::len), Some(1));
+    let next = p1["next"].as_str().expect("next").to_owned();
+    let (_, p2) = get(
+        &app,
+        &format!("/v1/orgs/acme/former-members?limit=1&after={next}"),
+    )
+    .await;
+    assert_eq!(p2["former_members"][0]["user_id"], "alice");
+    let (st, _) = get(&app, "/v1/orgs/acme/former-members?limit=500").await;
+    assert_eq!(st, StatusCode::OK, "clamped, not refused");
+    for (uri, code) in [
+        ("/v1/orgs/acme/former-members?limit=0", "bad_limit"),
+        ("/v1/orgs/acme/former-members?after=nope", "bad_cursor"),
+        ("/v1/orgs/alice/former-members", "not_an_organisation"),
+        ("/v1/orgs/nobody/former-members", "not_an_organisation"),
+        ("/v1/orgs/a%20b/former-members", "invalid_user_id"),
+    ] {
+        let (_, body) = get(&app, uri).await;
+        assert_eq!(body["code"], code, "{uri}: {body}");
+    }
+}
+
+/// FTR-034 R-5.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn former_members_route_is_refused_on_a_mirror() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let _ = acme_with(&tr, &db, &["alice"]).await;
+    let reg = tr.registry();
+    let app = router(ApiState::new(
+        std::sync::Arc::new(sigillr_api::SnapshotSource::for_tests(
+            reg.reader().clone(),
+            std::sync::Arc::new(sigillr_model::SystemClock),
+            "https://upstream.example",
+            now(),
+        )),
+        reg.reader().clone(),
+        std::sync::Arc::new(sigillr_api::health::AlwaysReady),
+    ));
+    let (st, body) = get(&app, "/v1/orgs/acme/former-members").await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "not_served_by_a_mirror");
+}
+
+fn pb_former(p: &pb::FormerMembersPage) -> Value {
+    serde_json::json!({
+        "former_members": p.former_members.iter().map(|f| serde_json::json!({
+            "user_id": f.user_id, "from": pb_time(&f.from), "to": pb_time(&f.to), "how": f.how,
+        })).collect::<Vec<_>>(),
+        "next": p.next,
+        "registry_commit": p.registry_commit,
+    })
+}
+
+/// FTR-034 R-5.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn former_members_grpc_matches_rest() {
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let (ix, app) = acme_with(&tr, &db, &["alice", "bob"]).await;
+    end_membership(
+        &tr,
+        "alice",
+        "member-leave",
+        now() + time::Duration::seconds(1),
+    );
+    set_status(&tr, "bob", sigillr_model::IdentityStatus::Retired);
+    ix.apply(tr.registry().reader(), tr.registry().head())
+        .await
+        .expect("apply");
+    let mut client = LookupClient::new(app.clone());
+    for limit in [None, Some(1)] {
+        let uri = match limit {
+            Some(l) => format!("/v1/orgs/acme/former-members?limit={l}"),
+            None => "/v1/orgs/acme/former-members".to_owned(),
+        };
+        let (st, rest) = get(&app, &uri).await;
+        assert_eq!(st, StatusCode::OK, "{rest}");
+        let grpc = client
+            .list_former_members(pb::ListFormerMembersRequest {
+                org: "acme".to_owned(),
+                after: None,
+                limit,
+            })
+            .await
+            .expect("ListFormerMembers")
+            .into_inner();
+        assert_eq!(pb_former(&grpc), rest);
+    }
+    let err = client
+        .list_former_members(pb::ListFormerMembersRequest {
+            org: "alice".to_owned(),
+            after: None,
+            limit: None,
+        })
+        .await
+        .expect_err("not an organisation");
+    assert_eq!(err.code(), tonic::Code::NotFound);
+    assert_eq!(code_of(&err), "not_an_organisation");
+}
+
+/// FTR-034 R-5: the JSON object of a former member has exactly four keys.
+#[test]
+fn former_members_answer_holds_no_other_field() {
+    let f = sigillr_api::answer::FormerMember {
+        user_id: "alice".into(),
+        from: now(),
+        to: now(),
+        how: "left".into(),
+    };
+    let v = serde_json::to_value(&f).expect("json");
+    let mut keys: Vec<&str> = v
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["from", "how", "to", "user_id"]);
+    let page = sigillr_api::answer::FormerMembersPage {
+        former_members: vec![f],
+        next: None,
+        registry_commit: "0".repeat(40),
+    };
+    let v = serde_json::to_value(&page).expect("json");
+    let mut keys: Vec<&str> = v
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["former_members", "next", "registry_commit"]);
+}

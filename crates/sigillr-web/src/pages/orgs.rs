@@ -40,6 +40,12 @@ const FORM_MEMBER: &str = "org_member";
 const FORM_ANSWER: &str = "org_answer";
 /// The issue form on `/me/org-codes`.
 const FORM_CODE: &str = "org_code";
+const FORM_BATCH: &str = "org_batch";
+
+/// The longest batch upload body (`multipart/form-data`), in bytes (FTR-034).
+pub const BATCH_UPLOAD_BYTES_MAX: usize = orgs::BATCH_FILE_BYTES_MAX;
+/// The longest batch confirm body (urlencoded), in bytes (FTR-034).
+pub const BATCH_CONFIRM_BYTES_MAX: usize = 24 * 1024;
 /// The domain-proof forms on `/o/{org}/admin` (FTR-030).
 const FORM_DOMAIN: &str = "org_domain";
 
@@ -124,6 +130,8 @@ struct AdminPage {
     notice: Option<NoticeView>,
     permanence_line: &'static str,
     error: Option<String>,
+    /// "Removed N members" after a batch (FTR-034).
+    done: Option<String>,
     recovery: Option<crate::pages::recover::RecoveryNotice>,
     /// The verified domain (FTR-030); `None` when no proof is open.
     domain: Option<DomainSection>,
@@ -131,6 +139,30 @@ struct AdminPage {
 }
 
 /// One invitation the person received.
+pub(crate) struct MineRow {
+    pub(crate) user_id: String,
+    pub(crate) name: String,
+    pub(crate) since: String,
+    pub(crate) admin: bool,
+}
+
+#[derive(Template)]
+#[template(path = "orgs_mine.html")]
+struct MinePage {
+    orgs: Vec<MineRow>,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+#[derive(Template)]
+#[template(path = "org_leave.html")]
+struct LeavePage {
+    org: String,
+    csrf: String,
+    notice: NoticeView,
+    permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
 pub(crate) struct InviteRow {
     pub(crate) id: String,
     pub(crate) org: String,
@@ -279,6 +311,31 @@ fn org_page_error(e: &OrgError, back: (&str, &str)) -> Response {
             "Too many codes",
             "This identity issued the most codes it may in 30 days.",
         ),
+        OrgError::LastAdmin => (
+            StatusCode::CONFLICT,
+            "The organisation would have no admin",
+            crate::api::orgs::LAST_ADMIN_TEXT,
+        ),
+        OrgError::BatchEmpty => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No member named",
+            "The file names no member.",
+        ),
+        OrgError::BatchTooLarge { .. } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Too many members",
+            "One batch removes at most 500 members.",
+        ),
+        OrgError::BatchBadLines(_) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The file has bad lines",
+            "Some lines are not one user_id each, or repeat one.",
+        ),
+        OrgError::BatchNotMembers(_) => (
+            StatusCode::CONFLICT,
+            "Not members",
+            "These members were already removed, or were never members.",
+        ),
         OrgError::Notice(PublishError::NoticeRequired(_)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "Acknowledge the notice",
@@ -306,6 +363,7 @@ async fn admin_page(
     org: &UserId,
     confirm_remove: Option<String>,
     error: Option<String>,
+    done: Option<String>,
 ) -> Response {
     let back = ("/me", "Back to your account");
     let (record, _) = match orgs::administered(&st.account, who, org).await {
@@ -353,6 +411,7 @@ async fn admin_page(
             notice: shown,
             permanence_line: notice::line(),
             error,
+            done,
             recovery: crate::pages::recover::notice(st, who),
             domain,
             domain_csrf: csrf::issue(&st.csrf, &session, FORM_DOMAIN, now),
@@ -360,15 +419,28 @@ async fn admin_page(
     )
 }
 
-/// `GET /o/{org}/admin`.
-pub async fn admin(State(st): State<AppState>, who: LoggedIn, Path(org): Path<String>) -> Response {
+/// The query of `GET /o/{org}/admin`.
+#[derive(Debug, Default, Deserialize)]
+pub struct AdminQuery {
+    #[serde(default)]
+    removed: Option<usize>,
+}
+
+/// `GET /o/{org}/admin` (`?removed=N` after a batch).
+pub async fn admin(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<AdminQuery>,
+) -> Response {
     let Some(org) = user(&org) else {
         return org_page_error(
             &OrgError::NotAnOrganisation,
             ("/me", "Back to your account"),
         );
     };
-    admin_page(&st, &who, &org, None, None).await
+    let done = q.removed.map(|n| format!("Removed {n} members"));
+    admin_page(&st, &who, &org, None, None, done).await
 }
 
 /// `POST /o/{org}/admin/invites`.
@@ -418,7 +490,15 @@ pub async fn remove_confirm(
     let (Some(org), Some(member)) = (user(&org), user(&member)) else {
         return org_page_error(&OrgError::NotAMember, ("/me", "Back to your account"));
     };
-    admin_page(&st, &who, &org, Some(member.as_str().to_owned()), None).await
+    admin_page(
+        &st,
+        &who,
+        &org,
+        Some(member.as_str().to_owned()),
+        None,
+        None,
+    )
+    .await
 }
 
 /// `POST /o/{org}/admin/members/{member}/remove`.
@@ -494,6 +574,92 @@ pub async fn role(
     });
     match orgs::set_admin(&st.account, &who, &org, &member, admin, &ack).await {
         Ok(_) => to(back_path.clone()),
+        Err(e) => org_page_error(&e, back),
+    }
+}
+
+/// `GET /me/orgs`: the organisations the person belongs to, each with Leave (FTR-034).
+pub async fn mine(State(st): State<AppState>, who: LoggedIn) -> Response {
+    let refs = match st.account.index.memberships_of(&who.user_id).await {
+        Ok((refs, _)) => refs,
+        Err(e) => return org_page_error(&OrgError::Index(e), ("/me", "Back to your account")),
+    };
+    page(
+        StatusCode::OK,
+        &MinePage {
+            orgs: refs
+                .into_iter()
+                .map(|m| MineRow {
+                    user_id: m.org_user_id.as_str().to_owned(),
+                    name: m.org_pseudonym,
+                    since: day(m.since),
+                    admin: m.admin,
+                })
+                .collect(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// `GET /me/orgs/{org}/leave`: the confirm step, with the permanence notice (FTR-034).
+pub async fn leave_confirm(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAMember,
+            ("/me/orgs", "Back to your organisations"),
+        );
+    };
+    let session = session_of(&who);
+    page(
+        StatusCode::OK,
+        &LeavePage {
+            org: org.as_str().to_owned(),
+            csrf: csrf::issue(&st.csrf, &session, FORM_MEMBER, st.clock.now()),
+            notice: NoticeView::current(false),
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// `POST /me/orgs/{org}/leave`: the member leaves with their own key, then back to
+/// `/me/orgs` (FTR-034).
+pub async fn leave(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<PublishForm>,
+) -> Response {
+    let back = ("/me/orgs", "Back to your organisations");
+    let Some(org) = user(&org) else {
+        return org_page_error(&OrgError::NotAMember, back);
+    };
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_MEMBER,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired(back);
+    }
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    )
+    .unwrap_or_else(|| sigillr_account::NoticeAck {
+        version: 0,
+        sha256: String::new(),
+    });
+    match orgs::leave(&st.account, &who, &org, &ack).await {
+        Ok(_) => to("/me/orgs".to_owned()),
         Err(e) => org_page_error(&e, back),
     }
 }
@@ -751,7 +917,7 @@ async fn domain_answer(
     match result {
         Ok(()) => to(back_path),
         Err(e) => match domain_refusal(&e) {
-            Some(why) => admin_page(st, who, org, None, Some(why)).await,
+            Some(why) => admin_page(st, who, org, None, Some(why), None).await,
             None => {
                 let oe = match e {
                     DomainProofError::NotAdmin => OrgError::NotAdmin,
@@ -855,9 +1021,347 @@ pub async fn domain_remove(
     domain_answer(&st, &who, &org, r).await
 }
 
+// ---- FTR-034: batch removal from a CSV file ----
+
+#[derive(Template)]
+#[template(path = "org_batch.html")]
+struct BatchFormPage {
+    org: String,
+    csrf: String,
+    permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// One member a batch would remove.
+pub(crate) struct BatchRow {
+    pub(crate) user_id: String,
+    pub(crate) admin: bool,
+    pub(crate) since: String,
+}
+
+/// One problem line of a refused file.
+pub(crate) struct ProblemRow {
+    pub(crate) line: usize,
+    pub(crate) text: String,
+    pub(crate) problem: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "org_batch_preview.html")]
+struct BatchPreviewPage {
+    org: String,
+    rows: Vec<BatchRow>,
+    admins_among: usize,
+    /// The ids, newline-separated, for the Confirm form; `None` when the file is refused.
+    ids: Option<String>,
+    problems: Vec<ProblemRow>,
+    /// Why the batch cannot be confirmed, when it cannot.
+    refusal: Option<String>,
+    csrf: String,
+    notice: NoticeView,
+    permanence_line: &'static str,
+    recovery: Option<crate::pages::recover::RecoveryNotice>,
+}
+
+/// Checks the per-organisation batch limit (`Class::OrgBatch`): `Some` refusal when spent.
+fn batch_limited(st: &AppState, org: &UserId) -> Option<Response> {
+    use sigillr_api::ratelimit::{Class, Key, Verdict};
+    match st
+        .limiter
+        .check(Class::OrgBatch, &Key::Name(org.as_str().to_owned()))
+    {
+        Verdict::Allow => None,
+        Verdict::Refuse { retry_after } => Some(sigillr_api::ratelimit::refusal(retry_after)),
+    }
+}
+
+/// `GET /o/{org}/admin/members/batch`: the upload form (admins only).
+pub async fn batch_form(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+) -> Response {
+    let back = ("/me", "Back to your account");
+    let Some(org) = user(&org) else {
+        return org_page_error(&OrgError::NotAnOrganisation, back);
+    };
+    if let Err(e) = orgs::administered(&st.account, &who, &org).await {
+        return org_page_error(&e, back);
+    }
+    let session = session_of(&who);
+    page(
+        StatusCode::OK,
+        &BatchFormPage {
+            org: org.as_str().to_owned(),
+            csrf: csrf::issue(&st.csrf, &session, FORM_BATCH, st.clock.now()),
+            permanence_line: notice::line(),
+            recovery: crate::pages::recover::notice(&st, &who),
+        },
+    )
+}
+
+/// The current members of `org` with their dates, from the index, at most the members cap.
+async fn member_dates(st: &AppState, org: &UserId) -> std::collections::HashMap<UserId, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut after: Option<UserId> = None;
+    for _ in 0..(sigillr_model::caps::MEMBERS_MAX / 100 + 1) {
+        let Ok(p) = st.account.index.members_of(org, after.as_ref(), 100).await else {
+            break;
+        };
+        for m in &p.members {
+            out.insert(m.user_id.clone(), day(m.since));
+        }
+        match p.next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    out
+}
+
+/// `POST /o/{org}/admin/members/batch/preview` (`multipart/form-data`: `csrf`, `file`, or the
+/// pasted `ids`): the members the file would remove, or its problems; nothing is written.
+pub async fn batch_preview(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    mut form: axum::extract::Multipart,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    let back_path = format!("/o/{}/admin/members/batch", org.as_str());
+    let back = (back_path.as_str(), "Back to the batch form");
+    let (mut token, mut file, mut pasted) = (String::new(), Vec::new(), String::new());
+    loop {
+        match form.next_field().await {
+            Ok(Some(field)) => {
+                let name = field.name().unwrap_or_default().to_owned();
+                // the file's name is never used: the CSV is read from memory
+                let Ok(bytes) = field.bytes().await else {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                };
+                match name.as_str() {
+                    "csrf" => token = String::from_utf8_lossy(&bytes).into_owned(),
+                    "file" => file = bytes.to_vec(),
+                    "ids" => pasted = String::from_utf8_lossy(&bytes).into_owned(),
+                    _ => {}
+                }
+            }
+            Ok(None) => break,
+            Err(e) => return e.into_response(),
+        }
+    }
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_BATCH,
+        &token,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired(back);
+    }
+    if let Some(r) = batch_limited(&st, &org) {
+        return r;
+    }
+    let bytes = if file.iter().any(|b| !b.is_ascii_whitespace()) {
+        file
+    } else {
+        pasted.into_bytes()
+    };
+    let mut view = BatchPreviewPage {
+        org: org.as_str().to_owned(),
+        rows: Vec::new(),
+        admins_among: 0,
+        ids: None,
+        problems: Vec::new(),
+        refusal: None,
+        csrf: csrf::issue(&st.csrf, &session_of(&who), FORM_BATCH, st.clock.now()),
+        notice: NoticeView::current(false),
+        permanence_line: notice::line(),
+        recovery: crate::pages::recover::notice(&st, &who),
+    };
+    match orgs::preview_batch(&st.account, &who, &org, &bytes).await {
+        Ok(p) => {
+            let dates = member_dates(&st, &org).await;
+            let (record, _) = match orgs::administered(&st.account, &who, &org).await {
+                Ok(r) => r,
+                Err(e) => return org_page_error(&e, back),
+            };
+            view.rows = p
+                .members
+                .iter()
+                .map(|m| BatchRow {
+                    user_id: m.as_str().to_owned(),
+                    admin: record.admins.contains(m),
+                    since: dates.get(m).cloned().unwrap_or_default(),
+                })
+                .collect();
+            view.admins_among = p.admins_among;
+            view.ids = Some(
+                p.members
+                    .iter()
+                    .map(UserId::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        Err(OrgError::BatchBadLines(lines)) => {
+            view.problems = lines
+                .into_iter()
+                .map(|l| ProblemRow {
+                    line: l.line,
+                    text: l.text,
+                    problem: match l.problem {
+                        orgs::BatchProblem::BadId => "not one user_id",
+                        orgs::BatchProblem::Duplicate => "repeats an earlier line",
+                    },
+                })
+                .collect();
+            view.refusal = Some(
+                "The file has problems; nothing can be removed until they are fixed.".to_owned(),
+            );
+        }
+        Err(OrgError::BatchNotMembers(ids)) => {
+            view.refusal = Some(format!(
+                "These are not members of the organisation: {}.",
+                ids.iter()
+                    .map(UserId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        Err(OrgError::LastAdmin) => {
+            view.refusal = Some(crate::api::orgs::LAST_ADMIN_TEXT.to_owned());
+        }
+        Err(OrgError::BatchEmpty) => view.refusal = Some("The file names no member.".to_owned()),
+        Err(OrgError::BatchTooLarge { max }) => {
+            view.refusal = Some(format!("One batch removes at most {max} members."));
+        }
+        Err(e) => return org_page_error(&e, back),
+    }
+    let status = if view.ids.is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    page(status, &view)
+}
+
+/// The form of `POST /o/{org}/admin/members/batch/confirm`.
+#[derive(Debug, Deserialize)]
+pub struct BatchConfirmForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    ids: String,
+    #[serde(default)]
+    notice_ack: Option<String>,
+    #[serde(default)]
+    notice_version: Option<u32>,
+    #[serde(default)]
+    notice_sha256: Option<String>,
+}
+
+/// `POST /o/{org}/admin/members/batch/confirm`: re-parses and re-checks the ids, removes them
+/// in one op, and goes back to the admin page with "Removed N members".
+pub async fn batch_confirm(
+    State(st): State<AppState>,
+    who: LoggedIn,
+    Path(org): Path<String>,
+    Form(f): Form<BatchConfirmForm>,
+) -> Response {
+    let Some(org) = user(&org) else {
+        return org_page_error(
+            &OrgError::NotAnOrganisation,
+            ("/me", "Back to your account"),
+        );
+    };
+    let back_path = format!("/o/{}/admin/members/batch", org.as_str());
+    let back = (back_path.as_str(), "Back to the batch form");
+    if csrf::verify(
+        &st.csrf,
+        &session_of(&who),
+        FORM_BATCH,
+        &f.csrf,
+        st.clock.now(),
+    )
+    .is_err()
+    {
+        return form_expired(back);
+    }
+    if let Some(r) = batch_limited(&st, &org) {
+        return r;
+    }
+    let ids = match orgs::parse_batch_csv(f.ids.as_bytes()) {
+        Ok(ids) => ids,
+        Err(e) => return org_page_error(&e, back),
+    };
+    let ack = notice::form_ack(
+        f.notice_ack.as_deref(),
+        f.notice_version,
+        f.notice_sha256.as_deref(),
+    )
+    .unwrap_or_else(|| sigillr_account::NoticeAck {
+        version: 0,
+        sha256: String::new(),
+    });
+    match orgs::remove_members(&st.account, &who, &org, &ids, &ack).await {
+        Ok(_) => to(format!("/o/{}/admin?removed={}", org.as_str(), ids.len())),
+        Err(e) => org_page_error(&e, back),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FTR-034 R-1: the list of one's organisations links each to its leave page; the leave
+    /// page carries the permanence notice and posts to the leave route.
+    #[test]
+    fn leave_page_shows_notice_and_posts() {
+        let html = MinePage {
+            orgs: vec![MineRow {
+                user_id: "acme".to_owned(),
+                name: "Acme".to_owned(),
+                since: "2026-12-01".to_owned(),
+                admin: true,
+            }],
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains("href=\"/me/orgs/acme/leave\""), "{html}");
+        assert!(html.contains(">admin</span>"), "{html}");
+        assert!(html.contains("2026-12-01 UTC"), "{html}");
+        let html = LeavePage {
+            org: "acme".to_owned(),
+            csrf: "tm".to_owned(),
+            notice: NoticeView::current(false),
+            permanence_line: notice::line(),
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        let form = html
+            .find("action=\"/me/orgs/acme/leave\"")
+            .expect("the leave form");
+        assert!(
+            html[form..].contains("method=\"post\"") || html[..form].contains("method=\"post\"")
+        );
+        assert!(html[form..].contains("name=\"notice_ack\""), "{html}");
+        assert!(
+            html[form..].contains("name=\"csrf\" value=\"tm\""),
+            "{html}"
+        );
+        assert!(html.contains("data-confirm-leave"), "{html}");
+        assert!(html.contains("member-leave"), "{html}");
+    }
 
     fn admin_page(confirm: Option<&str>, notice: bool) -> String {
         AdminPage {
@@ -882,6 +1386,7 @@ mod tests {
             notice: notice.then(|| NoticeView::current(false)),
             permanence_line: notice::line(),
             error: None,
+            done: None,
             recovery: None,
             domain: None,
             domain_csrf: "td".to_owned(),

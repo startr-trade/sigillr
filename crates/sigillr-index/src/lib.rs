@@ -46,7 +46,13 @@ use time::OffsetDateTime;
 pub use directory::tag_kind::{TagKind, aggregate_min, combo_min, tag_kind};
 pub use directory::{CountryCount, Entry, Facet, Facets, Page, TagsPage};
 pub use dump::IndexDump;
-pub use memberships::{MemberRef, MemberRow, MembersPage, member_since};
+pub use memberships::{
+    DRILLDOWN_PAGE, EndedHow, EndedOrg, Filters, FormerCursor, FormerMember, FormerMembersPage,
+    HitState, MEMBER_QUERY_MAX, MEMBER_QUERY_MIN, MemberCursor, MemberHit, MemberQuery, MemberRef,
+    MemberRow, MemberSearchPage, MembersPage, MonthCount, MonthSeries, OrgEnd, PersonSpan,
+    RoleCursor, Scope, Span, YearCount, history_spans, member_is_listed, member_search_terms,
+    member_since,
+};
 pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.
@@ -240,6 +246,9 @@ pub enum IndexError {
     /// A directory search with no term, or a term under 2 characters (FEAT-047).
     #[error("the search query is too short")]
     QueryTooShort,
+    /// A member search query over 32 characters (FTR-034).
+    #[error("the search query is too long")]
+    QueryTooLong,
     /// `.sigillr/lifecycle.yaml` differs between the applied commit and the new one (FTR-022):
     /// the stored binding ends would be stale, so the index is rebuilt instead.
     #[error("the registry's lifecycle policy changed; the index is rebuilt")]
@@ -810,6 +819,113 @@ impl Index {
         limit: u32,
     ) -> Result<MembersPage, IndexError> {
         memberships::members_of(&self.pool(), org, after, limit).await
+    }
+
+    /// One page of the active organisation `org`'s former members (left, removed, or whose own
+    /// identity ended), newest end first; `after` from the previous page (FTR-034).
+    pub async fn former_members(
+        &self,
+        org: &UserId,
+        after: Option<&FormerCursor>,
+        limit: u32,
+    ) -> Result<FormerMembersPage, IndexError> {
+        memberships::former_members(&self.pool(), org, after, limit).await
+    }
+
+    /// The organisations listing `member` that are disabling, disabled or retired, or were
+    /// parked with the member listed (FTR-034).
+    pub async fn ended_memberships_of(
+        &self,
+        member: &UserId,
+    ) -> Result<(Vec<EndedOrg>, CommitId), IndexError> {
+        memberships::ended_memberships_of(&self.pool(), member).await
+    }
+
+    /// The removals of `member` at or after `since` from active organisations that do not
+    /// list the member now, newest first, at most 20 (FTR-034).
+    pub async fn removed_memberships_of(
+        &self,
+        member: &UserId,
+        since: OffsetDateTime,
+    ) -> Result<(Vec<EndedOrg>, CommitId), IndexError> {
+        memberships::removed_memberships_of(&self.pool(), member, since).await
+    }
+
+    /// Searches the members of `org` by user_id prefix or pseudonym words (FTR-034);
+    /// `listed_by` as for `directory_search`.
+    pub async fn search_members(
+        &self,
+        org: &UserId,
+        q: &str,
+        scope: Scope,
+        after: Option<&MemberCursor>,
+        limit: u32,
+        listed_by: Option<OffsetDateTime>,
+    ) -> Result<MemberSearchPage, IndexError> {
+        let listed_by = listed_by.map(OffsetDateTime::unix_timestamp);
+        memberships::search_members(&self.pool(), org, q, scope, after, limit, listed_by).await
+    }
+
+    /// The years in which spans of `org` ended, newest first, with counts (FTR-034).
+    pub async fn former_years(
+        &self,
+        org: &UserId,
+        f: &Filters,
+    ) -> Result<(Vec<YearCount>, CommitId), IndexError> {
+        memberships::former_years(&self.pool(), org, f).await
+    }
+
+    /// The twelve months of `year` with the count of spans of `org` that ended in each
+    /// (FTR-034).
+    pub async fn former_months(
+        &self,
+        org: &UserId,
+        year: i32,
+        f: &Filters,
+    ) -> Result<(Vec<MonthCount>, CommitId), IndexError> {
+        memberships::former_months(&self.pool(), org, year, f).await
+    }
+
+    /// One page (at most 50) of the spans of `org` that ended in `year`-`month` (FTR-034).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn former_month_page(
+        &self,
+        org: &UserId,
+        year: i32,
+        month: u8,
+        f: &Filters,
+        after: Option<&FormerCursor>,
+        limit: u32,
+    ) -> Result<FormerMembersPage, IndexError> {
+        memberships::former_month_page(&self.pool(), org, year, month, f, after, limit).await
+    }
+
+    /// The current members of `org`, admins first, then by user_id (FTR-034).
+    pub async fn members_by_role(
+        &self,
+        org: &UserId,
+        joined_since: Option<OffsetDateTime>,
+        after: Option<&RoleCursor>,
+        limit: u32,
+    ) -> Result<MembersPage, IndexError> {
+        memberships::members_by_role(&self.pool(), org, joined_since, after, limit).await
+    }
+
+    /// Joins and endings of `org` per month for the 24 months ending with `now`'s (FTR-034).
+    pub async fn org_timeline(
+        &self,
+        org: &UserId,
+        now: OffsetDateTime,
+    ) -> Result<(Vec<MonthSeries>, CommitId), IndexError> {
+        memberships::org_timeline(&self.pool(), org, now).await
+    }
+
+    /// The memberships of `member` in active organisations over time (FTR-034).
+    pub async fn person_timeline(
+        &self,
+        member: &UserId,
+    ) -> Result<(Vec<PersonSpan>, CommitId), IndexError> {
+        memberships::person_timeline(&self.pool(), member).await
     }
 
     /// One page of the active identities carrying `tag` (folded), of `kind` if given, ordered by

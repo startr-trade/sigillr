@@ -377,7 +377,29 @@ impl LookupSource for SnapshotSource {
                 (map, at)
             }
         };
-        Ok((map.get(member).cloned().unwrap_or_default(), at))
+        let refs = map.get(member).cloned().unwrap_or_default();
+        if refs.is_empty() {
+            return Ok((refs, at));
+        }
+        // FTR-034: a member whose own identity ended (disabled, retired, parked) is not listed;
+        // read their record at the same commit and apply the index's predicate.
+        let reader = self.reader.clone();
+        let id = member.clone();
+        let listed = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
+            let snap = reader.snapshot(at)?;
+            let Some(bytes) = snap.read(&sigillr_store::layout::identity_file(&id))? else {
+                return Ok(false);
+            };
+            let rec: sigillr_model::IdentityRecord = sigillr_model::from_yaml(&bytes)?;
+            Ok(sigillr_index::member_is_listed(rec.status))
+        })
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "registry read task failed");
+            Problem::index_unavailable()
+        })?
+        .map_err(|e| store_problem(&e))?;
+        Ok((if listed { refs } else { Vec::new() }, at))
     }
 
     /// By path: the fingerprint file names the owner, whose tombstone lists the key.

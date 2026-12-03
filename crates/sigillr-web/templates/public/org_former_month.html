@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Former members of {{ org }} in {{ label }}{% endblock %}
+{% block nav %}{% let current = "lookup" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}">{{ name }}</a> · <a class="ui-link" href="{{ up }}">The year</a></p>
+<h1 class="ui-h1">Former members in {{ label }}</h1>
+<nav class="mt-4 flex flex-wrap gap-3" aria-label="Filters">{% for l in filters %}<a class="ui-link" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
+{% if rows.is_empty() %}
+<p class="ui-empty mt-4">No former members in this month.</p>
+{% else %}
+<div class="ui-table-wrap mt-4" tabindex="0" role="region" aria-label="Former members">
+<table class="ui-table">
+<thead><tr><th scope="col">Member</th><th scope="col">From</th><th scope="col">To</th><th scope="col">How</th></tr></thead>
+<tbody>
+{% for f in rows %}
+<tr data-former><td><a class="ui-link font-mono" href="{{ f.href }}">{{ f.user_id }}</a></td><td>{{ f.from }}</td><td>{{ f.to }}</td><td>{{ f.how }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% if let Some(n) = next %}<p class="mt-4"><a class="ui-link" href="{{ n }}" rel="next">Next</a></p>{% endif %}
+<p class="ui-hint mt-8">Dates are UTC. Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+{% endblock %}

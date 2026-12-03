@@ -27,6 +27,10 @@ service Lookup {
   // The active organisations an identity is a member of (FEAT-046); FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror.
   rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
+  // One page of an active organisation's former members (FTR-034), as
+  // GET /v1/orgs/{org}/former-members; FAILED_PRECONDITION (not_served_by_a_mirror) on a
+  // mirror.
+  rpc ListFormerMembers(ListFormerMembersRequest) returns (FormerMembersPage);
   // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
   // directory's limit. Identities published less than the probation period ago are not
@@ -275,6 +279,31 @@ message GetMembershipsRequest {
 message Memberships {
   repeated Membership memberships = 1;
   string registry_commit = 2;
+}
+
+message ListFormerMembersRequest {
+  string org = 1;
+  // The `next` of the previous page.
+  optional string after = 2;
+  // Former members per page: default 50, above 100 read as 100, 0 refused (bad_limit).
+  optional uint32 limit = 3;
+}
+
+// A former member of an organisation (FTR-034).
+message FormerMember {
+  string user_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  // `left`, `removed` or `ended`.
+  string how = 4;
+}
+
+// The answer to ListFormerMembers.
+message FormerMembersPage {
+  repeated FormerMember former_members = 1;
+  // The cursor of the next page; absent on the last page.
+  optional string next = 2;
+  string registry_commit = 3;
 }
 
 // How fresh a mirror's answer is (FTR-002).

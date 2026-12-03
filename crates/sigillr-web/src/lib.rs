@@ -220,6 +220,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
             axum::routing::delete(api::orgs::remove),
         )
         .route(
+            "/v1/me/orgs/{org}/membership",
+            axum::routing::delete(api::orgs::leave),
+        )
+        .route(
             "/v1/me/orgs/{org}/admins/{member}",
             axum::routing::put(api::orgs::role),
         )
@@ -238,6 +242,19 @@ pub fn cert_host_routes(state: AppState) -> Router {
             post(api::orgs::domain_check),
         )
         .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/members/batch", get(pages::orgs::batch_form))
+        .route(
+            "/o/{org}/admin/members/batch/preview",
+            post(pages::orgs::batch_preview).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_UPLOAD_BYTES_MAX,
+            )),
+        )
+        .route(
+            "/o/{org}/admin/members/batch/confirm",
+            post(pages::orgs::batch_confirm).layer(axum::extract::DefaultBodyLimit::max(
+                pages::orgs::BATCH_CONFIRM_BYTES_MAX,
+            )),
+        )
         .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
         .route("/o/{org}/admin/domain", post(pages::orgs::domain_start))
         .route(
@@ -255,6 +272,11 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route(
             "/o/{org}/admin/members/{member}/role",
             post(pages::orgs::role),
+        )
+        .route("/me/orgs", get(pages::orgs::mine))
+        .route(
+            "/me/orgs/{org}/leave",
+            get(pages::orgs::leave_confirm).post(pages::orgs::leave),
         )
         .route("/me/invites", get(pages::orgs::invites))
         .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))

@@ -242,7 +242,7 @@ async fn reflow(
     let result = async {
         for s in mine {
             driver
-                .goto(format!("{}{}", base_of(s), s.route))
+                .goto(format!("{}{}", base_of(s), screens::route_now(s.route)))
                 .await
                 .with_context(|| s.file.to_string())?;
             wait_ready(driver).await?;
@@ -342,7 +342,9 @@ async fn capture_flow(
 ) -> Result<Vec<Entry>> {
     let step = s.action.step().context("not a flow screen")?;
     wide_window(driver).await?;
-    driver.goto(format!("{base}{}", s.route)).await?;
+    driver
+        .goto(format!("{base}{}", screens::route_now(s.route)))
+        .await?;
     wait_ready(driver).await?;
     let enrol = r#"form[action="/me/2fa/enrol"] button"#;
     match step {
@@ -526,7 +528,7 @@ async fn capture(
         wide_window(driver).await?;
     }
     driver
-        .goto(format!("{base}{}", s.route))
+        .goto(format!("{base}{}", screens::route_now(s.route)))
         .await
         .with_context(|| s.file.to_string())?;
     wait_ready(driver)

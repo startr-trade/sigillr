@@ -14,7 +14,9 @@ use time::OffsetDateTime;
 use utoipa::IntoParams;
 
 use crate::ApiState;
-use crate::answer::{Member, MembersPage, Membership, Memberships, Problem};
+use crate::answer::{
+    FormerMember, FormerMembersPage, Member, MembersPage, Membership, Memberships, Problem,
+};
 use crate::cache::max_age;
 use crate::fresh::{fresh, index_problem};
 use crate::lookup::Answer;
@@ -84,6 +86,47 @@ pub async fn members(
         MembersPage {
             members: page.members.iter().map(Member::from).collect(),
             next: page.next.map(|u| u.as_str().to_owned()),
+            registry_commit: page.commit.to_string(),
+        },
+        n,
+    ))
+}
+
+/// One page of the former members of `org` (FTR-034): the answer and its cache lifetime. REST
+/// and gRPC share it, and the public page reads the index the same way.
+pub async fn former_members(
+    s: &ApiState,
+    org: &str,
+    after: Option<&str>,
+    limit: Option<&str>,
+) -> Result<(FormerMembersPage, u32), Problem> {
+    let Some(index) = s.source.index() else {
+        return Err(Problem::not_served_by_a_mirror());
+    };
+    let org = user_id(org)?;
+    let limit = page_limit(limit)?;
+    let after = match after.map(str::trim).filter(|a| !a.is_empty()) {
+        None => None,
+        Some(a) => Some(sigillr_index::FormerCursor::parse(a).ok_or_else(Problem::bad_cursor)?),
+    };
+    fresh(s).await?;
+    let (found, _) = index.identity(&org).await.map_err(|e| index_problem(&e))?;
+    let is_org = found.is_some_and(|a| {
+        a.identity.record.kind == Kind::Organisation
+            && a.identity.record.status == IdentityStatus::Active
+    });
+    if !is_org {
+        return Err(Problem::not_an_organisation());
+    }
+    let page = index
+        .former_members(&org, after.as_ref(), limit)
+        .await
+        .map_err(|e| index_problem(&e))?;
+    let n = max_age(s.cache_max_age, OffsetDateTime::now_utc(), &[]);
+    Ok((
+        FormerMembersPage {
+            former_members: page.former.iter().map(FormerMember::from).collect(),
+            next: page.next,
             registry_commit: page.commit.to_string(),
         },
         n,
@@ -185,6 +228,49 @@ pub(crate) async fn get_memberships(
     Path(id): Path<String>,
 ) -> Result<Answer<Memberships>, Problem> {
     let (body, n) = memberships(&s, &id).await?;
+    Ok(Answer::new(body.registry_commit.clone(), n, body))
+}
+
+/// List an organisation's former members.
+///
+/// The memberships of an active organisation that ended, newest end first, a page at a time:
+/// each with the member's user_id, when it began, when it ended and how (`left`, `removed` by
+/// an admin, or `ended` when the member's own identity ended). No other field is held.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/{org}/former-members",
+    tag = "lookup",
+    operation_id = "list_former_members",
+    params(
+        ("org" = String, Path, description = "The organisation's user_id, folded to lower case"),
+        MembersQuery
+    ),
+    responses(
+        (status = 200, description = "One page of former members", body = FormerMembersPage,
+         headers(
+             ("Cache-Control" = String, description = "`public, max-age=<cache_max_age>`"),
+             ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
+         )),
+        (status = 400, description = "`invalid_user_id`, `bad_limit` or `bad_cursor`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 404, description = "`not_an_organisation`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 409, description = "`not_served_by_a_mirror`", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 503, description = "`index_behind`, `index_unavailable` or `registry_not_verified`", body = Problem,
+         content_type = "application/problem+json",
+         headers(
+             ("Cache-Control" = String, description = "`no-store`"),
+             ("Retry-After" = u32, description = "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`")
+         ))
+    )
+)]
+pub(crate) async fn list_former_members(
+    State(s): State<ApiState>,
+    Path(org): Path<String>,
+    Query(q): Query<MembersQuery>,
+) -> Result<Answer<FormerMembersPage>, Problem> {
+    let (body, n) = former_members(&s, &org, q.after.as_deref(), q.limit.as_deref()).await?;
     Ok(Answer::new(body.registry_commit.clone(), n, body))
 }
 

@@ -20,7 +20,7 @@ sigillr-api.workspace = true
 sigillr-telemetry.workspace = true
 sigillr-model.workspace = true
 time = { workspace = true, features = ["macros"] }
-axum.workspace = true
+axum = { workspace = true, features = ["multipart"] }
 http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

@@ -161,7 +161,7 @@ const X_COLS: &str = "x.e_user_id, x.e_pseudonym, x.e_kind, x.e_tags, x.e_proofi
 
 /// The SQL predicate over `identities i` that keeps the identities listed by the cutoff
 /// (FTR-031): parameter `$n` is unix seconds, or NULL for no cutoff.
-fn listed_clause(n: usize) -> String {
+pub(crate) fn listed_clause(n: usize) -> String {
     format!(" AND (${n}::bigint IS NULL OR i.created <= to_timestamp(${n}::bigint))")
 }
 
@@ -240,7 +240,7 @@ pub(crate) async fn by_tag(
 }
 
 /// `raw` with `\`, `%` and `_` escaped for `LIKE … ESCAPE '\'`.
-fn escape_like(raw: &str) -> String {
+pub(crate) fn escape_like(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
         if matches!(c, '\\' | '%' | '_') {

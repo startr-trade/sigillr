@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block title %}Leave {{ org }}{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your organisations</p>
+<h1 class="ui-h1 break-all">Leave {{ org }}</h1>
+<section class="ui-card mt-6" data-confirm-leave>
+<p>Leaving publishes a <code>member-leave</code> operation signed with your key, and the organisation no longer lists you. Your earlier membership stays in the public history, as every published value does.</p>
+<form method="post" action="/me/orgs/{{ org }}/leave" class="mt-4 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% include "partials/permanence_notice.html" %}
+{% include "partials/permanence_line.html" %}
+<button type="submit" class="ui-btn-danger">Leave {{ org }}</button>
+<a class="ui-link ml-2" href="/me/orgs">Cancel</a>
+</form>
+</section>
+{% endblock %}

@@ -7,6 +7,7 @@
 //! Nothing here logs what was looked up: the handlers log nothing, and the request span holds
 //! the route template only.
 
+pub(crate) mod charts;
 pub(crate) mod directory;
 pub(crate) mod map;
 pub(crate) mod orgs;
@@ -55,6 +56,12 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/go", get(directory::go))
         .route("/tags/{tag}", get(directory::tag))
         .route("/search", get(directory::search_page))
+        // FTR-034: an organisation's page, its member search and its former members
+        .route("/o/{org}", get(orgs::org))
+        .route("/o/{org}/find", get(orgs::find))
+        .route("/o/{org}/former", get(orgs::former_years))
+        .route("/o/{org}/former/{year}", get(orgs::former_year))
+        .route("/o/{org}/former/{year}/{month}", get(orgs::former_month))
         .layer(sigillr_api::ratelimit::layer(
             state.api.limiter.clone(),
             sigillr_api::ratelimit::Class::Directory,
@@ -65,7 +72,6 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/help", get(help))
         .route("/id/{user_id}", get(identity))
         .route("/key/{fingerprint}", get(key))
-        .route("/o/{org}", get(orgs::org))
         .route("/assets/{name}", get(asset))
         .merge(directory_pages)
         .layer(middleware::from_fn(public_headers))
@@ -136,6 +142,39 @@ pub(crate) struct IdentityPage {
     pub(crate) read: ReadAt,
     /// The organisations the identity is a member of (FEAT-046).
     pub(crate) memberships: Vec<MembershipBadge>,
+    /// The memberships over time, as a chart and its table; none without a membership
+    /// (FTR-034).
+    pub(crate) timeline: Option<(String, charts::Table)>,
+}
+
+impl IdentityPage {
+    /// The page with the person's membership timeline from `spans` at `now`.
+    pub(crate) fn with_timeline(
+        mut self,
+        spans: &[sigillr_account::index::PersonSpan],
+        now: time::OffsetDateTime,
+    ) -> IdentityPage {
+        if spans.is_empty() {
+            return self;
+        }
+        let rows: Vec<charts::SpanRow> = spans
+            .iter()
+            .map(|p| charts::SpanRow {
+                org: p.org_name.clone(),
+                from: p.from,
+                to: p.to,
+                how: p
+                    .how
+                    .map(|h| orgs::how_text(h.as_str()).to_owned())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        self.timeline = Some((
+            charts::span_chart(&rows, now, 600),
+            charts::spans_table(&rows),
+        ));
+        self
+    }
 }
 
 #[derive(Template)]
@@ -282,7 +321,27 @@ async fn identity(
                     .iter()
                     .map(MembershipBadge::from_membership)
                     .collect(),
+                timeline: None,
             };
+            // FTR-034: the membership timeline, from the index (a mirror has none)
+            let spans = match (
+                s.api.source.index(),
+                sigillr_model::UserId::from_registry(&a.identity.user_id),
+            ) {
+                (Some(ix), Ok(uid)) => match ix.person_timeline(&uid).await {
+                    Ok((spans, _)) => spans,
+                    Err(e) => {
+                        return problem(
+                            &s,
+                            false,
+                            &id.to_lowercase(),
+                            sigillr_api::fresh::index_problem(&e),
+                        );
+                    }
+                },
+                _ => Vec::new(),
+            };
+            let p = p.with_timeline(&spans, time::OffsetDateTime::now_utc());
             found(&p, n, &a.registry_commit)
         }
         Err(p) => problem(&s, false, &id.to_lowercase(), p),
@@ -528,6 +587,7 @@ mod tests {
         let link =
             r#"href="https://cert.sigillr.test/report?target=alice">Report impersonation</a>"#;
         let identity = IdentityPage {
+            timeline: None,
             nav: nav(),
             identity: sample_identity(),
             keys: vec![KeyCard::from_key(&sample_key())],
@@ -558,6 +618,7 @@ mod tests {
         let pages = [
             HomePage { nav: nav() }.render().unwrap(),
             IdentityPage {
+                timeline: None,
                 nav: nav(),
                 identity: sample_identity(),
                 keys: vec![KeyCard::from_key(&sample_key())],

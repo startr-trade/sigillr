@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Your organisations{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Your organisations</h1>
+<p class="ui-lede">The organisations that list you as a member. You can leave one with your own key; the leave is published.</p>
+{% if orgs.is_empty() %}
+<p class="ui-empty mt-4">No organisation lists you as a member.</p>
+{% else %}
+<ul class="ui-list mt-4" data-orgs-mine>
+{% for o in orgs %}
+<li class="ui-list-item">
+<h2 class="ui-h3">{{ o.name }} <code class="font-mono text-sm break-all">{{ o.user_id }}</code>{% if o.admin %} <span class="ui-badge-ok">admin</span>{% endif %}</h2>
+<p class="ui-hint mt-1">Member since {{ o.since }} UTC</p>
+<p class="mt-2"><a class="ui-link" href="/o/{{ o.user_id }}">Public page</a>{% if o.admin %} · <a class="ui-link" href="/o/{{ o.user_id }}/admin">Members</a>{% endif %}</p>
+<a class="ui-btn-secondary ui-btn-sm mt-2" href="/me/orgs/{{ o.user_id }}/leave">Leave</a>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<p class="mt-8"><a class="ui-link" href="/me">Back to your identity</a></p>
+{% endblock %}

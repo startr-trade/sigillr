@@ -16,7 +16,7 @@ use crate::answer::Problem;
 
 /// Before answering: the registry is verified and the lookup source is as current as it can be
 /// (the index caught up online, the verified clone on a mirror).
-pub(crate) async fn fresh(s: &ApiState) -> Result<(), Problem> {
+pub async fn fresh(s: &ApiState) -> Result<(), Problem> {
     s.source.fresh().await
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn verified_head(reader: &Reader) -> Result<CommitId, Problem> {
 }
 
 /// The problem an index failure answers with.
-pub(crate) fn index_problem(e: &IndexError) -> Problem {
+pub fn index_problem(e: &IndexError) -> Problem {
     match e {
         IndexError::Behind { .. } => Problem::index_behind(),
         IndexError::Store(
