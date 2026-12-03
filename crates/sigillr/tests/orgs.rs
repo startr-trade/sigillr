@@ -1873,7 +1873,16 @@ async fn batch_file_over_32_kib_is_refused() {
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn batch_removal_records_one_reason() {
     let server = TestServer::start().await;
-    org_with_members(&server, "br-org", &[("s3", "br-alice"), ("s4", "br-bob")]).await;
+    org_with_members(
+        &server,
+        "br-org",
+        &[
+            ("s3", "br-alice"),
+            ("s4", "br-bob"),
+            ("s_short", "br-carol"),
+        ],
+    )
+    .await;
     orgs::remove_members(
         &server.service.account,
         &login_of(&server, "s2", "br-org"),
@@ -1892,19 +1901,18 @@ async fn batch_removal_records_one_reason() {
     assert!(ops[0].contains("op: member-remove-batch"), "{}", ops[0]);
     assert_eq!(ops[0].matches("reason: left").count(), 1, "{}", ops[0]);
     assert!(!ops[0].contains("effective_from"), "{}", ops[0]);
-    // The default reason is written too.
-    org_with_members(&server, "br-org2", &[("s_short", "br-carol")]).await;
-    orgs::remove_members(
+    // A single removal writes the default reason too.
+    orgs::remove_member(
         &server.service.account,
-        &login_of(&server, "s2", "br-org2"),
-        &user("br-org2"),
-        &batch_ids(&["br-carol"]),
+        &login_of(&server, "s2", "br-org"),
+        &user("br-org"),
+        &user("br-carol"),
         orgs::RemovalInput::default(),
         &ack_now(),
     )
     .await
     .expect("removed");
-    let ops = head_ops(&server, "br-org2");
+    let ops = head_ops(&server, "br-org");
     assert!(ops[0].contains("reason: removed"), "{}", ops[0]);
 }
 
@@ -1988,7 +1996,7 @@ async fn for_cause_removal_is_published_with_effective_time() {
     assert!(op.contains("reason: for_cause"), "{op}");
     let want = sigillr_model::format::rfc3339(t).unwrap();
     assert!(want.ends_with('Z'), "{want}");
-    assert!(op.contains(&format!("effective_from: {want}")), "{op}");
+    assert!(op.contains(&format!("effective_from: \"{want}\"")), "{op}");
     assert!(!identity_yaml(&server, "fc-org").contains("fc-alice"));
 }
 
