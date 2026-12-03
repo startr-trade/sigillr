@@ -89,6 +89,8 @@ pub mod wire;
 pub use answer::{Answer, Lookup, NotFound, Source};
 pub use builder::{ClientBuilder, ConfigError};
 pub use clock::{Clock, SystemClock};
+#[cfg(feature = "delegation")]
+pub use delegation::{Accepted, DelegationError, Envelope, OnBehalf, Policy, Statement};
 pub use error::Error;
 pub use transport::{HttpResponse, HttpTransport, Transport, TransportError, TransportErrorKind};
 pub use wire::{
