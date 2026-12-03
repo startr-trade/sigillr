@@ -66,6 +66,11 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 `GET /v1/orgs/{org}/members?after=&limit=` lists an organisation's `members` (`user_id`, `since`, `admin`) by user_id, with `next` (pass it as `after`) and `registry_commit`. `limit` defaults to 50 and is read as 100 above that; 0 or a value that is not a number is `400 bad_limit`. A user_id that is not an active organisation is `404 not_an_organisation`. `GET /v1/identities/{user_id}/memberships` answers the `memberships` alone. A mirror answers `409 not_served_by_a_mirror` to both.
 
+For a membership at a past time, read `GET /v1/orgs/{org}/members/{user_id}/spans` and judge
+only at a time you verified (an RFC 3161 token, a Rekor entry or the organisation's forge
+statement, never a signature's own date): a member when one span covers the whole interval
+before its `vouched_until`. See [Verifying git commits](verifying-git-commits.md#membership-of-an-organisation).
+
 ### Directory
 
 `GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`, and the tag route takes `also` (repeat it up to twice) to list the identities that carry every tag; a combination with too few identities lists none and answers `suppressed: true`. `GET /v1/directory/tags/{tag}/facets?also=` lists the `facets` (`tag`, `count`) that would narrow the selection, with its `total` and `too_broad`, and `GET /v1/directory/countries` lists the `countries` (`code`, `count`) with at least 10 listed identities; the tags route leaves out a tag carried by fewer than 3 identities (10 for a `lang:` or `geo:` tag). Errors are `400` (`invalid_tag`, `too_many_tags`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`. A new identity is verifiable at once by key or user_id, but it is listed and counted here only after a probation period (7 days by default) from its publication.

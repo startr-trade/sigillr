@@ -42,9 +42,49 @@ sigillr verify-commit HEAD --at-commit-date --json
 
 It prints the commit, the key, the user_id, the key's status, the registry commit the answer was read at, and `result`. By default it judges the key now; `--at-commit-date` judges it at the committer date, as git does with the exported files. `--json` prints one object for every result.
 
+## Membership of an organisation
+
+A verifier asks one of three questions about an organisation:
+
+- **Member now**: is the signer listed in the organisation today? `--org <user_id>` asks this
+  when no trusted time is given.
+- **Member at a trusted time**: was the signer a member when the commit existed? The time comes
+  only from evidence nobody can backdate, never from the commit's own date.
+- **Authorised by delegation**: did the organisation authorise this work? See
+  [Delegation](delegation.md).
+
+The three trusted time sources, each over the raw commit object:
+
+```sh
+git cat-file commit HEAD > commit.bin
+# 1. An RFC 3161 timestamp from a TSA you trust.
+openssl ts -query -data commit.bin -sha256 -cert -out commit.tsq
+curl -s -H 'Content-Type: application/timestamp-query' --data-binary @commit.tsq https://tsa.example.org > commit.tsr
+sigillr verify-commit HEAD --org acme --timestamp commit.tsr --tsa-roots tsa-root.pem
+# 2. A Sigstore bundle whose signature is over the commit object.
+cosign sign-blob --bundle commit.sigstore.json commit.bin
+sigillr verify-commit HEAD --org acme --sigstore-bundle commit.sigstore.json --rekor-key rekor.pem
+# 3. The organisation's forge, signing a statement with a forge key on push.
+ssh-keygen -Y sign -n sigillr-forge-time -f forge_key statement.json
+sigillr verify-commit HEAD --org acme --forge-attestation statement.json --forge-signature statement.json.sig
+```
+
+The anchors are yours: no TSA root or log key is built in. Pass them with `--tsa-roots` and
+`--rekor-key` (repeatable), or set `git config sigillr.tsaRoots` and `sigillr.rekorKeys`; the
+public Sigstore ones are published by Sigstore. A bundle with a Rekor v1 entry gives the log's
+integrated time once its promise, inclusion proof and checkpoint verify; otherwise its RFC 3161
+timestamp is used. A forge statement counts only for its organisation, only while the forge key
+is designated and valid: revoking the key voids every statement it signed. TSA certificate
+revocation is not checked.
+
+A member removed for cause may have an earlier effective time (see
+[Organisations](organisations.md#being-removed)): after it the result is `not_a_member`, naming
+that time. With `--at-commit-date` the key is still judged at the commit date, but membership is
+judged now unless a trusted time is given. `--json` adds a `membership` object.
+
 ## Refresh, and exit codes
 
-Run the export on a schedule; its output only changes when the registry does. Both commands exit 0 when written or verified, 1 for a negative answer (unsigned, bad or unsupported signature, a key bound to no one, not valid, an unknown user_id), 3 when the registry gave no usable answer, 4 for a local problem (git missing, not a repository, a file that cannot be read or written) and 78 for configuration. A failed export writes nothing, so the previous pair stays in place; alert on exit 3.
+Run the export on a schedule; its output only changes when the registry does. Both commands exit 0 when written or verified, 1 for a negative answer (unsigned, bad or unsupported signature, a key bound to no one, not valid, an unknown user_id, `not_a_member`, `bad_trusted_time`), 2 for a usage error, 3 when the registry gave no usable answer, 4 for a local problem (git missing, not a repository, a file that cannot be read or written) and 78 for configuration. A failed export writes nothing, so the previous pair stays in place; alert on exit 3.
 
 In CI, check every commit of a change, judged as git judges it:
 
