@@ -1125,7 +1125,10 @@ fn verify_commit_org_member_at_with_timestamp() {
         return;
     }
     let (f, k) = org_world();
-    let Some(root) = test_tsa(&f) else { return };
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
     let repo = f.repo("r", "sha1");
     let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
     let token = stamp(&f, &commit_object(&f, &repo, &c), "c.tsr");
@@ -1172,7 +1175,10 @@ fn verify_commit_org_member_at_after_cause_time_fails() {
         return;
     }
     let (f, k) = org_world();
-    let Some(root) = test_tsa(&f) else { return };
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
     let repo = f.repo("r", "sha1");
     let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
     let token = stamp(&f, &commit_object(&f, &repo, &c), "c.tsr");
@@ -1254,7 +1260,10 @@ fn verify_commit_org_bad_trusted_time_fails_with_reason() {
         return;
     }
     let (f, k) = org_world();
-    let Some(root) = test_tsa(&f) else { return };
+    let Some(root) = test_tsa(&f) else {
+        eprintln!("skipped: openssl could not make a test TSA");
+        return;
+    };
     let repo = f.repo("r", "sha1");
     let c = f.commit(&repo, Some(&k), now() - Duration::hours(1), "by alice");
     let other = f.home().join("other.bin");
