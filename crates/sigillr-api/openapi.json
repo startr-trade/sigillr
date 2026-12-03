@@ -2761,6 +2761,107 @@
         }
       }
     },
+    "/v1/me/orgs/{org}/forge-keys/{fingerprint}": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}`: designate one of the organisation's\nactive SSH signing keys for its forge, or withdraw the designation (FTR-036). Its SSH\nsignatures in the namespace `sigillr-forge-time` then attest when the forge recorded a push\nor merge. Published, permanently.",
+        "operationId": "set_forge_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "description": "The key's fingerprint, `ssh:<hex>`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgeKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed, or `commit: null` when the designation already was as asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` or `too_many_forge_keys`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required` or `not_a_forge_key`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/orgs/{org}/invites": {
       "get": {
         "tags": [
@@ -2948,6 +3049,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "Why the member is removed: `removed` (the default), `left`, `ended` or `for_cause`.\nPublic.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "effective_from",
+            "in": "query",
+            "description": "For `for_cause` only: the UTC time from which the organisation stops vouching, a date\n(`YYYY-MM-DD`) or a date and time ending in `Z`; not before the member joined, not after\nthe removal. Public.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3002,7 +3121,7 @@
             }
           },
           "422": {
-            "description": "`notice_required`: nothing was published",
+            "description": "`notice_required`, `invalid_reason` or `effective_time_invalid` (the message names the rule): nothing was published",
             "content": {
               "application/json": {
                 "schema": {
@@ -3311,6 +3430,108 @@
           },
           "409": {
             "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orgs/{org}/members/{user_id}/spans": {
+      "get": {
+        "tags": [
+          "orgs"
+        ],
+        "summary": "One identity's membership of one organisation over time.",
+        "description": "The current membership, if any, and every ended membership (newest end first, at most\n1,000) with when it began, when it ended, how and why it ended, and until when the\norganisation vouched for the member (earlier than the end only for a removal for cause). A\nverifier judges from it whether the identity was a member at a trusted time. Times are UTC.\nServed by a mirror too.",
+        "operationId": "membership_spans",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The identity's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The membership spans",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipSpansAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3954,6 +4175,25 @@
           }
         }
       },
+      "CurrentMembership": {
+        "type": "object",
+        "description": "The current membership of an identity in an organisation (FTR-036).",
+        "required": [
+          "since",
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Whether the member holds the admin role."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it began. UTC."
+          }
+        }
+      },
       "DidDocument": {
         "type": "object",
         "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
@@ -4371,6 +4611,30 @@
           }
         }
       },
+      "ForgeKeyBody": {
+        "type": "object",
+        "description": "The body of `PUT /v1/me/orgs/{org}/forge-keys/{fingerprint}` (FTR-036).",
+        "required": [
+          "forge"
+        ],
+        "properties": {
+          "forge": {
+            "type": "boolean",
+            "description": "Whether the key is designated for the organisation's forge after the change."
+          },
+          "notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoticeAckBody",
+                "description": "The acknowledgement of the current permanence notice."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "FormerMember": {
         "type": "object",
         "description": "A former member of an organisation (FTR-034): only the user_id, the span's dates and how it\nended, every one already public in the registry history.",
@@ -4378,7 +4642,9 @@
           "user_id",
           "from",
           "to",
-          "how"
+          "how",
+          "reason",
+          "vouched_until"
         ],
         "properties": {
           "from": {
@@ -4390,6 +4656,10 @@
             "type": "string",
             "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
           },
+          "reason": {
+            "type": "string",
+            "description": "Why it ended (FTR-036): `left`, `removed`, `ended` or `for_cause`. A removal recorded\nbefore reasons existed reads `removed`."
+          },
           "to": {
             "type": "string",
             "format": "date-time",
@@ -4398,6 +4668,11 @@
           "user_id": {
             "type": "string",
             "description": "The member's user_id."
+          },
+          "vouched_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when the organisation vouched for the member (FTR-036): for cause, the effective\ntime the admin set (possibly before `to`); otherwise `to`. UTC."
           }
         }
       },
@@ -5045,6 +5320,10 @@
             "type": "string",
             "description": "`sha256:<64 hex>` (X.509), `ssh:<hex>` or `gpg:<hex>`."
           },
+          "forge_attestation": {
+            "type": "boolean",
+            "description": "Whether the organisation that owns the key designates it for its forge (FTR-036): its\nSSH signatures in the namespace `sigillr-forge-time` attest when the forge recorded a\npush. False when absent."
+          },
           "identity": {
             "$ref": "#/components/schemas/Identity",
             "description": "The identity the key is bound to."
@@ -5372,6 +5651,124 @@
             "type": "string",
             "format": "date-time",
             "description": "When the member was listed (their acceptance's commit time)."
+          }
+        }
+      },
+      "MembershipSpan": {
+        "type": "object",
+        "description": "One ended membership of one identity in one organisation (FTR-036).",
+        "required": [
+          "from",
+          "to",
+          "how",
+          "reason",
+          "vouched_until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership began. UTC."
+          },
+          "how": {
+            "type": "string",
+            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it ended: `left`, `removed`, `ended` or `for_cause`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended. UTC."
+          },
+          "vouched_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when the organisation vouched for the member: for cause, the effective time;\notherwise `to`. UTC."
+          }
+        }
+      },
+      "MembershipSpansAnswer": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/members/{user_id}/spans` (FTR-036): one identity's\nmembership of one organisation over time, from which a verifier judges whether it was a\nmember at a trusted time. Only user_ids, fixed words and UTC times.",
+        "required": [
+          "org_user_id",
+          "org_status",
+          "user_id",
+          "current",
+          "spans",
+          "truncated",
+          "registry_commit",
+          "checked_at",
+          "cache_max_age",
+          "instance"
+        ],
+        "properties": {
+          "cache_max_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many seconds the answer may be cached.",
+            "minimum": 0
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the answer was computed."
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CurrentMembership",
+                "description": "The current membership, or null when the identity is not listed now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instance": {
+            "type": "string",
+            "description": "The instance that answered: its origin, the same value as its OpenID Connect `iss`."
+          },
+          "mirror": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorFreshness",
+                "description": "Present only when a mirror answered (FTR-002)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "org_status": {
+            "$ref": "#/components/schemas/IdentityStatus",
+            "description": "The organisation's status now."
+          },
+          "org_user_id": {
+            "type": "string",
+            "description": "The organisation's user_id."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipSpan"
+            },
+            "description": "The ended memberships, newest end first, at most 1,000."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when older ended memberships exist than `spans` holds."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The identity asked about."
           }
         }
       },
@@ -6760,6 +7157,10 @@
     {
       "name": "directory",
       "description": "Public, anonymous directory lists: tags, identities by tag, search by pseudonym"
+    },
+    {
+      "name": "orgs",
+      "description": "Public, anonymous membership of one identity in one organisation over time"
     }
   ]
 }
