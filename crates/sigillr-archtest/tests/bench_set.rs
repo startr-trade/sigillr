@@ -159,6 +159,7 @@ fn has_rate(text: &str, n: f64) -> bool {
 /// in a bench fails until the set file is changed too.
 #[test]
 fn bench_set_budgets_match_the_bench_sources() {
+    assert!(!rows().is_empty(), "the set file has no rows");
     for r in rows() {
         match r.direction.as_str() {
             "record" => {
