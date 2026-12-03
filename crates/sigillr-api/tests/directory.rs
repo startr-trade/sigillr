@@ -651,3 +651,79 @@ async fn facets_route_and_grpc_agree() {
         .collect();
     assert_eq!(names, ["chess", "rust", "music"]);
 }
+
+/// DEF-042 R-2: an organisation whose proof has passed its expiry reads self-asserted in the
+/// directory before the re-check job writes the lapse, while one with a live proof stays
+/// verified.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn expired_proof_reads_self_asserted_before_the_job_runs() {
+    use sigillr_model::{Proof, ProofBasis, Proofing};
+    let tr = TempRegistry::new();
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    let reg = tr.registry();
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let created = now() - time::Duration::days(200);
+    for (id, name, expires) in [
+        ("acme-old", "Acme Old", now() - time::Duration::days(10)),
+        ("acme-new", "Acme New", now() + time::Duration::days(10)),
+    ] {
+        reg.register(
+            Register {
+                user_id: uid(id),
+                kind: Kind::Organisation,
+                pseudonym: Some(Pseudonym::from_registry(name).expect("pseudonym")),
+                tags: vec![],
+                key: new_key(Alg::P256, created),
+                notice_version: None,
+                binding_until: None,
+            },
+            created,
+        )
+        .expect("register");
+        let c = reg
+            .commit(&uid(id), created, move |e| {
+                let mut r = e.identity().expect("org").clone();
+                r.proofing = Proofing::Verified;
+                r.proof = Some(Proof {
+                    basis: ProofBasis::Domain,
+                    basis_ref: "example.org".into(),
+                    verified_at: expires - time::Duration::days(90),
+                    expires_at: expires,
+                });
+                e.put_identity(r)
+            })
+            .expect("verify");
+        ix.apply(reg.reader(), c.commit).await.expect("apply");
+    }
+    let state = ApiState::new(
+        Arc::new(sigillr_api::IndexSource::new(
+            ix.clone(),
+            reg.reader().clone(),
+            Duration::from_secs(2),
+        )),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    )
+    .with_directory(DirectoryConfig {
+        probation: Duration::from_secs(0),
+        ..DirectoryConfig::default()
+    });
+    let app = router(state);
+    let (st, found) = get(&app, "/v1/directory/search?q=acme").await;
+    assert_eq!(st, StatusCode::OK, "{found}");
+    let level = |id: &str| {
+        found["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|e| e["user_id"] == id)
+            .unwrap_or_else(|| panic!("{id} listed: {found}"))["proofing"]
+            .clone()
+    };
+    assert_eq!(level("acme-old"), "self-asserted", "{found}");
+    assert_eq!(level("acme-new"), "verified", "{found}");
+}
