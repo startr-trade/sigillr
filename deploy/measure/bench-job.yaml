@@ -373,6 +373,8 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      imagePullSecrets:
+        - name: oci-registry
       restartPolicy: Never
       securityContext:
         fsGroup: 65532
