@@ -577,7 +577,11 @@ fn workflow_problems(wf: &str) -> Vec<String> {
     };
     let after = &wf[build..];
     let mut out = Vec::new();
-    let Some(for_line) = after.lines().find(|l| l.trim_start().starts_with("for ")) else {
+    // The loop over the pages: `for f in $(grep -l …)` or `grep -l … | while IFS= read -r f`.
+    let Some(for_line) = after.lines().find(|l| {
+        let t = l.trim_start();
+        t.starts_with("for ") || (t.contains("grep -l") && t.contains("| while "))
+    }) else {
         return vec!["no step loops over the built pages".to_owned()];
     };
     if !(for_line.contains("grep -l") && for_line.contains("{{#include diagrams/")) {
@@ -600,6 +604,8 @@ fn workflow_problems(wf: &str) -> Vec<String> {
 fn docs_workflow_checks_that_built_pages_hold_their_diagrams() {
     let good = "run: mdbook build docs/guide\n  for f in $(grep -l '{{#include diagrams/' docs/guide/*.md); do\n    grep -q '<svg' x || { exit 1; }\n  done\n";
     assert_eq!(workflow_problems(good), Vec::<String>::new());
+    let piped = "run: mdbook build docs/guide\n  grep -l '{{#include diagrams/' docs/guide/*.md | while IFS= read -r f; do\n    grep -q '<svg' x || { exit 1; }\n  done\n";
+    assert_eq!(workflow_problems(piped), Vec::<String>::new());
     let listed = good.replace(
         "$(grep -l '{{#include diagrams/' docs/guide/*.md)",
         "introduction registering",
