@@ -788,3 +788,44 @@ fn domain_proof_person_stays_self_asserted(t: &T) {
     assert!(matches!(r, Err(StoreError::ProofingRefused(_))), "{r:?}");
     assert_eq!(t.head(), head);
 }
+
+/// DEF-042 R-1: parking a verified organisation leaves a tombstone that is self-asserted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn parking_a_verified_org_lapses_its_proof() {
+    let t = setup().await;
+    t.verified("example.org").await;
+    assert_eq!(t.record(&t.org.id).proofing, Proofing::Verified);
+    t.advance(Duration::days(1200));
+    let job = sigillr_account::park::park_job(Arc::new(t.d.clone()));
+    (job.run)().await.expect("park run");
+    let snap =
+        t.d.reader
+            .snapshot(t.d.reader.head().expect("head"))
+            .expect("snapshot");
+    let parked = snap
+        .parked(&t.org.id)
+        .expect("read")
+        .expect("the organisation is parked");
+    assert_eq!(parked.proofing, Proofing::SelfAsserted);
+}
+
+/// DEF-042 R-1: a disable that takes effect leaves an organisation self-asserted with no proof.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn disabling_a_verified_org_lapses_its_proof() {
+    let t = setup().await;
+    t.verified("example.org").await;
+    assert_eq!(t.record(&t.org.id).proofing, Proofing::Verified);
+    sigillr_account::disable::request(&t.d, &t.org.login, t.org.id.as_str(), None)
+        .await
+        .expect("request");
+    t.advance(Duration::days(30));
+    sigillr_account::disable::complete_due(&t.d)
+        .await
+        .expect("complete");
+    let r = t.record(&t.org.id);
+    assert_eq!(r.status, sigillr_model::IdentityStatus::Disabled);
+    assert_eq!(r.proofing, Proofing::SelfAsserted);
+    assert_eq!(r.proof, None);
+}
