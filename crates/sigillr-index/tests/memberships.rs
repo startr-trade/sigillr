@@ -869,7 +869,7 @@ mod lifecycle {
         d.insert("count", 2_u64);
         d.insert("reason", "for_cause");
         d.insert("effective_from", "2026-02-10T00:00:00Z");
-        let gone = vec![ms[2].clone(), ms[4].clone()];
+        let gone = [ms[2].clone(), ms[4].clone()];
         w.op_on(&org, day(2026, 2, 11), "member-remove-batch", d, move |r| {
             r.members.retain(|x| !gone.contains(x));
         })
