@@ -17,7 +17,7 @@ pub use sigillr_private::{
 use sigillr_private::{DecisionKind, NewAppeal, NewReport, PrivateError, PrivateStore};
 use sigillr_telemetry::Metrics;
 use subtle::ConstantTimeEq;
-use time::{Date, UtcOffset};
+use time::{Date, OffsetDateTime, UtcOffset};
 pub use uuid::Uuid;
 
 use crate::AccountDeps;
@@ -420,9 +420,17 @@ pub fn purge_job(d: Arc<ModerationDeps>, every: std::time::Duration) -> Job {
     }
 }
 
+/// Seconds from the start (00:00 UTC) of `created` to `now`; 0 if `created` is in the future.
+/// The store keeps the day a report was filed, never the time, so the age is overstated by up to
+/// a day and never understated (FTR-029).
+pub fn report_age_seconds(now: OffsetDateTime, created: Date) -> u64 {
+    let start = created.midnight().assume_utc();
+    u64::try_from((now - start).whole_seconds()).unwrap_or(0)
+}
+
 /// Emits the audit event of every decision not yet audited, then marks it; at least once (a
-/// crash between the two emits it again). Sets the open-report gauge. Returns the events
-/// emitted.
+/// crash between the two emits it again). Sets the open-report gauge and the gauge of the
+/// oldest open report's age from one read. Returns the events emitted.
 pub async fn audit_decisions(d: &AccountDeps) -> Result<usize, ModerationError> {
     let m = d.private.moderation();
     let pending = m.unaudited().await?;
@@ -440,8 +448,13 @@ pub async fn audit_decisions(d: &AccountDeps) -> Result<usize, ModerationError> 
         });
         m.mark_audited(*kind, *id).await?;
     }
-    let open = m.open_report_count().await?;
-    d.metrics.reports_open(u64::try_from(open).unwrap_or(0));
+    let open = m.open_reports_summary().await?;
+    d.metrics
+        .reports_open(u64::try_from(open.count).unwrap_or(0));
+    d.metrics.reports_oldest_open_age(
+        open.oldest_day
+            .map_or(0, |day| report_age_seconds(d.clock.now(), day)),
+    );
     Ok(pending.len())
 }
 
@@ -459,5 +472,32 @@ pub fn audit_job(d: Arc<AccountDeps>, every: std::time::Duration) -> Job {
                     .map_err(|e| JobError::Failed(e.to_string()))
             })
         }),
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::report_age_seconds;
+    use time::macros::{date, datetime};
+
+    /// FTR-029 R-1: the age counts from the start of the day the report was filed.
+    #[test]
+    fn report_age_seconds_counts_from_the_start_of_the_day() {
+        let day = 86_400;
+        // Now 03:00 on day D+4, filed on D: four days and three hours.
+        assert_eq!(
+            report_age_seconds(datetime!(2026-06-05 03:00 UTC), date!(2026 - 06 - 01)),
+            4 * day + 3 * 3600
+        );
+        // Filed today: the seconds since midnight.
+        assert_eq!(
+            report_age_seconds(datetime!(2026-06-05 00:00:42 UTC), date!(2026 - 06 - 05)),
+            42
+        );
+        // A future day gives 0.
+        assert_eq!(
+            report_age_seconds(datetime!(2026-06-05 12:00 UTC), date!(2026 - 06 - 06)),
+            0
+        );
     }
 }

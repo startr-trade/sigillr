@@ -66,8 +66,8 @@ pub use key_tickets::{
 pub use lock::AdvisoryGuard;
 pub use logout_outbox::{DueLogout, LogoutOutbox};
 pub use moderation::{
-    AppealRow, AppealStatus, DecisionKind, Moderation, NewAppeal, NewReport, PurgeCount,
-    ReportReason, ReportRow, ReportStatus, field_as_str, parse_field,
+    AppealRow, AppealStatus, DecisionKind, Moderation, NewAppeal, NewReport, OpenReports,
+    PurgeCount, ReportReason, ReportRow, ReportStatus, field_as_str, parse_field,
 };
 pub use oidc_clients::{OidcClientRow, OidcClients};
 pub use op_outbox::{NewOutboxRow, OpOutbox, OutboxRow};
