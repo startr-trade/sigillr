@@ -1384,6 +1384,8 @@ mod tests {
             invite_csrf: "ti".to_owned(),
             member_csrf: "tm".to_owned(),
             confirm_remove: confirm.map(str::to_owned),
+            confirm_since: confirm.map(|_| "2026-01-02 03:04:05".to_owned()),
+            reasons: REASONS,
             notice: notice.then(|| NoticeView::current(false)),
             permanence_line: notice::line(),
             error: None,
