@@ -229,7 +229,7 @@ async fn open_reports_summary_reads_count_and_oldest_day() {
     let none = m.open_reports_summary().await.unwrap();
     assert_eq!((none.count, none.oldest_day), (0, None));
 
-    let report = |n: u8, day: Date| NewReport {
+    let report = |n: usize, day: Date| NewReport {
         target: user_id(n),
         reason: ReportReason::Impersonation,
         note: None,
@@ -244,7 +244,7 @@ async fn open_reports_summary_reads_count_and_oldest_day() {
         .await
         .unwrap();
     // Three open on three days.
-    for (n, back) in [(2u8, 3i64), (3, 5), (4, 1)] {
+    for (n, back) in [(2usize, 3i64), (3, 5), (4, 1)] {
         m.insert_report(&report(n, d0 - Duration::days(back)))
             .await
             .unwrap();

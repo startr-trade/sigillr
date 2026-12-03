@@ -216,7 +216,7 @@ async fn oldest_open_report_age_is_reported() {
     env.deps.metrics = sigillr_telemetry::Metrics::new(&provider.meter("sigillr"));
     let m = env.deps.private.moderation();
     let today = env.clock.now().date();
-    let report = |n: u8, day| NewReport {
+    let report = |n: usize, day| NewReport {
         target: sigillr_testkit::fixtures::user_id(n),
         reason: ReportReason::Impersonation,
         note: None,
