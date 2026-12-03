@@ -21,6 +21,10 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   key of a registration not published yet); `IdentityStatus` has `Parked` and `Provisional`.
   None of them is valid. `KeyLookup` and `KeyEntry` read `binding_until`, and `Identity` reads
   `parked_since`; an answer without them still parses.
+- The optional feature `delegation`: `Client::verify_delegation` checks work signed by a
+  delegate on behalf of a registered identity or organisation, under a signed and expiring
+  statement (`Statement`, `Envelope` with commit trailers, `Policy`, `Accepted`, `OnBehalf`,
+  `DelegationError`). Off by default; the default dependency tree is unchanged.
 
 ### Changed
 

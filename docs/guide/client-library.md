@@ -128,6 +128,16 @@ The `testing` feature exports `testing::FakeTransport`, which plays back canned 
 sigillr-client = { version = "0.1", features = ["testing"] }
 ```
 
+## Checking a delegation
+
+The `delegation` feature adds `Client::verify_delegation`, which checks work signed on behalf of
+an identity under a signed statement: see [Delegation](delegation.md).
+
+```toml
+[dependencies]
+sigillr-client = { version = "0.1", features = ["delegation"] }
+```
+
 ## Logging privacy
 
 The crate logs nothing itself and sends only the queried fingerprint or user_id, with a

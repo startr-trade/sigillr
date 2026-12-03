@@ -904,6 +904,18 @@ mod tests {
             &["sigillr_provisional_reserved_names"],
             &[],
         ),
+        // FTR-029
+        ("max(sigillr_reports_open)", &["sigillr_reports_open"], &[]),
+        (
+            "max(sigillr_reports_oldest_open_age_seconds)",
+            &["sigillr_reports_oldest_open_age_seconds"],
+            &[],
+        ),
+        (
+            "sigillr_reports_oldest_open_age_seconds > 259200",
+            &["sigillr_reports_oldest_open_age_seconds"],
+            &[],
+        ),
     ];
 
     #[test]

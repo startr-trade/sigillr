@@ -112,6 +112,8 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.reports.oldest_open_age` (`sigillr_reports_oldest_open_age_seconds`), FTR-029.
+pub const REPORTS_OLDEST_OPEN_AGE: &str = "sigillr.reports.oldest_open_age";
 /// `sigillr.did.requests` (`sigillr_did_requests_total`), FEAT-042.
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
@@ -242,6 +244,7 @@ struct Instruments {
     reports: Counter<u64>,
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
+    reports_oldest_open_age: Gauge<u64>,
     did_requests: Counter<u64>,
     did_key_skipped: Counter<u64>,
     nip05_requests: Counter<u64>,
@@ -573,6 +576,13 @@ impl Metrics {
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
                 .build(),
+            reports_oldest_open_age: meter
+                .u64_gauge(REPORTS_OLDEST_OPEN_AGE)
+                .with_unit("s")
+                .with_description(
+                    "How long the oldest impersonation report not yet decided has been open",
+                )
+                .build(),
             did_requests: meter
                 .u64_counter(DID_REQUESTS)
                 .with_unit("{request}")
@@ -697,6 +707,7 @@ impl Metrics {
         i.reports.add(0, &[]);
         i.appeals.add(0, &[]);
         i.reports_open.record(0, &[]);
+        i.reports_oldest_open_age.record(0, &[]);
         for o in DidOutcome::ALL {
             i.did_requests.add(0, &did_outcome_attrs(o));
         }
@@ -1002,6 +1013,14 @@ impl Metrics {
         }
     }
 
+    /// How many seconds the oldest impersonation report not yet decided has been open; 0 when
+    /// none is. Set, not added (FTR-029).
+    pub fn reports_oldest_open_age(&self, seconds: u64) {
+        if let Some(i) = &self.inner {
+            i.reports_oldest_open_age.record(seconds, &[]);
+        }
+    }
+
     /// A did:web document request ended with `outcome` (FEAT-042).
     pub fn did_request(&self, outcome: DidOutcome) {
         if let Some(i) = &self.inner {
@@ -1249,6 +1268,7 @@ mod tests {
         m.report_filed();
         m.appeal_filed();
         m.reports_open(4);
+        m.reports_oldest_open_age(86_400);
         for o in DidOutcome::ALL {
             m.did_request(o);
         }
