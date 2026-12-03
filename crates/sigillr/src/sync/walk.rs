@@ -637,9 +637,9 @@ mod tests {
             }
         };
         let fine = dir("fine", 3, false);
-        // Two caps broken in one record: still one warning.
+        // A record over a cap gives one warning, however many of its fields break one.
         let over = dir("over", sigillr_model::caps::TAGS_MAX + 1, true);
-        assert_eq!(over_cap(&over).len(), 2);
+        assert_eq!(over_cap(&over).len(), 1);
         assert_eq!(warn_records([&fine, &over, &fine]), 1);
         assert_eq!(warn_records([&fine]), 0);
     }
