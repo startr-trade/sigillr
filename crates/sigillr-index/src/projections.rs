@@ -25,11 +25,13 @@ pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<()
 
 /// Inserts every projection's rows for `dirs` and the parked tombstones `parked`, first
 /// projection first. `policy` is the registry's lifecycle policy at the projected commit
-/// (FTR-022).
+/// (FTR-022). `parked_members` names the members of each parked organisation of `parked`
+/// (FTR-034, [`memberships::parked_members`]).
 pub(crate) async fn insert(
     tx: &impl GenericClient,
     dirs: &[IdentityDir],
     parked: &[(ParkedRecord, Option<serde_json::Value>)],
+    parked_members: &[(UserId, Vec<UserId>)],
     policy: Option<&LifecyclePolicy>,
 ) -> Result<(), IndexError> {
     core::insert(tx, dirs, policy).await?;
@@ -38,7 +40,9 @@ pub(crate) async fn insert(
     key_alias::insert(tx, dirs).await?;
     disable::insert(tx, dirs).await?;
     memberships::insert(tx, dirs).await?;
+    memberships::insert_history(tx, dirs).await?;
     directory::insert(tx, dirs).await?;
     parked::insert(tx, parked).await?;
+    memberships::insert_parked(tx, parked_members).await?;
     Ok(())
 }

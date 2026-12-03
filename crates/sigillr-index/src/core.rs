@@ -78,8 +78,10 @@ pub(crate) async fn insert(
     let mut admins = Vec::new();
     let mut created = Vec::new();
     let mut ivalid: Vec<Option<OffsetDateTime>> = Vec::new();
+    let mut ended: Vec<Option<OffsetDateTime>> = Vec::new();
     for d in dirs {
         let r = &d.identity;
+        ended.push(crate::memberships::ended_at(d));
         ivalid.push(identity_valid_until(&d.keys, policy));
         user_id.push(r.user_id.as_str().to_owned());
         kind.push(word_of(&r.kind)?);
@@ -98,14 +100,14 @@ pub(crate) async fn insert(
     let st = tx
         .prepare_cached(
         "INSERT INTO identities (user_id, kind, pseudonym, nip05_pubkey, tags, proofing, status, \
-         nip05, members, created, pending_recovery, admins, valid_until) \
+         nip05, members, created, pending_recovery, admins, valid_until, ended_at) \
          SELECT u, k, p, n, ARRAY(SELECT jsonb_array_elements_text(t::jsonb)), pr, st, n5, \
          ARRAY(SELECT jsonb_array_elements_text(mb::jsonb)), c, NULL, \
-         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)), vu \
+         ARRAY(SELECT jsonb_array_elements_text(ad::jsonb)), vu, ea \
          FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
          $7::text[], $8::bool[], $9::text[], $10::timestamptz[], $11::text[], \
-         $12::timestamptz[]) \
-         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad, vu)",
+         $12::timestamptz[], $13::timestamptz[]) \
+         AS x(u, k, p, n, t, pr, st, n5, mb, c, ad, vu, ea)",
     )
     .await?;
     tx.execute(
@@ -123,6 +125,7 @@ pub(crate) async fn insert(
             &created,
             &admins,
             &ivalid,
+            &ended,
         ],
     )
     .await?;
