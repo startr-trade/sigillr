@@ -27,6 +27,8 @@ pub mod login;
 pub mod moderation;
 pub mod nip05;
 pub mod notice;
+/// The index crate, for the pages that read its answers (FTR-034).
+pub use sigillr_index as index;
 pub mod orgs;
 pub mod park;
 pub mod passkey;

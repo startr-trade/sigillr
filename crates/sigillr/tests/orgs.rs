@@ -1562,6 +1562,13 @@ async fn me_page_shows_the_removal_notice() {
         .send_json("DELETE", "/v1/me/orgs/mr-org/members/mr-alice", ack())
         .await;
     assert_eq!(res.status, 200, "{}", res.body);
+    let account = &server.service.account;
+    let reader = account.registry.reader();
+    account
+        .index
+        .apply(reader, reader.head().expect("head"))
+        .await
+        .expect("apply");
     let me = server.client(Some("s3")).get("/me").await;
     assert_eq!(me.status, 200);
     assert!(

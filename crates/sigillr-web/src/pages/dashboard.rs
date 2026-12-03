@@ -3,7 +3,7 @@
 //! record: no login history, no use times, no event log, no lookup count.
 
 use sigillr_account::binding::{Due, IdentityLife, KeyLife, texts};
-use sigillr_index::{EndedOrg, OrgEnd};
+use sigillr_account::index::{EndedOrg, OrgEnd};
 use sigillr_model::{EffectiveKeyStatus, Fingerprint, KeyRecord, KeyUsage};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
