@@ -227,8 +227,7 @@ mod tests {
         assert!(html.contains(">left<"), "{html}");
         assert!(html.contains("2026-03-04"), "{html}");
         assert!(
-            html.contains(r#"href="/o/acme?after=zed&amp;former_after=123:alice:4""#)
-                || html.contains(r#"href="/o/acme?after=zed&former_after=123:alice:4""#),
+            html.contains(r#"href="/o/acme?after=zed&#38;former_after=123:alice:4""#),
             "{html}"
         );
         assert!(
