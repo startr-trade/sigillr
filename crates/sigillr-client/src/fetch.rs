@@ -13,7 +13,7 @@ use crate::builder::{MAX_BODY, trim_slash};
 use crate::cache::{Cache, CacheKey, Entry, Kind, Stored};
 use crate::error::Error;
 use crate::transport::HttpResponse;
-use crate::wire::{IdentityLookup, KeyLookup, MirrorFreshness, Problem};
+use crate::wire::{IdentityLookup, KeyLookup, MembershipSpans, MirrorFreshness, Problem};
 
 /// The longest query sent.
 const MAX_QUERY: usize = 200;
@@ -33,6 +33,8 @@ pub(crate) trait Wire: DeserializeOwned + Clone {
     const KIND: Kind;
     const ROUTE: &'static str;
     const INVALID: &'static str;
+    /// The 404 problem codes that are a registry-signed "not found".
+    const NOT_FOUND: &'static [&'static str];
     fn instance(&self) -> &str;
     fn registry_commit(&self) -> &str;
     fn cache_max_age(&self) -> u32;
@@ -45,6 +47,7 @@ impl Wire for KeyLookup {
     const KIND: Kind = Kind::Key;
     const ROUTE: &'static str = "keys";
     const INVALID: &'static str = "invalid_fingerprint";
+    const NOT_FOUND: &'static [&'static str] = &["key_not_found"];
     fn instance(&self) -> &str {
         &self.instance
     }
@@ -72,6 +75,7 @@ impl Wire for IdentityLookup {
     const KIND: Kind = Kind::Identity;
     const ROUTE: &'static str = "identities";
     const INVALID: &'static str = "invalid_user_id";
+    const NOT_FOUND: &'static [&'static str] = &["identity_not_found"];
     fn instance(&self) -> &str {
         &self.instance
     }
@@ -93,6 +97,59 @@ impl Wire for IdentityLookup {
             _ => None,
         }
     }
+}
+
+impl Wire for MembershipSpans {
+    const KIND: Kind = Kind::Spans;
+    const ROUTE: &'static str = "orgs";
+    const INVALID: &'static str = "invalid_user_id";
+    const NOT_FOUND: &'static [&'static str] = &["not_an_organisation"];
+    fn instance(&self) -> &str {
+        &self.instance
+    }
+    fn registry_commit(&self) -> &str {
+        &self.registry_commit
+    }
+    fn cache_max_age(&self) -> u32 {
+        self.cache_max_age
+    }
+    fn mirror(&self) -> Option<&MirrorFreshness> {
+        self.mirror.as_ref()
+    }
+    fn store(self: Arc<Self>) -> Stored {
+        Stored::Spans(self)
+    }
+    fn load(s: &Stored) -> Option<Arc<Self>> {
+        match s {
+            Stored::Spans(x) => Some(Arc::clone(x)),
+            _ => None,
+        }
+    }
+}
+
+/// The membership spans of `user_id` in `org` (FTR-036): both pre-checked as user_ids, cached
+/// under the pair, fetched from `/v1/orgs/{org}/members/{user_id}/spans`.
+pub(crate) fn spans(
+    inner: &Inner,
+    org: &str,
+    user_id: &str,
+) -> Result<Answer<MembershipSpans>, Error> {
+    let org = pre_check(org, MembershipSpans::INVALID)?.to_ascii_lowercase();
+    let user = pre_check(user_id, MembershipSpans::INVALID)?.to_ascii_lowercase();
+    if org.contains(':') || user.contains(':') {
+        return Err(Error::InvalidQuery {
+            code: MembershipSpans::INVALID.to_owned(),
+            detail: "a user_id contains no ':'".to_owned(),
+        });
+    }
+    let key = (Kind::Spans, format!("{org} {user}"));
+    let url = format!(
+        "{}/v1/orgs/{}/members/{}/spans",
+        inner.cfg.base,
+        utf8_percent_encode(&org, SEGMENT),
+        utf8_percent_encode(&user, SEGMENT)
+    );
+    lookup_at::<MembershipSpans>(inner, key, &url)
 }
 
 /// A decoded success, before it is cached.
@@ -174,6 +231,17 @@ fn problem(resp: &HttpResponse) -> Option<Problem> {
 pub(crate) fn lookup<T: Wire>(inner: &Inner, raw: &str) -> Result<Answer<T>, Error> {
     let q = pre_check(raw, T::INVALID)?;
     let key = cache_key(T::KIND, q);
+    let url = format!(
+        "{}/v1/{}/{}",
+        inner.cfg.base,
+        T::ROUTE,
+        utf8_percent_encode(q, SEGMENT)
+    );
+    lookup_at::<T>(inner, key, &url)
+}
+
+/// Serve `key` from the cache when fresh, else fetch `url`, map and cache the answer.
+fn lookup_at<T: Wire>(inner: &Inner, key: CacheKey, url: &str) -> Result<Answer<T>, Error> {
     let clock = &inner.clock;
 
     // Step 2: the cache, never locked across I/O.
@@ -207,13 +275,7 @@ pub(crate) fn lookup<T: Wire>(inner: &Inner, raw: &str) -> Result<Answer<T>, Err
     };
 
     // Step 3: the request.
-    let url = format!(
-        "{}/v1/{}/{}",
-        inner.cfg.base,
-        T::ROUTE,
-        utf8_percent_encode(q, SEGMENT)
-    );
-    match fetch::<T>(inner, &url) {
+    match fetch::<T>(inner, url) {
         // Step 4: success is cached when its lifetime is above 0.
         Ok((fetched, size, lifetime)) => {
             let source = inner.cfg.source;
@@ -348,7 +410,7 @@ fn map<T: Wire>(
             Ok((Fetched::Found(Arc::new(t)), resp.body.len(), lifetime))
         }
         404 => match problem(resp) {
-            Some(p) if p.code == "key_not_found" || p.code == "identity_not_found" => {
+            Some(p) if T::NOT_FOUND.contains(&p.code.as_str()) => {
                 let server = p.cache_max_age.unwrap_or(0);
                 let nf = NotFound {
                     code: p.code,
