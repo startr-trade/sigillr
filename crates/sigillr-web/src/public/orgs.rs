@@ -208,7 +208,10 @@ fn joined_since(joined: Option<&str>, now: OffsetDateTime) -> Result<Option<Offs
     }
 }
 
-#[allow(clippy::result_large_err, reason = "the refusal is a page, built once and returned")]
+#[allow(
+    clippy::result_large_err,
+    reason = "the refusal is a page, built once and returned"
+)]
 /// The active organisation `org` checked through the members route (fresh index, mirror
 /// refusal, `not_an_organisation`), with its name and the index; or the page that refuses.
 pub(crate) async fn checked_org(

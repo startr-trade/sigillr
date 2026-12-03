@@ -145,14 +145,12 @@ pub(crate) struct IdentityPage {
 }
 
 impl IdentityPage {
-    timeline: None,
     /// The page with the person's membership timeline from `spans` at `now`.
     pub(crate) fn with_timeline(
         mut self,
         spans: &[sigillr_account::index::PersonSpan],
         now: time::OffsetDateTime,
     ) -> IdentityPage {
-        timeline: None,
         if spans.is_empty() {
             return self;
         }
@@ -162,10 +160,16 @@ impl IdentityPage {
                 org: p.org_name.clone(),
                 from: p.from,
                 to: p.to,
-                how: p.how.map(|h| orgs::how_text(h.as_str()).to_owned()).unwrap_or_default(),
+                how: p
+                    .how
+                    .map(|h| orgs::how_text(h.as_str()).to_owned())
+                    .unwrap_or_default(),
             })
             .collect();
-        self.timeline = Some((charts::span_chart(&rows, now, 600), charts::spans_table(&rows)));
+        self.timeline = Some((
+            charts::span_chart(&rows, now, 600),
+            charts::spans_table(&rows),
+        ));
         self
     }
 }
@@ -317,10 +321,20 @@ async fn identity(
                 timeline: None,
             };
             // FTR-034: the membership timeline, from the index (a mirror has none)
-            let spans = match (s.api.source.index(), sigillr_model::UserId::from_registry(&a.identity.user_id)) {
+            let spans = match (
+                s.api.source.index(),
+                sigillr_model::UserId::from_registry(&a.identity.user_id),
+            ) {
                 (Some(ix), Ok(uid)) => match ix.person_timeline(&uid).await {
                     Ok((spans, _)) => spans,
-                    Err(e) => return problem(&s, false, &id.to_lowercase(), sigillr_api::fresh::index_problem(&e)),
+                    Err(e) => {
+                        return problem(
+                            &s,
+                            false,
+                            &id.to_lowercase(),
+                            sigillr_api::fresh::index_problem(&e),
+                        );
+                    }
                 },
                 _ => Vec::new(),
             };
