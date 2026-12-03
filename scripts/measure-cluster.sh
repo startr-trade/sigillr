@@ -678,9 +678,17 @@ BENCH_SET_FILE="$repo/deploy/measure/bench-set.txt"
 # set_rows CLASS: the set rows of a class (quick, pg, sized: the default runs; large: the large
 # runs of every class), in file order.
 set_rows() {
-	grep -v '^#' "$BENCH_SET_FILE" | tail -n +2 | awk -F '\t' -v c="$1" '
+	grep -v '^#' "$BENCH_SET_FILE" | tail -n +2 | awk -F '\t' -v c="$1" -v skip=" ${SIGILLR_MEASURE_BENCH_SKIP:-} " '
+		index(skip, " " $2 " ") > 0 && ENVIRON["BENCH_ALL"] == "" { next }
 		c == "large" { if ($5 ~ /^large:/) print; next }
 		$3 == c && $5 !~ /^large:/ { print }'
+}
+
+# bench_skipped BENCH: a bench the run leaves out (SIGILLR_MEASURE_BENCH_SKIP, space separated):
+# one that reads fixture files from the source tree, which the image does not hold. Its rows are
+# written as failed figures, never dropped.
+bench_skipped() {
+	case " ${SIGILLR_MEASURE_BENCH_SKIP:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }
 
 # render_bench_container BENCH ENV PG REGISTRY: the template with one bench's placeholders filled.
@@ -762,8 +770,12 @@ emit_bench_set() {
 		kind=gate
 		[ "$dir" != record ] && ! grep -qE 'below|extrapolated' <<<"$(cut -f5 <<<"$row")" || kind=record
 		[ "$value" != - ] || value=""
+		if bench_skipped "$b"; then
+			fail_figure "$b/$fig" "not run: the bench reads fixture files of the source tree, which the image lacks (owner $(cut -f10 <<<"$row"))"
+			continue
+		fi
 		emit "$b/$fig" "$value" "$unit" "$thr" "$kind" "${note:+$note; }owner $(cut -f10 <<<"$row"), doc $(cut -f11 <<<"$row")"
-	done < <(set_rows "$class")
+	done < <(BENCH_ALL=1 set_rows "$class")
 }
 
 # step_bench_set CLASS: quick, pg, sized or large: one Job, then its figures.
