@@ -2962,6 +2962,241 @@
             }
           },
           "409": {
+            "description": "`conflict` or `last_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/domain": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`GET /v1/me/orgs/{org}/domain`: the organisation's domain proof.",
+        "operationId": "get_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proof, pending or verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainProofBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`PUT /v1/me/orgs/{org}/domain`: start (or restart) a proof of a domain.",
+        "operationId": "start_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The challenge to place, by DNS or as a file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_domain`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_verified`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`domain_proof_unavailable` or `unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`DELETE /v1/me/orgs/{org}/domain`: remove the proof (a verified one lapses in the registry,\nbehind the permanence notice).",
+        "operationId": "remove_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "`conflict`",
             "content": {
               "application/json": {
@@ -2983,6 +3218,108 @@
           },
           "503": {
             "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/domain/check": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`POST /v1/me/orgs/{org}/domain/check`: check the challenge and, when it is found, publish\nthe verification (behind the permanence notice).",
+        "operationId": "check_domain_proof",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified (or already verified)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainProofBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation` or `no_domain_proof`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_proven` (with `probe`), `domain_taken` or `conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotProvenBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_soon`: checked less than a minute ago",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`domain_proof_unavailable` or `unavailable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3225,7 +3562,7 @@
             }
           },
           "409": {
-            "description": "`conflict`",
+            "description": "`conflict` or `last_admin`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3250,6 +3587,209 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/orgs/{org}/membership": {
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "`DELETE /v1/me/orgs/{org}/membership`: the logged-in member leaves the organisation with\ntheir own key (FTR-034).",
+        "operationId": "leave_organisation",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Left: the commit of the member-leave op",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_a_member` or `not_an_organisation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` or `last_admin`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notice_required`: nothing was published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orgs/{org}/former-members": {
+      "get": {
+        "tags": [
+          "lookup"
+        ],
+        "summary": "List an organisation's former members.",
+        "description": "The memberships of an active organisation that ended, newest end first, a page at a time:\neach with the member's user_id, when it began, when it ended and how (`left`, `removed` by\nan admin, or `ended` when the member's own identity ended). No other field is held.",
+        "operationId": "list_former_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organisation's user_id, folded to lower case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Members per page: 1 or more, default 50, above 100 read as 100.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of former members",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormerMembersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_user_id`, `bad_limit` or `bad_cursor`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_an_organisation`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -4343,6 +4883,120 @@
           }
         }
       },
+      "DomainBody": {
+        "type": "object",
+        "description": "The body of `PUT /v1/me/orgs/{org}/domain`.",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain to prove, such as `example.org`."
+          }
+        }
+      },
+      "DomainChallenge": {
+        "type": "object",
+        "description": "What to place, and where, to prove the domain (`201` of `PUT /v1/me/orgs/{org}/domain`).",
+        "required": [
+          "domain",
+          "token",
+          "dns_name",
+          "dns_value",
+          "url",
+          "file_body",
+          "expires_at"
+        ],
+        "properties": {
+          "dns_name": {
+            "type": "string",
+            "description": "The name of the TXT record: `_sigillr.<domain>`."
+          },
+          "dns_value": {
+            "type": "string",
+            "description": "The value of the TXT record: `sigillr-verify=<token>`."
+          },
+          "domain": {
+            "type": "string",
+            "description": "The normalised domain."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the challenge can no longer be checked."
+          },
+          "file_body": {
+            "type": "string",
+            "description": "The content of the well-known file."
+          },
+          "token": {
+            "type": "string",
+            "description": "The challenge value."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address of the well-known file."
+          }
+        }
+      },
+      "DomainProofBody": {
+        "type": "object",
+        "description": "An organisation's domain proof as its admins see it.",
+        "required": [
+          "domain",
+          "state",
+          "verified_at",
+          "expires_at",
+          "failing_since",
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DomainChallenge",
+                "description": "The open challenge of a pending proof; null once verified."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domain": {
+            "type": "string",
+            "description": "The domain."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ends unless renewed; null while pending."
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the re-checks have failed; null while they pass."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending` or `verified`."
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was verified or last renewed; null while pending."
+          }
+        }
+      },
       "Entry": {
         "type": "object",
         "description": "One identity of a directory list.",
@@ -4507,6 +5161,65 @@
           "tag": {
             "type": "string",
             "description": "The folded tag."
+          }
+        }
+      },
+      "FormerMember": {
+        "type": "object",
+        "description": "A former member of an organisation (FTR-034): only the user_id, the span's dates and how it\nended, every one already public in the registry history.",
+        "required": [
+          "user_id",
+          "from",
+          "to",
+          "how"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership began."
+          },
+          "how": {
+            "type": "string",
+            "description": "`left`, `removed` (by an admin) or `ended` (the member's own identity ended)."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The member's user_id."
+          }
+        }
+      },
+      "FormerMembersPage": {
+        "type": "object",
+        "description": "The answer to `GET /v1/orgs/{org}/former-members` (FTR-034).",
+        "required": [
+          "former_members",
+          "next",
+          "registry_commit"
+        ],
+        "properties": {
+          "former_members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormerMember"
+            },
+            "description": "The former members, newest end first."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page (pass it as `after`); null on the last page."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
           }
         }
       },
@@ -5636,6 +6349,29 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NotProvenBody": {
+        "type": "object",
+        "description": "The `409 not_proven` body: what the check found.",
+        "required": [
+          "error",
+          "message",
+          "probe"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`not_proven`."
+          },
+          "message": {
+            "type": "string",
+            "description": "What was wrong, in words."
+          },
+          "probe": {
+            "type": "string",
+            "description": "`absent`, `mismatch` or `unreachable`."
           }
         }
       },
