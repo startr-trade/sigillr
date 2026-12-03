@@ -53,7 +53,7 @@ jobs:
       - name: Check the built pages hold their diagrams
         run: |
           set -eu
-          for f in $(grep -l '{{#include diagrams/' docs/guide/*.md); do
+          grep -l '{{#include diagrams/' docs/guide/*.md | while IFS= read -r f; do
             p=$(basename "$f" .md)
             grep -q '<svg' "target/book/$p.html" || { echo "no diagram in $p"; exit 1; }
           done
