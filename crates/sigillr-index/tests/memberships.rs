@@ -941,7 +941,10 @@ mod lifecycle {
             ]
         );
         let carol = before.1[2].as_ref().expect("carol");
-        assert_eq!(carol.ended[0].vouched_until, day(2026, 2, 10));
+        assert_eq!(
+            carol.ended[0].vouched_until,
+            sigillr_model::format::parse_rfc3339("2026-02-10T00:00:00Z").expect("time")
+        );
         w.ix.rebuild(w.reg().reader(), w.reg().head())
             .await
             .expect("rebuild");
