@@ -10,6 +10,10 @@ use sigillr_archtest::repo_root;
 /// Raising it is a design change.
 const MAX_CRATES: usize = 54;
 
+/// The normal tree's crate count with the `delegation` feature on, measured at FTR-028 T1
+/// (2026-12-03: 95), `sigillr-client` itself not counted. Raising it is a design change.
+const MAX_CRATES_DELEGATION: usize = 95;
+
 /// Crates the normal tree must not hold; any `sigillr-*` crate is refused as well.
 const FORBIDDEN: [&str; 7] = [
     "tokio",
@@ -28,11 +32,11 @@ const FORBIDDEN: [&str; 7] = [
 /// workspace-wide resolve of `cargo metadata` is not used: it unifies features with crates the
 /// client does not depend on (MNT-004's tokio-postgres turned on features of crates the client
 /// shares), so its count grew while the client's tree did not.
-fn normal_tree() -> Vec<String> {
+fn normal_tree(features: &[&str]) -> Vec<String> {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["tree", "--locked"])
+        .args(features)
         .args([
-            "tree",
-            "--locked",
             "-p",
             "sigillr-client",
             "-e",
@@ -63,10 +67,9 @@ fn normal_tree() -> Vec<String> {
     packages.into_iter().map(|(name, _)| name).collect()
 }
 
-#[test]
-fn client_dependency_tree_stays_small() {
-    let tree = normal_tree();
-    for name in &tree {
+/// Fails on a forbidden crate or a workspace crate in `tree`.
+fn assert_no_forbidden(tree: &[String]) {
+    for name in tree {
         assert!(
             !FORBIDDEN.contains(&name.as_str()),
             "sigillr-client's normal tree holds `{name}`"
@@ -76,9 +79,28 @@ fn client_dependency_tree_stays_small() {
             "sigillr-client depends on the workspace crate `{name}`"
         );
     }
+}
+
+#[test]
+fn client_dependency_tree_stays_small() {
+    let tree = normal_tree(&[]);
+    assert_no_forbidden(&tree);
     assert!(
         tree.len() <= MAX_CRATES,
         "sigillr-client's normal tree has {} crates, above the {MAX_CRATES} measured at FTR-004 T6: {tree:?}",
+        tree.len()
+    );
+}
+
+/// The tree with the optional `delegation` feature (FTR-028): the same forbidden list, and its
+/// own limit. The default tree is checked unchanged above.
+#[test]
+fn client_delegation_tree_stays_small() {
+    let tree = normal_tree(&["--features", "delegation"]);
+    assert_no_forbidden(&tree);
+    assert!(
+        tree.len() <= MAX_CRATES_DELEGATION,
+        "sigillr-client's normal tree with `delegation` has {} crates, above the {MAX_CRATES_DELEGATION} measured at FTR-028 T1: {tree:?}",
         tree.len()
     );
 }

@@ -64,8 +64,12 @@ ci: ## Everything CI runs on Linux plus the cross-target checks, cheapest first 
 fmt: ## cargo fmt --check.
 	cargo fmt --all -- --check
 
+# The client's optional `delegation` feature (FTR-028) is linted and tested with the rest; the
+# release build does not enable it.
+CLIENT_FEATURES := --features sigillr-client/delegation
+
 lint: ## cargo clippy over the workspace, warnings denied.
-	$(HEAVY) cargo clippy --workspace --all-targets --locked -j$(CARGO_JOBS) -- -D warnings
+	$(HEAVY) cargo clippy --workspace --all-targets --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) -- -D warnings
 
 deny: ## cargo-deny: advisories, licences, bans and sources (needs the advisory database).
 	cargo deny --locked check advisories licenses bans sources
@@ -73,7 +77,7 @@ deny: ## cargo-deny: advisories, licences, bans and sources (needs the advisory 
 cross: ## Clippy over every test for Windows and macOS (compiles, does not link or run).
 	@for t in $(TARGETS); do \
 		echo "== $$t"; \
-		$(HEAVY) cargo clippy --workspace --all-targets --locked -j$(CARGO_JOBS) --target $$t -- -D warnings || exit 1; \
+		$(HEAVY) cargo clippy --workspace --all-targets --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) --target $$t -- -D warnings || exit 1; \
 	done
 
 NEXTEST := $(shell cargo nextest --version >/dev/null 2>&1 && echo yes)
@@ -88,7 +92,7 @@ HOOKS_ARCHIVE ?= target/nextest/hooks.tar.zst
 test-archive: ## Build the test programs once and pack them: one archive without and one with sigillr/test-hooks.
 ifeq ($(NEXTEST),yes)
 	mkdir -p target/nextest
-	$(HEAVY) cargo nextest archive --workspace --locked --build-jobs $(CARGO_JOBS) --archive-file $(PLAIN_ARCHIVE)
+	$(HEAVY) cargo nextest archive --workspace --locked $(CLIENT_FEATURES) --build-jobs $(CARGO_JOBS) --archive-file $(PLAIN_ARCHIVE)
 	$(HEAVY) cargo nextest archive --workspace --locked --features sigillr/test-hooks --build-jobs $(CARGO_JOBS) --archive-file $(HOOKS_ARCHIVE)
 	pwd > target/nextest/built-at.txt
 else
@@ -100,11 +104,11 @@ ifeq ($(NEXTEST),yes)
 	if [ -f $(PLAIN_ARCHIVE) ]; then \
 	  $(HEAVY) cargo nextest run --archive-file $(PLAIN_ARCHIVE) --workspace-remap . --no-fail-fast; \
 	else \
-	  $(HEAVY) cargo nextest run --workspace --locked --build-jobs $(CARGO_JOBS) --no-fail-fast; \
+	  $(HEAVY) cargo nextest run --workspace --locked $(CLIENT_FEATURES) --build-jobs $(CARGO_JOBS) --no-fail-fast; \
 	fi
-	$(HEAVY) cargo test --workspace --doc --locked -j$(CARGO_JOBS)
+	$(HEAVY) cargo test --workspace --doc --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS)
 else
-	$(HEAVY) cargo test --workspace --locked -j$(CARGO_JOBS) --no-fail-fast
+	$(HEAVY) cargo test --workspace --locked $(CLIENT_FEATURES) -j$(CARGO_JOBS) --no-fail-fast
 endif
 
 # The PostgreSQL tests are `#[ignore]`d; they use the server named by SIGILLR_TEST_DATABASE_URL, or

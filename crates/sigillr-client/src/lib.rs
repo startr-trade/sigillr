@@ -76,6 +76,8 @@ pub mod answer;
 mod builder;
 mod cache;
 pub mod clock;
+#[cfg(feature = "delegation")]
+pub mod delegation;
 mod error;
 mod fetch;
 mod pin;
