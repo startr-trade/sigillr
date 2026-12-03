@@ -60,11 +60,6 @@ pub(crate) fn verify_in(
 /// The registry's fingerprint of `key`: `ssh:` and the lower-case hex of SHA-256 over the
 /// comment-free SSH public key blob.
 pub(crate) fn registry_fingerprint(key: &PublicKey) -> String {
-    key_data_fingerprint(key.key_data())
-}
-
-/// [`registry_fingerprint`] over the key data alone.
-pub(crate) fn key_data_fingerprint(key: &KeyData) -> String {
     let fp = key.fingerprint(HashAlg::Sha256);
     let mut out = String::with_capacity(4 + 64);
     out.push_str("ssh:");

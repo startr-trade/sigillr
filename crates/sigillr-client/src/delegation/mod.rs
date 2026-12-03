@@ -20,6 +20,7 @@ mod envelope;
 mod error;
 mod sig;
 mod statement;
+mod verify;
 
 pub use envelope::Envelope;
 pub use error::DelegationError;
