@@ -74,6 +74,8 @@ struct AdminPage {
     notice: Option<NoticeView>,
     permanence_line: &'static str,
     error: Option<String>,
+    /// "Removed N members" after a batch (FTR-034).
+    done: Option<String>,
     recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
 
@@ -361,7 +363,7 @@ pub async fn admin(
     State(st): State<AppState>,
     who: LoggedIn,
     Path(org): Path<String>,
-    q: Option<axum::extract::Query<AdminQuery>>,
+    axum::extract::Query(q): axum::extract::Query<AdminQuery>,
 ) -> Response {
     let Some(org) = user(&org) else {
         return org_page_error(
@@ -369,9 +371,7 @@ pub async fn admin(
             ("/me", "Back to your account"),
         );
     };
-    let done = q
-        .and_then(|axum::extract::Query(q)| q.removed)
-        .map(|n| format!("Removed {n} members"));
+    let done = q.removed.map(|n| format!("Removed {n} members"));
     admin_page(&st, &who, &org, None, None, done).await
 }
 
