@@ -47,3 +47,21 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-index --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "directory"
+path = "tests/all/directory.rs"
+test = false
+
+[[test]]
+name = "index"
+path = "tests/all/index.rs"
+test = false
+
+[[test]]
+name = "memberships"
+path = "tests/all/memberships.rs"
+test = false

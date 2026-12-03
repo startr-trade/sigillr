@@ -212,6 +212,9 @@ mod tests {
                 format!("{}\t{}\t{hex}\n", m.version, m.description)
             })
             .collect();
-        assert_eq!(got, include_str!("../tests/fixtures/sqlx_migrations.tsv"));
+        assert_eq!(
+            got,
+            include_str!("../tests/all/fixtures/sqlx_migrations.tsv")
+        );
     }
 }

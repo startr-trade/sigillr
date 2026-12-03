@@ -1081,7 +1081,7 @@ pub(crate) mod tests {
     }
 
     /// The checker half of R-1's order (the login-level test is `ocsp_checked_then_crl` in
-    /// `crates/sigillr/tests/ca_revocation.rs`, T6).
+    /// `crates/sigillr/tests/all/ca_revocation.rs`, T6).
     #[tokio::test]
     async fn checker_asks_ocsp_first_then_the_crl() {
         // (a) OCSP answers good: one OCSP call.

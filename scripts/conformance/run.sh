@@ -33,7 +33,7 @@ fi
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/scripts/conformance
-PKI=$ROOT/crates/sigillr/tests/fixtures/pki
+PKI=$ROOT/crates/sigillr/tests/all/fixtures/pki
 OUT=$ROOT/target/conformance/$TAG
 WORK=$OUT/work
 # The OpenID Foundation suite, pinned. Change it only on purpose and say so in the release notes.

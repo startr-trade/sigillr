@@ -797,7 +797,7 @@ mod tests {
         std::fs::write(&junk, "not a certificate\n").expect("write");
         assert!(matches!(roots(Some(&junk)), Err(SyncError::Config(_))));
         let file =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pki/root.cert.pem");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/fixtures/pki/root.cert.pem");
         assert!(matches!(roots(Some(&file)), Ok(Roots::File(_))));
     }
 }

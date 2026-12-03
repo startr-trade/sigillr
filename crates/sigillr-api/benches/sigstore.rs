@@ -12,7 +12,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use sigillr_api::sigstore::{SigstoreCfg, TrustRoots, check_certificate};
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sigillr/tests/fixtures/sigstore")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sigillr/tests/all/fixtures/sigstore")
 }
 
 fn bench(c: &mut Criterion) {

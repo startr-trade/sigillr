@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sigstore resolver fixtures for FEAT-043: a Fulcio-like chain and the signing certificates the
 # resolver tests read. Usage: scripts/gen-sigstore-fixture.sh
-# Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/fixtures/sigstore/ is
+# Run by hand (openssl 3.5 or later); the output under crates/sigillr/tests/all/fixtures/sigstore/ is
 # committed. Only certificates are kept: every private key is made in a temporary directory and
 # deleted on exit, so the fixtures can never sign anything new. Nothing is downloaded.
 #
@@ -39,7 +39,7 @@
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/crates/sigillr/tests/fixtures/sigstore"
+out="$root/crates/sigillr/tests/all/fixtures/sigstore"
 mkdir -p "$out"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -138,4 +138,4 @@ leaf expired_intermediate_leaf expired_intermediate "alice!$DOMAIN" "$ISSUER" co
 at="$(date -u -d 2026-06-01T10:05:00Z +%s)"
 openssl verify -attime "$at" -purpose any -CAfile "$out/root.pem" -untrusted "$out/intermediate.pem" \
   "$out/alice.pem" >/dev/null
-echo "gen-sigstore-fixture: wrote $(ls "$out" | grep -c '\.pem$') certificates to crates/sigillr/tests/fixtures/sigstore/"
+echo "gen-sigstore-fixture: wrote $(ls "$out" | grep -c '\.pem$') certificates to crates/sigillr/tests/all/fixtures/sigstore/"

@@ -36,3 +36,16 @@ harness = false
 
 [lints]
 workspace = true
+
+# MNT-005: each test file is also a program of its own, built only when named
+# (`cargo test -p sigillr-audit --test <file>`); `cargo test` builds and runs only tests/all.rs.
+
+[[test]]
+name = "provision"
+path = "tests/all/provision.rs"
+test = false
+
+[[test]]
+name = "s3"
+path = "tests/all/s3.rs"
+test = false

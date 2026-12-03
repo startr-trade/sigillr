@@ -422,8 +422,8 @@ mod tests {
         assert_eq!(did_for(&h, &user), "did:web:sigillr.provr.dev:u:alice");
     }
 
-    const SSH_P256: &str = include_str!("../../tests/data/did/ssh-p256.pub");
-    const X509_P256: &str = include_str!("../../tests/data/did/x509-p256.pem");
+    const SSH_P256: &str = include_str!("../../tests/all/data/did/ssh-p256.pub");
+    const X509_P256: &str = include_str!("../../tests/all/data/did/x509-p256.pem");
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
