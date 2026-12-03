@@ -650,10 +650,12 @@ async fn domain_proof_lapses_at_expiry_if_not_renewed() {
     let t = setup().await;
     t.verified("example.org").await;
     // An injected store error: a renewed proof of no length is refused by the write check.
-    let mut cfg = AccountConfig::default();
-    cfg.domain_proof = DomainProofConfig {
-        life: Duration::ZERO,
-        ..DomainProofConfig::default()
+    let cfg = AccountConfig {
+        domain_proof: DomainProofConfig {
+            life: Duration::ZERO,
+            ..DomainProofConfig::default()
+        },
+        ..AccountConfig::default()
     };
     let mut job = t.d.clone();
     job.cfg = Arc::new(cfg);
