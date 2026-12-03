@@ -683,6 +683,7 @@ mod tests {
             ],
             next: Some("Ym9i".to_owned()),
             registry_commit: "0123456789abcdef".to_owned(),
+            suppressed: false,
         };
         let html = IdentityListPage::of(
             nav(),
@@ -722,6 +723,7 @@ mod tests {
             items: vec![],
             next: None,
             registry_commit: "0123456789abcdef".to_owned(),
+            suppressed: false,
         };
         let html = IdentityListPage::of(
             nav(),

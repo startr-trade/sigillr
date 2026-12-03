@@ -108,8 +108,9 @@ fn origins() -> Origins {
     }
 }
 
-/// The public pages over a source with no index, behind a directory limit of `max`.
-fn mirror_app(max: u32) -> Router {
+/// The public pages and the API over a source with no index, both behind a directory limit of
+/// `max`.
+fn mirror_app(max: u32) -> (Router, Router, TempRegistry) {
     let tr = TempRegistry::new();
     let reader = tr.registry().reader().clone();
     let now = OffsetDateTime::now_utc();
@@ -128,9 +129,7 @@ fn mirror_app(max: u32) -> Router {
         api: api.clone(),
         origins: origins(),
     });
-    // The API's own routes sit behind the same limit; keep the registry alive with the router.
-    std::mem::forget(tr);
-    public.merge(sigillr_api::router(api))
+    (public, sigillr_api::router(api), tr)
 }
 
 async fn fetch(app: &Router, path: &str) -> (StatusCode, http::HeaderMap, String) {
@@ -147,7 +146,7 @@ async fn fetch(app: &Router, path: &str) -> (StatusCode, http::HeaderMap, String
 /// identity page, with no lookup made.
 #[tokio::test]
 async fn jump_redirects_a_well_formed_user_id() {
-    let app = mirror_app(100);
+    let (app, _, _tr) = mirror_app(100);
     let (st, h, _) = fetch(&app, "/go?user_id=%20Alice.B%20").await;
     assert_eq!(st, StatusCode::SEE_OTHER);
     assert_eq!(h["location"], "/id/alice.b");
@@ -157,7 +156,7 @@ async fn jump_redirects_a_well_formed_user_id() {
 /// FTR-035 R-2: what cannot be a user_id is a `400` page with the message and the box.
 #[tokio::test]
 async fn jump_refuses_a_malformed_user_id() {
-    let app = mirror_app(100);
+    let (app, _, _tr) = mirror_app(100);
     for q in [
         "",
         "?user_id=",
@@ -191,7 +190,12 @@ async fn new_directory_routes_are_behind_the_directory_limit() {
         "/v1/directory/tags/rust/facets?also=chess",
         "/v1/directory/countries",
     ] {
-        let app = mirror_app(3);
+        let (public, api, _tr) = mirror_app(3);
+        let app = if path.starts_with("/v1/") {
+            api
+        } else {
+            public
+        };
         for _ in 0..3 {
             assert_ne!(
                 fetch(&app, path).await.0,

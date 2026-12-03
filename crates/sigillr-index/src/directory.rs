@@ -549,7 +549,7 @@ pub(crate) async fn facets(
                ON o.user_id = sel.user_id AND o.tag <> ALL($3::text[]) \
              GROUP BY o.tag \
              HAVING count(*) >= GREATEST($4::bigint, CASE WHEN o.tag LIKE 'lang:%' \
-               OR o.tag LIKE 'geo:%' THEN $5::bigint ELSE ${ib} END) \
+               OR o.tag LIKE 'geo:%' THEN $5::bigint ELSE ${ib}::bigint END) \
              ORDER BY n DESC, o.tag LIMIT {facet_limit}",
         ib = 6 + others.len()
     );
@@ -618,7 +618,7 @@ pub(crate) async fn country_counts(
         None => {
             c.query(
                 "SELECT mt.commit AS commit, x.tag, x.n FROM index_meta mt LEFT JOIN ( \
-                   SELECT tag, n FROM tag_counts WHERE tag LIKE 'geo:%' AND n >= $1 \
+                   SELECT tag, n FROM tag_counts WHERE tag LIKE 'geo:%' AND n >= $1::int \
                  ) x ON true ORDER BY x.n DESC, x.tag",
                 &[&min],
             )
@@ -630,7 +630,7 @@ pub(crate) async fn country_counts(
                    SELECT t.tag AS tag, count(*)::int AS n FROM identity_tags t \
                    JOIN identities i ON i.user_id = t.user_id \
                    WHERE t.tag LIKE 'geo:%' AND i.status = 'active'{listed} \
-                   GROUP BY t.tag HAVING count(*) >= $1 \
+                   GROUP BY t.tag HAVING count(*) >= $1::int \
                  ) x ON true ORDER BY x.n DESC, x.tag",
                 listed = listed_clause(2)
             );
