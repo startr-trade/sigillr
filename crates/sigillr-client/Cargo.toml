@@ -84,3 +84,8 @@ harness = false
 name = "delegation"
 harness = false
 required-features = ["delegation"]
+
+[[bench]]
+name = "trusted_time"
+harness = false
+required-features = ["trusted-time", "testing"]

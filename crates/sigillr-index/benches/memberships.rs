@@ -11,6 +11,9 @@
 //!   months, a month's page), current members by role, the organisation and person timelines,
 //!   on 2,000 members and up to 17,500 spans (`SIGILLR_BENCH_SPANS`; budget: p95 <= 50 ms). Written, measured once at
 //!   the release's consolidation on ARM.
+//! - `membership_spans_bench` (FTR-036 R-15): one identity's membership spans in an organisation
+//!   holding at least 10,000 spans (the same organisation; budget: p95 <= 20 ms). Written, not
+//!   run per item; measured once at the release's consolidation on ARM.
 //!
 //! Sizes come from `SIGILLR_BENCH_SIZES` (comma-separated, default `100,1000`); every tenth
 //! identity is listed by one of ten organisations.
@@ -232,10 +235,30 @@ fn new_queries(c: &mut Criterion) {
     group.finish();
 }
 
+/// FTR-036 R-15: the spans of a current member and of a former member, one statement each, in
+/// an organisation of 2,000 members and at least 10,000 spans (budget: p95 <= 20 ms).
+fn membership_spans_bench(c: &mut Criterion) {
+    let now = OffsetDateTime::now_utc();
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let (_tr, _db, ix, org) = big_org(&rt, now);
+    let current = sigillr_testkit::fixtures::user_id(1);
+    let former = UserId::from_registry("gone00000").expect("a user_id");
+    let mut group = c.benchmark_group("membership_spans_bench");
+    group.sample_size(20);
+    group.bench_function("current_member", |b| {
+        b.iter(|| black_box(rt.block_on(ix.membership_spans(&org, &current))))
+    });
+    group.bench_function("former_member", |b| {
+        b.iter(|| black_box(rt.block_on(ix.membership_spans(&org, &former))))
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     lookup_with_memberships,
     former_members_page,
-    new_queries
+    new_queries,
+    membership_spans_bench
 );
 criterion_main!(benches);
