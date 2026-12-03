@@ -148,7 +148,7 @@ fresh database, and checks that the grants compare equal. Run it with `make test
 ## The audit spool on the volume
 
 The audit spool (`SIGILLR_AUDIT_SPOOL_DIR`, `/var/lib/sigillr/audit-spool` in `deploy/k8s`) lives
-on the registry volume. It holds the audit events that are not yet uploaded to the bucket (see
+on the registry volume. It holds the audit events awaiting upload to the bucket (see
 [Auditing](auditing.md)). Uploaded events are safe in the object-locked bucket and need no backup.
 
 When you rehearse or perform a restore of the registry volume, handle the spool as follows:

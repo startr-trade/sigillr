@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block title %}Directory{% endblock %}
+{% block nav %}{% let current = "directory" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<h1 class="ui-h1">Directory</h1>
+<p class="ui-lede">Every published, active identity, by tag or by pseudonym. Nobody here has an email address to find.</p>
+<form method="get" action="/search" class="ui-field mt-6" role="search">
+<label for="dq" class="ui-label">Search pseudonyms</label>
+<div class="flex flex-wrap gap-2">
+<input id="dq" name="q" type="text" required maxlength="128" autocomplete="off" aria-describedby="dq-hint" class="ui-control min-w-0 flex-1">
+<button type="submit" class="ui-btn-primary">Search</button>
+</div>
+<p id="dq-hint" class="ui-hint">Words match from their start: <code class="font-mono">jo</code> finds José, not Mojo.</p>
+</form>
+<h2 class="ui-h2 mt-8">Tags</h2>
+{% if tags.is_empty() %}
+<p class="ui-empty mt-4">No identity carries a tag yet.</p>
+{% else %}
+<ul class="mt-4 flex flex-wrap gap-2" aria-label="Tags">
+{% for t in tags %}<li data-tag><a class="ui-badge-neutral" href="{{ t.href }}">{{ t.tag }} ({{ t.count }})</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+<p class="ui-hint mt-8">Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+<p class="mt-2"><a class="ui-link" href="/v1/directory/tags">The same answer as JSON</a></p>
+{% endblock %}

@@ -231,6 +231,18 @@ pub struct RecoverySettings {
     pub max_failures_per_day: u32,
 }
 
+/// Disable (FEAT-036); the waiting window is [`Lifetimes::waiting_window`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisableSettings {
+    /// How often the completion job runs (`SIGILLR_DISABLE_FINALISER_INTERVAL`, 60 s).
+    pub finaliser_interval: Duration,
+    /// How long a completion waits for the logout notices before the purge
+    /// (`SIGILLR_DISABLE_LOGOUT_WAIT`, 60 s).
+    pub logout_wait: Duration,
+    /// How long after a cancelled disable another may start (`SIGILLR_DISABLE_COOLDOWN`, 24 h).
+    pub cooldown: Duration,
+}
+
 /// The CA revocation checks (FEAT-017); the cache bound is [`Lifetimes::revocation_cache_max`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevocationSettings {
@@ -247,6 +259,18 @@ pub struct RevocationSettings {
     /// Whether responder URLs may reach private addresses
     /// (`SIGILLR_REVOCATION_ALLOW_PRIVATE_ADDRESSES`, false).
     pub allow_private_addresses: bool,
+}
+
+/// The Sigstore resolver's settings (FEAT-043).
+#[derive(Debug, Clone)]
+pub struct SigstoreSettings {
+    /// The Fulcio roots and intermediates (`SIGILLR_SIGSTORE_ROOTS`); `None`: the resolver
+    /// answers 501.
+    pub roots: Option<PathBuf>,
+    /// The largest certificate accepted, in bytes (`SIGILLR_SIGSTORE_MAX_CERT_BYTES`).
+    pub max_cert_bytes: usize,
+    /// The most certificates above the leaf (`SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH`).
+    pub max_chain_depth: usize,
 }
 
 /// The whole configuration.
@@ -272,12 +296,16 @@ pub struct Config {
     pub lookup_cache_max_age: Duration,
     /// The OpenID Connect provider (FEAT-018).
     pub oidc: OidcSettings,
+    /// The Sigstore resolver (FEAT-043).
+    pub sigstore: SigstoreSettings,
     /// The second factor (FEAT-032).
     pub second_factor: SecondFactorSettings,
     /// The CA revocation checks (FEAT-017).
     pub revocation: RevocationSettings,
     /// Recovery (FEAT-033).
     pub recovery: RecoverySettings,
+    /// Disable (FEAT-036).
+    pub disable: DisableSettings,
     /// Back-channel logout delivery (FEAT-028).
     pub logout: sigillr_oidc::logout::LogoutConfig,
     /// The audit sink (FTR-001); `None` without `SIGILLR_AUDIT_S3_ENDPOINT`: events are only
@@ -287,6 +315,12 @@ pub struct Config {
     pub limits: sigillr_api::ratelimit::RateLimitConfig,
     /// How long reports, appeals and allowances are kept (FEAT-048).
     pub moderation: sigillr_account::moderation::ModerationConfig,
+    /// Organisation invitations and codes (FEAT-046).
+    pub orgs: sigillr_account::orgs::OrgConfig,
+    /// The directory's page sizes (FEAT-047).
+    pub directory: sigillr_api::directory::DirectoryConfig,
+    /// Binding life, parking and provisional registrations (FTR-022).
+    pub lifecycle: sigillr_account::binding::LifecycleConfig,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -394,12 +428,6 @@ impl Raw {
     }
 }
 
-/// The organisation-invite limit until its own setting (FEAT-046) sets it: 50 a day.
-const INVITE_LIMIT: sigillr_api::ratelimit::Limit = sigillr_api::ratelimit::Limit {
-    max: 50,
-    window: Duration::from_secs(86_400),
-};
-
 fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     use sigillr_api::ratelimit::{Class, RateLimitConfig, parse_limit};
     let limit =
@@ -420,19 +448,78 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let v4 = prefix(raw, "SIGILLR_LIMIT_V4_PREFIX", 32);
     let v6 = prefix(raw, "SIGILLR_LIMIT_V6_PREFIX", 128);
     let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
+    // Organisation invitations, per organisation a day (FEAT-046); `count` refuses 0.
+    let invites = raw.parse("SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", parse::count);
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
-            (Class::Invite, INVITE_LIMIT),
+            (
+                Class::Invite,
+                sigillr_api::ratelimit::Limit {
+                    max: invites?,
+                    window: Duration::from_secs(86_400),
+                },
+            ),
         ]
         .into_iter()
         .collect(),
         v4_prefix: v4?,
         v6_prefix: v6?,
         max_entries: usize::try_from(max_entries?).unwrap_or(usize::MAX),
+    })
+}
+
+/// The organisation settings (FEAT-046); the invitations a day go to the limiter instead.
+fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
+    let days = |n: u32| time::Duration::days(i64::from(n));
+    let invite_ttl = raw.parse("SIGILLR_ORG_INVITE_TTL_DAYS", parse::count);
+    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", parse::count);
+    let code_ttl = raw.parse("SIGILLR_ORG_CODE_TTL_DAYS", parse::count);
+    let codes = raw.parse("SIGILLR_ORG_CODES_PER_IDENTITY", parse::count);
+    Some(sigillr_account::orgs::OrgConfig {
+        invite_ttl: days(invite_ttl?),
+        max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
+        code_ttl: days(code_ttl?),
+        codes_per_window: codes?,
+    })
+}
+
+/// Binding life, parking and provisional registrations (FTR-022). The confirm-after wait may be
+/// 0 (the test harness and the quickstart), and so may the reserved-names limit.
+fn lifecycle(raw: &mut Raw) -> Option<sigillr_account::binding::LifecycleConfig> {
+    let dur = |d: Duration| time::Duration::try_from(d).unwrap_or(time::Duration::MAX);
+    let life = raw.duration("SIGILLR_BINDING_LIFE");
+    let window = raw.duration("SIGILLR_BINDING_CONFIRM_WINDOW");
+    let park_after = raw.duration("SIGILLR_PARK_AFTER");
+    let park_every = raw.duration("SIGILLR_PARK_EVERY");
+    let park_batch = raw.parse("SIGILLR_PARK_BATCH", parse::count);
+    let confirm_after = raw.parse("SIGILLR_PROVISIONAL_CONFIRM_AFTER", parse::duration_or_zero);
+    let lifetime = raw.duration("SIGILLR_PROVISIONAL_LIFETIME");
+    let max = raw.parse("SIGILLR_PROVISIONAL_MAX", parse::count);
+    let reserved = raw.parse("SIGILLR_RESERVED_NAMES_MAX", parse::count_or_zero);
+    Some(sigillr_account::binding::LifecycleConfig {
+        binding_life: dur(life?),
+        confirm_window: dur(window?),
+        park_after: dur(park_after?),
+        park_every: park_every?,
+        park_batch: park_batch?,
+        provisional_confirm_after: dur(confirm_after?),
+        provisional_lifetime: dur(lifetime?),
+        provisional_max: max?,
+        reserved_names_max: reserved?,
+    })
+}
+
+/// The directory's page sizes (FEAT-047); `count` refuses 0.
+fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
+    let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
+    let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
+    Some(sigillr_api::directory::DirectoryConfig {
+        page_size: page_size?,
+        max_page_size: max_page_size?,
     })
 }
 
@@ -872,6 +959,9 @@ impl Config {
         let waiting = raw.duration("SIGILLR_WAITING_WINDOW");
         let finaliser = raw.duration("SIGILLR_RECOVERY_FINALISER_INTERVAL");
         let recovery_failures = raw.parse("SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY", parse::count);
+        let disable_interval = raw.duration("SIGILLR_DISABLE_FINALISER_INTERVAL");
+        let disable_logout_wait = raw.duration("SIGILLR_DISABLE_LOGOUT_WAIT");
+        let disable_cooldown = raw.duration("SIGILLR_DISABLE_COOLDOWN");
         let auth_code = raw.duration("SIGILLR_AUTH_CODE_LIFETIME");
         let id_token = raw.duration("SIGILLR_ID_TOKEN_LIFETIME");
         let access = raw.duration("SIGILLR_ACCESS_TOKEN_LIFETIME");
@@ -986,6 +1076,9 @@ impl Config {
             }
             Ok(n)
         });
+        let sigstore_roots = raw.text("SIGILLR_SIGSTORE_ROOTS").map(PathBuf::from);
+        let sigstore_max_cert_bytes = raw.parse("SIGILLR_SIGSTORE_MAX_CERT_BYTES", parse::count);
+        let sigstore_max_chain_depth = raw.parse("SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH", parse::count);
         let second_factor = second_factor(raw);
         let rev_skew = raw.duration("SIGILLR_REVOCATION_SKEW");
         let rev_fetch = raw.duration("SIGILLR_REVOCATION_FETCH_TIMEOUT");
@@ -1012,6 +1105,9 @@ impl Config {
         let logout_private = raw.parse("SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", parse::boolean);
         let limits = limits(raw);
         let moderation = moderation(raw);
+        let orgs = orgs(raw);
+        let directory = directory(raw);
+        let lifecycle = lifecycle(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1101,6 +1197,11 @@ impl Config {
                 client_rps: client_rps?,
             },
             second_factor: second_factor?,
+            sigstore: SigstoreSettings {
+                roots: sigstore_roots,
+                max_cert_bytes: usize::try_from(sigstore_max_cert_bytes?).unwrap_or(usize::MAX),
+                max_chain_depth: usize::try_from(sigstore_max_chain_depth?).unwrap_or(usize::MAX),
+            },
             revocation: RevocationSettings {
                 skew: rev_skew?,
                 fetch_timeout: rev_fetch?,
@@ -1112,6 +1213,11 @@ impl Config {
             recovery: RecoverySettings {
                 finaliser_interval: finaliser?,
                 max_failures_per_day: recovery_failures?,
+            },
+            disable: DisableSettings {
+                finaliser_interval: disable_interval?,
+                logout_wait: disable_logout_wait?,
+                cooldown: disable_cooldown?,
             },
             audit: audit?,
             logout: sigillr_oidc::logout::LogoutConfig {
@@ -1146,6 +1252,9 @@ impl Config {
             },
             limits: limits?,
             moderation: moderation?,
+            orgs: orgs?,
+            directory: directory?,
+            lifecycle: lifecycle?,
             public_origin,
             unknown,
             sources,

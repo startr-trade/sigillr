@@ -349,3 +349,226 @@ fn keys_page_shows_the_signing_keys_screen() {
     }
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// The guide's page links in a text: the targets of `](...)` that name a `.md` page without a
+/// scheme, with any `#anchor` cut off, resolved against the folder of `from`.
+fn page_links(from: &str, text: &str) -> Vec<String> {
+    let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("](") {
+        let after = &rest[i + 2..];
+        let end = after.find(')').unwrap_or(after.len());
+        let target = after[..end].split('#').next().unwrap_or_default();
+        rest = &after[end..];
+        if !target.ends_with(".md") || target.contains("://") || target.starts_with('/') {
+            continue;
+        }
+        let mut parts: Vec<&str> = if dir.is_empty() {
+            Vec::new()
+        } else {
+            dir.split('/').collect()
+        };
+        for seg in target.split('/') {
+            match seg {
+                "." | "" => {}
+                ".." => {
+                    parts.pop();
+                }
+                s => parts.push(s),
+            }
+        }
+        out.push(parts.join("/"));
+    }
+    out
+}
+
+/// The wanted pages that `start` does not reach within `hops` links, over `pages` (path, text).
+fn unreached(
+    pages: &[(String, String)],
+    start: &str,
+    hops: usize,
+    wanted: &[String],
+) -> Vec<String> {
+    let text_of = |p: &str| pages.iter().find(|(n, _)| n == p).map(|(_, t)| t.as_str());
+    let mut seen: Vec<String> = vec![start.to_owned()];
+    let mut frontier = vec![start.to_owned()];
+    for _ in 0..hops {
+        let mut next = Vec::new();
+        for page in &frontier {
+            for link in page_links(page, text_of(page).unwrap_or_default()) {
+                if !seen.contains(&link) {
+                    seen.push(link.clone());
+                    next.push(link);
+                }
+            }
+        }
+        frontier = next;
+    }
+    wanted
+        .iter()
+        .filter(|w| !seen.contains(w))
+        .cloned()
+        .collect()
+}
+
+/// Every guide page the summary lists, outside `releases/`, and the landing page itself.
+fn summary_pages() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in page_links("SUMMARY.md", &read("docs/guide/SUMMARY.md")) {
+        if !t.starts_with("releases/") && t != "introduction.md" && !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// The pages of `fixtures/release-pages.json` (T1 of DOC-008 writes it; absent, none).
+fn release_page_names() -> Vec<String> {
+    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).expect("release-pages.json is JSON");
+    v.as_array()
+        .expect("a list of entries")
+        .iter()
+        .filter_map(|e| e["page"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// DOC-008 R-5: from the landing page, at most two links reach the page of every visible item of
+/// the release and every page the summary lists (outside the release notes).
+#[test]
+fn every_visible_item_page_is_two_links_from_the_landing_page() {
+    let page = |n: &str, t: &str| (n.to_owned(), t.to_owned());
+    let pages = vec![
+        page("introduction.md", "[a](a.md) and [door](door.md#top)"),
+        page("door.md", "[b](sub/b.md)"),
+        page("a.md", "[c](../c.md) [x](https://example.org/x.md)"),
+        page("sub/b.md", "[d](d.md) [up](../a.md)"),
+        page("sub/d.md", ""),
+    ];
+    let want = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        unreached(
+            &pages,
+            "introduction.md",
+            2,
+            &want(&["a.md", "door.md", "sub/b.md"])
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        unreached(&pages, "introduction.md", 2, &want(&["sub/d.md"])),
+        want(&["sub/d.md"]),
+        "a page three links away passes"
+    );
+    assert_eq!(
+        unreached(&pages, "introduction.md", 2, &want(&["c.md"])),
+        Vec::<String>::new(),
+        "a link that leaves the page's folder is read from there"
+    );
+    assert_eq!(
+        unreached(&pages, "introduction.md", 2, &want(&["orphan.md"])),
+        want(&["orphan.md"]),
+        "a page nothing links passes"
+    );
+
+    let root = repo_root().join("docs/guide");
+    let mut names = Vec::new();
+    let mut wanted = release_page_names();
+    wanted.extend(summary_pages());
+    wanted.sort();
+    wanted.dedup();
+    for p in &wanted {
+        names.push(p.clone());
+    }
+    let mut all = vec!["introduction.md".to_owned()];
+    all.extend(names);
+    all.sort();
+    all.dedup();
+    let texts: Vec<(String, String)> = all
+        .into_iter()
+        .map(|p| {
+            let text = std::fs::read_to_string(root.join(&p)).unwrap_or_default();
+            (p, text)
+        })
+        .collect();
+    let missing = unreached(&texts, "introduction.md", 2, &wanted);
+    assert!(
+        missing.is_empty(),
+        "no path of two links from the landing page to: {missing:#?}"
+    );
+}
+
+/// What is wrong with a screen's pair in the manifest: the entry `screen` names, and an entry for
+/// the same screen (page, route, persona, width) in each of the light and the dark theme.
+fn screen_problems(manifest: &serde_json::Value, screens: &[String]) -> Vec<String> {
+    let images = manifest["images"].as_array().cloned().unwrap_or_default();
+    let key = |i: &serde_json::Value| {
+        (
+            i["page"].as_str().unwrap_or_default().to_owned(),
+            i["route"].as_str().unwrap_or_default().to_owned(),
+            i["persona"].as_str().unwrap_or_default().to_owned(),
+            i["width"].as_u64().unwrap_or_default(),
+        )
+    };
+    let mut out = Vec::new();
+    for screen in screens {
+        let Some(entry) = images.iter().find(|i| i["file"].as_str() == Some(screen)) else {
+            out.push(format!("{screen} is not in the manifest"));
+            continue;
+        };
+        for theme in ["light", "dark"] {
+            let has = images
+                .iter()
+                .any(|i| key(i) == key(entry) && i["theme"].as_str() == Some(theme));
+            if !has {
+                out.push(format!("{screen} has no {theme} entry in the manifest"));
+            }
+        }
+    }
+    out
+}
+
+/// DOC-008 R-7: each screen the release fixture names is in the manifest, in both themes.
+#[test]
+fn release_screens_are_in_the_manifest() {
+    let manifest: serde_json::Value = serde_json::from_str(
+        r#"{"images":[
+        {"file":"a-1280.png","page":"A","route":"/a","persona":"p","width":1280,"theme":"light"},
+        {"file":"a-1280-dark.png","page":"A","route":"/a","persona":"p","width":1280,"theme":"dark"},
+        {"file":"b-1280.png","page":"B","route":"/b","persona":"p","width":1280,"theme":"light"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        screen_problems(&manifest, &["a-1280.png".to_owned()]),
+        Vec::<String>::new()
+    );
+    assert!(
+        screen_problems(&manifest, &["b-1280.png".to_owned()])
+            .iter()
+            .any(|p| p.contains("no dark")),
+        "a screen with only the light theme passes"
+    );
+    assert!(
+        !screen_problems(&manifest, &["c-1280.png".to_owned()]).is_empty(),
+        "a screen missing from the manifest passes"
+    );
+
+    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let screens: Vec<String> = std::fs::read_to_string(path)
+        .ok()
+        .map(|t| serde_json::from_str::<serde_json::Value>(&t).expect("JSON"))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| e["screen"].as_str().map(str::to_owned))
+        .collect();
+    let real: serde_json::Value =
+        serde_json::from_str(&read("docs/guide/images/screens/manifest.json"))
+            .expect("manifest.json is JSON");
+    let found = screen_problems(&real, &screens);
+    assert!(found.is_empty(), "{found:#?}");
+}

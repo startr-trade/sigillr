@@ -21,17 +21,19 @@ Sigillr is a public registry that says which key belongs to which user_id.
 | | |
 |---|---|
 | **Who** | Person, maintainer or operator: whoever holds a key, checks one, or runs Sigillr. |
-| **What** | Binds a public key to a pseudonymous user_id; anyone can look it up. |
-| **When** | Once to register; whenever a key is accepted; at each upgrade. |
+| **What** | Binds a key to a pseudonym; anyone can look it up, mirror it or check commits. |
+| **When** | Once to register; when a key is accepted or a commit checked; at upgrades. |
 | **Where** | On your own servers, or on the public instance named below. |
-| **Why** | No email or name; private keys never stored; what you publish stays public. |
-| **How** | Register with a certificate, look up by key, run with one script. |
+| **Why** | No email or name; private keys never stored; what you publish stays public for good. |
+| **How** | Register with a certificate; look up a key; run one script or image. |
 
 ## Pick your door
 
-- **I want an identity.** [Register in five minutes](register-in-five-minutes.md)
-- **I maintain a project.** [Use Sigillr in your project](use-sigillr-in-your-project.md)
-- **I run servers.** [Quickstart](quickstart.md), [Running an instance](running.md)
+- **I want an identity.** [Register in five minutes](register-in-five-minutes.md), then [log in and recover](registering.md), edit your [profile](profile.md), join an [organisation](organisations.md), be found in the [directory](directory.md), add [signing keys](keys.md) or [disable](disable.md) the identity.
+- **I maintain a project.** [Use Sigillr in your project](use-sigillr-in-your-project.md), [check signed commits](verifying-git-commits.md), resolve [Sigstore and did:web](interoperability.md), or [compare](comparison.md) it.
+- **I run servers.** [Quickstart](quickstart.md), [Running an instance](running.md), [a mirror](running-a-mirror.md), [Sigstore](sigstore.md), [the observability check](observability-check.md).
+
+Also: the [roadmap](roadmap.md) and [getting help](getting-help.md).
 
 Released version: 0.2.1
 

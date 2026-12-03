@@ -707,7 +707,7 @@ fn guide_and_readme_describe_generated_secrets() {
     for needle in [
         "-replace='module.sigillr.random_bytes.csrf_key[0]'",
         "-replace='module.sigillr.tls_private_key.registry_signing[0]'",
-        "Cannot be rotated in this release",
+        "Cannot be rotated.",
         "kubernetes_manifest.generated_secret",
         "sigillr-generated",
     ] {
@@ -893,14 +893,17 @@ fn roadmap_table_says_releases_per_milestone() {
     }
 }
 
-/// What is wrong once the notes page of the workspace's version exists: the README's version line,
-/// the roadmap's first Released entry and the `State:` line of that version's section (if the
-/// roadmap has one) all name it.
+/// What is wrong once the notes page of the workspace's version exists: the README's and the
+/// landing page's version lines, the roadmap's first Released entry and the `State:` line of that
+/// version's section (if the roadmap has one) all name it, and no entry of the milestones fixture
+/// still says `v<version> planned`.
 fn release_files_problems(
     workspace: Version,
     notes_exist: bool,
     readme: &str,
+    landing: &str,
     roadmap: &str,
+    milestones: &str,
 ) -> Vec<String> {
     if !notes_exist {
         return Vec::new();
@@ -910,6 +913,13 @@ fn release_files_problems(
     let line = format!("Released version: {w}");
     if !readme.lines().any(|l| l == line) {
         out.push(format!("the README lacks `{line}`"));
+    }
+    if !landing.lines().any(|l| l == line) {
+        out.push(format!("the landing page lacks `{line}`"));
+    }
+    let planned = format!("\"v{w} planned\"");
+    if milestones.contains(&planned) {
+        out.push(format!("the milestones fixture still says {planned}"));
     }
     let released = roadmap
         .split_once("\n## Released")
@@ -930,19 +940,54 @@ fn release_files_problems(
     out
 }
 
-/// DOC-007 R-3: once the notes page of the workspace's version exists, the README's version line,
-/// the roadmap's newest Released entry and the workspace version agree.
+/// DOC-007 R-3, DOC-008 R-3: once the notes page of the workspace's version exists, the README's
+/// and the landing page's version lines, the roadmap's newest Released entry, the milestone
+/// fixture's states and the workspace version agree.
 #[test]
 fn release_files_agree_once_notes_exist() {
     let roadmap_fault = "# Roadmap\n\n## Released\n\n- [v0.2.1](releases/v0.2.1.md)\n\n### v0.2.1\n\nState: released\n";
     let readme_fault = "## Status\n\nReleased version: 0.2.0\n";
-    let found = release_files_problems((0, 2, 1), true, readme_fault, roadmap_fault);
+    let landing_ok = "Released version: 0.2.1\n";
+    let found = release_files_problems(
+        (0, 2, 1),
+        true,
+        readme_fault,
+        landing_ok,
+        roadmap_fault,
+        "[]",
+    );
     assert_eq!(
         found.len(),
         1,
         "a README at the older version passes: {found:?}"
     );
-    assert!(release_files_problems((0, 2, 1), false, readme_fault, "").is_empty());
+    let found = release_files_problems(
+        (0, 2, 1),
+        true,
+        "Released version: 0.2.1\n",
+        "Released version: 0.2.0\n",
+        roadmap_fault,
+        "[]",
+    );
+    assert_eq!(
+        found.len(),
+        1,
+        "a landing page at the older version passes: {found:?}"
+    );
+    let found = release_files_problems(
+        (0, 2, 1),
+        true,
+        "Released version: 0.2.1\n",
+        landing_ok,
+        roadmap_fault,
+        r#"[{"releases": ["v0.2.1 planned"]}]"#,
+    );
+    assert_eq!(
+        found.len(),
+        1,
+        "a fixture still saying planned passes: {found:?}"
+    );
+    assert!(release_files_problems((0, 2, 1), false, readme_fault, "", "", "").is_empty());
 
     let manifest = read("Cargo.toml");
     let workspace = manifest
@@ -954,7 +999,9 @@ fn release_files_agree_once_notes_exist() {
         workspace,
         notes_versions().contains(&workspace),
         &read("README.md"),
+        &read("docs/guide/introduction.md"),
         &read("docs/guide/roadmap.md"),
+        &read("crates/sigillr-archtest/tests/fixtures/milestones.json"),
     );
     assert!(found.is_empty(), "{found:#?}");
 }

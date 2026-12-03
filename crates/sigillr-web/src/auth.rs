@@ -213,6 +213,18 @@ pub(crate) fn wording(
             "Use the certificate as it is, or log in with another one.",
             None,
         ),
+        Refusal::KeyLapsed { .. } => (
+            "Key binding lapsed",
+            "The binding of this key has lapsed: it was not confirmed by a login in time.",
+            "Log in with this certificate in your browser to confirm it again.",
+            None,
+        ),
+        Refusal::IdentityParked { .. } => (
+            "Identity parked",
+            "The identity this certificate is bound to was parked: it had no valid key for a year. Its history and its user_id are kept.",
+            "If this key is still yours and its certificate valid, restore the identity with it.",
+            None,
+        ),
     }
 }
 

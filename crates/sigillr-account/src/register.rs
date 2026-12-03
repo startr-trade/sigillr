@@ -1,22 +1,23 @@
 //! Registration: a presented certificate's key becomes a new identity's first login key.
 //!
 //! [`register`] checks the names (FEAT-013's rules), checks the key is not bound already, and
-//! writes one registry commit (`identity.yaml`, the key file and the bind operation), then
-//! brings the index up to it so the next page sees the new identity.
+//! holds the registration provisional in the private store (FTR-022): nothing is committed until
+//! a later login or a second key publishes it ([`crate::provisional`]).
 
 use sigillr_model::names::{self, Refusal as NameError};
-use sigillr_model::{
-    Actor, AuditEvent, CommitId, Issuer, KeyType, KeyUsage, Kind, Subject, UserId, format,
-};
+use sigillr_model::{Actor, AuditEvent, Issuer, KeyType, KeyUsage, Kind, Subject, UserId, format};
 use sigillr_pki::{CertKind, ClientCert, KeyAlg};
-use sigillr_store::{Allow, NewKey, Register, StoreError};
+use sigillr_private::{NewProvisional, ProvisionalError};
+use sigillr_store::{Allow, NewKey, StoreError};
+use time::OffsetDateTime;
 
-use crate::AccountDeps;
 use crate::ca_revocation::record_revocation_inputs;
 use crate::login::{CheckedCert, Refusal};
 use crate::moderation::{self, ModerationDeps};
 use crate::notice::{self, NoticeAck, NoticeRequired};
-use crate::publish::{PublishError, publish_new_with};
+use crate::orgs::{self, OrgCode, OrgCodeRefusal};
+use crate::profile::{ProfileError, check_tags};
+use crate::{AccountDeps, blocking};
 
 /// The sign-up form: what the person types.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,13 +30,30 @@ pub struct SignUp {
     pub notice: Option<NoticeAck>,
 }
 
-/// A registered identity.
+/// What else a sign-up says: the kind of identity and, for an organisation, the invite code it
+/// registers with (FEAT-046), and the tags (FEAT-047). The default registers a person with no
+/// tag.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignUpProfile {
+    /// Person (the default) or organisation.
+    pub kind: Kind,
+    /// The invite code typed, for an organisation; a person's sign-up ignores it.
+    pub org_code: Option<String>,
+    /// The tags as typed, one per entry (FEAT-047); checked with
+    /// [`check_tags`](crate::profile::check_tags) and published in its stored encoding.
+    pub tags: Vec<String>,
+}
+
+/// A registration held provisional (FTR-022): nothing is published until a later login or a
+/// second key publishes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredIdentity {
     /// The new user_id, in its stored form.
     pub user_id: UserId,
-    /// The registry commit that holds it.
-    pub commit: CommitId,
+    /// From when a login publishes it.
+    pub confirmable_at: OffsetDateTime,
+    /// When it is deleted unless published.
+    pub expires_at: OffsetDateTime,
 }
 
 /// Why a sign-up was refused.
@@ -62,6 +80,20 @@ pub enum SignUpError {
     /// The registry could not be written; nothing was committed.
     #[error("the registry could not be written: {0}")]
     Store(StoreError),
+    /// An organisation's invite code is missing, not valid, or cannot be checked (FEAT-046);
+    /// nothing was stored or committed.
+    #[error("the organisation's invite code was refused")]
+    OrgCode(OrgCodeRefusal),
+    /// A tag breaks the tag rules (FEAT-047); every error found. Nothing was stored or
+    /// committed, and no appeal overrides a tag rule.
+    #[error("the tags were refused")]
+    Tags(Vec<ProfileError>),
+    /// A provisional registration already holds the key (FTR-022).
+    #[error("the key is held by a provisional registration")]
+    KeyHeld,
+    /// As many registrations are held as the instance allows (FTR-022).
+    #[error("the provisional registrations are full")]
+    Full,
 }
 
 /// The registry's `NewKey` for a presented certificate: an X.509 login key with the
@@ -121,38 +153,65 @@ async fn allowance(
     }
 }
 
-/// Spends the allowances a committed sign-up used. A failure is logged: the identity is
-/// committed, and the unspent allowance ends with its retention.
-async fn spend_allowances(deps: &AccountDeps, form: &SignUp, used: &Allow) {
-    let m = ModerationDeps::from(deps);
-    let mut spend = Vec::new();
-    if used.user_id.is_some() {
-        spend.push((names::Field::UserId, form.user_id.as_str()));
-    }
-    if used.pseudonym.is_some()
-        && let Some(p) = form.pseudonym.as_deref()
-    {
-        spend.push((names::Field::Pseudonym, p.trim()));
-    }
-    for (field, value) in spend {
-        if let Err(e) = moderation::consume_allowance(&m, field, value).await {
-            tracing::warn!(error = %e, "name allowance not spent");
-        }
-    }
-}
-
 /// Registers a new person identity with the checked certificate's key as its first login key.
 ///
 /// Names are checked first (FEAT-013), then the index says whether the key is bound (an
-/// unreachable index refuses with [`Refusal::Unavailable`]), then one registry commit, which
-/// itself refuses a taken user_id or a bound key if a racing sign-up got there first. The
-/// form must carry the acknowledgement of the current permanence notice; the commit goes
-/// through [`publish_new_with`], which records it first. The index is brought up to the commit
-/// before this returns.
+/// unreachable index refuses with [`Refusal::Unavailable`]), then whether the registry, a
+/// provisional registration or the reserved names hold the name or the key (FTR-022), then the
+/// registration is held provisional. The form must carry the acknowledgement of the current
+/// permanence notice; the publication records it.
 pub async fn register(
     deps: &AccountDeps,
     cert: CheckedCert,
     form: SignUp,
+) -> Result<RegisteredIdentity, SignUpError> {
+    register_with(deps, cert, form, SignUpProfile::default()).await
+}
+
+/// [`register`], then the publication at once, as a second key would publish it (FTR-022): for
+/// tests and tools that need a published identity in one call. The answer carries the
+/// registration commit.
+#[doc(hidden)]
+pub async fn register_published(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+) -> Result<crate::provisional::Published, SignUpError> {
+    register_published_with(deps, cert, form, SignUpProfile::default()).await
+}
+
+/// [`register_published`] for the kind `profile` names.
+#[doc(hidden)]
+pub async fn register_published_with(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+    profile: SignUpProfile,
+) -> Result<crate::provisional::Published, SignUpError> {
+    let fp = cert.cert.fingerprint;
+    register_with(deps, cert, form, profile).await?;
+    crate::provisional::publish_now(deps, &fp)
+        .await
+        .map_err(|e| match e {
+            crate::provisional::PublishProvisionalError::NoticeRequired(n) => {
+                SignUpError::NoticeRequired(n)
+            }
+            crate::provisional::PublishProvisionalError::Store(e) => SignUpError::Store(e),
+            other => {
+                tracing::warn!(error = %other, "registration not published");
+                SignUpError::Refused(Refusal::Unavailable)
+            }
+        })
+}
+
+/// [`register`] for the kind `profile` names. An organisation needs an invite code issued by an
+/// active identity (FEAT-046): it is taken after the names, the key and the notice are checked
+/// and before anything is stored, and released again if the registration then fails.
+pub async fn register_with(
+    deps: &AccountDeps,
+    cert: CheckedCert,
+    form: SignUp,
+    profile: SignUpProfile,
 ) -> Result<RegisteredIdentity, SignUpError> {
     let mut allow = Allow::default();
     let user_id = match names::check_user_id(&form.user_id) {
@@ -178,10 +237,10 @@ pub async fn register(
         }),
         _ => None,
     };
-    let key = new_key(&cert.cert);
-    let fingerprint = key.fingerprint;
-    let issuer_kind = issuer_kind(&key.issuer);
-    match deps.index.key(&key.fingerprint).await {
+    // FEAT-047: the tags follow the profile page's rules, every error at once.
+    let tags = check_tags(&profile.tags).map_err(SignUpError::Tags)?;
+    let fingerprint = new_key(&cert.cert).fingerprint;
+    match deps.index.key(&fingerprint).await {
         Ok((Some(answer), _)) => {
             return Err(SignUpError::AlreadyBound {
                 user_id: answer.identity.record.user_id,
@@ -193,73 +252,202 @@ pub async fn register(
             return Err(SignUpError::Refused(Refusal::Unavailable));
         }
     }
-    // The acknowledgement is checked before anything is stored or committed (FEAT-037);
-    // `publish_new` checks it again at the commit.
+    // FTR-022: a name the registry holds (active, disabled or parked), a held or reserved name,
+    // and a key held by a provisional registration are refused before anything is stored.
+    taken_elsewhere(deps, &user_id, fingerprint).await?;
+    // The acknowledgement is checked before anything is stored (FEAT-037); the publication
+    // checks it again at the commit.
     notice::require(None, form.notice.as_ref()).map_err(SignUpError::NoticeRequired)?;
+    // An organisation spends its invite code before anything is stored; on any later error
+    // the code is released so the person can retry.
+    let code = match profile.kind {
+        Kind::Organisation => {
+            let typed = profile.org_code.as_deref().map(str::trim).unwrap_or("");
+            if typed.is_empty() {
+                return Err(SignUpError::OrgCode(OrgCodeRefusal::Required));
+            }
+            let code =
+                OrgCode::parse(typed).ok_or(SignUpError::OrgCode(OrgCodeRefusal::Invalid))?;
+            let issuer = orgs::take_code(deps, &code, &user_id)
+                .await
+                .map_err(SignUpError::OrgCode)?;
+            Some((code, issuer))
+        }
+        Kind::Person => None,
+    };
+    // An allowance an upheld appeal granted is spent when the registration is published
+    // (FEAT-048); here it only lets the names pass.
+    let _ = allow;
+    let result = hold_sign_up(
+        deps,
+        &cert,
+        &form,
+        &user_id,
+        (pseudonym, tags),
+        profile.kind,
+    );
+    let committed = match result.await {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some((code, _)) = &code {
+                orgs::release_code(deps, code).await;
+            }
+            return Err(e);
+        }
+    };
+    if let Some((_, issuer)) = code {
+        deps.audit.emit(AuditEvent {
+            kind: orgs::ORG_CODE_USED,
+            at: deps.clock.now(),
+            actor: Actor::User(user_id.clone()),
+            subjects: vec![
+                Subject::User(user_id.clone()),
+                Subject::Other("issuer", issuer.as_str().to_owned()),
+            ],
+            correlation_id: None,
+        });
+    }
+    Ok(committed)
+}
+
+/// The rest of a sign-up once every check passed (FTR-022): the revocation inputs of a
+/// CA-issued key, then the provisional row (the checked names, tags and kind, the key as its
+/// record will hold it, the acknowledgement, and the confirmable and expiry times). Nothing is
+/// committed: a later login or a second key publishes it ([`crate::provisional::publish`]).
+async fn hold_sign_up(
+    deps: &AccountDeps,
+    cert: &CheckedCert,
+    form: &SignUp,
+    user_id: &UserId,
+    (pseudonym, tags): (Option<sigillr_model::Pseudonym>, Vec<String>),
+    kind: Kind,
+) -> Result<RegisteredIdentity, SignUpError> {
+    let user_id = user_id.clone();
+    let key = new_key(&cert.cert);
+    let fingerprint = key.fingerprint;
+    let issuer_kind = issuer_kind(&key.issuer);
     // A CA-issued key: keep what a later revocation check needs (serial, issuing CA, responder
     // addresses) in the private store only; the key file names just the issuer's DN. It is
-    // stored before the commit, so a bound CA-issued key always has its inputs: if the write
-    // fails the sign-up is refused with nothing committed. If the commit then fails, the row
-    // stays: it holds no public data, names a key that is not bound (the sweep reads only bound
-    // keys) and `PrivateStore::delete_user` removes it with the user's other private data.
+    // stored before the row, so a held CA-issued key always has its inputs: if the write fails
+    // the sign-up is refused with nothing held. `PrivateStore::delete_user` removes it with the
+    // user's other private data (the purge does so for an expired registration).
     if let Some(issuer) = &cert.issuer
         && let Err(e) = record_revocation_inputs(deps, &user_id, &cert.cert, issuer).await
     {
         tracing::error!(error = %e, "revocation inputs not stored: sign-up refused");
         return Err(SignUpError::Refused(Refusal::Unavailable));
     }
-    let req = Register {
+    let ack = form
+        .notice
+        .clone()
+        .ok_or(SignUpError::NoticeRequired(NoticeRequired::Missing))?;
+    let now = deps.clock.now();
+    let cfg = &deps.cfg.lifecycle;
+    let row = NewProvisional {
         user_id: user_id.clone(),
-        kind: Kind::Person,
-        pseudonym,
-        tags: Vec::new(),
-        key,
-        notice_version: None,
+        kind,
+        pseudonym: pseudonym.map(|p| p.as_str().to_owned()),
+        tags,
+        fingerprint,
+        key: serde_json::to_value(crate::provisional::HeldKey::of(&key))
+            .map_err(|e| SignUpError::Store(StoreError::Git(e.to_string())))?,
+        notice_version: ack.version,
+        notice_sha256: ack.sha256,
+        created_at: now,
+        confirmable_at: now + cfg.provisional_confirm_after,
+        expires_at: now + cfg.provisional_lifetime,
     };
-    let used = allow.clone();
-    let committed = publish_new_with(deps, req, form.notice.as_ref(), allow)
+    match deps
+        .private
+        .provisional()
+        .insert(&row, cfg.provisional_max)
         .await
-        .map_err(|e| match e {
-            PublishError::NoticeRequired(n) => SignUpError::NoticeRequired(n),
-            PublishError::Store(StoreError::UserIdTaken(_)) => SignUpError::UserIdTaken,
-            PublishError::Store(StoreError::KeyAlreadyBound { owner }) => {
-                SignUpError::AlreadyBound { user_id: owner }
-            }
-            PublishError::Store(StoreError::NameRefused(r)) => SignUpError::Name(r),
-            PublishError::Store(other) => SignUpError::Store(other),
-        })?;
-    // An allowance an upheld appeal granted is spent once the commit stands (FEAT-048).
-    spend_allowances(deps, &form, &used).await;
+    {
+        Ok(()) => {}
+        Err(ProvisionalError::UserIdTaken) => return Err(SignUpError::UserIdTaken),
+        Err(ProvisionalError::KeyHeld) => return Err(SignUpError::KeyHeld),
+        Err(ProvisionalError::Full) => return Err(SignUpError::Full),
+        Err(ProvisionalError::Db(e)) => {
+            tracing::warn!(error = %e, "private store unavailable: sign-up refused");
+            return Err(SignUpError::Refused(Refusal::Unavailable));
+        }
+    }
     // The audit gate refused the sign-up before this point if the sink did not accept (FTR-001).
-    // The events carry the user_id, the fingerprint, the issuer's kind and the commit, and
-    // nothing of the certificate's subject or alternative names (B-078).
-    let at = deps.clock.now();
+    // The event carries the user_id, the fingerprint and the issuer's kind, and nothing of the
+    // certificate's subject or alternative names (B-078).
     deps.audit.emit(AuditEvent {
-        kind: "identity.registered",
-        at,
-        actor: Actor::User(user_id.clone()),
-        subjects: vec![
-            Subject::User(user_id.clone()),
-            Subject::Commit(committed.commit),
-        ],
-        correlation_id: None,
-    });
-    deps.audit.emit(AuditEvent {
-        kind: "key.bound",
-        at,
+        kind: "identity.provisional",
+        at: now,
         actor: Actor::User(user_id.clone()),
         subjects: vec![
             Subject::User(user_id.clone()),
             Subject::Key(fingerprint),
             Subject::Other("issuer", issuer_kind.to_owned()),
-            Subject::Commit(committed.commit),
         ],
         correlation_id: None,
     });
     Ok(RegisteredIdentity {
         user_id,
-        commit: committed.commit,
+        confirmable_at: row.confirmable_at,
+        expires_at: row.expires_at,
     })
+}
+
+/// Whether `user_id` is taken outside the index (FTR-022): its directory exists in the registry
+/// (active, disabled or parked), a provisional registration holds it, or it is reserved. Also
+/// `Some(owner)` when the key was ever bound (a parked identity's key keeps its fingerprint
+/// file).
+async fn taken_elsewhere(
+    deps: &AccountDeps,
+    user_id: &UserId,
+    fingerprint: sigillr_model::Fingerprint,
+) -> Result<(), SignUpError> {
+    let reader = deps.reader.clone();
+    let (uid, fp) = (user_id.clone(), fingerprint);
+    let (dir, owner) = blocking(move || {
+        let snap = reader.snapshot(reader.head()?)?;
+        Ok((
+            snap.exists(&sigillr_store::layout::identity_dir(&uid))?,
+            snap.owner_of(&fp)?,
+        ))
+    })
+    .await
+    .map_err(|e| {
+        tracing::warn!(error = %e, "registry unreadable: sign-up refused");
+        SignUpError::Refused(Refusal::Unavailable)
+    })?;
+    if let Some(owner) = owner {
+        return Err(SignUpError::AlreadyBound { user_id: owner });
+    }
+    if dir {
+        return Err(SignUpError::UserIdTaken);
+    }
+    let store = deps.private.provisional();
+    let unavailable = |e: sigillr_private::PrivateError| {
+        tracing::warn!(error = %e, "private store unavailable: sign-up refused");
+        SignUpError::Refused(Refusal::Unavailable)
+    };
+    if store
+        .by_fingerprint(&fingerprint)
+        .await
+        .map_err(unavailable)?
+        .is_some()
+    {
+        return Err(SignUpError::KeyHeld);
+    }
+    if store
+        .by_user_id(user_id)
+        .await
+        .map_err(unavailable)?
+        .is_some()
+        || store
+            .is_reserved(sigillr_model::id::sha256(user_id.as_str().as_bytes()))
+            .await
+            .map_err(unavailable)?
+    {
+        return Err(SignUpError::UserIdTaken);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -4,16 +4,20 @@
 //! removing or renaming one needs `/v2`.
 
 use serde::{Deserialize, Serialize};
-use sigillr_index::{IdentityAnswer, IdentityView, KeyAnswer};
+use sigillr_index::{
+    IdentityAnswer, IdentityView, KeyAnswer, MemberRef, MemberRow, ParkedIdentityAnswer,
+    ParkedKeyAnswer,
+};
 use sigillr_model::{
     By, EffectiveKeyStatus, IdentityRecord, IdentityStatus as ModelIdentityStatus,
     Issuer as ModelIssuer, KeyRecord, KeyType as ModelKeyType, KeyUsage as ModelKeyUsage,
-    Kind as ModelKind, Proofing as ModelProofing,
+    Kind as ModelKind, ParkedKey, Proofing as ModelProofing, UserId,
 };
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::ca::{CaState, CaVerdict};
+use crate::provisional::ProvisionalHit;
 
 /// The kind of public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -65,11 +69,17 @@ pub enum KeyStatus {
     /// The issuing CA has put the certificate on hold (FTR-013): not usable while the hold
     /// lasts, and not final. Nothing about a hold is in the registry.
     Suspended,
+    /// The binding's end has passed while the certificate is still valid: not valid until its
+    /// owner confirms it by logging in (FTR-022).
+    Lapsed,
+    /// The key belongs to a registration that is not published yet: not valid (FTR-022).
+    Provisional,
 }
 
 impl KeyStatus {
     /// The status once a CA-issued key's suspension is known: a suspended key is `suspended`
-    /// unless it is revoked or expired (revoked, expired, suspended, not yet valid, active).
+    /// unless it is revoked, expired or lapsed (revoked, expired, lapsed, suspended, not yet valid,
+    /// active).
     pub fn with_suspension(self, suspended: bool) -> KeyStatus {
         match self {
             KeyStatus::Active | KeyStatus::NotYetValid if suspended => KeyStatus::Suspended,
@@ -199,6 +209,11 @@ pub enum IdentityStatus {
     Disabled,
     /// Retired.
     Retired,
+    /// Parked: it had no valid key for a year and left the current registry; its keys answer
+    /// with their last status (FTR-022).
+    Parked,
+    /// A registration not published yet: not valid (FTR-022).
+    Provisional,
 }
 
 /// An identity.
@@ -218,6 +233,81 @@ pub struct Identity {
     /// The recovery waiting for its deadline; null when none is pending.
     #[schema(required = true)]
     pub pending_recovery: Option<PendingRecovery>,
+    /// The disable waiting for its deadline; null when none is pending. Until `effective_at`
+    /// the identity stays `disabling` and its keys stay valid.
+    #[schema(required = true)]
+    pub pending_disable: Option<PendingDisable>,
+    /// Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves
+    /// `status` alone.
+    pub profile_state: IdentityProfileState,
+    /// When a parked identity was parked; absent otherwise (FTR-022).
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parked_since: Option<OffsetDateTime>,
+}
+
+/// The public profile's state: `active`, or `retired` (blanked and frozen for good) since
+/// `retired_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IdentityProfileState {
+    /// `active` or `retired`.
+    #[schema(required = true)]
+    pub state: ProfileStateKind,
+    /// When the profile was retired; null while it is active.
+    #[schema(required = true)]
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+/// Whether the profile is active or retired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileStateKind {
+    /// The profile can be edited.
+    Active,
+    /// The profile is retired for good.
+    Retired,
+}
+
+impl IdentityProfileState {
+    /// The state of a profile retired at `retired_at`, or active when `None`.
+    pub fn from_retired_at(retired_at: Option<OffsetDateTime>) -> IdentityProfileState {
+        IdentityProfileState {
+            state: if retired_at.is_some() {
+                ProfileStateKind::Retired
+            } else {
+                ProfileStateKind::Active
+            },
+            retired_at,
+        }
+    }
+}
+
+/// A disable waiting for its deadline: when it was asked for and when it takes effect unless
+/// the owner cancels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PendingDisable {
+    /// When it was requested.
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: OffsetDateTime,
+    /// When it takes effect unless cancelled.
+    #[serde(with = "time::serde::rfc3339")]
+    pub effective_at: OffsetDateTime,
+}
+
+impl PendingDisable {
+    /// The pending disable in the index's `pending_disable` JSON; `None` (logged) when it does
+    /// not read.
+    fn from_index(v: &serde_json::Value) -> Option<PendingDisable> {
+        let p = serde_json::from_value(v.clone());
+        if let Err(e) = &p {
+            tracing::warn!(error = %e, "unreadable pending disable in the index");
+        }
+        p.ok()
+    }
 }
 
 /// The second factor that authorised a recovery.
@@ -283,6 +373,14 @@ pub struct Key {
     /// The revocation, or null.
     #[schema(required = true)]
     pub revoked: Option<Revocation>,
+    /// The binding's end: the key is `lapsed` from then until its owner confirms it by logging
+    /// in (FTR-022); absent when the key has no binding end.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
@@ -297,6 +395,9 @@ pub struct Key {
         skip_serializing_if = "Option::is_none"
     )]
     pub ca_checked_at: Option<OffsetDateTime>,
+    /// The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
+    /// `SubjectPublicKeyInfo`, as the registry record holds it (FTR-005).
+    pub public_key: String,
 }
 
 /// The answer to `GET /v1/keys/{fingerprint}`.
@@ -322,6 +423,14 @@ pub struct KeyLookup {
     /// The revocation, or null.
     #[schema(required = true)]
     pub revoked: Option<Revocation>,
+    /// The binding's end: the key is `lapsed` from then until its owner confirms it by logging
+    /// in (FTR-022); absent when the key has no binding end.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub binding_until: Option<OffsetDateTime>,
     /// The certificate's issuer.
     pub issuer: Issuer,
     /// CA-issued keys only: `good`, `revoked`, `held` or `unknown`, the issuing CA's answer at
@@ -336,6 +445,9 @@ pub struct KeyLookup {
         skip_serializing_if = "Option::is_none"
     )]
     pub ca_checked_at: Option<OffsetDateTime>,
+    /// The public key: SSH `<algorithm> <base64>` with no comment, or X.509 the PEM
+    /// `SubjectPublicKeyInfo`, as the registry record holds it (FTR-005).
+    pub public_key: String,
     /// Whether the query matched the key itself (`primary`) or one of its subkeys (`subkey`).
     pub matched_via: MatchedVia,
     /// The user_id the key is bound to.
@@ -355,6 +467,10 @@ pub struct KeyLookup {
     /// and whether that is older than its staleness limit. Absent from the online service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names the identity the key is bound to, by
+    /// organisation user_id (FEAT-046); empty when there are none.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
 }
 
 /// The answer to `GET /v1/identities/{user_id}`.
@@ -377,6 +493,78 @@ pub struct IdentityLookup {
     /// and whether that is older than its staleness limit. Absent from the online service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorFreshness>,
+    /// The active organisations whose member list names this identity, by organisation user_id
+    /// (FEAT-046); empty when there are none.
+    #[serde(default)]
+    pub memberships: Vec<Membership>,
+}
+
+/// An organisation an identity is a member of (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Membership {
+    /// The organisation's user_id.
+    pub org_user_id: String,
+    /// The organisation's pseudonym, or its user_id when it has none.
+    pub org_pseudonym: String,
+    /// When the member was listed (their acceptance's commit time).
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether the member holds the organisation's admin role.
+    pub admin: bool,
+}
+
+impl From<&MemberRef> for Membership {
+    fn from(m: &MemberRef) -> Membership {
+        Membership {
+            org_user_id: m.org_user_id.as_str().to_owned(),
+            org_pseudonym: m.org_pseudonym.clone(),
+            since: m.since,
+            admin: m.admin,
+        }
+    }
+}
+
+/// A member of an organisation (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Member {
+    /// The member's user_id.
+    pub user_id: String,
+    /// When they were listed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Whether they hold the admin role.
+    pub admin: bool,
+}
+
+impl From<&MemberRow> for Member {
+    fn from(m: &MemberRow) -> Member {
+        Member {
+            user_id: m.user_id.as_str().to_owned(),
+            since: m.since,
+            admin: m.admin,
+        }
+    }
+}
+
+/// The answer to `GET /v1/orgs/{org}/members` (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MembersPage {
+    /// The members, by user_id.
+    pub members: Vec<Member>,
+    /// The cursor of the next page (pass it as `after`); null on the last page.
+    #[schema(required = true)]
+    pub next: Option<String>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+}
+
+/// The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Memberships {
+    /// The active organisations whose member list names the identity, by organisation user_id.
+    pub memberships: Vec<Membership>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
 }
 
 /// How fresh a mirror's answer is (FTR-002): the `mirror` block of a lookup answered by a
@@ -409,7 +597,10 @@ pub struct Problem {
     pub detail: String,
     /// The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,
     /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
-    /// `registry_not_verified`.
+    /// `registry_not_verified`; for the organisation routes (FEAT-046) also
+    /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the
+    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,
+    /// `bad_kind` and `rate_limited`.
     pub code: String,
     /// The registry commit, when the index answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -482,6 +673,91 @@ impl Problem {
                 "Not Found",
                 "identity_not_found",
                 "No identity with this user_id is registered.",
+            )
+        }
+    }
+
+    /// 404 `not_an_organisation` (FEAT-046): the user_id is not an active organisation.
+    pub fn not_an_organisation() -> Problem {
+        Problem::new(
+            404,
+            "Not Found",
+            "not_an_organisation",
+            "No active organisation with this user_id is registered.",
+        )
+    }
+
+    /// 400 `bad_limit` (FEAT-046, shared with FEAT-047): a `limit` that is not a whole number or
+    /// is 0. A limit above a route's maximum is clamped to it, not refused.
+    pub fn bad_limit() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_limit",
+            "The limit is not a whole number of at least 1.",
+        )
+    }
+
+    /// 400 `bad_cursor` (FEAT-046): the `after` cursor is not a user_id.
+    pub fn bad_cursor() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_cursor",
+            "The cursor is not one this route gave.",
+        )
+    }
+
+    /// 400 `query_too_short` (FEAT-047): no search query, or a word of it used under 2
+    /// characters.
+    pub fn query_too_short() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "query_too_short",
+            "Give at least one word to search for, each word at least 2 characters long.",
+        )
+    }
+
+    /// 400 `query_too_long` (FEAT-047): a search query over 128 bytes.
+    pub fn query_too_long() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "query_too_long",
+            "The search query is longer than 128 bytes.",
+        )
+    }
+
+    /// 400 `invalid_tag` (FEAT-047): a tag that folds to nothing or to more than 64 characters.
+    pub fn invalid_tag() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "invalid_tag",
+            "The tag is empty or longer than 64 characters.",
+        )
+    }
+
+    /// 400 `bad_kind` (FEAT-047): a `kind` other than `person` or `organisation`.
+    pub fn bad_kind() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "bad_kind",
+            "The kind is neither person nor organisation.",
+        )
+    }
+
+    /// 409 `not_served_by_a_mirror` (FTR-002): a route that is not a lookup, asked of a mirror.
+    pub fn not_served_by_a_mirror() -> Problem {
+        Problem {
+            problem_type: "urn:sigillr:problem:mirror-read-only".to_owned(),
+            ..Problem::new(
+                409,
+                "Not served by a mirror",
+                "not_served_by_a_mirror",
+                "This is a read-only mirror; ask the online service.",
             )
         }
     }
@@ -581,6 +857,7 @@ fn status(s: EffectiveKeyStatus) -> KeyStatus {
         EffectiveKeyStatus::NotYetValid => KeyStatus::NotYetValid,
         EffectiveKeyStatus::Expired => KeyStatus::Expired,
         EffectiveKeyStatus::Revoked => KeyStatus::Revoked,
+        EffectiveKeyStatus::Lapsed => KeyStatus::Lapsed,
     }
 }
 
@@ -591,7 +868,12 @@ fn issuer(i: &ModelIssuer) -> Issuer {
     }
 }
 
-fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>) -> Identity {
+fn identity_record(
+    r: &IdentityRecord,
+    pending_recovery: Option<PendingRecovery>,
+    pending_disable: Option<PendingDisable>,
+    profile_retired_at: Option<OffsetDateTime>,
+) -> Identity {
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -610,6 +892,9 @@ fn identity_record(r: &IdentityRecord, pending_recovery: Option<PendingRecovery>
             ModelIdentityStatus::Retired => IdentityStatus::Retired,
         },
         pending_recovery,
+        pending_disable,
+        profile_state: IdentityProfileState::from_retired_at(profile_retired_at),
+        parked_since: None,
     }
 }
 
@@ -620,6 +905,10 @@ impl From<&IdentityView> for Identity {
             v.pending_recovery
                 .as_ref()
                 .and_then(PendingRecovery::from_index),
+            v.pending_disable
+                .as_ref()
+                .and_then(PendingDisable::from_index),
+            v.profile_retired_at,
         )
     }
 }
@@ -631,7 +920,7 @@ impl Key {
             fingerprint: k.fingerprint.to_string(),
             key_type: key_type(k.key_type),
             usage: usage(k.usage),
-            status: status(k.effective_status(now)),
+            status: status(k.effective_status(now, None)),
             not_before: k.not_before,
             not_after: k.not_after,
             revoked: k.revoked.as_ref().map(|r| Revocation {
@@ -643,11 +932,94 @@ impl Key {
                 },
                 reason: r.reason.clone(),
             }),
+            binding_until: k.binding_until,
             issuer: issuer(&k.issuer),
             ca_status: None,
             ca_checked_at: None,
+            public_key: k.public_key.clone(),
         }
     }
+
+    /// A parked identity's key (FTR-022): its last status and dates, from the tombstone.
+    pub fn from_parked(k: &ParkedKey) -> Key {
+        Key {
+            fingerprint: k.fingerprint.to_string(),
+            key_type: key_type(k.key_type),
+            usage: usage(k.usage),
+            status: status(k.status),
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked.as_ref().map(|r| Revocation {
+                at: r.at,
+                by: match r.by {
+                    By::User => RevokedBy::User,
+                    By::Ca => RevokedBy::Ca,
+                    By::Service => RevokedBy::Service,
+                },
+                reason: r.reason.clone(),
+            }),
+            binding_until: k.binding_until,
+            issuer: issuer(&k.issuer),
+            ca_status: None,
+            ca_checked_at: None,
+            public_key: k.public_key.clone(),
+        }
+    }
+}
+
+/// The identity of a parked tombstone (FTR-022): pseudonym null, no pending recovery or
+/// disable, `parked` since `parked_at`.
+fn parked_identity(
+    user_id: &UserId,
+    kind: ModelKind,
+    proofing: ModelProofing,
+    parked_at: OffsetDateTime,
+) -> Identity {
+    Identity {
+        user_id: user_id.as_str().to_owned(),
+        kind: identity_kind(kind),
+        pseudonym: None,
+        proofing: match proofing {
+            ModelProofing::SelfAsserted => Proofing::SelfAsserted,
+            ModelProofing::Verified => Proofing::Verified,
+        },
+        status: IdentityStatus::Parked,
+        pending_recovery: None,
+        pending_disable: None,
+        profile_state: IdentityProfileState::from_retired_at(None),
+        parked_since: Some(parked_at),
+    }
+}
+
+/// The identity of a provisional registration (FTR-022): pseudonym null (nothing typed is
+/// shown before publication), self-asserted, `provisional`.
+fn provisional_identity(hit: &ProvisionalHit) -> Identity {
+    Identity {
+        user_id: hit.user_id.as_str().to_owned(),
+        kind: identity_kind(hit.kind),
+        pseudonym: None,
+        proofing: Proofing::SelfAsserted,
+        status: IdentityStatus::Provisional,
+        pending_recovery: None,
+        pending_disable: None,
+        profile_state: IdentityProfileState::from_retired_at(None),
+        parked_since: None,
+    }
+}
+
+fn identity_kind(k: ModelKind) -> IdentityKind {
+    match k {
+        ModelKind::Person => IdentityKind::Person,
+        ModelKind::Organisation => IdentityKind::Organisation,
+    }
+}
+
+/// The key of a provisional registration: status `provisional`, no binding end.
+fn provisional_key(hit: &ProvisionalHit) -> Key {
+    let mut k = Key::from_record(&hit.key, hit.key.not_before);
+    k.status = KeyStatus::Provisional;
+    k.binding_until = None;
+    k
 }
 
 impl KeyLookup {
@@ -671,9 +1043,11 @@ impl KeyLookup {
             not_before: k.not_before,
             not_after: k.not_after,
             revoked: k.revoked,
+            binding_until: k.binding_until,
             issuer: k.issuer,
             ca_status: k.ca_status,
             ca_checked_at: k.ca_checked_at,
+            public_key: k.public_key,
             user_id: a.identity.record.user_id.as_str().to_owned(),
             identity: Identity::from(&a.identity),
             registry_commit: a.commit.to_string(),
@@ -681,6 +1055,7 @@ impl KeyLookup {
             cache_max_age,
             instance: instance.to_owned(),
             mirror: None,
+            memberships: Vec::new(),
         }
     }
 }
@@ -703,6 +1078,127 @@ impl IdentityLookup {
             cache_max_age,
             instance: instance.to_owned(),
             mirror: None,
+            memberships: Vec::new(),
+        }
+    }
+}
+
+impl KeyLookup {
+    /// The answer for a key `k` with `identity`, built the way [`KeyLookup::from_answer`] builds
+    /// one.
+    fn of(
+        k: Key,
+        algorithm: String,
+        identity: Identity,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup {
+            fingerprint: k.fingerprint,
+            key_type: k.key_type,
+            algorithm,
+            matched_via: MatchedVia::Primary,
+            usage: k.usage,
+            status: k.status,
+            not_before: k.not_before,
+            not_after: k.not_after,
+            revoked: k.revoked,
+            binding_until: k.binding_until,
+            issuer: k.issuer,
+            ca_status: k.ca_status,
+            ca_checked_at: k.ca_checked_at,
+            public_key: k.public_key,
+            user_id: identity.user_id.clone(),
+            identity,
+            registry_commit: commit,
+            checked_at: now,
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
+        }
+    }
+
+    /// The answer for a parked identity's key (FTR-022): its last status, its dates, the
+    /// identity `parked` since `parked_at`.
+    pub fn from_parked(
+        p: &ParkedKeyAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup::of(
+            Key::from_parked(&p.key),
+            p.key.algorithm.clone(),
+            parked_identity(&p.user_id, p.kind, p.proofing, p.parked_at),
+            p.commit.to_string(),
+            checked_at(now),
+            cache_max_age,
+            instance,
+        )
+    }
+
+    /// The answer for a provisional registration's key (FTR-022), at the registry commit
+    /// `commit`.
+    pub fn from_provisional(
+        hit: &ProvisionalHit,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> KeyLookup {
+        KeyLookup::of(
+            provisional_key(hit),
+            hit.key.algorithm.clone(),
+            provisional_identity(hit),
+            commit,
+            checked_at(now),
+            cache_max_age,
+            instance,
+        )
+    }
+}
+
+impl IdentityLookup {
+    /// The answer for a parked identity (FTR-022): its keys from the tombstone.
+    pub fn from_parked(
+        p: &ParkedIdentityAnswer,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> IdentityLookup {
+        let r = &p.record;
+        IdentityLookup {
+            identity: parked_identity(&r.user_id, r.kind, r.proofing, r.parked_at),
+            keys: r.keys.iter().map(Key::from_parked).collect(),
+            registry_commit: p.commit.to_string(),
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
+        }
+    }
+
+    /// The answer for a provisional registration (FTR-022), at the registry commit `commit`.
+    pub fn from_provisional(
+        hit: &ProvisionalHit,
+        commit: String,
+        now: OffsetDateTime,
+        cache_max_age: u32,
+        instance: &str,
+    ) -> IdentityLookup {
+        IdentityLookup {
+            identity: provisional_identity(hit),
+            keys: vec![provisional_key(hit)],
+            registry_commit: commit,
+            checked_at: checked_at(now),
+            cache_max_age,
+            instance: instance.to_owned(),
+            mirror: None,
+            memberships: Vec::new(),
         }
     }
 }
@@ -725,6 +1221,7 @@ mod tests {
         );
         assert_eq!(KeyStatus::Expired.with_suspension(true), KeyStatus::Expired);
         assert_eq!(KeyStatus::Revoked.with_suspension(true), KeyStatus::Revoked);
+        assert_eq!(KeyStatus::Lapsed.with_suspension(true), KeyStatus::Lapsed);
         assert_eq!(KeyStatus::Active.with_suspension(false), KeyStatus::Active);
         assert_eq!(
             KeyStatus::NotYetValid.with_suspension(false),

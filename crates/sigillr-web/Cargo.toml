@@ -40,6 +40,8 @@ utoipa = { version = "6", features = ["time", "uuid"] }
 utoipa-axum = "0.3"
 
 [dev-dependencies]
+# the identicon bench (FEAT-047)
+criterion.workspace = true
 secrecy.workspace = true
 sigillr-index.workspace = true
 sigillr-private.workspace = true
@@ -49,6 +51,10 @@ time = { workspace = true, features = ["macros"] }
 tempfile.workspace = true
 # the public pages' log capture (FTR-019)
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[[bench]]
+name = "identicon"
+harness = false
 
 [lints]
 workspace = true

@@ -101,6 +101,7 @@ async fn register(e: &Env, id: &str, key: NewKey) -> Fingerprint {
                 tags: Vec::new(),
                 key,
                 notice_version: None,
+                binding_until: None,
             },
             now(),
         )
@@ -133,6 +134,7 @@ async fn bind(e: &Env, id: &str, key: NewKey) -> Fingerprint {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })
@@ -205,6 +207,7 @@ async fn lookup_by_fingerprint_returns_binding_and_commit() {
     assert_eq!(body["identity"]["proofing"], "self-asserted");
     assert_eq!(body["identity"]["status"], "active");
     assert_eq!(body["identity"]["pending_recovery"], Value::Null);
+    assert_eq!(body["identity"]["pending_disable"], Value::Null);
     assert_eq!(body["registry_commit"], head);
     assert_eq!(hdr(&h, "sigillr-registry-commit"), head);
 
@@ -523,6 +526,17 @@ fn pb_identity(i: &pb::Identity) -> Value {
         "proofing": i.proofing,
         "status": i.status,
         "pending_recovery": if i.pending_recovery.is_some() { Value::Bool(true) } else { Value::Null },
+        "pending_disable": match &i.pending_disable {
+            None => Value::Null,
+            Some(p) => serde_json::json!({
+                "requested_at": pb_time(&p.requested_at),
+                "effective_at": pb_time(&p.effective_at),
+            }),
+        },
+        "profile_state": i.profile_state.as_ref().map(|p| serde_json::json!({
+            "state": p.state,
+            "retired_at": pb_time(&p.retired_at),
+        })),
     })
 }
 
@@ -551,6 +565,7 @@ fn pb_key(k: &pb::Key) -> Value {
         "not_after": pb_time(&k.not_after),
         "revoked": pb_revoked(&k.revoked),
         "issuer": pb_issuer(&k.issuer),
+        "public_key": k.public_key,
     })
 }
 
@@ -566,12 +581,24 @@ fn pb_key_lookup(k: &pb::KeyLookup) -> Value {
         "not_after": pb_time(&k.not_after),
         "revoked": pb_revoked(&k.revoked),
         "issuer": pb_issuer(&k.issuer),
+        "public_key": k.public_key,
         "user_id": k.user_id,
         "identity": pb_identity(k.identity.as_ref().expect("identity")),
         "registry_commit": k.registry_commit,
         "checked_at": pb_time(&k.checked_at),
         "cache_max_age": k.cache_max_age_seconds,
         "instance": k.instance,
+        "memberships": k.memberships.iter().map(pb_membership).collect::<Vec<_>>(),
+    })
+}
+
+/// A membership as the REST answer shows it (FEAT-046).
+fn pb_membership(m: &pb::Membership) -> Value {
+    serde_json::json!({
+        "org_user_id": m.org_user_id,
+        "org_pseudonym": m.org_pseudonym,
+        "since": pb_time(&m.since),
+        "admin": m.admin,
     })
 }
 
@@ -583,6 +610,7 @@ fn pb_identity_lookup(i: &pb::IdentityLookup) -> Value {
         "checked_at": pb_time(&i.checked_at),
         "cache_max_age": i.cache_max_age_seconds,
         "instance": i.instance,
+        "memberships": i.memberships.iter().map(pb_membership).collect::<Vec<_>>(),
     })
 }
 
@@ -828,6 +856,7 @@ async fn lookup_accepts_registered_id_outside_signup_rules() {
                 issuer: key.issuer,
                 status: KeyStatus::Active,
                 bound: Bound { at: t, op: seq },
+                binding_until: None,
                 revoked: None,
                 subkeys: key.subkeys,
             })
@@ -848,4 +877,58 @@ async fn lookup_accepts_registered_id_outside_signup_rules() {
     let (st, _, body) = get(&e.app, "/v1/identities/bob%20appeal").await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "invalid_user_id");
+}
+
+/// FEAT-039 R-3: a retired profile reads as retired, with no pseudonym, in REST and gRPC alike;
+/// an active one reads as active. Retiring leaves the identity's status and its keys alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_shows_retired_profile() {
+    let e = env().await;
+    let fp = register(&e, "alice", new_key(Alg::P256, now())).await;
+    let (_, _, body) = get(&e.app, "/v1/identities/alice").await;
+    assert_eq!(
+        body["identity"]["profile_state"],
+        serde_json::json!({"state": "active", "retired_at": null})
+    );
+
+    let t = now();
+    let c = e
+        .reg()
+        .commit(&uid("alice"), t, move |ed| {
+            let mut r = ed.identity().cloned().expect("identity");
+            r.pseudonym = None;
+            r.tags.clear();
+            ed.put_identity(r)?;
+            ed.push_op(
+                sigillr_index::profile::RETIRE,
+                By::User,
+                Some(fp),
+                Mapping::new(),
+            )?;
+            Ok(())
+        })
+        .expect("retire");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+
+    let (st, _, rest) = get(&e.app, "/v1/identities/alice").await;
+    assert_eq!(st, StatusCode::OK, "{rest}");
+    let i = &rest["identity"];
+    assert_eq!(i["profile_state"]["state"], "retired");
+    assert_eq!(i["profile_state"]["retired_at"], rfc3339(t));
+    assert_eq!(i["pseudonym"], Value::Null);
+    assert_eq!(i["status"], "active");
+    let (_, _, key) = get(&e.app, &format!("/v1/keys/{fp}")).await;
+    assert_eq!(key["status"], "active");
+    assert_eq!(key["identity"]["profile_state"]["state"], "retired");
+
+    let mut client = LookupClient::new(e.app.clone());
+    let grpc = client
+        .get_identity(pb::GetIdentityRequest {
+            user_id: "alice".to_owned(),
+        })
+        .await
+        .expect("GetIdentity")
+        .into_inner();
+    assert_same_answer(rest, pb_identity_lookup(&grpc));
 }

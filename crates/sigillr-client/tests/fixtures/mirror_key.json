@@ -15,5 +15,6 @@
   "checked_at": "2026-11-23T08:30:00Z",
   "cache_max_age": 60,
   "instance": "https://sigillr.provr.dev",
-  "mirror": { "upstream": "https://sigillr.provr.dev", "synced_at": "2026-11-23T08:00:00Z", "stale": false, "stale_after_seconds": 86400 }
+  "mirror": { "upstream": "https://sigillr.provr.dev", "synced_at": "2026-11-23T08:00:00Z", "stale": false, "stale_after_seconds": 86400 },
+  "memberships": []
 }

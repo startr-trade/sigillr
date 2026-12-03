@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block title %}Nostr name{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "nostr" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Nostr name</h1>
+<p class="ui-lede">Nostr clients can show <code class="font-mono break-all">{{ name }}</code> as your name (NIP-05) once you point it at your Nostr public key. It is off until you turn it on.</p>
+<section class="ui-card mt-6">
+<h2 class="ui-h3">{% if enabled %}On <span class="ui-badge-ok">{{ crate::ui::ICON_OK|safe }}on</span>{% else %}Off <span class="ui-badge-neutral">off</span>{% endif %}</h2>
+{% if let Some(k) = key %}
+<p class="mt-2">Your name points at the key <code class="font-mono break-all">{{ k }}</code>.</p>
+<p class="ui-hint mt-1">Clients read it from <code class="font-mono break-all">{{ route }}</code>.</p>
+{% else %}
+<p class="mt-2">No Nostr client can find a key under your name.</p>
+{% endif %}
+<p class="ui-hint mt-2">The name shows only that this sigillr user claims the key. It is identification, not verification: sigillr does not check that you hold the key's private part.</p>
+</section>
+<form method="post" action="/me/nostr" class="mt-6 space-y-4" data-publishes>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="ops_head" value="{{ ops_head }}">
+<label class="ui-field block"><span class="ui-label">Nostr public key (64 hexadecimal characters or an npub)</span>
+<input type="text" name="key" autocomplete="off" spellcheck="false" class="ui-control max-w-none font-mono text-sm" value="{% if let Some(k) = key %}{{ k }}{% endif %}"></label>
+{% if let Some(notice) = notice %}{% include "partials/permanence_notice.html" %}{% endif %}
+{% include "partials/permanence_line.html" %}
+<div class="flex flex-wrap gap-2">
+<button type="submit" name="action" value="enable" class="ui-btn-primary">{% if enabled %}Save the key{% else %}Turn the name on{% endif %}</button>
+{% if enabled %}<button type="submit" name="action" value="disable" class="ui-btn-secondary">Turn the name off</button>{% endif %}
+</div>
+</form>
+<p class="mt-6"><a class="ui-link" href="/me">Back to your account</a></p>
+{% endblock %}

@@ -14,8 +14,8 @@ use sigillr_private::AppealStatus;
 use support::Env;
 use uuid::Uuid;
 
-/// A user_id the rules refuse for one rule only: a mail domain after "at".
-const REFUSED: &str = "johnatgmail";
+/// A user_id the rules refuse for one appealable rule only: a phone number.
+const REFUSED: &str = "555-123-4567";
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
@@ -156,5 +156,25 @@ async fn moderation_decision_is_audited_once() {
     let shown = format!("{e:?}");
     for leak in [REFUSED, "a note", "a real handle"] {
         assert!(!shown.contains(leak), "the event holds {leak:?}: {shown}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn appeal_against_email_like_refusal_is_not_appealable() {
+    // DEF-038 R-1.
+    let env = Env::new().await;
+    let d = ModerationDeps::from(&env.deps);
+    for value in ["johnatgmail", "jane-at-example-dot-com"] {
+        let r = moderation::file_appeal(&d, Field::UserId, value, None).await;
+        assert!(
+            matches!(
+                r,
+                Err(ModerationError::NotAppealable(
+                    moderation::NotAppealable::RuleNeverOverridden
+                ))
+            ),
+            "{value}: {r:?}"
+        );
     }
 }

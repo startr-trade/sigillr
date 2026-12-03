@@ -8,7 +8,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use sigillr_account::{SignUp, apply_ca_status, register};
+use sigillr_account::{SignUp, apply_ca_status, register_published};
 use sigillr_model::{
     AuditEvent, AuditSink, Fingerprint, KeyRecord, KeyStatus, OpKind, OpRecord, UserId,
     format::{from_yaml, parse_rfc3339},
@@ -91,7 +91,7 @@ async fn bind_unchecked(s: &TestServer, name: &str, user_id: &str) -> UserId {
             &sigillr_account::notice::CURRENT,
         )),
     };
-    register(&s.service.account, checked, form)
+    register_published(&s.service.account, checked, form)
         .await
         .expect("registered")
         .user_id

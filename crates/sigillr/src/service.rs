@@ -124,6 +124,10 @@ pub struct StartOptions {
     pub rehash: Option<RehashSchedule>,
     /// The rate limiter's monotonic clock (FEAT-048); `None`: `Instant::now`.
     pub monotonic: Option<Arc<dyn sigillr_api::ratelimit::MonotonicClock>>,
+    /// The start's progress counter (FTR-024), which the registry's chain verification and the
+    /// index build bump; `None`: a counter nobody reads. `sigillr serve` reads it into the start
+    /// file.
+    pub progress: Option<sigillr_telemetry::Progress>,
 }
 
 /// Which audit sink the service writes to.
@@ -270,6 +274,8 @@ impl Service {
         let clock: Arc<dyn Clock> = opts.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let fetch = opts.fetch;
         let metrics = opts.metrics.unwrap_or_else(Metrics::noop);
+        let progress = opts.progress.unwrap_or_default();
+        progress.enter(sigillr_telemetry::StartPhase::Starting);
         let monotonic: Arc<dyn sigillr_api::ratelimit::MonotonicClock> = opts
             .monotonic
             .unwrap_or_else(|| Arc::new(sigillr_api::ratelimit::SystemMonotonic));
@@ -289,7 +295,8 @@ impl Service {
         let index = Index::connect(index_cfg)
             .await
             .map_err(StartError::Index)?
-            .with_metrics(metrics.clone());
+            .with_metrics(metrics.clone())
+            .with_progress(progress.clone());
         let index_floor = index.floor().await.map_err(StartError::Index)?;
 
         // 2. the private store is required: migrated, and its record read
@@ -318,21 +325,32 @@ impl Service {
         let mut floors = vec![recorded.head];
         floors.extend(index_floor);
         let reg_cfg = config.registry.clone();
-        let registry = tokio::task::spawn_blocking(move || Registry::open_at(&reg_cfg, &floors))
-            .await
-            .unwrap_or_else(|e| rethrow(e))
-            .map_err(|e| {
-                if is_integrity(&e) {
-                    metrics.registry_verified(false);
-                }
-                StartError::Registry(e)
-            })?;
+        progress.enter(sigillr_telemetry::StartPhase::Registry);
+        let open_progress = progress.clone();
+        let registry = tokio::task::spawn_blocking(move || {
+            Registry::open_at_with(&reg_cfg, &floors, open_progress)
+        })
+        .await
+        .unwrap_or_else(|e| rethrow(e))
+        .map_err(|e| {
+            if is_integrity(&e) {
+                metrics.registry_verified(false);
+            }
+            StartError::Registry(e)
+        })?;
         // the registry records its packing and commit metrics (DEF-026) through the service's
         let mut registry = registry;
         registry.set_metrics(metrics.clone());
         let registry = Arc::new(registry);
 
+        // 4b. the lifecycle policy (FTR-022), once, on a registry without it: every key bound
+        // before it gets the same first confirmation date. Under the private store's advisory
+        // lock, so two replicas starting at once write it once. Before the index, so the index
+        // (whose schema changed with it) is built with the policy.
+        write_lifecycle_policy(&config, &private, &registry, clock.now()).await?;
+
         // 5. the index at the head
+        progress.enter(sigillr_telemetry::StartPhase::Index);
         let state = index
             .ensure(registry.reader(), registry.head())
             .await
@@ -503,6 +521,13 @@ impl Service {
                     finaliser_interval: config.recovery.finaliser_interval,
                     max_failures_per_day: config.recovery.max_failures_per_day,
                 },
+                disable: sigillr_account::disable::DisableConfig {
+                    finaliser_interval: config.disable.finaliser_interval,
+                    logout_wait: time::Duration::try_from(config.disable.logout_wait)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_LOGOUT_WAIT),
+                    cooldown: time::Duration::try_from(config.disable.cooldown)
+                        .unwrap_or(sigillr_account::disable::DEFAULT_COOLDOWN),
+                },
                 renewal: sigillr_account::RenewalConfig {
                     pending_ttl: time::Duration::seconds(i64::from(
                         config.second_factor.renew_pending_ttl_secs,
@@ -512,6 +537,8 @@ impl Service {
                 passkey: passkey_config(config.web.cert_origin.as_ref(), &config.public_origin),
                 signing_keys: signing_keys_config(&config.web, &config.public_origin),
                 moderation: config.moderation.clone(),
+                orgs: config.orgs.clone(),
+                lifecycle: config.lifecycle.clone(),
             }),
             sealer: Arc::new(sigillr_account::second_factor::MeteredSealer::new(
                 sealer,
@@ -902,4 +929,38 @@ fn passkey_config(
         rp_id: url.host_str().unwrap_or_default().to_owned(),
         origin: url.origin().ascii_serialization(),
     }
+}
+
+/// Commits `.sigillr/lifecycle.yaml` if the registry has none (FTR-022): `legacy_binding_until`
+/// is `now` plus the binding life. A failure refuses the start: statuses cannot be computed
+/// without it.
+async fn write_lifecycle_policy(
+    config: &Config,
+    private: &PrivateStore,
+    registry: &Arc<Registry>,
+    now: time::OffsetDateTime,
+) -> Result<(), StartError> {
+    let cfg = &config.lifecycle;
+    let days = |d: time::Duration| u32::try_from(d.whole_days()).unwrap_or(u32::MAX);
+    let policy = sigillr_model::LifecyclePolicy {
+        legacy_binding_until: now + cfg.binding_life,
+        binding_life_days: days(cfg.binding_life),
+        confirm_window_days: days(cfg.confirm_window),
+        park_after_days: days(cfg.park_after),
+        written: now,
+    };
+    let reg = Arc::clone(registry);
+    let written = private
+        .with_advisory_lock("lifecycle-policy", || async move {
+            tokio::task::spawn_blocking(move || reg.write_lifecycle_policy(&policy, now))
+                .await
+                .unwrap_or_else(|e| rethrow(e))
+        })
+        .await
+        .map_err(StartError::Private)?
+        .map_err(StartError::Registry)?;
+    if let Some(c) = written {
+        tracing::info!(commit = %c.commit, "lifecycle policy written");
+    }
+    Ok(())
 }

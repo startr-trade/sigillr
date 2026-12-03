@@ -1,0 +1,39 @@
+{% extends "layout.html" %}
+{% block title %}Getting help{% endblock %}
+{% block nav %}{% let current = "help" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<section class="ui-card sm:p-8">
+<h1 class="ui-h1">Getting help</h1>
+<p class="ui-lede">Start with the common problems below. If yours is not there, ask in the open, or report it privately when it is a security problem.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="problems">
+<h2 class="ui-h2" id="problems">Common problems</h2>
+<h3 class="ui-h3 mt-4">The browser shows no certificate prompt</h3>
+<p>Import your certificate into the browser or the system store, then restart the browser and open the site again. The browser's chooser lists only certificates it holds. See <a class="ui-link" href="{{ nav.guide }}/registering.html">registering and logging in</a>.</p>
+<h3 class="ui-h3 mt-4">A key or certificate is lost</h3>
+<p>Recover the identity with your recovery codes or your second factor. See <a class="ui-link" href="{{ nav.guide }}/recovery.html">recovering an identity</a>.</p>
+<h3 class="ui-h3 mt-4">The identity is parked</h3>
+<p>An identity with no valid key for a year is parked. Sign in with a key whose certificate is still valid and restore it, or recover it. See <a class="ui-link" href="{{ nav.guide }}/recovery.html#a-parked-identity">a parked identity</a> and <a class="ui-link" href="{{ nav.guide }}/profile.html">your profile</a>.</p>
+<h3 class="ui-h3 mt-4">A sign-up is refused</h3>
+<p>The refusal page names the rule. A User ID or pseudonym that looks like an email address is never accepted. See <a class="ui-link" href="{{ nav.guide }}/choosing-a-user-id.html">choosing a User ID</a>.</p>
+<h3 class="ui-h3 mt-4">A disable is pending</h3>
+<p>You can cancel while the cancellation window is open. After it, the disable cannot be undone. See <a class="ui-link" href="{{ nav.guide }}/disable.html">disabling your identity</a>.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="ask">
+<h2 class="ui-h2" id="ask">Ask a question</h2>
+<p>Ask in the Q&amp;A category of the project's <a class="ui-link" href="https://github.com/startr-trade/sigillr/discussions">GitHub Discussions</a>.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="bug">
+<h2 class="ui-h2" id="bug">Report a bug</h2>
+<p>Open a <a class="ui-link" href="https://github.com/startr-trade/sigillr/issues/new/choose">GitHub issue</a> with the form for a sign-in problem or for a bug. Say your system, your browser and what you saw.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="security">
+<h2 class="ui-h2" id="security">Report a security problem privately</h2>
+<p>Use the repository's <a class="ui-link" href="https://github.com/startr-trade/sigillr/security/advisories/new">private vulnerability report</a>. Never describe a security problem in a public post.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="abuse">
+<h2 class="ui-h2" id="abuse">Report abuse</h2>
+<p>To report an impersonation, use the <a class="ui-link" href="{{ nav.cert }}/report">report form</a>.</p>
+</section>
+<div class="ui-alert-warn mt-6" role="region" aria-label="Never post secrets">{{ crate::ui::ICON_WARN|safe }}<p>Never post a private key, the private part of a certificate, a recovery code or a two-factor secret, in an issue, a discussion or a report. Nobody from the project asks for them.</p></div>
+{% endblock %}

@@ -267,6 +267,8 @@ fn conformance_vectors_are_well_formed_and_cover_every_rule() {
                         "revoked",
                         "suspended",
                         "unknown",
+                        "lapsed",
+                        "provisional",
                         "other"
                     ]
                     .contains(&st.as_str()),

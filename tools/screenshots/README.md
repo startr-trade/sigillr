@@ -77,7 +77,23 @@ templates and styles (`pages_sha256`); it holds no timestamp.
 | `no-certificate-1280.png` | no certificate presented | `/me` | none |
 | `sign-up-refused-1280.png`, `add-key-ticket-1280.png` | forms (`SHOTS_FORMS=on`) | `/signup`, `/me` | newcomer, registered |
 
-Only the quickstart's test identity appears. The tool refuses a page whose text holds an email address,
+The screens of the release's newer pages come from demonstration identities that `seed.sh` makes in the run's own registry, each with its own certificate (a persona): an organisation (`shots-org`), an admin (`shots-admin`) and a member (`shots-member`) of it, an identity with an invitation waiting (`shots-guest`), one that disables itself (`shots-leaver`) and one that the park job has parked (`shots-parked`; the service restarts once with short binding and parking times from `park.override.yaml` while it is made, then with its usual settings). All images are 1280 wide, in both themes.
+
+| File | Page | Route | Persona |
+|---|---|---|---|
+| `invite-codes-1280.png` | codes for registering an organisation | `/me/org-codes` | registered |
+| `organisation-1280.png` | an organisation's public page | `/o/shots-org` | none |
+| `organisation-admin-1280.png` | invite form, pending invitations, members, roles | `/o/shots-org/admin` | org |
+| `invitations-1280.png` | an invitation with Accept and Decline | `/me/invites` | pending |
+| `directory-1280.png` | the directory | `/directory` | none |
+| `profile-1280.png`, `profile-retire-1280.png` | pseudonym and tags; retiring | `/me/profile`, `/me/profile/retire` | admin |
+| `disable-1280.png`, `disable-pending-1280.png` | disabling; the account page with the pending-disable banner | `/me/disable`, `/me` | leaver |
+| `disable-cancel-1280.png` | cancelling a disable with a code | `/disable/cancel` | none |
+| `key-revoke-1280.png` | confirming a key's revocation (not submitted) | `/me/keys/<fingerprint>/revoke` | member |
+| `nostr-name-1280.png` | a NIP-05 name turned on | `/me/nostr` | member |
+| `unpark-1280.png` | restoring a parked identity | `/me/unpark` | parkee |
+
+Only the quickstart's test identity and these demonstration identities appear. The tool refuses a page whose text holds an email address,
 a page whose title is not the one the screen expects, an image of the wrong width and one over 200 KB; if
 any screen fails nothing is written. The set-up pages that show a fresh secret are not captured.
 

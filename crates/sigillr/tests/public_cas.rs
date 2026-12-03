@@ -8,7 +8,7 @@ mod support;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::json;
-use sigillr_account::{CheckedCert, SignUp, record_revocation_inputs, register};
+use sigillr_account::{CheckedCert, SignUp, record_revocation_inputs, register_published};
 use sigillr_model::{Fingerprint, MemoryAuditSink, UserId};
 use sigillr_pki::TrustAnchors;
 use sigillr_store::layout;
@@ -116,7 +116,9 @@ async fn bind_public(s: &TestServer, name: &str, user_id: &str) -> (UserId, Fing
             &sigillr_account::notice::CURRENT,
         )),
     };
-    let done = register(deps, checked, form).await.expect("registered");
+    let done = register_published(deps, checked, form)
+        .await
+        .expect("registered");
     record_revocation_inputs(deps, &done.user_id, &cert, &issuer)
         .await
         .expect("inputs stored");

@@ -103,6 +103,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | OIDC signing key pre-publication | `SIGILLR_OIDC_KEY_PREPUBLISH` | `7d` | read |
 | OIDC signing key overlap | `SIGILLR_OIDC_KEY_OVERLAP` | `14d` | read |
 | OIDC RSA key size | `SIGILLR_OIDC_RSA_BITS` | `2048` | read |
+| Sigstore trust roots | `SIGILLR_SIGSTORE_ROOTS` | unset | read |
+| largest Sigstore certificate (bytes) | `SIGILLR_SIGSTORE_MAX_CERT_BYTES` | `16384` | read |
+| longest Sigstore chain | `SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH` | `4` | read |
 | TOTP key service address | `SIGILLR_TRANSIT_ADDR` | unset | read |
 | TOTP key service mount | `SIGILLR_TRANSIT_MOUNT` | `transit` | read |
 | TOTP key name | `SIGILLR_TRANSIT_TOTP_KEY` | `sigillr-totp` | read |
@@ -122,6 +125,9 @@ or file). Secrets are printed as `(set)`, never their value.
 | second-factor renewals per hour | `SIGILLR_2FA_RENEW_PER_HOUR` | `3` | read |
 | recovery finaliser interval | `SIGILLR_RECOVERY_FINALISER_INTERVAL` | `60s` | read |
 | recovery failures a day before lockout | `SIGILLR_RECOVERY_MAX_FAILURES_PER_DAY` | `20` | read |
+| disable finaliser interval | `SIGILLR_DISABLE_FINALISER_INTERVAL` | `60s` | read |
+| wait for logout notices before a disable's purge | `SIGILLR_DISABLE_LOGOUT_WAIT` | `60s` | read |
+| wait after a cancelled disable before another | `SIGILLR_DISABLE_COOLDOWN` | `24h` | read |
 | audit object store endpoint | `SIGILLR_AUDIT_S3_ENDPOINT` | unset | read |
 | audit bucket | `SIGILLR_AUDIT_S3_BUCKET` | unset | read |
 | audit object store region | `SIGILLR_AUDIT_S3_REGION` | `us-east-1` | read |
@@ -147,6 +153,22 @@ or file). Secrets are printed as `(set)`, never their value.
 | decided reports kept (days) | `SIGILLR_REPORT_RETENTION_DAYS` | `90` | read |
 | decided appeals kept (days) | `SIGILLR_APPEAL_RETENTION_DAYS` | `30` | read |
 | unused name allowances kept (days) | `SIGILLR_ALLOWANCE_DAYS` | `30` | read |
+| organisation invitation lifetime (days) | `SIGILLR_ORG_INVITE_TTL_DAYS` | `14` | read |
+| members per organisation | `SIGILLR_ORG_MAX_MEMBERS` | `1000` | read |
+| organisation invitations per organisation a day | `SIGILLR_ORG_INVITES_PER_ORG_PER_DAY` | `50` | read |
+| organisation code lifetime (days) | `SIGILLR_ORG_CODE_TTL_DAYS` | `14` | read |
+| organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
+| directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
+| longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
+| key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
+| confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
+| time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |
+| park job interval | `SIGILLR_PARK_EVERY` | `1h` | read |
+| identities parked per run | `SIGILLR_PARK_BATCH` | `100` | read |
+| wait before a login publishes a registration | `SIGILLR_PROVISIONAL_CONFIRM_AFTER` | `24h` | read |
+| provisional registration lifetime | `SIGILLR_PROVISIONAL_LIFETIME` | `7d` | read |
+| provisional registrations held at once | `SIGILLR_PROVISIONAL_MAX` | `50000` | read |
+| reserved names before provisional identities stop | `SIGILLR_RESERVED_NAMES_MAX` | `1000000` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.
@@ -194,6 +216,19 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   five minutes, and that took under a second, is logged at DEBUG (logout delivery, the operation
   outbox, the recovery finaliser); `SIGILLR_LOG=info,sigillr_account::jobs=debug` brings those lines
   back.
+
+## Command-line variables
+
+The `sigillr` commands that run beside the service read their own variables, set by a flag first:
+
+- `SIGILLR_CLIENT_INSTANCE` is the instance origin the verifying commands query; required unless
+  `--instance` or git config `sigillr.instance` gives it.
+- `SIGILLR_CLIENT_ONLINE` is the online service's base URL, else git config `sigillr.online`;
+  unset, the instance is used.
+- `SIGILLR_CLIENT_MIRROR` is a mirror to read every answer from, else git config `sigillr.mirror`;
+  unset, none.
+- `SIGILLR_HEALTHCHECK_ADDR` is the address `sigillr healthcheck` probes; unset, it is 127.0.0.1
+  on the port of `SIGILLR_LISTEN`.
 
 ## Notes
 
@@ -278,6 +313,12 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
 - The signing keys rotate as ADR-0003 decides: each signs for `SIGILLR_OIDC_KEY_LIFETIME`, is
   published `SIGILLR_OIDC_KEY_PREPUBLISH` before it signs, and stays published
   `SIGILLR_OIDC_KEY_OVERLAP` after. `SIGILLR_OIDC_RSA_BITS` is at least 2048 (RFC 7518).
+- `SIGILLR_SIGSTORE_ROOTS` is a PEM bundle of the Fulcio root and intermediates whose signing
+  certificates `POST /v1/sigstore/resolve` accepts (see the Sigstore page); unset, that route
+  answers `501`. A file that cannot be read, or holds no self-signed root, stops the start. The
+  start-up log names each root and its SHA-256. A certificate longer than
+  `SIGILLR_SIGSTORE_MAX_CERT_BYTES`, or a chain above it of more than
+  `SIGILLR_SIGSTORE_MAX_CHAIN_DEPTH` certificates, is refused.
 - On SIGTERM the service stops accepting connections and gives requests in flight
   `SIGILLR_SHUTDOWN_GRACE` to finish, under Kubernetes' default 30 s termination grace.
 - The index database can be deleted at any time: it is rebuilt from the registry repository.
@@ -366,15 +407,29 @@ Every label value is from a closed list; no metric carries a user id, key or cer
 - `sigillr.kms.errors` (`sigillr_kms_errors_total`, `{error}`): label `operation` (`seal`, `open`).
 - `sigillr.recoveries` (`sigillr_recoveries_total`, `{recovery}`): label `result` (`requested`,
   `effective`, `cancelled`, `lapsed`).
+- `sigillr.disable.events` (`sigillr_disable_events_total`, `{event}`): label `event` (`requested`,
+  `cancelled`, `completed`), each step of an identity's disable (FEAT-036).
+- `sigillr.disable.pending` (`sigillr_disable_pending`, gauge, `{identity}`): identities in their
+  disable window, set at each finaliser run.
+- `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`, gauge, `s`): how long the oldest
+  disable past its deadline has waited, 0 when none; set at each finaliser run.
+- `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`, `{failure}`): purges of
+  a disabled identity's private data that failed and will be retried.
 - `sigillr.key.bind` (`sigillr_key_bind_total`, `{bind}`): labels `kind` (`ssh`) and `outcome`
   (`bound`, `bad_signature`, `expired`, `reused`, `already_bound`, `refused_key`), each signing-key
   bind by challenge (FEAT-041).
 - `sigillr.key.challenge` (`sigillr_key_challenge_total`, `{challenge}`): label `kind` (`ssh`), each
   signing-key challenge issued (FEAT-041).
+- `sigillr.sigstore.resolve` (`sigillr_sigstore_resolve_total`, `{resolution}`): label `outcome`
+  (`ok`, `malformed`, `too_large`, `not_code_signing`, `untrusted_chain`, `wrong_issuer`,
+  `no_identity_in_san`, `not_found`, `not_configured`, `unavailable`), each Sigstore certificate
+  resolution (FEAT-043).
 - `sigillr.did.requests` (`sigillr_did_requests_total`, `{request}`): label `outcome` (`ok`,
   `not_modified`, `invalid`, `not_found`, `deactivated`, `unavailable`), each did:web document
   request (FEAT-042).
 - `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`, `{key}`): label `kind` (`x509`, `ssh`,
   `other`), each key left out of a did:web document because its stored text did not parse (FEAT-042).
+- `sigillr.nip05.requests` (`sigillr_nip05_requests_total`, `{request}`): label `result` (`hit`,
+  `empty`, `unavailable`), each NIP-05 name request (FEAT-044).
 - `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram, `s`):
   label `result` (`committed`, `failed`), the time each registry commit holds the writer (DEF-027).

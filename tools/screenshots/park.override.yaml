@@ -1,0 +1,9 @@
+# Used only by the screenshot run's seed step: short times for the one identity that has to be
+# parked. The service is restarted with its usual settings afterwards.
+services:
+  sigillr:
+    environment:
+      SIGILLR_BINDING_LIFE: 15s
+      SIGILLR_BINDING_CONFIRM_WINDOW: 5s
+      SIGILLR_PARK_AFTER: 1s
+      SIGILLR_PARK_EVERY: 2s

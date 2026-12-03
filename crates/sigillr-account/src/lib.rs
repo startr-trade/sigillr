@@ -15,14 +15,23 @@ use sigillr_private::PrivateStore;
 use sigillr_store::{Committed, Edit, Reader, Registry, StoreError};
 use time::Duration;
 
+pub mod binding;
 pub mod ca_revocation;
+pub mod disable;
 pub mod factor_policy;
+pub mod guard;
 pub mod jobs;
+pub mod key_revocation;
 pub mod key_ticket;
 pub mod login;
 pub mod moderation;
+pub mod nip05;
 pub mod notice;
+pub mod orgs;
+pub mod park;
 pub mod passkey;
+pub mod profile;
+pub mod provisional;
 pub mod publish;
 pub mod recovery;
 pub mod register;
@@ -53,7 +62,10 @@ pub use recovery::{
     Factor, FactorKind, PendingRecovery, RecoveryConfig, RecoveryError, RecoveryId,
     RecoveryRequest, finaliser_job, recovery_allowed,
 };
-pub use register::{RegisteredIdentity, SignUp, SignUpError, new_key, register};
+pub use register::{
+    RegisteredIdentity, SignUp, SignUpError, SignUpProfile, new_key, register, register_published,
+    register_published_with, register_with,
+};
 pub use renew::{RenewError, RenewRequest, Renewed, renew};
 pub use renewal::{NewFactors, RenewalConfig, RenewalError};
 pub use second_factor::SecondFactorConfig;
@@ -79,6 +91,12 @@ pub struct AccountConfig {
     pub signing_keys: signing_keys::SigningKeysConfig,
     /// How long reports, appeals and allowances are kept (FEAT-048).
     pub moderation: moderation::ModerationConfig,
+    /// Organisation invitations and invite codes (FEAT-046).
+    pub orgs: orgs::OrgConfig,
+    /// The disable settings (FEAT-036).
+    pub disable: disable::DisableConfig,
+    /// Binding life, parking and provisional registrations (FTR-022).
+    pub lifecycle: binding::LifecycleConfig,
 }
 
 impl Default for AccountConfig {
@@ -91,6 +109,9 @@ impl Default for AccountConfig {
             passkey: PasskeyConfig::default(),
             signing_keys: signing_keys::SigningKeysConfig::default(),
             moderation: moderation::ModerationConfig::default(),
+            orgs: orgs::OrgConfig::default(),
+            disable: disable::DisableConfig::default(),
+            lifecycle: binding::LifecycleConfig::default(),
         }
     }
 }
@@ -130,6 +151,12 @@ impl std::fmt::Debug for AccountDeps {
 }
 
 impl AccountDeps {
+    /// The lifecycle settings (FTR-022): the account page and the dashboard read the periods
+    /// here.
+    pub fn lifecycle(&self) -> &binding::LifecycleConfig {
+        &self.cfg.lifecycle
+    }
+
     /// One registry commit for `user`, built by `f`, then the index brought up to it, so a page
     /// read after this returns sees the commit. An index failure is logged and left to
     /// `Index::follow`; the commit stands.

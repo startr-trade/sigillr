@@ -57,6 +57,11 @@ every lookup with `ServerKeyNotPinned`; there is no fallback. An empty list is r
 A private instance behind a private CA works: add its root with `add_root_certificates_pem`,
 on top of the operating system's trust store.
 
+<figure class="diagram">
+{{#include diagrams/verifier-routes.svg}}
+<figcaption>What a verifier asks for on each route.</figcaption>
+</figure>
+
 ## Online, or a mirror
 
 By default the client asks the instance origin itself. `online(url)` sends the lookups to
@@ -80,6 +85,9 @@ An answer is served from the cache for its lifetime: the smaller of the server's
 not raise it past the server's value, so a revocation reaches every verifier within the
 server's bound. The cache holds up to 8 MiB by default (`max_cache_bytes`) and lives in memory
 only.
+
+`status_at` recomputes a cached key's status for the time of use: `Lapsed` from `binding_until`
+on. `Lapsed`, `Provisional`, `Parked` and any status the client does not know are never valid.
 
 When the registry cannot answer and the cached answer is past its lifetime, the lookup fails
 with `Stale`. A stale answer is never returned. `clear_cache` drops every cached answer.

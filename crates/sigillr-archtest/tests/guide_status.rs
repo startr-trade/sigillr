@@ -36,8 +36,12 @@ const HOST_PAGES: &[&str] = &[
     // DOC-006's page names the instance in its copyable README paragraph and its sync commands.
     "use-sigillr-in-your-project.md",
     "README.md",
+    // FEAT-043's page shows the public instance's Fulcio entry and cosign commands.
+    "sigstore.md",
     // FEAT-042: the did:web example resolves the public instance's DID.
     "interoperability.md",
+    // FTR-005: the git commit check sets the public instance with git config.
+    "verifying-git-commits.md",
 ];
 
 /// The roadmap line, the one Status line that may speak of plans.
@@ -65,6 +69,14 @@ fn show(v: Version) -> String {
 
 /// The highest `v<major>.<minor>.<patch>.md` under `docs/guide/releases/`.
 fn released_version() -> Version {
+    notes_versions()
+        .into_iter()
+        .max()
+        .expect("a release notes page v<major>.<minor>.<patch>.md")
+}
+
+/// Every version with a notes page `docs/guide/releases/v<version>.md`.
+fn notes_versions() -> std::collections::BTreeSet<Version> {
     let dir = repo_root().join("docs/guide/releases");
     std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()))
@@ -73,8 +85,7 @@ fn released_version() -> Version {
             let name = e.file_name().to_string_lossy().into_owned();
             parse_version(name.strip_prefix('v')?.strip_suffix(".md")?)
         })
-        .max()
-        .expect("a release notes page v<major>.<minor>.<patch>.md")
+        .collect()
 }
 
 /// The text of the `## <heading>` section, up to the next `## `, if there is one.
@@ -190,27 +201,45 @@ fn strings(v: &serde_json::Value, key: &str) -> Vec<String> {
 // The unreleased-term guard (R-8)
 // ---------------------------------------------------------------------------------------------
 
-/// `fixtures/unreleased-features.json`: whole words (the landing guard's list), phrases (searched
-/// case-insensitively on every page), the pages that list plans, and the marker that lets a line
-/// say a thing is not planned.
+/// `fixtures/unreleased-features.json`: whole words (the landing guard's list) and phrases
+/// (searched case-insensitively on every page), each tied to the parked item that holds it, the
+/// pages that list plans, and the marker that lets a line say a thing is not planned.
 struct Unreleased {
-    phrases: Vec<String>,
+    /// (term, item)
+    words: Vec<(String, String)>,
+    /// (phrase in lower case, item)
+    phrases: Vec<(String, String)>,
     plan_pages: Vec<String>,
     marker: String,
 }
 
+/// The `(key, item)` pairs of a list of `{ "<key>": "...", "item": "CODE" }` objects.
+fn tied_entries(v: &serde_json::Value, list: &str, key: &str) -> Vec<(String, String)> {
+    v[list]
+        .as_array()
+        .unwrap_or_else(|| panic!("`{list}` is a list"))
+        .iter()
+        .map(|e| {
+            let get = |k: &str| {
+                e[k].as_str()
+                    .unwrap_or_else(|| panic!("an entry of `{list}` has a string `{k}`"))
+                    .to_owned()
+            };
+            (get(key).to_lowercase(), get("item"))
+        })
+        .collect()
+}
+
 fn unreleased() -> Unreleased {
     let v = json("crates/sigillr-archtest/tests/fixtures/unreleased-features.json");
-    let words = strings(&v, "words");
+    let words = tied_entries(&v, "words", "term");
     assert!(
-        !words.iter().any(|w| w == "ssh"),
+        !words.iter().any(|(w, _)| w == "ssh"),
         "`ssh` left the word list: SSH keys ship (FEAT-041)"
     );
     Unreleased {
-        phrases: strings(&v, "phrases")
-            .iter()
-            .map(|p| p.to_lowercase())
-            .collect(),
+        words,
+        phrases: tied_entries(&v, "phrases", "phrase"),
         plan_pages: strings(&v, "plan_pages"),
         marker: v["not_planned_marker"]
             .as_str()
@@ -228,7 +257,7 @@ fn unreleased_hits(text: &str, list: &Unreleased) -> Vec<String> {
         if lower.contains(&list.marker) {
             continue;
         }
-        for p in &list.phrases {
+        for (p, _) in &list.phrases {
             if lower.contains(p.as_str()) {
                 out.push(format!("{}: `{p}` in {}", n + 1, line.trim()));
             }
@@ -243,12 +272,12 @@ fn unreleased_hits(text: &str, list: &Unreleased) -> Vec<String> {
 fn guide_names_no_unreleased_term_outside_its_pages() {
     let list = unreleased();
 
-    // The fault, once: a guide page naming `nip-05` outside the plan pages (did:web shipped with
-    // FEAT-042, so it is no longer the example).
-    let fault = "# Looking up keys\n\nEach identity has a NIP-05 name.\n";
+    // The fault, once: a guide page naming `gpg key` outside the plan pages (did:web shipped with
+    // FEAT-042 and NIP-05 names with FEAT-044, so neither is the example).
+    let fault = "# Looking up keys\n\nEach identity has a GPG key.\n";
     assert!(
         !unreleased_hits(fault, &list).is_empty(),
-        "the guard misses `nip-05` on a page"
+        "the guard misses `gpg key` on a page"
     );
     let allowed = "| GPG keys | not planned until an OpenPGP library passes (FTR-018) |\n";
     assert!(unreleased_hits(allowed, &list).is_empty());
@@ -265,6 +294,213 @@ fn guide_names_no_unreleased_term_outside_its_pages() {
     assert!(
         bad.is_empty(),
         "pages name unreleased features:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// Whether `code` looks like an item code: three capitals, a dash and three digits.
+fn is_item_code(code: &str) -> bool {
+    code.split_once('-').is_some_and(|(p, n)| {
+        p.len() == 3
+            && p.chars().all(|c| c.is_ascii_uppercase())
+            && n.len() == 3
+            && n.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
+/// What is wrong with the unreleased list: each term or phrase names an item with a well-formed
+/// code; where the board is present (`release_of` answers), that item is not released, meaning
+/// it has no release, or its release has no notes page.
+fn parked_problems(
+    list: &Unreleased,
+    notes: &std::collections::BTreeSet<Version>,
+    release_of: Option<&BTreeMap<String, Option<String>>>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let entries = list.words.iter().chain(list.phrases.iter());
+    for (term, item) in entries {
+        if !is_item_code(item) {
+            out.push(format!(
+                "`{term}` names `{item}`, which is not an item code"
+            ));
+            continue;
+        }
+        let Some(board) = release_of else { continue };
+        match board.get(item) {
+            None => out.push(format!("`{term}`: the board has no item {item}")),
+            Some(Some(release)) => {
+                let shipped = release
+                    .strip_prefix('v')
+                    .and_then(parse_version)
+                    .is_some_and(|v| notes.contains(&v));
+                if shipped {
+                    out.push(format!(
+                        "`{term}`: {item} is released in {release}, so the term is no longer unreleased"
+                    ));
+                }
+            }
+            Some(None) => {}
+        }
+    }
+    out
+}
+
+/// DOC-008 R-8: each unreleased term is tied to an item that is not released. With the board
+/// beside the repository the item's release is read from it; without it the item code is only
+/// checked for its shape.
+#[test]
+fn unreleased_terms_name_only_parked_items() {
+    let tied = |item: &str| Unreleased {
+        words: vec![("gpg".to_owned(), item.to_owned())],
+        phrases: Vec::new(),
+        plan_pages: Vec::new(),
+        marker: String::new(),
+    };
+    // The faults, once each: a term whose item is released, and one with no item code.
+    let notes: std::collections::BTreeSet<Version> = [(0, 1, 0)].into();
+    let board: BTreeMap<String, Option<String>> =
+        [("FEAT-001".to_owned(), Some("v0.1.0".to_owned()))].into();
+    assert!(
+        !parked_problems(&tied("FEAT-001"), &notes, Some(&board)).is_empty(),
+        "a term whose item is released passes"
+    );
+    assert!(
+        !parked_problems(&tied("gpg"), &notes, None).is_empty(),
+        "a term with no item code passes"
+    );
+
+    let list = unreleased();
+    assert!(
+        !list.words.is_empty() || !list.phrases.is_empty(),
+        "the list names terms"
+    );
+    let board = board_releases();
+    let found = parked_problems(&list, &notes_versions(), board.as_ref());
+    assert!(found.is_empty(), "{found:#?}");
+    if board.is_none() {
+        println!("board not available, the board half skipped");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// No time-relative word (R-8)
+// ---------------------------------------------------------------------------------------------
+
+const TIME_WORDS_FIXTURE: &str = "crates/sigillr-archtest/tests/fixtures/time-words-allowed.json";
+
+/// A line as lower-case words joined by one space and padded with spaces, so a phrase matches
+/// whole words only and `not_yet_valid` reads as `not yet valid`.
+fn spaced_words(line: &str) -> String {
+    let words: Vec<String> = line
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    format!(" {} ", words.join(" "))
+}
+
+/// `fixtures/time-words-allowed.json`: the words and phrases refused, and the lines that may
+/// hold one: `(page, contains)`, each with a reason.
+struct TimeWords {
+    words: Vec<String>,
+    allowed: Vec<(String, String)>,
+}
+
+fn time_words() -> TimeWords {
+    let v = json(TIME_WORDS_FIXTURE);
+    let allowed = v["allowed"]
+        .as_array()
+        .expect("`allowed` is a list")
+        .iter()
+        .map(|e| {
+            let get = |k: &str| e[k].as_str().filter(|s| !s.is_empty());
+            let page = get("page").expect("an allowed line names its page");
+            let contains = get("contains").expect("an allowed line says what it contains");
+            assert!(
+                get("reason").is_some(),
+                "the allowed line `{contains}` of {page} has a reason"
+            );
+            (page.to_owned(), contains.to_lowercase())
+        })
+        .collect();
+    TimeWords {
+        words: strings(&v, "words"),
+        allowed,
+    }
+}
+
+/// The lines of a page (outside fenced code) holding a time-relative word and not allowed, as
+/// `line: word in text`.
+fn time_word_hits(page: &str, text: &str, list: &TimeWords) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for (n, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if list
+            .allowed
+            .iter()
+            .any(|(p, c)| p == page && lower.contains(c.as_str()))
+        {
+            continue;
+        }
+        let spaced = spaced_words(line);
+        for w in &list.words {
+            if spaced.contains(&format!(" {} ", spaced_words(w).trim())) {
+                out.push(format!("{}: `{w}` in {}", n + 1, line.trim()));
+            }
+        }
+    }
+    out
+}
+
+/// DOC-008 R-8: no time-relative word on the README or any guide page (the release notes
+/// excepted) but on the lines the fixture lists with their reason; the snippet's two sentences
+/// are checked against the same words.
+#[test]
+fn guide_has_no_time_relative_words() {
+    let list = time_words();
+    assert!(!list.words.is_empty(), "the fixture lists the words");
+
+    // The faults, once each: a page saying `this release`, `not_yet_valid` read as words, and
+    // a line the fixture allows.
+    let fault = "# Quickstart\n\nA folder from before this release needs a rerun.\n";
+    assert!(
+        !time_word_hits("quickstart.md", fault, &list).is_empty(),
+        "a page saying `this release` passes"
+    );
+    let fault = "A later version will come with more keys.\n";
+    assert!(!time_word_hits("keys.md", fault, &list).is_empty());
+    let code_only = "```text\nthis release\n```\n";
+    assert!(time_word_hits("keys.md", code_only, &list).is_empty());
+    let allowed = "Everything else is planned: see [the roadmap](docs/guide/roadmap.md).\n";
+    assert!(time_word_hits("README.md", allowed, &list).is_empty());
+    assert!(
+        !time_word_hits("keys.md", allowed, &list).is_empty(),
+        "an allowed line passes on another page"
+    );
+
+    let mut bad = Vec::new();
+    for (name, text) in shipped_pages() {
+        for hit in time_word_hits(&name, &text, &list) {
+            bad.push(format!("{name}:{hit}"));
+        }
+    }
+    for sentence in [PENDING, LIVE] {
+        for hit in time_word_hits(SNIPPET, sentence, &list) {
+            bad.push(format!("{SNIPPET}:{hit}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "time-relative words outside the allowed lines:\n{}",
         bad.join("\n")
     );
 }
@@ -556,18 +792,127 @@ fn release_items_are_the_visible_items_of_the_release() {
         "the changelog's section of {version} lacks {missing:?}"
     );
 
+    // `not_visible`: the board items of the release that the list leaves out, each with a reason.
+    let hidden: BTreeMap<String, String> = list["not_visible"]
+        .as_object()
+        .expect("`not_visible` is an object")
+        .iter()
+        .map(|(c, r)| {
+            let reason = r.as_str().filter(|r| !r.is_empty());
+            (
+                c.clone(),
+                reason
+                    .unwrap_or_else(|| panic!("{c} in `not_visible` has a reason"))
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let both: Vec<&String> = items.iter().filter(|c| hidden.contains_key(*c)).collect();
+    assert!(both.is_empty(), "visible and not visible: {both:?}");
+
     match board_releases() {
         Some(board) => {
             let want = format!("v{version}");
+            let of_release =
+                |c: &String| board.get(c).and_then(Option::as_deref) == Some(want.as_str());
             let other: Vec<String> = items
                 .iter()
-                .filter(|c| board.get(*c).and_then(Option::as_deref) != Some(want.as_str()))
+                .chain(hidden.keys())
+                .filter(|c| !of_release(c))
                 .map(|c| format!("{c}: {:?}", board.get(c)))
                 .collect();
             assert!(other.is_empty(), "items of another release: {other:?}");
+            let unlisted: Vec<&String> = board
+                .keys()
+                .filter(|c| of_release(c) && !items.contains(c) && !hidden.contains_key(*c))
+                .collect();
+            assert!(
+                unlisted.is_empty(),
+                "board items of {want} in neither `items` nor `not_visible`: {unlisted:?}"
+            );
         }
         None => println!("board not available, the board half skipped"),
     }
+}
+
+/// What is wrong with the release-pages fixture against the list of items: one entry per item,
+/// no entry for another, a known reader, a page that is in `SUMMARY.md`, and a reason for each
+/// entry with no picture.
+fn release_page_problems(
+    fixture: &serde_json::Value,
+    items: &[String],
+    summary: &str,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(entries) = fixture.as_array() else {
+        return vec!["the fixture is not a list of entries".to_owned()];
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for e in entries {
+        let item = e["item"].as_str().unwrap_or_default();
+        if seen.contains(&item) {
+            out.push(format!("{item} has two entries"));
+        }
+        seen.push(item);
+        if !items.iter().any(|c| c == item) {
+            out.push(format!("{item} is not an item of the release"));
+        }
+        if !["person", "maintainer", "operator"].contains(&e["reader"].as_str().unwrap_or_default())
+        {
+            out.push(format!(
+                "{item}: `reader` is person, maintainer or operator"
+            ));
+        }
+        let page = e["page"].as_str().unwrap_or_default();
+        if page.is_empty() || !summary.contains(&format!("]({page})")) {
+            out.push(format!("{item}: page `{page}` is not in SUMMARY.md"));
+        }
+        let picture = e["picture"].as_str().filter(|p| !p.is_empty());
+        let reason = e["reason"].as_str().filter(|r| !r.is_empty());
+        if picture.is_none() && reason.is_none() {
+            out.push(format!("{item}: no picture and no reason for none"));
+        }
+        if let Some(s) = e["screen"].as_str()
+            && !s.ends_with(".png")
+        {
+            out.push(format!("{item}: screen `{s}` is not a PNG file name"));
+        }
+    }
+    for c in items {
+        if !seen.contains(&c.as_str()) {
+            out.push(format!("{c} has no entry"));
+        }
+    }
+    out
+}
+
+/// DOC-008 R-9: `release-pages.json` holds one entry, with a page, for each item of the list the
+/// changelog check reads.
+#[test]
+fn release_pages_name_every_visible_item() {
+    let summary = "- [Keys](keys.md)\n";
+    let entry = |item: &str| {
+        serde_json::json!({"item": item, "reader": "person", "page": "keys.md",
+            "picture": null, "reason": "none", "screen": null})
+    };
+    // The fault, once: a list code with no entry, and an entry for an item not in the list.
+    let fixture = serde_json::json!([entry("FEAT-001"), entry("FEAT-009")]);
+    let items = vec!["FEAT-001".to_owned(), "FEAT-002".to_owned()];
+    let found = release_page_problems(&fixture, &items, summary);
+    assert!(
+        found.iter().any(|p| p.starts_with("FEAT-002 has no entry")),
+        "a list code with no entry passes: {found:?}"
+    );
+    assert!(
+        found.iter().any(|p| p.starts_with("FEAT-009 is not")),
+        "an entry for a stranger passes: {found:?}"
+    );
+
+    let list = json("crates/sigillr-archtest/tests/fixtures/release-items.json");
+    let items = strings(&list, "items");
+    let fixture = json("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let found = release_page_problems(&fixture, &items, &read("docs/guide/SUMMARY.md"));
+    assert!(found.is_empty(), "release-pages.json: {found:#?}");
 }
 
 // ---------------------------------------------------------------------------------------------

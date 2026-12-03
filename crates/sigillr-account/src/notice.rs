@@ -31,6 +31,10 @@ pub const CURRENT: Notice = Notice {
     line: include_str!("../notices/permanence/2.line.txt"),
 };
 
+/// The binding-life line shown beside the permanence notice (FTR-022): a frozen line, not a new
+/// notice version, so nobody acknowledges anything again. Edited wording is a new file.
+pub const BINDING_LINE: &str = include_str!("../notices/binding/1.line.txt");
+
 /// Lower-case hex SHA-256 of the notice's full text: what a form sends back to prove the
 /// page shown was this text.
 pub fn sha256_hex(n: &Notice) -> String {
@@ -143,6 +147,24 @@ mod tests {
         assert_eq!(hash(CURRENT.text), row.1);
         assert_eq!(hash(CURRENT.line), row.2);
         assert_eq!(sha256_hex(&CURRENT), row.1);
+    }
+
+    /// Each shipped binding line's SHA-256 (FTR-022).
+    const SHIPPED_BINDING_LINES: &[(u32, &str)] = &[(
+        1,
+        "6675aa823b7588be6d649fd24b29f148163c24d45bca124b7aa83f07f1df3f4a",
+    )];
+
+    /// FTR-022 R-11: a shipped binding line is never edited.
+    #[test]
+    fn binding_line_text_is_frozen() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/notices/binding");
+        for (v, line) in SHIPPED_BINDING_LINES {
+            let l = std::fs::read_to_string(format!("{dir}/{v}.line.txt")).unwrap();
+            assert_eq!(hash(&l), *line, "binding line {v} changed");
+        }
+        assert_eq!(hash(BINDING_LINE), SHIPPED_BINDING_LINES[0].1);
+        assert!(BINDING_LINE.starts_with("A key stays bound for about 13 months"));
     }
 
     #[test]

@@ -7,6 +7,17 @@
 <p class="ui-eyebrow">Your identity</p>
 <h1 class="ui-h1 font-mono break-all">{{ user_id }}</h1>
 <p class="ui-lede" data-purpose>This is your identity. Others use it to check that a key is yours. It holds no name or email address.</p>
+{% include "partials/disable_banner.html" %}
+{% if let Some(p) = provisional %}
+<div class="ui-alert-info mt-4" role="region" aria-label="Not published yet">{{ crate::ui::ICON_WARN|safe }}<div>
+<p>{{ p.publish }}</p>
+<p class="mt-1">{{ p.expiry }}</p>
+<form method="post" action="/me/provisional/cancel" class="mt-2"><input type="hidden" name="csrf" value="{{ p.csrf }}"><button type="submit" class="ui-btn-danger ui-btn-sm">Cancel this registration</button></form>
+</div></div>
+{% endif %}
+{% if let Some(w) = park_warning %}
+<p class="ui-alert-warn mt-4" role="alert">{{ crate::ui::ICON_WARN|safe }}<span>{{ w }}</span></p>
+{% endif %}
 <p class="mt-2"><a class="ui-link" href="{{ public_page }}">How others see you</a></p>
 {% if let Some(p) = pseudonym %}<dl class="mt-2"><div><dt class="inline font-semibold text-heading">Pseudonym</dt> <dd class="inline">{{ p }}</dd></div></dl>{% endif %}
 {% if let Some(r) = renewal %}
@@ -29,8 +40,10 @@
 <code class="font-mono break-all">{{ k.fingerprint }}</code>{% if k.this_one %} <span class="text-sm text-muted">(this certificate)</span>{% endif %}
 {% if k.status == "active" %}<span class="ui-badge-ok">{{ crate::ui::ICON_OK|safe }}{{ k.status }}</span>{% else if k.status == "revoked" %}<span class="ui-badge-danger">{{ crate::ui::ICON_DANGER|safe }}{{ k.status }}</span>{% else %}<span class="ui-badge-warn">{{ crate::ui::ICON_WARN|safe }}{{ k.status }}</span>{% endif %}
 </div>
-<p class="ui-hint mt-1">{{ k.kind }} · valid {{ k.not_before }} to {{ k.not_after }}</p>
+<p class="ui-hint mt-1">{{ k.kind }} · valid {{ k.not_before }} to {{ k.not_after }}{% if !k.binding_until.is_empty() %} · {{ k.binding_until }}{% endif %}</p>
+{% if let Some(line) = k.binding_line %}<p class="mt-1"><span class="{{ k.binding_badge }}">{% if k.binding_badge == "ui-badge-ok" %}{{ crate::ui::ICON_OK|safe }}{% else if k.binding_badge == "ui-badge-danger" %}{{ crate::ui::ICON_DANGER|safe }}{% else %}{{ crate::ui::ICON_WARN|safe }}{% endif %}{{ line }}</span>{% if line.starts_with("This key's certificate has expired") %} <a class="ui-link" href="/keys/renew">Renew</a> · <a class="ui-link" href="/me/keys/tickets">Add a key</a> · <a class="ui-link" href="/recover">Recover</a>{% endif %}</p>{% endif %}
 <details class="mt-1"><summary class="ui-link cursor-pointer text-sm">Show the full fingerprint</summary><code class="mt-1 block break-all select-all font-mono text-sm">{{ k.full }}</code><button type="button" data-copy="{{ k.full }}" hidden class="ui-btn-secondary ui-btn-sm mt-1">Copy</button></details>
+{% include "partials/key_actions.html" %}
 </li>
 {% endfor %}
 </ul>
@@ -39,6 +52,7 @@
 <button type="submit" class="ui-btn-secondary">Add a key</button>
 <span class="ui-hint">Opens a ticket that a new certificate claims.</span>
 </form>
+<p class="ui-hint mt-2">{{ binding_line }}</p>
 {% if !claims.is_empty() %}
 <h2 class="ui-h2 mt-8">Keys waiting for confirmation</h2>
 <ul class="ui-list mt-4">
@@ -59,7 +73,13 @@
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/2fa">Two-factor</a></h3><p class="mt-1 text-sm">A one-time code from an authenticator app, with recovery codes, to recover your identity if you lose your certificate.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/passkeys">Passkeys</a></h3><p class="mt-1 text-sm">A passkey can recover your identity instead of a code. It stays in this instance's private store, not in the public registry.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/signing-keys">Signing keys</a></h3><p class="mt-1 text-sm">SSH keys that sign your commits and files, so that verifiers can find your identity from a signature.</p></li>
+<li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/nostr">Nostr name</a></h3><p class="mt-1 text-sm">Your User ID as a NIP-05 name for Nostr clients, pointed at your Nostr public key. Off until you turn it on; the key is published.</p></li>
 <li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/authorisations">Authorised services</a></h3><p class="mt-1 text-sm">The services you let log you in with your identity. You can see and revoke them here; they stay in this instance's private store, not in the public registry.</p></li>
+<li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/invites">Organisation invitations</a></h3><p class="mt-1 text-sm">Invitations to join an organisation as a member, and the organisations you administer.</p></li>
+<li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/me/org-codes">Codes for registering an organisation</a></h3><p class="mt-1 text-sm">An organisation registers with a code from an existing identity. Issue one here.</p></li>
+{% if is_organisation %}<li class="ui-card"><h3 class="ui-h3"><a class="ui-link" href="/o/{{ user_id }}/admin">Members</a></h3><p class="mt-1 text-sm">Invite and remove this organisation's members, and name its admins.</p></li>{% endif %}
+{% include "partials/disable_entry.html" %}
+{% include "partials/profile_entry.html" %}
 </ul>
 {% endblock %}
 {% block scripts %}<script src="/assets/copy.js" defer></script>{% endblock %}

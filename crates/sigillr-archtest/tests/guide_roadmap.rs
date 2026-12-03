@@ -253,6 +253,16 @@ fn roadmap_next_release_has_a_list_per_reader() {
         "a heading saying next passes"
     );
 
+    // A release the milestones fixture marks planned (v0.3.0 holds the parked items) needs its own
+    // section (DOC-008 R-4).
+    let two_planned: BTreeSet<Version> = [(0, 2, 1), (0, 3, 0)].into();
+    assert!(
+        versions_problems(good, &notes, &two_planned)
+            .iter()
+            .any(|p| p.contains("no `### v0.3.0` section")),
+        "a roadmap without its v0.3.0 section passes"
+    );
+
     let found = versions_problems(&read(ROADMAP), &notes_versions(), &planned_versions());
     assert!(found.is_empty(), "{found:#?}");
 }

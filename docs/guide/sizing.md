@@ -34,7 +34,7 @@ Until the measurement run on the public instance's cluster, a row says "not yet 
 | F-08 | Registry commit during F-07 (p95) | not yet measured | ≤ 100 ms (gate) | - | - | - |
 | F-09 | Registry writer busy ratio, peak during F-07 | not yet measured | none: feeds the alert (record) | - | - | - |
 | F-10 | Index rebuild at start, per identity | not yet measured | 0.6 ms, 10 min at 10^6 (record) | - | - | - |
-| F-11 | Index benches: apply one commit (p95); rebuild extrapolated to 10^6 | not yet measured | apply ≤ 50 ms (gate); rebuild 10 min (record) | - | - | - |
+| F-11 | Index benches: apply one commit (p95); the rebuild at 10^6, measured from the bench registry | not yet measured | apply ≤ 50 ms (gate); rebuild 10 min (record) | - | - | - |
 | F-12 | Store benches: register (p95); chain and rehash extrapolated to 10^6 | not yet measured | register ≤ 250 ms (gate); chain 120 s, rehash 300 s (record) | - | - | - |
 | F-13 | Second-factor confirm: in sequence (p95); four at once | not yet measured | ≤ 1 s; four at once ≤ 2 s and ≤ 512 MiB working set (gate) | - | - | - |
 | F-14 | Recovery-code hash (p95) | not yet measured | ≤ 100 ms (gate) | - | - | - |
@@ -157,7 +157,7 @@ Then run the steps one at a time, with no other heavy job on the node:
 | `second-factor` | F-13 and F-15 (needs the development OpenBao) |
 | `handshakes` | F-16 |
 | `benches` | the bench Job at sizes 1000 and 10000: F-11, F-12, F-14, F-17 |
-| `benches-large` | the bench Job at 100000 for F-11 and F-12 only (about 1.5 h; run it alone) |
+| `benches-large` | the bench Job at 100000 for F-11 and F-12 only (about 1.5 h; run it alone), then the index rebuild at 1000000 from the claim `sigillr-measure-registry` when it holds a filled registry: F-11 |
 | `storage` | F-19 |
 | `waits` | F-20 from the metrics stack |
 | `ftr-025` | the pack bench Job at 10000 and 100000, then at 1000000 from the claim `sigillr-measure-registry` when it holds a filled registry: F-21, F-22 |

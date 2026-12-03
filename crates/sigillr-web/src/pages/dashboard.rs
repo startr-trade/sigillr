@@ -2,7 +2,8 @@
 //! reads about the signed-in identity to the tiles, attention first. It reads no activity
 //! record: no login history, no use times, no event log, no lookup count.
 
-use sigillr_model::{EffectiveKeyStatus, KeyRecord, KeyUsage};
+use sigillr_account::binding::{Due, IdentityLife, KeyLife, texts};
+use sigillr_model::{EffectiveKeyStatus, Fingerprint, KeyRecord, KeyUsage};
 use sigillr_pki::fingerprint::short;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -20,8 +21,20 @@ pub(crate) struct DashboardInputs<'a> {
     pub(crate) live_grants: Option<usize>,
     /// The login found no second factor.
     pub(crate) second_factor_missing: bool,
+    /// The binding life's answers (FTR-022); `None` when the instance has no binding life.
+    pub(crate) lifecycle: Option<Lifecycle>,
     /// The time the page is built for.
     pub(crate) now: OffsetDateTime,
+}
+
+/// The binding life of this identity, as `binding::key_life` and `binding::identity_life` give it.
+pub(crate) struct Lifecycle {
+    /// Each unrevoked key whose certificate has not ended, with its binding life.
+    pub(crate) keys: Vec<(Fingerprint, KeyLife)>,
+    /// How close the identity is to being parked.
+    pub(crate) identity: IdentityLife,
+    /// The binding end this login confirmed for the key in use, if it confirmed one.
+    pub(crate) confirmed: Option<OffsetDateTime>,
 }
 
 /// One tile: its id (`data-tile`), title, state, value, detail and the action that resolves it.
@@ -135,7 +148,7 @@ fn certificate(i: &DashboardInputs<'_>) -> Tile {
         .keys
         .iter()
         .filter(login)
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Active)
         .collect();
     // the latest end among the active login keys; a key without an end never ends
     let latest = if active.iter().any(|k| k.not_after.is_none()) {
@@ -174,7 +187,7 @@ fn certificate(i: &DashboardInputs<'_>) -> Tile {
         .keys
         .iter()
         .filter(login)
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Expired)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Expired)
     {
         if !detail.is_empty() {
             detail.push(' ');
@@ -199,7 +212,7 @@ fn bound_keys(i: &DashboardInputs<'_>) -> Tile {
     let active: Vec<&KeyRecord> = i
         .keys
         .iter()
-        .filter(|k| k.effective_status(i.now) == EffectiveKeyStatus::Active)
+        .filter(|k| k.effective_status(i.now, None) == EffectiveKeyStatus::Active)
         .collect();
     let login = active.iter().filter(|k| k.usage == KeyUsage::Login).count();
     let signing = active.len() - login;
@@ -252,10 +265,100 @@ fn services(i: &DashboardInputs<'_>) -> Tile {
     }
 }
 
+/// Key confirmation (FTR-022): lapsed keys first, then the soonest due one, else the earliest
+/// binding end. Its details are `binding::texts` sentences only.
+fn confirmation(i: &DashboardInputs<'_>, life: &Lifecycle) -> Tile {
+    let see_keys = Some(Action::Link {
+        href: "/me#keys",
+        text: "See your keys",
+    });
+    let lapsed: Vec<String> = life
+        .keys
+        .iter()
+        .filter_map(|(fp, l)| match l.due {
+            Due::Lapsed { since } => Some(format!(
+                "{} {}",
+                short(fp),
+                texts::fill(texts::LAPSED, since.date())
+            )),
+            _ => None,
+        })
+        .collect();
+    let soonest_due = life
+        .keys
+        .iter()
+        .filter_map(|(_, l)| match l.due {
+            Due::Due { until } => Some(until),
+            _ => None,
+        })
+        .min();
+    let earliest_end = life.keys.iter().filter_map(|(_, l)| l.binding_end).min();
+    let (state, value, detail, action) = if !lapsed.is_empty() {
+        (
+            State::NeedsAction,
+            "Lapsed".to_owned(),
+            lapsed.join(" "),
+            see_keys,
+        )
+    } else if let Some(until) = soonest_due {
+        (
+            State::DueSoon,
+            days_text(days_left(i.now, until)),
+            texts::fill(texts::DUE_OTHER_KEY, until.date()),
+            see_keys,
+        )
+    } else if let Some(end) = earliest_end {
+        let detail = match life.confirmed {
+            Some(until) => texts::fill(texts::CONFIRMED, until.date()),
+            None => texts::fill(texts::BOUND_UNTIL, end.date()),
+        };
+        (State::Ok, format!("Until {}", day(end)), detail, None)
+    } else {
+        (State::None, "No end date".to_owned(), String::new(), None)
+    };
+    Tile {
+        id: "confirmation",
+        title: "Key confirmation",
+        state,
+        value,
+        detail,
+        action,
+    }
+}
+
+/// Parking (FTR-022): the date the identity would be parked, while no key is valid.
+fn parking(i: &DashboardInputs<'_>, life: &Lifecycle) -> Tile {
+    match life.identity.park_on {
+        Some(on) => Tile {
+            id: "parking",
+            title: "Parking",
+            state: State::NeedsAction,
+            value: days_text(days_left(i.now, on)),
+            detail: texts::fill(texts::PARK_WARNING, on.date()),
+            action: Some(Action::AddKey),
+        },
+        None => Tile {
+            id: "parking",
+            title: "Parking",
+            state: State::Ok,
+            value: "Not at risk".into(),
+            detail: "You have a valid key.".into(),
+            action: None,
+        },
+    }
+}
+
 /// The tiles, attention first (needs action, due soon, in order, none), and within a state in
-/// the order two-factor, certificate, bound keys, services. Pure: no I/O, no clock read.
+/// the order two-factor, certificate, key confirmation, parking, bound keys, services; the
+/// confirmation and parking tiles only with a binding life. Pure: no I/O, no clock read.
 pub(crate) fn build(i: &DashboardInputs<'_>) -> Vec<Tile> {
-    let mut tiles = vec![two_factor(i), certificate(i), bound_keys(i), services(i)];
+    let mut tiles = vec![two_factor(i), certificate(i)];
+    if let Some(life) = &i.lifecycle {
+        tiles.push(confirmation(i, life));
+        tiles.push(parking(i, life));
+    }
+    tiles.push(bound_keys(i));
+    tiles.push(services(i));
     tiles.sort_by_key(|t| rank(t.state));
     tiles
 }
@@ -296,6 +399,7 @@ mod tests {
                 at: NOW - Duration::days(400),
                 op: OpSeq::FIRST,
             },
+            binding_until: None,
             revoked: None,
             subkeys: Vec::new(),
         }
@@ -306,6 +410,7 @@ mod tests {
             keys,
             live_grants: Some(1),
             second_factor_missing: false,
+            lifecycle: None,
             now: NOW,
         }
     }
@@ -507,5 +612,108 @@ mod tests {
             assert!(html.contains(&format!("class=\"{}\"", s.tile())), "{html}");
         }
         assert!(html.contains("action=\"/me/keys/tickets\""));
+    }
+
+    /// R-9: the confirmation and parking tiles quote `binding::texts`, from a `Lifecycle` that
+    /// FTR-022's `key_life` and `identity_life` build under a non-default configuration.
+    #[test]
+    fn binding_and_parking_tiles_follow_lifecycle() {
+        use sigillr_account::binding::{LifecycleConfig, identity_life, key_life};
+        use sigillr_model::LifecyclePolicy;
+        use time::macros::date;
+
+        let cfg = LifecycleConfig {
+            binding_life: Duration::days(100),
+            confirm_window: Duration::days(20),
+            park_after: Duration::days(50),
+            ..LifecycleConfig::default()
+        };
+        let policy = LifecyclePolicy {
+            legacy_binding_until: NOW + Duration::days(100),
+            binding_life_days: 100,
+            confirm_window_days: 20,
+            park_after_days: 50,
+            written: NOW - Duration::days(200),
+        };
+        let bound_until = |n: u8, until: OffsetDateTime| {
+            let mut k = key(n, KeyUsage::Login, None, false);
+            k.binding_until = Some(until);
+            k
+        };
+        let life = |keys: &[KeyRecord]| Lifecycle {
+            keys: keys
+                .iter()
+                .map(|k| (k.fingerprint, key_life(k, Some(&policy), NOW, &cfg)))
+                .collect(),
+            identity: identity_life(keys, Some(&policy), NOW, &cfg),
+            confirmed: None,
+        };
+
+        // a key whose binding ends in 15 days, inside the 20-day window: due soon
+        let keys = [bound_until(1, NOW + Duration::days(15))];
+        let mut i = inputs(&keys);
+        i.lifecycle = Some(life(&keys));
+        let tiles = build(&i);
+        let c = tile(&tiles, "confirmation");
+        assert_eq!(
+            (c.state, c.value.as_str()),
+            (State::DueSoon, "15 days left")
+        );
+        assert_eq!(
+            c.detail,
+            texts::fill(texts::DUE_OTHER_KEY, date!(2026 - 06 - 16))
+        );
+        assert_eq!(c.link(), Some(("/me#keys", "See your keys")));
+        let p = tile(&tiles, "parking");
+        assert_eq!((p.state, p.value.as_str()), (State::Ok, "Not at risk"));
+
+        // the only key lapsed 5 days ago: needs action, and parking in 50 - 5 = 45 days
+        let keys = [bound_until(2, NOW - Duration::days(5))];
+        let mut i = inputs(&keys);
+        i.lifecycle = Some(life(&keys));
+        let tiles = build(&i);
+        let c = tile(&tiles, "confirmation");
+        assert_eq!((c.state, c.value.as_str()), (State::NeedsAction, "Lapsed"));
+        assert!(
+            c.detail.contains(&short(&fp(2)))
+                && c.detail
+                    .contains(&texts::fill(texts::LAPSED, date!(2026 - 05 - 27))),
+            "{}",
+            c.detail
+        );
+        assert_eq!(c.link(), Some(("/me#keys", "See your keys")));
+        let p = tile(&tiles, "parking");
+        assert_eq!(
+            (p.state, p.value.as_str()),
+            (State::NeedsAction, "45 days left")
+        );
+        assert_eq!(
+            p.detail,
+            texts::fill(texts::PARK_WARNING, date!(2026 - 07 - 16))
+        );
+        assert!(p.add_key());
+
+        // a key bound well beyond the window, confirmed by this login: in order
+        let keys = [bound_until(3, NOW + Duration::days(90))];
+        let mut i = inputs(&keys);
+        let mut l = life(&keys);
+        l.confirmed = Some(NOW + Duration::days(90));
+        i.lifecycle = Some(l);
+        let tiles = build(&i);
+        let c = tile(&tiles, "confirmation");
+        assert_eq!((c.state, c.value.as_str()), (State::Ok, "Until 2026-08-30"));
+        assert_eq!(
+            c.detail,
+            texts::fill(texts::CONFIRMED, date!(2026 - 08 - 30))
+        );
+        assert_eq!(c.action, None);
+
+        // no binding life on the instance: both tiles are absent
+        let i = inputs(&keys);
+        let ids: Vec<&str> = build(&i).iter().map(|t| t.id).collect();
+        assert!(
+            !ids.contains(&"confirmation") && !ids.contains(&"parking"),
+            "{ids:?}"
+        );
     }
 }

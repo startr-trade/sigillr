@@ -9,27 +9,6 @@ use sigillr_archtest::{read, repo_root};
 
 const GUIDE: &str = "docs/guide";
 
-/// The diagram files and the one page that includes each (the landing page holds `overview`;
-/// DOC-007 adds the SSH binding flow and what changed in the release).
-const PLACEMENT: [(&str, &str); 8] = [
-    ("overview", "introduction.md"),
-    ("registration", "registering.md"),
-    ("public-private", "threat-model.md"),
-    ("answer-proves", "threat-model.md"),
-    ("lookup", "looking-up-keys.md"),
-    ("deployment", "running.md"),
-    ("bind-ssh-key", "keys.md"),
-    ("what-changed", "roadmap.md"),
-];
-
-/// The pictures DOC-007 adds or redraws, each on the page it explains (R-6).
-const NEW_PICTURES: [(&str, &str); 4] = [
-    ("overview", "introduction.md"),
-    ("deployment", "running.md"),
-    ("bind-ssh-key", "keys.md"),
-    ("what-changed", "roadmap.md"),
-];
-
 /// Words naming what the released version does not do yet (as whole words, in lower case): the
 /// `words` of `fixtures/unreleased-features.json` (DOC-007; `ssh` left it when SSH keys shipped).
 fn unreleased() -> Vec<String> {
@@ -41,7 +20,11 @@ fn unreleased() -> Vec<String> {
         .as_array()
         .expect("`words` is a list")
         .iter()
-        .map(|w| w.as_str().expect("a word").to_lowercase())
+        .map(|w| {
+            // A word is a string, or `{ "term": <word>, "item": <code> }` (DOC-008).
+            let w = w.get("term").unwrap_or(w);
+            w.as_str().expect("a word").to_lowercase()
+        })
         .collect()
 }
 
@@ -86,7 +69,8 @@ fn words_of(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The unreleased feature names, `did:web` and email-like or image text found in `text`.
+/// The unreleased feature names (the fixture's) and email-like or image text found in `text`;
+/// `did:web` and `nip-05` shipped in v0.2.2 and are no longer refused (DOC-008).
 fn problems(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let words = words_of(text);
@@ -96,7 +80,7 @@ fn problems(text: &str) -> Vec<String> {
         }
     }
     let lower = text.to_lowercase();
-    for s in ["did:web", "nip-05", ".png", ".jpg"] {
+    for s in [".png", ".jpg"] {
         if lower.contains(s) {
             found.push(s.to_owned());
         }
@@ -371,36 +355,6 @@ fn comparison_has_a_sigillr_row_with_released_facts_only() {
     );
 }
 
-/// DOC-004 R-2: each of the five diagrams is included by exactly the page named, and exists.
-#[test]
-fn five_diagrams_sit_on_their_pages() {
-    for (name, page) in PLACEMENT.iter().filter(|(n, _)| *n != "overview") {
-        assert!(
-            repo_root()
-                .join(GUIDE)
-                .join("diagrams")
-                .join(format!("{name}.svg"))
-                .exists(),
-            "diagrams/{name}.svg exists"
-        );
-        let include = format!("{{{{#include diagrams/{name}.svg}}}}");
-        for (_, other) in PLACEMENT.iter().filter(|(n, _)| n == name) {
-            assert_eq!(*other, *page);
-        }
-        let n = read(&format!("{GUIDE}/{page}")).matches(&include).count();
-        assert_eq!(n, 1, "{page} includes {name} once");
-        let mut files = Vec::new();
-        let root = repo_root().join(GUIDE);
-        md_files(&root, &root, &mut files);
-        let elsewhere = files
-            .iter()
-            .filter(|f| f.as_str() != *page)
-            .filter(|f| read(&format!("{GUIDE}/{f}")).contains(&include))
-            .count();
-        assert_eq!(elsewhere, 0, "only {page} includes {name}");
-    }
-}
-
 /// DOC-004 R-6: the landing page, the diagrams and the new comparison row name nothing unreleased
 /// and carry no personal data.
 #[test]
@@ -418,34 +372,257 @@ fn landing_and_diagrams_name_no_unreleased_feature_and_no_personal_data() {
     }
 }
 
-/// DOC-004 R-7: the Docs workflow checks, after the build, that each built page with a diagram
-/// holds an inline svg, and fails if one does not.
-#[test]
-fn docs_workflow_checks_that_built_pages_hold_their_diagrams() {
-    let wf = read(".github/workflows/docs.yml");
-    let build = wf
-        .find("mdbook build")
-        .expect("the workflow builds the guide");
-    let after = &wf[build..];
-    let check = after
-        .find("<svg")
-        .expect("a step greps the built pages for <svg");
-    let step = &after[..check + 200.min(after.len() - check)];
-    for page in [
-        "introduction",
-        "registering",
-        "threat-model",
-        "looking-up-keys",
-        "running",
-        "keys",
-        "roadmap",
-    ] {
-        assert!(after.contains(page), "the check names the page {page}");
-    }
-    assert!(step.contains("grep"), "the check uses grep");
-    assert!(after.contains("exit 1"), "the check fails the job");
+/// The diagram names a page includes, one per `{{#include diagrams/<name>.svg}}` line.
+fn included_diagrams(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let rest = l.split("{{#include diagrams/").nth(1)?;
+            Some(rest.split(".svg}}").next()?.to_owned())
+        })
+        .collect()
 }
 
+/// Every guide page outside `releases/`, as (path below the guide, text).
+fn guide_pages() -> Vec<(String, String)> {
+    let root = repo_root().join(GUIDE);
+    let mut files = Vec::new();
+    md_files(&root, &root, &mut files);
+    files
+        .into_iter()
+        .filter(|f| !f.starts_with("releases/"))
+        .map(|f| {
+            let text = read(&format!("{GUIDE}/{f}"));
+            (f, text)
+        })
+        .collect()
+}
+
+/// What is wrong with the pictures' places: every diagram file is included by exactly one page,
+/// once, inside a diagram figure; no page includes a diagram that does not exist. The page of a
+/// picture is read from the includes, not from a table (DOC-008 R-6).
+fn placement_problems(files: &[String], pages: &[(String, String)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in files {
+        let on: Vec<&(String, String)> = pages
+            .iter()
+            .filter(|(_, t)| included_diagrams(t).contains(name))
+            .collect();
+        match on.as_slice() {
+            [] => out.push(format!("{name} is included by no page")),
+            [(page, text)] => out.extend(picture_problems(name, page, text)),
+            many => out.push(format!(
+                "{name} is included by {} pages: {:?}",
+                many.len(),
+                many.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>()
+            )),
+        }
+    }
+    for (page, text) in pages {
+        for name in included_diagrams(text) {
+            if !files.contains(&name) {
+                out.push(format!(
+                    "{page} includes diagrams/{name}.svg, which does not exist"
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn diagram_names() -> Vec<String> {
+    diagram_files()
+        .into_iter()
+        .map(|(f, _)| f.trim_end_matches(".svg").to_owned())
+        .collect()
+}
+
+/// DOC-008 R-6: every file in `diagrams/` is included by exactly one guide page, read from the
+/// pages' includes.
+#[test]
+fn every_diagram_sits_on_one_page() {
+    let page = |t: &str| ("a.md".to_owned(), t.to_owned());
+    let fig = "<figure class=\"diagram\">\n{{#include diagrams/x.svg}}\n</figure>\n";
+    let files = vec!["x".to_owned()];
+    assert_eq!(
+        placement_problems(&files, &[page(fig)]),
+        Vec::<String>::new()
+    );
+    assert!(
+        !placement_problems(&files, &[page("# A\n")]).is_empty(),
+        "a diagram no page includes passes"
+    );
+    let two = [page(fig), ("b.md".to_owned(), fig.to_owned())];
+    assert!(
+        placement_problems(&files, &two)
+            .iter()
+            .any(|p| p.contains("2 pages")),
+        "a diagram on two pages passes"
+    );
+    let bare = "{{#include diagrams/x.svg}}\n";
+    assert!(
+        !placement_problems(&files, &[page(bare)]).is_empty(),
+        "a diagram outside a figure passes"
+    );
+    let twice = format!("{fig}\n{fig}");
+    assert!(
+        !placement_problems(&files, &[page(&twice)]).is_empty(),
+        "a diagram included twice on a page passes"
+    );
+    assert!(
+        !placement_problems(&[], &[page(fig)]).is_empty(),
+        "an include of a missing diagram passes"
+    );
+    let keys = "## Steps\n\n<figure class=\"diagram\">\n{{#include diagrams/bind-ssh-key.svg}}\n</figure>\n";
+    assert!(
+        placement_problems(&["bind-ssh-key".to_owned()], &[page(keys)])
+            .iter()
+            .any(|p| p.contains("start")),
+        "the SSH flow under the first heading passes"
+    );
+
+    let found = placement_problems(&diagram_names(), &guide_pages());
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The entries of `fixtures/release-pages.json` (DOC-008 T1 writes it): one per visible item of
+/// the release. Without the file the list is empty and T1's own check names the gap.
+fn release_pages() -> Vec<serde_json::Value> {
+    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).expect("release-pages.json is JSON");
+    v.as_array().expect("a list of entries").clone()
+}
+
+/// What is wrong with the entries' pictures: an entry that names a picture has the file, and its
+/// page includes it; an entry without one gives a reason.
+fn new_idea_problems(
+    entries: &[serde_json::Value],
+    files: &[String],
+    pages: &[(String, String)],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in entries {
+        let item = e["item"].as_str().unwrap_or("?");
+        match e["picture"].as_str() {
+            Some(pic) => {
+                let name = pic.trim_end_matches(".svg");
+                let page = e["page"].as_str().unwrap_or_default();
+                if !files.iter().any(|f| f == name) {
+                    out.push(format!("{item}: diagrams/{pic} does not exist"));
+                }
+                let on_page = pages
+                    .iter()
+                    .find(|(p, _)| p == page)
+                    .is_some_and(|(_, t)| included_diagrams(t).iter().any(|n| n == name));
+                if !on_page {
+                    out.push(format!("{item}: {page} does not include {pic}"));
+                }
+            }
+            None => {
+                if e["reason"].as_str().is_none_or(|r| r.trim().is_empty()) {
+                    out.push(format!("{item} has neither a picture nor a reason"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// DOC-008 R-6: each visible item of the release has a picture on its page or a stated reason for
+/// none.
+#[test]
+fn new_ideas_have_a_picture_or_a_reason() {
+    let entries = |s: &str| -> Vec<serde_json::Value> { serde_json::from_str(s).unwrap() };
+    let files = vec!["x".to_owned()];
+    let pages = vec![(
+        "a.md".to_owned(),
+        "<figure class=\"diagram\">\n{{#include diagrams/x.svg}}\n</figure>\n".to_owned(),
+    )];
+    let good = entries(
+        r#"[{"item":"FTR-1","page":"a.md","picture":"x.svg"},
+            {"item":"FTR-2","page":"a.md","picture":null,"reason":"a field, not a flow"}]"#,
+    );
+    assert_eq!(
+        new_idea_problems(&good, &files, &pages),
+        Vec::<String>::new()
+    );
+    let no_reason = entries(r#"[{"item":"FTR-2","page":"a.md","picture":null,"reason":""}]"#);
+    assert!(
+        !new_idea_problems(&no_reason, &files, &pages).is_empty(),
+        "an item with no picture and no reason passes"
+    );
+    let elsewhere = entries(r#"[{"item":"FTR-1","page":"b.md","picture":"x.svg"}]"#);
+    assert!(
+        !new_idea_problems(&elsewhere, &files, &pages).is_empty(),
+        "a picture the entry's page does not include passes"
+    );
+    let missing = entries(r#"[{"item":"FTR-1","page":"a.md","picture":"y.svg"}]"#);
+    assert!(
+        !new_idea_problems(&missing, &files, &pages).is_empty(),
+        "a picture file that does not exist passes"
+    );
+
+    let found = new_idea_problems(&release_pages(), &diagram_names(), &guide_pages());
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// What is wrong with the Docs workflow's check of built pages: after the build it finds the pages
+/// from the includes (not from a list of names), greps each built page for `<svg` and fails the
+/// job when one has none.
+fn workflow_problems(wf: &str) -> Vec<String> {
+    let Some(build) = wf.find("mdbook build") else {
+        return vec!["the workflow does not build the guide".to_owned()];
+    };
+    let after = &wf[build..];
+    let mut out = Vec::new();
+    // The loop over the pages: `for f in $(grep -l …)` or `grep -l … | while IFS= read -r f`.
+    let Some(for_line) = after.lines().find(|l| {
+        let t = l.trim_start();
+        t.starts_with("for ") || (t.contains("grep -l") && t.contains("| while "))
+    }) else {
+        return vec!["no step loops over the built pages".to_owned()];
+    };
+    if !(for_line.contains("grep -l") && for_line.contains("{{#include diagrams/")) {
+        out.push(format!(
+            "the page list is not found from the includes: {for_line}"
+        ));
+    }
+    if !after.contains("<svg") {
+        out.push("no step greps the built pages for <svg".to_owned());
+    }
+    if !after.contains("exit 1") {
+        out.push("the check does not fail the job".to_owned());
+    }
+    out
+}
+
+/// DOC-004 R-7, DOC-008 R-6: the Docs workflow checks, after the build, that each built page that
+/// includes a diagram holds an inline svg, the pages found from the includes.
+#[test]
+fn docs_workflow_checks_that_built_pages_hold_their_diagrams() {
+    let good = "run: mdbook build docs/guide\n  for f in $(grep -l '{{#include diagrams/' docs/guide/*.md); do\n    grep -q '<svg' x || { exit 1; }\n  done\n";
+    assert_eq!(workflow_problems(good), Vec::<String>::new());
+    let piped = "run: mdbook build docs/guide\n  grep -l '{{#include diagrams/' docs/guide/*.md | while IFS= read -r f; do\n    grep -q '<svg' x || { exit 1; }\n  done\n";
+    assert_eq!(workflow_problems(piped), Vec::<String>::new());
+    let listed = good.replace(
+        "$(grep -l '{{#include diagrams/' docs/guide/*.md)",
+        "introduction registering",
+    );
+    assert!(
+        !workflow_problems(&listed).is_empty(),
+        "a hard-coded page list passes"
+    );
+    let no_fail = good.replace("exit 1", "true");
+    assert!(
+        !workflow_problems(&no_fail).is_empty(),
+        "a check that does not fail the job passes"
+    );
+
+    let found = workflow_problems(&read(".github/workflows/docs.yml"));
+    assert!(found.is_empty(), "{found:#?}");
+}
 /// What is wrong with a picture's place: the page includes it once, inside a
 /// `<figure class="diagram">`, and the flow on the keys page and the roadmap's picture come before
 /// the parts they explain (the keys page's first `##` heading, the roadmap's first `### v`).
@@ -485,40 +662,4 @@ fn picture_problems(name: &str, page: &str, text: &str) -> Vec<String> {
         out.push(format!("{page}: {name} is not above the version sections"));
     }
     out
-}
-
-/// DOC-007 R-6: the four new or redrawn pictures exist and each sits on the page it explains, in a
-/// diagram figure, the SSH flow at the start of the keys page and the roadmap's picture above its
-/// version sections.
-#[test]
-fn new_pictures_sit_on_their_pages() {
-    let fault = "# Adding SSH signing keys\n\n## Steps\n\n<figure class=\"diagram\">\n{{#include diagrams/bind-ssh-key.svg}}\n</figure>\n";
-    let found = picture_problems("bind-ssh-key", "keys.md", fault);
-    assert!(
-        found.iter().any(|p| p.contains("start")),
-        "a flow under the first heading passes: {found:?}"
-    );
-
-    let mut bad = Vec::new();
-    for (name, page) in NEW_PICTURES {
-        assert!(
-            PLACEMENT.contains(&(name, page)),
-            "{name} is placed on {page} in PLACEMENT"
-        );
-        if !repo_root()
-            .join(GUIDE)
-            .join("diagrams")
-            .join(format!("{name}.svg"))
-            .exists()
-        {
-            bad.push(format!("diagrams/{name}.svg does not exist"));
-            continue;
-        }
-        bad.extend(picture_problems(
-            name,
-            page,
-            &read(&format!("{GUIDE}/{page}")),
-        ));
-    }
-    assert!(bad.is_empty(), "{bad:#?}");
 }

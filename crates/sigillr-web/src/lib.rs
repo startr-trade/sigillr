@@ -11,9 +11,9 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, Path};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::handler::Handler;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use http::{StatusCode, header};
 use sigillr_account::{AccountDeps, LoginCheck};
@@ -27,6 +27,8 @@ pub mod conn;
 pub mod content;
 pub mod csrf;
 pub mod host_guard;
+pub mod icons;
+pub mod identicon;
 pub mod pages;
 pub mod public;
 pub mod tls;
@@ -67,6 +69,12 @@ pub struct Origins {
     pub public: String,
     /// `SIGILLR_CERT_ORIGIN`, or the public origin when unset: the certificate host.
     pub cert: String,
+}
+
+/// `GET /help` on the certificate host: the footer's Help link leads to the Getting help page on
+/// the public host (DOC-009).
+async fn help_redirect(State(st): State<AppState>) -> Response {
+    Redirect::to(&format!("{}/help", st.origins.public.trim_end_matches('/'))).into_response()
 }
 
 /// The certificate host's routes: `/`, `/signup`, `/me`, two-factor (`/me/2fa`, its renewal and
@@ -138,7 +146,29 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/me/signing-keys/challenge",
             post(pages::signing_keys::issue),
         )
+        .route(
+            "/me/nostr",
+            get(pages::nostr::show).post(pages::nostr::submit),
+        )
+        .route(
+            "/me/profile",
+            get(pages::profile::show).post(pages::profile::submit),
+        )
+        .route(
+            "/me/profile/retire",
+            get(pages::profile::retire_form).post(pages::profile::retire_submit),
+        )
         .route("/me/recoveries/{id}/cancel", post(pages::recover::cancel))
+        .route(
+            "/me/disable",
+            get(pages::disable::show).post(pages::disable::submit),
+        )
+        .route("/me/disable/cancel", post(pages::disable::cancel))
+        .route(
+            "/disable/cancel",
+            get(pages::disable::code_form).post(pages::disable::code_submit),
+        )
+        .route("/help", get(help_redirect))
         .route(
             "/report",
             get(pages::moderation::report_form).post(
@@ -171,6 +201,74 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .route(
             "/v1/appeals/{appeal_id}",
             get(api::moderation::appeal_status.layer(limit(sigillr_api::ratelimit::Class::Appeal))),
+        )
+        .route(
+            "/v1/me/orgs/{org}/invites",
+            get(api::orgs::sent).post(api::orgs::invite),
+        )
+        .route("/v1/me/invites", get(api::orgs::mine))
+        .route("/v1/me/invites/{invite_id}/accept", post(api::orgs::accept))
+        .route(
+            "/v1/me/invites/{invite_id}/decline",
+            post(api::orgs::decline),
+        )
+        .route(
+            "/v1/me/orgs/{org}/members/{member}",
+            axum::routing::delete(api::orgs::remove),
+        )
+        .route(
+            "/v1/me/orgs/{org}/admins/{member}",
+            axum::routing::put(api::orgs::role),
+        )
+        .route(
+            "/v1/me/org-codes",
+            get(api::orgs::codes).post(api::orgs::issue_code),
+        )
+        .route("/o/{org}/admin", get(pages::orgs::admin))
+        .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
+        .route(
+            "/o/{org}/admin/members/{member}/remove",
+            get(pages::orgs::remove_confirm).post(pages::orgs::remove),
+        )
+        .route(
+            "/o/{org}/admin/members/{member}/role",
+            post(pages::orgs::role),
+        )
+        .route("/me/invites", get(pages::orgs::invites))
+        .route("/me/invites/{invite_id}/accept", post(pages::orgs::accept))
+        .route(
+            "/me/invites/{invite_id}/decline",
+            post(pages::orgs::decline),
+        )
+        .route(
+            "/me/org-codes",
+            get(pages::orgs::codes).post(pages::orgs::issue_code),
+        )
+        .route("/v1/me/keys", get(api::key_revocation::list))
+        .route("/v1/me/confirm", post(api::binding::confirm))
+        .route(
+            "/me/unpark",
+            get(pages::lifecycle::unpark_show).post(pages::lifecycle::unpark_submit),
+        )
+        .route(
+            "/me/provisional/cancel",
+            post(pages::lifecycle::provisional_cancel),
+        )
+        .route(
+            "/v1/me/keys/{fingerprint}/revoke",
+            post(api::key_revocation::revoke),
+        )
+        .route(
+            "/v1/me/keys/{fingerprint}/compromised",
+            post(api::key_revocation::mark),
+        )
+        .route(
+            "/me/keys/{fingerprint}/revoke",
+            get(pages::keys::revoke_confirm).post(pages::keys::revoke_submit),
+        )
+        .route(
+            "/me/keys/{fingerprint}/compromised",
+            get(pages::keys::mark_confirm).post(pages::keys::mark_submit),
         )
         .route("/notice/permanence", get(pages::notice::show))
         .route("/assets/{name}", get(asset))

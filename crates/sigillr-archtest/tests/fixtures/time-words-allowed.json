@@ -1,0 +1,187 @@
+{
+  "rule": "a line of the README or a guide page (outside the release notes and code) may hold a time-relative word only if an entry names its page and a string the line contains; each entry says why. An entry that matches no line is not a failure.",
+  "words": [
+    "this release",
+    "later release",
+    "later version",
+    "not yet",
+    "does not exist yet",
+    "planned",
+    "soon",
+    "currently",
+    "newest",
+    "will come"
+  ],
+  "allowed": [
+    {
+      "page": "README.md",
+      "contains": "Everything else is planned: see",
+      "reason": "the Status roadmap line, the one line that may speak of plans"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "planned",
+      "reason": "the roadmap states what is planned, per version and per milestone"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "not yet",
+      "reason": "the roadmap names what a later version brings"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "later release",
+      "reason": "the roadmap names what a later version brings"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "later version",
+      "reason": "the roadmap names what a later version brings"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "this release",
+      "reason": "the roadmap names the release a line belongs to"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "soon",
+      "reason": "the roadmap names what a later version brings"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "will come",
+      "reason": "the roadmap names what a later version brings"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "newest",
+      "reason": "the roadmap lists releases newest first"
+    },
+    {
+      "page": "roadmap.md",
+      "contains": "currently",
+      "reason": "the roadmap states what holds today"
+    },
+    {
+      "page": "keys.md",
+      "contains": "FTR-018",
+      "reason": "the GPG row names the parked item that holds the plan"
+    },
+    {
+      "page": "verifying-git-commits.md",
+      "contains": "FTR-018",
+      "reason": "the line saying GPG-signed commits are not checked names the parked item"
+    },
+    {
+      "page": "comparison.md",
+      "contains": "FTR-018",
+      "reason": "the GPG line names the parked item that holds the plan"
+    },
+    {
+      "page": "comparison.md",
+      "contains": "Microsoft currently supports",
+      "reason": "a quotation of another project's own words about itself"
+    },
+    {
+      "page": "threat-model.md",
+      "contains": "FEAT-050",
+      "reason": "the Not built row for a proofing level names its spike"
+    },
+    {
+      "page": "threat-model.md",
+      "contains": "FTR-018",
+      "reason": "the GPG row names the parked item that holds the plan"
+    },
+    {
+      "page": "keys.md",
+      "contains": "due soon",
+      "reason": "the account page's status label, shown as the page shows it"
+    },
+    {
+      "page": "register-in-five-minutes.md",
+      "contains": "due soon",
+      "reason": "the account page's status label, shown as the page shows it"
+    },
+    {
+      "page": "oidc.md",
+      "contains": "newest refresh token",
+      "reason": "a rule about tokens: only the newest refresh token is kept"
+    },
+    {
+      "page": "sizing.md",
+      "contains": "not yet measured",
+      "reason": "a measurement cell with no figure yet, filled by the go-live run"
+    },
+    {
+      "page": "sizing.md",
+      "contains": "not yet measured on",
+      "reason": "a measurement cell with no figure yet, filled by the go-live run"
+    },
+    {
+      "page": "running.md",
+      "contains": "not yet measured",
+      "reason": "a measurement cell with no figure yet, filled by the go-live run"
+    },
+    {
+      "page": "auditing.md",
+      "contains": "not yet uploaded",
+      "reason": "a queue state: events written locally and not yet in the bucket"
+    },
+    {
+      "page": "backup-and-restore.md",
+      "contains": "not yet uploaded",
+      "reason": "a queue state: events written locally and not yet in the bucket"
+    },
+    {
+      "page": "looking-up-keys.md",
+      "contains": "not_yet_valid",
+      "reason": "a status value the API returns"
+    },
+    {
+      "page": "looking-up-keys.md",
+      "contains": "not yet valid",
+      "reason": "a status value the API returns, in words"
+    },
+    {
+      "page": "write-a-verifier.md",
+      "contains": "not_yet_valid",
+      "reason": "a status value the API returns"
+    },
+    {
+      "page": "write-a-verifier.md",
+      "contains": "not yet valid",
+      "reason": "a status value the API returns, in words"
+    },
+    {
+      "page": "interoperability.md",
+      "contains": "not_yet_valid",
+      "reason": "a status value the API returns"
+    },
+    {
+      "page": "interoperability.md",
+      "contains": "not yet valid",
+      "reason": "a status value the API returns, in words"
+    },
+    {
+      "page": "write-a-verifier.md",
+      "contains": "not yet",
+      "reason": "a status value the API returns: the key's period has not begun"
+    },
+    {
+      "page": "looking-up-keys.md",
+      "contains": "not yet",
+      "reason": "a status value the API returns: the key's period has not begun"
+    },
+    {
+      "page": "quickstart.md",
+      "contains": "SIGILLR_QUICKSTART_TIMEOUT",
+      "reason": "the timeout row: a wait for the health check, a duration and not a release"
+    },
+    {
+      "page": "write-a-verifier.md",
+      "contains": "not-yet-valid",
+      "reason": "the name of a conformance vector for the status value not_yet_valid"
+    }
+  ]
+}

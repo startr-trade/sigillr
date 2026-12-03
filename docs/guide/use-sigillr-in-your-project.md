@@ -5,11 +5,11 @@ Sigillr tells you which public key belongs to which pseudonym, in the open, with
 | | |
 |---|---|
 | **Who** | Someone who accepts keys or signatures in a project and wants to know whose they are. |
-| **What** | A lookup that returns the bound user_id and the key's status, a client library, and a verified copy of the registry. |
-| **When** | At the moment your project accepts a key or a signature. |
+| **What** | A lookup, a verified registry copy ([a mirror](running-a-mirror.md)), plain `git verify-commit`, and Sigstore and did:web resolution. |
+| **When** | When your project accepts a key, signature or signed commit. |
 | **Where** | The lookup answers from the public instance; a copy of the registry can live in your project. |
 | **Why** | No email addresses are collected. Limit: an answer says a key is bound to a pseudonym, not who the person is. |
-| **How** | One lookup call: `GET /v1/keys/{fingerprint}`, no login. |
+| **How** | One lookup call, `GET /v1/keys/{fingerprint}`, no login. |
 
 ## What you get
 
@@ -65,7 +65,18 @@ What you lose is new registrations and live revocation answers. What you keep is
 4. Rust program? See [The client library](client-library.md).
 
 <!-- commit-checks:start -->
-## Not yet: checking signed commits
+## Checking signed commits
 
-Checking that commits are signed by a key registered in Sigillr, a file of allowed signers and a CI check you can copy, and a badge, are not released yet. See the [roadmap](roadmap.md).
+Plain git can check that each commit is signed by an SSH key bound in Sigillr to one of the people you name in a `.sigillr-signers` file of user_ids:
+
+```sh
+git config sigillr.instance https://sigillr.provr.dev
+dir="$(git rev-parse --absolute-git-dir)"
+sigillr allowed-signers --users-file .sigillr-signers -o "$dir/sigillr-allowed-signers"
+git config gpg.ssh.allowedSignersFile "$dir/sigillr-allowed-signers"
+git config gpg.ssh.revocationFile "$dir/sigillr-allowed-signers.revoked"
+git verify-commit HEAD
+```
+
+[Verifying git commits](verifying-git-commits.md) shows what git's answer means, how to refresh the files and how to check a change in CI. A badge is not released.
 <!-- commit-checks:end -->

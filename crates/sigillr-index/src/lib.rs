@@ -14,24 +14,38 @@
 
 mod apply;
 mod core;
+pub mod directory;
+pub mod disable;
 mod dump;
 mod key_alias;
+mod memberships;
+mod nip05;
+mod parked;
+pub mod profile;
 mod projections;
 mod query;
 pub mod recovery;
 mod schema;
 
+#[doc(hidden)]
+pub use schema::BuildOptions;
+
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use secrecy::SecretString;
-use sigillr_model::{CommitId, Fingerprint, IdentityRecord, KeyRecord, UserId};
+use sigillr_model::{
+    CommitId, EffectiveKeyStatus, Fingerprint, IdentityRecord, KeyRecord, Kind, ParkedKey,
+    ParkedRecord, Proofing, UserId,
+};
 use sigillr_pg::{DbConfigError, DbError, DbTls, Pool, PoolOptions, SearchPath};
 use sigillr_store::{Reader, Registry, StoreError};
-use sigillr_telemetry::Metrics;
+use sigillr_telemetry::{Metrics, Progress, StartPhase};
 use time::OffsetDateTime;
 
+pub use directory::{Entry, Page};
 pub use dump::IndexDump;
+pub use memberships::{MemberRef, MemberRow, MembersPage, member_since};
 pub use recovery::RecoveryId;
 
 /// How the index reaches its database, and how it follows the registry.
@@ -100,6 +114,9 @@ pub struct RebuildReport {
     pub keys: u64,
     /// How long it took, in seconds.
     pub seconds: f64,
+    /// The seconds the database side spent waiting for the readers' batches (FTR-024): near the
+    /// build's length when reading bounds it, near zero when the database does.
+    pub waited_for_reads_seconds: f64,
 }
 
 /// An identity as the index answers it.
@@ -109,6 +126,10 @@ pub struct IdentityView {
     pub record: IdentityRecord,
     /// A pending recovery (FEAT-033's projection); `None` until then.
     pub pending_recovery: Option<serde_json::Value>,
+    /// A pending disable, `{requested_at, effective_at}` (FEAT-036); `None` when none.
+    pub pending_disable: Option<serde_json::Value>,
+    /// When the profile was retired (FEAT-039's projection); `None` while it is active.
+    pub profile_retired_at: Option<OffsetDateTime>,
 }
 
 /// The answer to a key lookup.
@@ -129,6 +150,37 @@ pub enum KeyMatch {
     Primary,
     /// A subkey the key lists.
     Subkey,
+}
+
+/// A key of a parked identity, as its tombstone holds it (FTR-022).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedKeyAnswer {
+    /// The key as it was when parked.
+    pub key: ParkedKey,
+    /// The parked identity.
+    pub user_id: UserId,
+    /// Person or organisation.
+    pub kind: Kind,
+    /// Its proofing level when parked.
+    pub proofing: Proofing,
+    /// When it was parked.
+    pub parked_at: OffsetDateTime,
+    /// The key's last status: `lapsed`, `expired` or `revoked`.
+    pub status: EffectiveKeyStatus,
+    /// The commit the answer was read at.
+    pub commit: CommitId,
+}
+
+/// A parked identity's tombstone (FTR-022).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedIdentityAnswer {
+    /// The tombstone, its keys sorted by fingerprint.
+    pub record: ParkedRecord,
+    /// A recovery waiting for its deadline, as `IdentityView::pending_recovery` (a parked
+    /// identity stays parked while it waits).
+    pub pending_recovery: Option<serde_json::Value>,
+    /// The commit the answer was read at.
+    pub commit: CommitId,
 }
 
 /// The answer to an identity lookup.
@@ -184,6 +236,13 @@ pub enum IndexError {
     /// A row did not parse back into a record.
     #[error("corrupt index row: {0}")]
     Corrupt(String),
+    /// A directory search with no term, or a term under 2 characters (FEAT-047).
+    #[error("the search query is too short")]
+    QueryTooShort,
+    /// `.sigillr/lifecycle.yaml` differs between the applied commit and the new one (FTR-022):
+    /// the stored binding ends would be stale, so the index is rebuilt instead.
+    #[error("the registry's lifecycle policy changed; the index is rebuilt")]
+    PolicyChanged,
 }
 
 /// `Err(Store(NotVerified))` at once, without a query, when `reader` found an object that does
@@ -237,6 +296,7 @@ struct Inner {
     apply: tokio::sync::Mutex<()>,
     applied: tokio::sync::watch::Sender<Option<CommitId>>,
     metrics: Mutex<Metrics>,
+    progress: Mutex<Progress>,
 }
 
 impl std::fmt::Debug for Index {
@@ -267,6 +327,7 @@ impl Index {
                 apply: tokio::sync::Mutex::new(()),
                 applied: tokio::sync::watch::Sender::new(None),
                 metrics: Mutex::new(Metrics::noop()),
+                progress: Mutex::new(Progress::new()),
             }),
         })
     }
@@ -276,6 +337,42 @@ impl Index {
     pub fn with_metrics(self, metrics: Metrics) -> Index {
         *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
         self
+    }
+
+    /// Bumps `progress` while a full build runs and its silent steps beat (FTR-024); default: a
+    /// counter nobody reads.
+    #[must_use]
+    pub fn with_progress(self, progress: Progress) -> Index {
+        *self
+            .inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = progress;
+        self
+    }
+
+    fn hooks(&self) -> schema::BuildHooks {
+        let metrics = self
+            .inner
+            .metrics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let progress = self
+            .inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        schema::BuildHooks { metrics, progress }
+    }
+
+    fn progress(&self) -> Progress {
+        self.inner
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     fn built(&self, report: &RebuildReport) {
@@ -387,16 +484,36 @@ impl Index {
         let pool = self.pool();
         let live = schema::schema_hash_of(&pool, schema::LIVE).await?;
         if live.as_deref() == Some(Self::SCHEMA_HASH) {
-            return self.apply(reader, head).await;
+            match self.apply(reader, head).await {
+                Err(IndexError::PolicyChanged) => {
+                    tracing::info!("the lifecycle policy changed; rebuilding the index");
+                    self.rebuild(reader, head).await?;
+                    return self.state().await;
+                }
+                other => return other,
+            }
         }
         let next = schema::schema_hash_of(&pool, schema::NEXT).await?;
         if next.as_deref() == Some(Self::SCHEMA_HASH) {
             let _guard = self.inner.apply.lock().await;
-            apply::apply_in(&pool, schema::NEXT, reader, head).await?;
-            schema::swap(&pool).await?;
-            self.reopen().await?;
-            self.set_applied(head);
-            return self.state().await;
+            let progress = self.progress();
+            progress.enter(StartPhase::Index);
+            let _pulse = progress.pulse(BuildOptions::default().pulse_every);
+            match apply::apply_in(&pool, schema::NEXT, reader, head).await {
+                Ok(_) => {
+                    schema::swap(&pool).await?;
+                    self.reopen().await?;
+                    self.set_applied(head);
+                    return self.state().await;
+                }
+                Err(IndexError::PolicyChanged) => {
+                    drop(_guard);
+                    tracing::info!("the lifecycle policy changed; rebuilding the index");
+                    self.rebuild(reader, head).await?;
+                    return self.state().await;
+                }
+                Err(e) => return Err(e),
+            }
         }
         tracing::info!(live = ?live, mine = Self::SCHEMA_HASH, "rebuilding the index");
         self.rebuild(reader, head).await?;
@@ -412,7 +529,14 @@ impl Index {
     ) -> Result<RebuildReport, IndexError> {
         refuse_not_verified(reader)?;
         reader.verify_chain(None, at)?;
-        let report = schema::build(&self.pool(), reader, at).await?;
+        let report = schema::build(
+            &self.pool(),
+            reader,
+            at,
+            &self.hooks(),
+            &BuildOptions::default(),
+        )
+        .await?;
         self.built(&report);
         Ok(report)
     }
@@ -424,15 +548,27 @@ impl Index {
         reader: &Reader,
         at: CommitId,
     ) -> Result<RebuildReport, IndexError> {
+        self.rebuild_with(reader, at, BuildOptions::default()).await
+    }
+
+    /// [`Index::rebuild`] with build options (FTR-024). Hidden: for tests and benches.
+    #[doc(hidden)]
+    pub async fn rebuild_with(
+        &self,
+        reader: &Reader,
+        at: CommitId,
+        opts: BuildOptions,
+    ) -> Result<RebuildReport, IndexError> {
         refuse_not_verified(reader)?;
         let _guard = self.inner.apply.lock().await;
-        self.rebuild_locked(reader, at).await
+        self.rebuild_locked(reader, at, &opts).await
     }
 
     pub(crate) async fn rebuild_locked(
         &self,
         reader: &Reader,
         at: CommitId,
+        opts: &BuildOptions,
     ) -> Result<RebuildReport, IndexError> {
         // never back past the live commit, whatever its schema hash (DEF-008)
         if let Some(i) = self.floor().await?
@@ -447,8 +583,10 @@ impl Index {
             }
         }
         let pool = self.pool();
-        let report = schema::build(&pool, reader, at).await?;
+        let hooks = self.hooks();
+        let report = schema::build(&pool, reader, at, &hooks, opts).await?;
         self.built(&report);
+        let _pulse = hooks.progress.pulse(opts.pulse_every);
         schema::swap(&pool).await?;
         self.reopen().await?;
         self.set_applied(at);
@@ -545,6 +683,12 @@ impl Index {
                             tracing::warn!(%head, "index follow: the registry is not verified; stopped");
                         }
                     }
+                    Err(IndexError::PolicyChanged) => {
+                        tracing::info!(%head, "index follow: the lifecycle policy changed; rebuilding");
+                        if let Err(e) = ix.rebuild(registry.reader(), head).await {
+                            tracing::warn!(error = %e, %head, "index follow: rebuild failed; retrying");
+                        }
+                    }
                     Err(e) => {
                         tracing::warn!(error = %e, %head, "index follow: apply failed; retrying");
                     }
@@ -607,6 +751,98 @@ impl Index {
         id: &UserId,
     ) -> Result<(Option<IdentityAnswer>, CommitId), IndexError> {
         query::identity(&self.pool(), id).await
+    }
+
+    /// The Nostr key `user` serves as a NIP-05 name (FEAT-044), and the commit read at (also
+    /// when there is none): only while the name is on, a key is set and the identity is
+    /// `active` or `disabling`.
+    pub async fn nip05_pubkey(
+        &self,
+        user: &UserId,
+    ) -> Result<(Option<String>, CommitId), IndexError> {
+        nip05::pubkey(&self.pool(), user).await
+    }
+
+    /// The parked key `fp` with its tombstone's fields, and the commit read at (also when
+    /// absent) (FTR-022).
+    pub async fn parked_key(
+        &self,
+        fp: &Fingerprint,
+    ) -> Result<(Option<ParkedKeyAnswer>, CommitId), IndexError> {
+        parked::parked_key(&self.pool(), fp).await
+    }
+
+    /// The parked identity `id`'s tombstone, and the commit read at (also when absent)
+    /// (FTR-022).
+    pub async fn parked_identity(
+        &self,
+        id: &UserId,
+    ) -> Result<(Option<ParkedIdentityAnswer>, CommitId), IndexError> {
+        parked::parked_identity(&self.pool(), id).await
+    }
+
+    /// The active identities whose keys all stopped being valid at or before `cutoff`, oldest
+    /// first, at most `limit` (FTR-022's park job).
+    pub async fn park_candidates(
+        &self,
+        cutoff: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<UserId>, IndexError> {
+        parked::park_candidates(&self.pool(), cutoff, limit).await
+    }
+
+    /// The active organisations `member` is listed by, ordered by the organisation's user_id,
+    /// and the commit read at (FEAT-046).
+    pub async fn memberships_of(
+        &self,
+        member: &UserId,
+    ) -> Result<(Vec<MemberRef>, CommitId), IndexError> {
+        memberships::memberships_of(&self.pool(), member).await
+    }
+
+    /// One page of the members of the active organisation `org`, ordered by user_id, after
+    /// `after`; none for an identity that is not an active organisation (FEAT-046).
+    pub async fn members_of(
+        &self,
+        org: &UserId,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<MembersPage, IndexError> {
+        memberships::members_of(&self.pool(), org, after, limit).await
+    }
+
+    /// One page of the active identities carrying `tag` (folded), of `kind` if given, ordered by
+    /// user_id after `after`, at most `limit` (clamped to 1..=100), and the commit (FEAT-047).
+    pub async fn directory_by_tag(
+        &self,
+        tag: &str,
+        kind: Option<Kind>,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<Page<Entry>, IndexError> {
+        directory::by_tag(&self.pool(), tag, kind, after, limit).await
+    }
+
+    /// One page of the active identities whose pseudonym has, for each of the first 4 terms of
+    /// `query`, a word starting with it; `QueryTooShort` for no term or a term under 2
+    /// characters (FEAT-047).
+    pub async fn directory_search(
+        &self,
+        query: &str,
+        kind: Option<Kind>,
+        after: Option<&UserId>,
+        limit: u32,
+    ) -> Result<Page<Entry>, IndexError> {
+        directory::search(&self.pool(), query, kind, after, limit).await
+    }
+
+    /// The tags with the most active identities and their counts, at most `limit` (clamped to
+    /// 1..=200), and the commit (FEAT-047).
+    pub async fn directory_top_tags(
+        &self,
+        limit: u32,
+    ) -> Result<(Vec<(String, i64)>, CommitId), IndexError> {
+        directory::top_tags(&self.pool(), limit).await
     }
 }
 

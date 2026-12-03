@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block title %}Key revoked{% endblock %}
+{% block notices %}{% include "partials/notices.html" %}{% endblock %}
+{% block nav %}{% let current = "account" %}{% include "partials/account_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Your identity</p>
+<h1 class="ui-h1">Key revoked</h1>
+<div class="ui-alert-ok mt-4" role="status">{{ crate::ui::ICON_OK|safe }}<p>Key revoked. You are signed out of this certificate: it can no longer log in. Use another of your keys to come back.</p></div>
+<p class="ui-hint mt-4">The revoked key: <code class="font-mono break-all">{{ fingerprint }}</code></p>
+{% endblock %}

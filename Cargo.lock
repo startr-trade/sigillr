@@ -2505,6 +2505,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "k256"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
+dependencies = [
+ "cpubits",
+ "elliptic-curve",
+ "primeorder",
+ "wnaf",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3068,9 +3080,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "poly1305"
@@ -3932,6 +3944,7 @@ dependencies = [
  "hyper-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "proptest",
  "reqwest",
  "rustls",
  "rustls-native-certs",
@@ -3942,6 +3955,7 @@ dependencies = [
  "sigillr-account",
  "sigillr-api",
  "sigillr-audit",
+ "sigillr-client",
  "sigillr-index",
  "sigillr-model",
  "sigillr-oidc",
@@ -3954,6 +3968,7 @@ dependencies = [
  "sigillr-web",
  "ssh-key",
  "tempfile",
+ "thiserror",
  "time",
  "tokio",
  "tokio-rustls",
@@ -3979,6 +3994,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac 0.12.1",
  "http",
+ "k256",
  "proptest",
  "qrcode",
  "rustls",
@@ -3987,6 +4003,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "sigillr-api",
  "sigillr-index",
  "sigillr-model",
  "sigillr-pki",
@@ -4018,6 +4035,7 @@ dependencies = [
  "http-body-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "pem-rfc7468 0.7.0",
  "prost",
  "prost-types",
  "protox",
@@ -4028,6 +4046,7 @@ dependencies = [
  "sigillr-client",
  "sigillr-index",
  "sigillr-model",
+ "sigillr-pki",
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
@@ -4128,6 +4147,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4324,6 +4344,7 @@ version = "0.2.1"
 dependencies = [
  "askama",
  "axum",
+ "criterion",
  "data-encoding",
  "hmac 0.12.1",
  "http",

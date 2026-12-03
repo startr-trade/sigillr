@@ -313,3 +313,14 @@ variable "audit_store_resources" {
   })
   default = { requests = { cpu = "50m", memory = "64Mi" }, limits = { memory = "256Mi" } }
 }
+
+variable "migrate_timeout" {
+  description = "How long the apply waits for the migration Job (kubernetes_manifest.migrate) to complete, for example 60m. A full index build of a large registry takes longer than the default 5 minutes of the other manifests."
+  type        = string
+  default     = "60m"
+
+  validation {
+    condition     = can(regex("^[0-9]+[mh]$", var.migrate_timeout))
+    error_message = "migrate_timeout is a number followed by m or h, for example 60m."
+  }
+}

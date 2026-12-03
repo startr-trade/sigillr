@@ -1707,14 +1707,18 @@ fn layout_logo_follows_theme() {
         "sigillr-lockup-compact.svg",
         "sigillr-lockup-compact-dark.svg",
     ] {
-        let at = LAYOUT.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
         let tag = &LAYOUT[at..LAYOUT[at..].find('>').map(|e| at + e).unwrap()];
         assert!(tag.contains("width=") && tag.contains("height="), "{file}");
         assert!(tag.contains(r#"alt="Sigillr""#), "{file}");
     }
     assert!(!LAYOUT.contains("bg-plate"));
     let span_of = |file: &str| {
-        let at = LAYOUT.find(&format!(r#"src="/assets/{file}""#)).expect(file);
+        let at = LAYOUT
+            .find(&format!(r#"src="/assets/{file}""#))
+            .expect(file);
         let open = LAYOUT[..at].rfind("<span").expect(file);
         &LAYOUT[open..at]
     };
@@ -1728,17 +1732,82 @@ fn layout_logo_follows_theme() {
     assert!(APP_CSS.contains(".logo-on-dark"), "run `make css`");
 }
 
-/// The home page opens with the full lockup, brand line included, large, in both forms.
+/// DEF-036 R-1: the home page shows the brand logo once: the layout's header carries it, and the
+/// page itself has no second logo image.
 #[test]
-fn home_shows_full_lockup_with_brand_line() {
+fn home_page_shows_the_logo_once() {
     let home = include_str!("../templates/public/home.html");
-    let h1 = home.find("<h1").unwrap();
-    for file in ["sigillr-lockup-light.svg", "sigillr-lockup-dark.svg"] {
-        let at = home.find(&format!(r#"src="/assets/{file}""#)).expect(file);
-        assert!(at < h1, "{file} opens the page");
-        let tag = &home[at..home[at..].find('>').map(|e| at + e).unwrap()];
-        assert!(tag.contains(r#"width="720" height="200""#), "{file}");
-        assert!(tag.contains(r#"alt="" aria-hidden="true""#), "{file}");
-        assert!(tag.contains("max-w-lg"), "{file}");
+    assert!(!home.contains("lockup"), "the home page repeats the logo");
+    assert!(!home.contains("logo-on-"), "the home page repeats the logo");
+    assert!(!home.contains("<img"), "the home page repeats the logo");
+    assert!(home.starts_with(r#"{% extends "layout.html" %}"#));
+    assert!(
+        LAYOUT.contains("sigillr-lockup-light.svg"),
+        "the header keeps the logo"
+    );
+}
+
+/// DEF-036 R-2: the account header keeps the theme switch on the header line at desktop width:
+/// the header row does not wrap from `lg` up, the logo and the switch do not shrink, the switch is
+/// in that same row, and the stylesheet has the classes.
+#[test]
+fn account_header_keeps_the_theme_switch_on_its_line() {
+    let header = LAYOUT
+        .split("<header")
+        .nth(1)
+        .and_then(|h| h.split("</header>").next())
+        .unwrap();
+    let row = header.lines().find(|l| l.contains("<div")).unwrap();
+    assert!(
+        row.contains("lg:flex-nowrap"),
+        "the header row wraps at desktop width"
+    );
+    assert!(
+        row.contains("max-w-7xl"),
+        "the header row is too narrow for the full lockup"
+    );
+    let logo = header
+        .lines()
+        .find(|l| l.contains(r#"<a href="/""#))
+        .unwrap();
+    assert!(logo.contains("shrink-0"), "the logo may shrink");
+    assert!(header.contains(r#"{% include "partials/theme_switch.html" %}"#));
+    let switch = include_str!("../templates/partials/theme_switch.html");
+    assert!(switch.contains("ui-theme-switch"));
+    let css = without_comments(INPUT);
+    let switch_rule = css.split("@utility ui-theme-switch").nth(1).unwrap();
+    let switch_rule = switch_rule.split("@utility").next().unwrap();
+    assert!(switch_rule.contains("shrink-0"), "the switch may shrink");
+    for class in ["lg\\:flex-nowrap", "max-w-7xl", "shrink-0"] {
+        assert!(
+            APP_CSS.contains(class),
+            "{class} is not in app.css: run `make css`"
+        );
     }
+}
+
+/// DOC-009 R-1: every page extends the layout, the layout's footer links to `/help`, and no
+/// page replaces the footer, so every page shows the Help link.
+#[test]
+fn every_page_links_to_getting_help() {
+    let mut problems = Vec::new();
+    for (path, html) in templates() {
+        if path.ends_with("layout.html") {
+            let footer = html
+                .split("<footer")
+                .nth(1)
+                .and_then(|f| f.split("</footer>").next())
+                .unwrap_or("");
+            if !footer.contains(r#"<a class="ui-link" href="/help">Help</a>"#) {
+                problems.push("the layout's footer has no Help link".to_owned());
+            }
+        } else if html.contains("block footer") {
+            problems.push(format!("{} replaces the footer", path.display()));
+        } else if !path.components().any(|c| c.as_os_str() == "partials")
+            && !html.contains(r#"{% extends "layout.html" %}"#)
+        {
+            problems.push(format!("{} does not extend the layout", path.display()));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
 }

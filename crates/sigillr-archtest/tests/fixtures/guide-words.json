@@ -1,152 +1,197 @@
 {
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
-  "taken_at": "1ce7e8b",
-  "guide_total": 31661,
-  "guide_growth_max": 2070,
-  "guide_growth_reason": "the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 800 words net; the landing page's closing paragraph, running.md's What later releases add and the swept stale notes are the cuts; the mirror (FTR-002) adds 53 words to write-a-verifier.md and 68 to configuration.md, and the new page running-a-mirror.md 500; FEAT-042 adds 304 for the did:web document and its routes in the verifier contract (interoperability.md 242, configuration.md 40, write-a-verifier.md 22); FTR-025 adds 60 words for sizing rows F-21 and F-22 and its measurement step; FTR-027 adds 188 words (the account page's tiles and the colour theme); FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4)",
+  "taken_at": "eb2c368",
+  "guide_total": 37620,
+  "guide_growth_max": 1316,
+  "guide_growth_reason": "DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
   "pages": {
     "README.md": {
-      "words": 479,
-      "allowance": 150,
-      "reason": "per-reader bullets in Status and the paragraph on what a project gains and what it costs (T3)"
+      "words": 643,
+      "allowance": 120,
+      "reason": "per-reader bullets in Status for v0.2.2 and the gains-and-costs paragraph (T3)"
     },
     "auditing.md": {
       "words": 901,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 535,
+      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "backup-and-restore.md": {
       "words": 1164,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
-    },
-    "client-library.md": {
-      "words": 876,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
-    },
-    "comparison.md": {
-      "words": 1108,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
-    },
-    "running-a-mirror.md": {
-      "words": 0,
-      "allowance": 500,
-      "reason": "new page: running a read-only mirror (FTR-002)"
-    },
-    "configuration.md": {
-      "words": 3315,
-      "allowance": 108,
-      "reason": "stale notes corrected or removed only; the mirror's three settings and their note (FTR-002, 68 words); the did:web document's two metrics (FEAT-042, 40 words)"
-    },
-    "contributing.md": {
-      "words": 209,
-      "allowance": 60,
-      "reason": "the Use the pictures section offering the infographic (T12)"
-    },
-    "instance-document.md": {
-      "words": 605,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "certificates.md": {
       "words": 74,
       "allowance": 0,
       "reason": "new page (FEAT-038): Making a certificate; its lead-in, the rest is included from the content files"
     },
-    "interoperability.md": {
-      "words": 242,
+    "choosing-a-user-id.md": {
+      "words": 494,
       "allowance": 0,
-      "reason": "new page (FEAT-042): did:web document: what it lists and the routes in the verifier contract"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "client-library.md": {
+      "words": 891,
+      "allowance": 11,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track e: the verifier-routes figure, its include and caption"
+    },
+    "comparison.md": {
+      "words": 1106,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "configuration.md": {
+      "words": 3737,
+      "allowance": 84,
+      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "contributing.md": {
+      "words": 250,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "directory.md": {
+      "words": 236,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "disable.md": {
+      "words": 223,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "getting-help.md": {
+      "words": 284,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "instance-document.md": {
+      "words": 605,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "interoperability.md": {
+      "words": 412,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "keys.md": {
-      "words": 456,
-      "allowance": 162,
-      "reason": "the caption of the binding flow (T10); the account page's four tiles, 122 words (FTR-027)"
+      "words": 832,
+      "allowance": 60,
+      "reason": "a row per key operation the merged items give (T11)"
     },
     "looking-up-keys.md": {
-      "words": 735,
+      "words": 853,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "observability-check.md": {
+      "words": 1263,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "oidc.md": {
       "words": 2567,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "organisations.md": {
+      "words": 328,
+      "allowance": 11,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the organisations-and-directory figure"
     },
     "permanence.md": {
-      "words": 498,
+      "words": 555,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "profile.md": {
+      "words": 209,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "quickstart.md": {
-      "words": 1558,
-      "allowance": 100,
-      "reason": "the six-row box (T8)"
+      "words": 1668,
+      "allowance": 1,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track d: the folder sentence names the version it dates from"
     },
     "recovery.md": {
-      "words": 917,
+      "words": 1009,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "register-in-five-minutes.md": {
-      "words": 467,
-      "allowance": 230,
-      "reason": "the six-row box and a Takes and an If it goes wrong line per step (T6); the account page's tiles and the colour theme switch, 66 words (FTR-027); a link to Making a certificate, 4 words (FEAT-038)"
+      "words": 705,
+      "allowance": 84,
+      "reason": "the box and steps for provisional sign-up and the dashboard, with time and trouble per step (T6); a link to Making a certificate, 4 words (FEAT-038)"
     },
     "registering.md": {
-      "words": 868,
-      "allowance": 19,
-      "reason": "stale notes corrected or removed only; no new section; a sentence with a link to Making a certificate, 19 words (FEAT-038)"
+      "words": 971,
+      "allowance": 25,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the identity-life figure; a sentence with a link to Making a certificate, 19 words (FEAT-038)"
     },
     "reporting.md": {
       "words": 436,
-      "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "allowance": 15,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-038: an email-like refusal cannot be appealed"
     },
     "roadmap.md": {
-      "words": 87,
-      "allowance": 300,
-      "reason": "the per-reader lists of each version still to ship, which the page never had (T4)"
+      "words": 275,
+      "allowance": 250,
+      "reason": "the v0.2.2 lists per reader and the v0.3.0 section (T4)"
+    },
+    "running-a-mirror.md": {
+      "words": 500,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "running.md": {
-      "words": 6363,
-      "allowance": 150,
-      "reason": "the section on the public instance's shape, less the cut of What later releases add (T9)"
+      "words": 6539,
+      "allowance": 1,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track d: time words rewritten as facts, stale TLS and rotation facts corrected from the code"
+    },
+    "sigstore.md": {
+      "words": 550,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "sizing.md": {
-      "words": 1587,
-      "allowance": 60,
-      "reason": "stale notes corrected or removed only; no new section; FTR-025: rows F-21 and F-22 and the ftr-025 step (60 words)"
+      "words": 1669,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "threat-model.md": {
       "words": 748,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "two-factor.md": {
       "words": 573,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "use-sigillr-in-your-project.md": {
-      "words": 371,
-      "allowance": 100,
-      "reason": "the six-row box (T7)"
+      "words": 490,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "verifying-git-commits.md": {
+      "words": 628,
+      "allowance": 2,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: a line saying plainly GPG keys are not planned (FTR-018); track a: the same line's wording"
     },
     "verifying-the-registry.md": {
       "words": 1489,
       "allowance": 0,
-      "reason": "stale notes corrected or removed only; no new section"
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     },
     "write-a-verifier.md": {
-      "words": 1960,
-      "allowance": 75,
-      "reason": "stale notes corrected or removed only; no new section; the mirror block of the lookup answers and its Warning header (FTR-002, 53 words); the did:web routes in the verifier contract (FEAT-042, 22 words)"
+      "words": 2275,
+      "allowance": 0,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
     }
   }
 }

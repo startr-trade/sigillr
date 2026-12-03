@@ -1,0 +1,6 @@
+# Used only by the screenshot run's seed step: the run makes seven sign-ups from one address,
+# more than the default per-client limit of five an hour.
+services:
+  sigillr:
+    environment:
+      SIGILLR_LIMIT_SIGNUP: 50/3600

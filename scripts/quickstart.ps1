@@ -439,6 +439,10 @@ if ("$code" -eq '201') {
   Fail 1 "sign-up failed (${code}): $message"
 }
 
+# 9b. A second login publishes the provisional sign-up (SIGILLR_PROVISIONAL_CONFIRM_AFTER=0s).
+& $curl -sS --noproxy '*' --resolve "${login}:${port}:127.0.0.1" --cacert "$dir/tls/login.crt" @certArgs @curlExtra -H 'Accept: application/json' -o $null "https://${login}:${port}/v1/me/keys"
+Assert-Exit 'publish'
+
 # 10. Fingerprint: the SHA-256 of the certificate's SubjectPublicKeyInfo DER, through files.
 Say 'fingerprint'
 # doc: client public key

@@ -1,0 +1,5 @@
+{#- FEAT-030: a key row's actions on /me: revoke an unrevoked key, mark a key revoked as no longer used as compromised. -#}
+{% if k.revoke_href.is_some() || k.mark_href.is_some() %}<div class="mt-2 flex flex-wrap gap-2">
+{%- if let Some(h) = k.revoke_href %}<a class="ui-btn-danger ui-btn-sm" href="{{ h }}">Revoke</a>{% endif %}
+{%- if let Some(h) = k.mark_href %}<a class="ui-btn-danger ui-btn-sm" href="{{ h }}">Mark as compromised</a>{% endif %}
+</div>{% endif %}

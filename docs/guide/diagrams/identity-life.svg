@@ -1,0 +1,37 @@
+<svg class="diagram-svg" viewBox="0 0 960 290" role="img" aria-labelledby="identity-life-t identity-life-d">
+<title id="identity-life-t">The life of an identity</title>
+<desc id="identity-life-d">Five stages, left to right. 1. Register: log in with your certificate; the registration is provisional and nothing is published. 2. Confirm: log in again a day later, or add a second key, and the binding is published. 3. Use it: add SSH signing keys, confirm keys, revoke a key. 4. Disable: you start it and it waits 48 hours by default; you can cancel before the deadline and go back to using it. 5. Disabled: every key is revoked and the private data is deleted; what was published stays in the public history.</desc>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-arrowhead" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="d-private" x="10" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="92" y="52" text-anchor="middle">1. Register</text>
+<text class="d-text" x="92" y="76" text-anchor="middle">log in with your</text>
+<text class="d-text" x="92" y="100" text-anchor="middle">certificate</text>
+<text class="d-text" x="92" y="124" text-anchor="middle">nothing published</text>
+<rect class="d-public" x="204" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="286" y="52" text-anchor="middle">2. Confirm</text>
+<text class="d-text" x="286" y="76" text-anchor="middle">log in a day later,</text>
+<text class="d-text" x="286" y="100" text-anchor="middle">or add a second key</text>
+<text class="d-text" x="286" y="124" text-anchor="middle">binding published</text>
+<rect class="d-public" x="398" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="480" y="52" text-anchor="middle">3. Use it</text>
+<text class="d-text" x="480" y="76" text-anchor="middle">add SSH signing keys</text>
+<text class="d-text" x="480" y="100" text-anchor="middle">confirm or revoke</text>
+<text class="d-text" x="480" y="124" text-anchor="middle">a key</text>
+<rect class="d-box" x="592" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="674" y="52" text-anchor="middle">4. Disable</text>
+<text class="d-text" x="674" y="76" text-anchor="middle">you start it</text>
+<text class="d-text" x="674" y="100" text-anchor="middle">48 hours to cancel</text>
+<text class="d-text" x="674" y="124" text-anchor="middle">(by default)</text>
+<rect class="d-box" x="786" y="20" width="164" height="120" rx="8"/>
+<text class="d-label" x="868" y="52" text-anchor="middle">5. Disabled</text>
+<text class="d-text" x="868" y="76" text-anchor="middle">every key revoked</text>
+<text class="d-text" x="868" y="100" text-anchor="middle">private data deleted</text>
+<text class="d-text" x="868" y="124" text-anchor="middle">history stays public</text>
+<path class="d-arrow" d="M174 80 H202"/>
+<path class="d-arrow" d="M368 80 H396"/>
+<path class="d-arrow" d="M562 80 H590"/>
+<path class="d-arrow" d="M756 80 H784"/>
+<path class="d-arrow" d="M674 140 V190 H480 V142"/>
+<text class="d-text" x="577" y="214" text-anchor="middle">cancel before the deadline: back to use</text>
+<text class="d-text" x="480" y="268" text-anchor="middle">A dashed outline means nothing is published yet.</text>
+</svg>

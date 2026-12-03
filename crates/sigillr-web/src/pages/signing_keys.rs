@@ -155,11 +155,12 @@ pub async fn show(State(st): State<AppState>, who: LoggedIn) -> Response {
             fingerprint: k.fingerprint.to_string(),
             algorithm: k.algorithm.clone(),
             bound: day(k.bound.at),
-            status: match k.effective_status(now) {
+            status: match k.effective_status(now, None) {
                 EffectiveKeyStatus::Active => "active",
                 EffectiveKeyStatus::Revoked => "revoked",
                 EffectiveKeyStatus::Expired => "expired",
                 EffectiveKeyStatus::NotYetValid => "not yet valid",
+                EffectiveKeyStatus::Lapsed => "lapsed",
             },
         })
         .collect();
@@ -275,6 +276,7 @@ fn bind_error(e: &BindError) -> Response {
             "Nothing was published. Ask for a new challenge and tick the acknowledgement.",
         ),
         BindError::NotUsable => refusal_response(&Refusal::IdentityNotActive, false),
+        BindError::NotPublished => crate::pages::lifecycle::identity_provisional(false),
         BindError::Store(err) => {
             tracing::warn!(error = %err, "registry failed: signing key not bound");
             refusal_response(&Refusal::Unavailable, false)

@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
+use crate::labels::ResolveOutcome;
 use crate::labels::{
-    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome, EVENT,
-    HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult, LookupKey, LookupResult,
-    OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult, RegistrationOutcome, RevokedBy, SOURCE,
-    SigningKeyKind, TokenKind, active_as_str,
+    ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
+    DisableEvent, EVENT, HoldEvent, KEY, KIND, KeyBindOutcome, KmsOperation, LogoutResult,
+    LookupKey, LookupResult, Nip05Result, OPERATION, OUTCOME, RESULT, RateClass, RecoveryResult,
+    RegistrationOutcome, RevokedBy, SOURCE, SigningKeyKind, TokenKind, active_as_str,
 };
 use crate::labels::{
     DATABASE, HOST, HostKind, PoolDatabase, ROUTE, RouteGroup, STATE, STATUS, StatusClass,
@@ -35,6 +36,12 @@ pub const SECOND_FACTOR_RENEWALS: &str = "sigillr.2fa.renewals";
 pub const INDEX_REBUILD_DURATION: &str = "sigillr.index.rebuild.duration";
 /// `sigillr.index.rebuild.last_success` (`sigillr_index_rebuild_last_success_seconds`).
 pub const INDEX_REBUILD_LAST_SUCCESS: &str = "sigillr.index.rebuild.last_success";
+/// `sigillr.index.build.identities_done` (`sigillr_index_build_identities_done`), FTR-024: the
+/// identities the running full index build has written.
+pub const INDEX_BUILD_DONE: &str = "sigillr.index.build.identities_done";
+/// `sigillr.index.build.identities_total` (`sigillr_index_build_identities_total`), FTR-024: the
+/// identities the running full index build will write.
+pub const INDEX_BUILD_TOTAL: &str = "sigillr.index.build.identities_total";
 /// `sigillr.revocation.checks` (`sigillr_revocation_checks_total`).
 pub const REVOCATION_CHECKS: &str = "sigillr.revocation.checks";
 /// `sigillr.ca_status.unknown_keys` (`sigillr_ca_status_unknown_keys`).
@@ -43,12 +50,22 @@ pub const CA_STATUS_UNKNOWN_KEYS: &str = "sigillr.ca_status.unknown_keys";
 pub const CA_HELD_KEYS: &str = "sigillr.ca.held_keys";
 /// `sigillr.ca.hold_events` (`sigillr_ca_hold_events_total`), FTR-013.
 pub const CA_HOLD_EVENTS: &str = "sigillr.ca.hold_events";
+/// `sigillr.disable.events` (`sigillr_disable_events_total`), FEAT-036.
+pub const DISABLE_EVENTS: &str = "sigillr.disable.events";
+/// `sigillr.disable.pending` (`sigillr_disable_pending`), FEAT-036.
+pub const DISABLE_PENDING: &str = "sigillr.disable.pending";
+/// `sigillr.disable.overdue` (`sigillr_disable_overdue_seconds`), FEAT-036.
+pub const DISABLE_OVERDUE: &str = "sigillr.disable.overdue";
+/// `sigillr.disable.purge_failures` (`sigillr_disable_purge_failures_total`), FEAT-036.
+pub const DISABLE_PURGE_FAILURES: &str = "sigillr.disable.purge_failures";
 /// `sigillr.kms.errors` (`sigillr_kms_errors_total`).
 pub const KMS_ERRORS: &str = "sigillr.kms.errors";
 /// `sigillr.recoveries` (`sigillr_recoveries_total`).
 pub const RECOVERIES: &str = "sigillr.recoveries";
 /// `sigillr.key.bind` (`sigillr_key_bind_total`), FEAT-041.
 pub const KEY_BINDS: &str = "sigillr.key.bind";
+/// `sigillr.sigstore.resolve` (`sigillr_sigstore_resolve_total`), FEAT-043.
+pub const SIGSTORE_RESOLVE: &str = "sigillr.sigstore.resolve";
 /// `sigillr.key.challenge` (`sigillr_key_challenge_total`), FEAT-041.
 pub const KEY_CHALLENGES: &str = "sigillr.key.challenge";
 /// `sigillr.audit.spool_bytes` (`sigillr_audit_spool_bytes`), FTR-001.
@@ -99,6 +116,16 @@ pub const REPORTS_OPEN: &str = "sigillr.reports.open";
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
 pub const DID_KEY_SKIPPED: &str = "sigillr.did.key_skipped";
+/// `sigillr.nip05.requests` (`sigillr_nip05_requests_total`), FEAT-044.
+pub const NIP05_REQUESTS: &str = "sigillr.nip05.requests";
+/// `sigillr.lifecycle.parked` (`sigillr_lifecycle_parked_total`), FTR-022.
+pub const LIFECYCLE_PARKED: &str = "sigillr.lifecycle.parked";
+/// `sigillr.lifecycle.park_backlog` (`sigillr_lifecycle_park_backlog`), FTR-022.
+pub const LIFECYCLE_PARK_BACKLOG: &str = "sigillr.lifecycle.park_backlog";
+/// `sigillr.provisional.held` (`sigillr_provisional_held`), FTR-022.
+pub const PROVISIONAL_HELD: &str = "sigillr.provisional.held";
+/// `sigillr.provisional.reserved_names` (`sigillr_provisional_reserved_names`), FTR-022.
+pub const PROVISIONAL_RESERVED_NAMES: &str = "sigillr.provisional.reserved_names";
 /// `sigillr.registry.commit.duration` (`sigillr_registry_commit_duration_seconds`, histogram),
 /// DEF-027: the time a registry commit holds the writer.
 pub const REGISTRY_COMMIT_DURATION: &str = "sigillr.registry.commit.duration";
@@ -178,6 +205,8 @@ struct Instruments {
     lookups: Counter<u64>,
     rebuild_duration: Gauge<f64>,
     rebuild_last_success: Gauge<f64>,
+    build_done: Gauge<u64>,
+    build_total: Gauge<u64>,
     logout_deliveries: Counter<u64>,
     introspection: Counter<u64>,
     token_revocations: Counter<u64>,
@@ -186,10 +215,15 @@ struct Instruments {
     ca_status_unknown_keys: Gauge<u64>,
     ca_held_keys: Gauge<u64>,
     ca_hold_events: Counter<u64>,
+    disable_events: Counter<u64>,
+    disable_pending: Gauge<u64>,
+    disable_overdue: Gauge<u64>,
+    disable_purge_failures: Counter<u64>,
     kms_errors: Counter<u64>,
     recoveries: Counter<u64>,
     key_binds: Counter<u64>,
     key_challenges: Counter<u64>,
+    sigstore_resolves: Counter<u64>,
     audit_spool_bytes: Gauge<f64>,
     audit_oldest_age: Gauge<f64>,
     registry_verified: Gauge<u64>,
@@ -210,6 +244,11 @@ struct Instruments {
     reports_open: Gauge<u64>,
     did_requests: Counter<u64>,
     did_key_skipped: Counter<u64>,
+    nip05_requests: Counter<u64>,
+    lifecycle_parked: Counter<u64>,
+    lifecycle_park_backlog: Gauge<u64>,
+    provisional_held: Gauge<u64>,
+    provisional_reserved_names: Gauge<u64>,
     registry_commit: Histogram<f64>,
     http_duration: Histogram<f64>,
     meter: Meter,
@@ -271,12 +310,20 @@ fn hold_attrs(event: HoldEvent) -> [KeyValue; 1] {
     [KeyValue::new(EVENT, event.as_str())]
 }
 
+fn disable_attrs(event: DisableEvent) -> [KeyValue; 1] {
+    [KeyValue::new(EVENT, event.as_str())]
+}
+
 fn kms_attrs(op: KmsOperation) -> [KeyValue; 1] {
     [KeyValue::new(OPERATION, op.as_str())]
 }
 
 fn recovery_attrs(result: RecoveryResult) -> [KeyValue; 1] {
     [KeyValue::new(RESULT, result.as_str())]
+}
+
+fn sigstore_resolve_attrs(outcome: ResolveOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
 }
 
 fn key_bind_attrs(kind: SigningKeyKind, outcome: KeyBindOutcome) -> [KeyValue; 2] {
@@ -300,6 +347,10 @@ fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
 
 fn did_key_kind_attrs(kind: DidKeyKind) -> [KeyValue; 1] {
     [KeyValue::new(KIND, kind.as_str())]
+}
+
+fn nip05_result_attrs(result: Nip05Result) -> [KeyValue; 1] {
+    [KeyValue::new(RESULT, result.as_str())]
 }
 
 impl Metrics {
@@ -332,6 +383,16 @@ impl Metrics {
                 .f64_gauge(INDEX_REBUILD_LAST_SUCCESS)
                 .with_unit("s")
                 .with_description("Unix time the last index rebuild finished")
+                .build(),
+            build_done: meter
+                .u64_gauge(INDEX_BUILD_DONE)
+                .with_unit("{identity}")
+                .with_description("Identities the running full index build has written")
+                .build(),
+            build_total: meter
+                .u64_gauge(INDEX_BUILD_TOTAL)
+                .with_unit("{identity}")
+                .with_description("Identities the running full index build will write")
                 .build(),
             logout_deliveries: meter
                 .u64_counter(LOGOUT_DELIVERIES)
@@ -373,6 +434,26 @@ impl Metrics {
                 .with_unit("{event}")
                 .with_description("CA holds on bound keys started, lifted or made final")
                 .build(),
+            disable_events: meter
+                .u64_counter(DISABLE_EVENTS)
+                .with_unit("{event}")
+                .with_description("Steps of identities' disables: requested, cancelled, completed")
+                .build(),
+            disable_pending: meter
+                .u64_gauge(DISABLE_PENDING)
+                .with_unit("{identity}")
+                .with_description("Identities in their disable window")
+                .build(),
+            disable_overdue: meter
+                .u64_gauge(DISABLE_OVERDUE)
+                .with_unit("s")
+                .with_description("How long the oldest disable past its deadline has waited")
+                .build(),
+            disable_purge_failures: meter
+                .u64_counter(DISABLE_PURGE_FAILURES)
+                .with_unit("{failure}")
+                .with_description("Purges of a disabled identity's private data that failed")
+                .build(),
             kms_errors: meter
                 .u64_counter(KMS_ERRORS)
                 .with_unit("{error}")
@@ -392,6 +473,13 @@ impl Metrics {
                 .u64_counter(KEY_CHALLENGES)
                 .with_unit("{challenge}")
                 .with_description("Signing-key challenges issued, by key kind")
+                .build(),
+            sigstore_resolves: meter
+                .u64_counter(SIGSTORE_RESOLVE)
+                .with_unit("{resolution}")
+                .with_description(
+                    "Sigstore signing certificates resolved to identities, by outcome",
+                )
                 .build(),
             audit_spool_bytes: meter
                 .f64_gauge(AUDIT_SPOOL_BYTES)
@@ -497,6 +585,31 @@ impl Metrics {
                     "Keys left out of a did:web document because they did not parse, by kind",
                 )
                 .build(),
+            nip05_requests: meter
+                .u64_counter(NIP05_REQUESTS)
+                .with_unit("{request}")
+                .with_description("NIP-05 name requests, by result")
+                .build(),
+            lifecycle_parked: meter
+                .u64_counter(LIFECYCLE_PARKED)
+                .with_unit("{identity}")
+                .with_description("Identities parked for having no valid key for the park period")
+                .build(),
+            lifecycle_park_backlog: meter
+                .u64_gauge(LIFECYCLE_PARK_BACKLOG)
+                .with_unit("{identity}")
+                .with_description("Identities due to be parked that a park run left for the next")
+                .build(),
+            provisional_held: meter
+                .u64_gauge(PROVISIONAL_HELD)
+                .with_unit("{registration}")
+                .with_description("Provisional registrations held, not published yet")
+                .build(),
+            provisional_reserved_names: meter
+                .u64_gauge(PROVISIONAL_RESERVED_NAMES)
+                .with_unit("{name}")
+                .with_description("Names reserved after a used provisional registration expired")
+                .build(),
             registry_commit: meter
                 .f64_histogram(REGISTRY_COMMIT_DURATION)
                 .with_unit("s")
@@ -542,6 +655,12 @@ impl Metrics {
         for e in HoldEvent::ALL {
             i.ca_hold_events.add(0, &hold_attrs(e));
         }
+        for e in DisableEvent::ALL {
+            i.disable_events.add(0, &disable_attrs(e));
+        }
+        i.disable_pending.record(0, &[]);
+        i.disable_overdue.record(0, &[]);
+        i.disable_purge_failures.add(0, &[]);
         for o in KmsOperation::ALL {
             i.kms_errors.add(0, &kms_attrs(o));
         }
@@ -554,8 +673,13 @@ impl Metrics {
             }
             i.key_challenges.add(0, &key_challenge_attrs(k));
         }
+        for o in ResolveOutcome::ALL {
+            i.sigstore_resolves.add(0, &sigstore_resolve_attrs(o));
+        }
         i.rebuild_duration.record(0.0, &[]);
         i.rebuild_last_success.record(0.0, &[]);
+        i.build_done.record(0, &[]);
+        i.build_total.record(0, &[]);
         i.audit_spool_bytes.record(0.0, &[]);
         i.audit_oldest_age.record(0.0, &[]);
         i.registry_verified.record(1, &[]);
@@ -579,6 +703,13 @@ impl Metrics {
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
         }
+        for r in Nip05Result::ALL {
+            i.nip05_requests.add(0, &nip05_result_attrs(r));
+        }
+        i.lifecycle_parked.add(0, &[]);
+        i.lifecycle_park_backlog.record(0, &[]);
+        i.provisional_held.record(0, &[]);
+        i.provisional_reserved_names.record(0, &[]);
         Metrics {
             inner: Some(Arc::new(i)),
         }
@@ -619,6 +750,15 @@ impl Metrics {
                 .map_or(0.0, |d| d.as_secs_f64());
             i.rebuild_duration.record(took.as_secs_f64(), &[]);
             i.rebuild_last_success.record(at, &[]);
+        }
+    }
+
+    /// A full index build is running: `done` identities written of `total`. Both gauges are
+    /// replaced; the last values stay after the build ends.
+    pub fn index_build_progress(&self, done: u64, total: u64) {
+        if let Some(i) = &self.inner {
+            i.build_done.record(done, &[]);
+            i.build_total.record(total, &[]);
         }
     }
 
@@ -765,6 +905,29 @@ impl Metrics {
         }
     }
 
+    /// A step of an identity's disable (FEAT-036).
+    pub fn disable_event(&self, event: DisableEvent) {
+        if let Some(i) = &self.inner {
+            i.disable_events.add(1, &disable_attrs(event));
+        }
+    }
+
+    /// Identities in their disable window, and how many seconds the oldest disable past its
+    /// deadline has waited (0 when none); set (not added) at each finaliser run (FEAT-036).
+    pub fn disable_backlog(&self, pending: u64, overdue_seconds: u64) {
+        if let Some(i) = &self.inner {
+            i.disable_pending.record(pending, &[]);
+            i.disable_overdue.record(overdue_seconds, &[]);
+        }
+    }
+
+    /// A purge of a disabled identity's private data failed; it is retried (FEAT-036).
+    pub fn disable_purge_failure(&self) {
+        if let Some(i) = &self.inner {
+            i.disable_purge_failures.add(1, &[]);
+        }
+    }
+
     /// A registry commit ended after holding the writer for `took` (not primed: the series
     /// appear at the first commit).
     pub fn registry_commit(&self, took: Duration, result: CommitResult) {
@@ -794,6 +957,13 @@ impl Metrics {
     pub fn key_bind(&self, kind: SigningKeyKind, outcome: KeyBindOutcome) {
         if let Some(i) = &self.inner {
             i.key_binds.add(1, &key_bind_attrs(kind, outcome));
+        }
+    }
+
+    /// A Sigstore certificate resolution ended (FEAT-043).
+    pub fn sigstore_resolve(&self, outcome: ResolveOutcome) {
+        if let Some(i) = &self.inner {
+            i.sigstore_resolves.add(1, &sigstore_resolve_attrs(outcome));
         }
     }
 
@@ -839,10 +1009,41 @@ impl Metrics {
         }
     }
 
+    /// An identity was parked (FTR-022).
+    pub fn identity_parked(&self) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_parked.add(1, &[]);
+        }
+    }
+
+    /// The identities due to be parked that a park run left for the next; set at each run
+    /// (FTR-022).
+    pub fn park_backlog(&self, left: u64) {
+        if let Some(i) = &self.inner {
+            i.lifecycle_park_backlog.record(left, &[]);
+        }
+    }
+
+    /// The provisional registrations held and the names reserved; set at each purge run
+    /// (FTR-022).
+    pub fn provisional_counts(&self, held: u64, reserved_names: u64) {
+        if let Some(i) = &self.inner {
+            i.provisional_held.record(held, &[]);
+            i.provisional_reserved_names.record(reserved_names, &[]);
+        }
+    }
+
     /// A key of `kind` was left out of a did:web document because it did not parse (FEAT-042).
     pub fn did_key_skipped(&self, kind: DidKeyKind) {
         if let Some(i) = &self.inner {
             i.did_key_skipped.add(1, &did_key_kind_attrs(kind));
+        }
+    }
+
+    /// A NIP-05 name request ended with `result` (FEAT-044).
+    pub fn nip05_request(&self, result: Nip05Result) {
+        if let Some(i) = &self.inner {
+            i.nip05_requests.add(1, &nip05_result_attrs(result));
         }
     }
 
@@ -1022,6 +1223,11 @@ mod tests {
         for e in HoldEvent::ALL {
             m.hold_event(e);
         }
+        for e in DisableEvent::ALL {
+            m.disable_event(e);
+        }
+        m.disable_backlog(2, 30);
+        m.disable_purge_failure();
         for o in KmsOperation::ALL {
             m.kms_error(o);
         }
@@ -1033,6 +1239,9 @@ mod tests {
                 m.key_bind(k, o);
             }
             m.key_challenge(k);
+        }
+        for o in ResolveOutcome::ALL {
+            m.sigstore_resolve(o);
         }
         for c in RateClass::ALL {
             m.ratelimit_refused(c);
@@ -1046,6 +1255,12 @@ mod tests {
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
+        for r in Nip05Result::ALL {
+            m.nip05_request(r);
+        }
+        m.identity_parked();
+        m.park_backlog(3);
+        m.provisional_counts(2, 1);
         let rm = last(&provider, &exporter);
 
         let allowed_values: BTreeSet<&str> = RegistrationOutcome::ALL
@@ -1059,13 +1274,16 @@ mod tests {
             .chain(CheckSource::ALL.iter().map(|v| v.as_str()))
             .chain(CheckResult::ALL.iter().map(|v| v.as_str()))
             .chain(HoldEvent::ALL.iter().map(|v| v.as_str()))
+            .chain(DisableEvent::ALL.iter().map(|v| v.as_str()))
             .chain(KmsOperation::ALL.iter().map(|v| v.as_str()))
             .chain(RecoveryResult::ALL.iter().map(|v| v.as_str()))
             .chain(SigningKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(KeyBindOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(ResolveOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
+            .chain(Nip05Result::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])
             .collect();
         let mut keys = BTreeSet::new();
@@ -1298,6 +1516,24 @@ mod tests {
         assert_eq!(gauge(&rm, INDEX_REBUILD_LAST_SUCCESS), 1_800_000_060.0);
     }
 
+    /// FTR-024 R-5. The build gauges exist from the first export at zero, and the recorder
+    /// replaces both.
+    #[test]
+    fn index_build_progress_gauges_report_and_replace() {
+        let (provider, exporter) = provider();
+        let m = Metrics::new(&provider.meter("sigillr"));
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 0);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_TOTAL), 0);
+        m.index_build_progress(250, 1000);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 250);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_TOTAL), 1000);
+        m.index_build_progress(0, 0);
+        let rm = last(&provider, &exporter);
+        assert_eq!(u64_gauge(&rm, INDEX_BUILD_DONE), 0);
+    }
+
     /// DEF-007: the three registry gauges exist from the first export (verified 1, the rehash
     /// gauges 0), and the recorders replace them.
     #[test]
@@ -1478,6 +1714,9 @@ mod tests {
         m.ca_status_unknown_keys(1);
         m.ca_held_keys(1);
         m.hold_event(HoldEvent::Lifted);
+        m.disable_event(DisableEvent::Completed);
+        m.disable_backlog(0, 0);
+        m.disable_purge_failure();
         m.kms_error(KmsOperation::Open);
         m.recovery(RecoveryResult::Lapsed);
         m.registry_pack_finished(Duration::ZERO, UNIX_EPOCH, 0, 0, 0);
@@ -1485,5 +1724,9 @@ mod tests {
         m.registry_commit_sync(Duration::ZERO);
         m.did_request(DidOutcome::Ok);
         m.did_key_skipped(DidKeyKind::Ssh);
+        m.nip05_request(Nip05Result::Hit);
+        m.identity_parked();
+        m.park_backlog(0);
+        m.provisional_counts(0, 0);
     }
 }
