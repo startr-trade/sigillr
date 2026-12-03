@@ -159,6 +159,9 @@ const KNOWN_METRICS: &[&str] = &[
     "sigillr_disable_pending",
     "sigillr_disable_overdue_seconds",
     "sigillr_disable_purge_failures_total",
+    // FEAT-048, FTR-029
+    "sigillr_reports_open",
+    "sigillr_reports_oldest_open_age_seconds",
 ];
 
 /// Resource attributes a dashboard may group by, besides the metric attribute keys.
