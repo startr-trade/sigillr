@@ -47,4 +47,6 @@ A lookup of a member's key or user_id lists the active organisations the identit
 and whether it is an admin. The organisation's public page, `/o/<user_id>`, lists its members.
 Once a member is removed, lookups no longer report the membership.
 
+An organisation can authorise members to sign on its behalf: see [Delegation](delegation.md).
+
 ![An organisation page listing its members](images/screens/organisation-1280.png)

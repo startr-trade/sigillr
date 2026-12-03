@@ -60,6 +60,7 @@ namespace keeps it apart from your commit signatures.
 | Resolve a did:web document | [Interoperability](interoperability.md#didweb) |
 | Use a NIP-05 name | [Interoperability](interoperability.md#your-nostr-name) |
 | Resolve a Sigstore signature | [Sigstore](sigstore.md) |
+| Delegate signing to an agent | [Delegation](delegation.md) |
 
 ## What is published
 

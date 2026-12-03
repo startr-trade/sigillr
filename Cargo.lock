@@ -4104,6 +4104,7 @@ dependencies = [
 name = "sigillr-client"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "criterion",
  "http",
  "percent-encoding",
@@ -4122,6 +4123,7 @@ dependencies = [
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
+ "ssh-key",
  "thiserror",
  "time",
  "tokio",
