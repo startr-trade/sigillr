@@ -4,7 +4,7 @@
 //! Source is read without test code: files named `tests.rs`, `*_tests.rs`, `test_support.rs` and
 //! `tests/` folders are skipped, and each file stops at its first `#[cfg(test)]`. Event kinds are
 //! the string literals of a known family (`key.…`, `org.…`) that are not inside a `tracing::` macro
-//! call, which is how log-only names such as `oidc.key_bootstrap` are told from audit events.
+//! call (or a cap error's `field:`, or the model's caps module), which is how log-only names such as `oidc.key_bootstrap` are told from audit events.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -59,6 +59,11 @@ fn source_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Files whose family literals are names of capacity checks (the `field` of a cap error), not audit
+/// events: the model's caps module names `identity.tags`, `key.subkeys` and the like, each with
+/// its limit, and emits no audit event.
+const EVENT_FREE_FILES: &[&str] = &["sigillr-model/src/caps.rs"];
+
 /// The shipped (non-test) code of every crate but the architecture and test-kit crates.
 fn shipped_sources() -> Vec<String> {
     let crates = repo_root().join("crates");
@@ -76,6 +81,10 @@ fn shipped_sources() -> Vec<String> {
     }
     files
         .iter()
+        .filter(|f| {
+            let p = f.to_string_lossy().replace('\\', "/");
+            !EVENT_FREE_FILES.iter().any(|e| p.ends_with(e))
+        })
         .map(|f| {
             let text = std::fs::read_to_string(f).expect("read source");
             match text.find("#[cfg(test)]") {
@@ -138,7 +147,8 @@ fn event_kinds(text: &str) -> BTreeSet<String> {
     let mut in_tracing = false;
     for line in text.lines() {
         let t = line.trim_start();
-        if t.starts_with("//") {
+        // `field: "identity.ops"` names a capacity check in a cap error, not an audit event.
+        if t.starts_with("//") || t.starts_with("field:") {
             continue;
         }
         if t.contains("tracing::") {

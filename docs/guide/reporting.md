@@ -71,7 +71,7 @@ running service.
 ### Watching for open reports
 
 The service exports the gauge `sigillr_reports_oldest_open_age_seconds`: how long the oldest
-impersonation report not yet decided has been open, 0 when none is. It counts from the start of
+impersonation report without a decision has been open, 0 when none is. It counts from the start of
 the day the report was filed, because the service keeps the day of a report and never the time,
 so the age can read up to a day longer than the real wait. The Service health dashboard shows it,
 with the number of open reports, in its Moderation row.
