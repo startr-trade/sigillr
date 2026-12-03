@@ -1,0 +1,9 @@
+{#- FTR-035: jump to a user_id, a GET form to /go; no script. -#}
+<form method="get" action="/go" class="ui-field mt-6" role="search" aria-label="Go to a User ID">
+<label for="jump" class="ui-label">Go to a User ID</label>
+<div class="flex flex-wrap gap-2">
+<input id="jump" name="user_id" type="text" required maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="jump-hint" class="ui-control min-w-0 flex-1 font-mono">
+<button type="submit" class="ui-btn-primary">Go</button>
+</div>
+<p id="jump-hint" class="ui-hint">Lower-case letters, digits, dots, dashes and underscores, up to 32 characters.</p>
+</form>

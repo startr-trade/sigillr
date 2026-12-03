@@ -599,7 +599,7 @@ pub struct Problem {
     /// `identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or
     /// `registry_not_verified`; for the organisation routes (FEAT-046) also
     /// `not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the
-    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,
+    /// directory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,
     /// `bad_kind` and `rate_limited`.
     pub code: String,
     /// The registry commit, when the index answered.
@@ -736,6 +736,17 @@ impl Problem {
             "Bad Request",
             "invalid_tag",
             "The tag is empty or longer than 64 characters.",
+        )
+    }
+
+    /// 400 `too_many_tags` (FTR-035): a selection of more than three tags (the path tag and two
+    /// `also`).
+    pub fn too_many_tags() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "too_many_tags",
+            "A selection holds at most three tags: the tag and two also.",
         )
     }
 

@@ -1229,6 +1229,98 @@
         }
       }
     },
+    "/v1/directory/countries": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the countries of the directory.",
+        "description": "The countries (`geo:` tags) with at least 10 listed identities, most first, then by code.\nIdentities published less than the probation period ago are not counted.",
+        "operationId": "list_countries",
+        "responses": {
+          "200": {
+            "description": "The countries",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryCounts"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/directory/search": {
       "get": {
         "tags": [
@@ -1501,6 +1593,20 @@
             }
           },
           {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags the identities must carry as well (repeat the parameter); a third is `too_many_tags`. A combination holding fewer identities than its threshold (3; 10 with a `lang:` or `geo:` tag) lists none and answers `suppressed`",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "kind",
             "in": "query",
             "description": "`person` or `organisation`; absent: both.",
@@ -1554,7 +1660,134 @@
             }
           },
           "400": {
-            "description": "`invalid_tag`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "description": "`invalid_tag`, `too_many_tags`, `bad_cursor`, `bad_kind` or `bad_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_served_by_a_mirror`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until the client's window ends"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`index_behind`, `index_unavailable` or `registry_not_verified`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`no-store`"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "1 for `index_behind`, 5 for `index_unavailable`, 60 for `registry_not_verified`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directory/tags/{tag}/facets": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "List the tags that narrow a selection.",
+        "description": "For the tag and up to two `also` tags: the listed identities that carry them all, and the other\ntags those identities carry, each with the identities that would remain. A count under its\nthreshold (3; 10 for a `lang:` or `geo:` tag) is left out. When the smallest tag holds more\nidentities than the scan limit, nothing is counted and `too_broad` is true.",
+        "operationId": "list_facets",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The tag, folded; percent-encoded as one path segment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "also",
+            "in": "query",
+            "description": "Up to two more tags of the selection (repeat the parameter)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The narrowing tags",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=<cache_max_age>`"
+              },
+              "Sigillr-Registry-Commit": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The registry commit read at"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacetAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_tag` or `too_many_tags`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3751,6 +3984,47 @@
           }
         }
       },
+      "CountryCount": {
+        "type": "object",
+        "description": "A country and how many listed identities carry its tag.",
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The ISO 3166-1 alpha-2 code, upper case."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the country's `geo:` tag.",
+            "minimum": 0
+          }
+        }
+      },
+      "CountryCounts": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/countries`.",
+        "required": [
+          "countries",
+          "registry_commit"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountryCount"
+            },
+            "description": "The countries with at least 10 listed identities, most first, then by code."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          }
+        }
+      },
       "DidDocument": {
         "type": "object",
         "description": "A did:web DID document. The field order is the JSON order, so the body is stable.",
@@ -4138,6 +4412,10 @@
           "registry_commit": {
             "type": "string",
             "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "suppressed": {
+            "type": "boolean",
+            "description": "True when a combination of tags holds fewer identities than its threshold, so none is\nlisted (FTR-035); left out when false."
           }
         }
       },
@@ -4165,6 +4443,70 @@
               "null"
             ],
             "description": "A human-readable explanation (absent for certificate refusals)."
+          }
+        }
+      },
+      "FacetAnswer": {
+        "type": "object",
+        "description": "The answer to `GET /v1/directory/tags/{tag}/facets`.",
+        "required": [
+          "tags",
+          "total",
+          "facets",
+          "too_broad",
+          "registry_commit"
+        ],
+        "properties": {
+          "facets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "The narrowing tags: the best 30 by count then tag, each at or above its threshold; none\nwhen three tags are selected or the selection is too broad."
+          },
+          "registry_commit": {
+            "type": "string",
+            "description": "The registry commit the answer was read at (40 hex)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The selection: the tag and its `also` tags, folded."
+          },
+          "too_broad": {
+            "type": "boolean",
+            "description": "The smallest tag of the selection holds more identities than the scan limit\n(`SIGILLR_DIRECTORY_FACET_SCAN_MAX`): nothing was counted."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the selection; null under its threshold or when it is too broad.",
+            "minimum": 0
+          }
+        }
+      },
+      "FacetCount": {
+        "type": "object",
+        "description": "A tag that narrows a selection, with the identities that would remain.",
+        "required": [
+          "tag",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listed identities carrying the selection and this tag.",
+            "minimum": 0
+          },
+          "tag": {
+            "type": "string",
+            "description": "The folded tag."
           }
         }
       },
@@ -5632,7 +5974,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`,\n`bad_kind` and `rate_limited`."
+            "description": "The stable code: `invalid_fingerprint`, `invalid_user_id`, `key_not_found`,\n`identity_not_found`, `identity_disabled`, `index_behind`, `index_unavailable` or\n`registry_not_verified`; for the organisation routes (FEAT-046) also\n`not_an_organisation`, `bad_limit`, `bad_cursor` and `not_served_by_a_mirror`; for the\ndirectory routes (FEAT-047) also `query_too_short`, `query_too_long`, `invalid_tag`, `too_many_tags`,\n`bad_kind` and `rate_limited`."
           },
           "detail": {
             "type": "string",

@@ -78,6 +78,7 @@ fi
 . "$HERE/seed.sh"
 make_persona_certs
 seed_registry
+seed_directory
 P12DIR="$(mktemp -d)"
 trap 'rm -rf "$P12DIR"; cleanup' EXIT
 openssl pkcs12 -export -inkey "$STATE/client/client.key" -in "$STATE/client/client.crt" \

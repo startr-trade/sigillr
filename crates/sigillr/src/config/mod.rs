@@ -539,10 +539,12 @@ fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
     let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
     let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
     let probation = raw.parse("SIGILLR_DIRECTORY_PROBATION", parse::duration_or_zero);
+    let facet_scan_max = raw.parse("SIGILLR_DIRECTORY_FACET_SCAN_MAX", parse::count);
     Some(sigillr_api::directory::DirectoryConfig {
         page_size: page_size?,
         max_page_size: max_page_size?,
         probation: probation?,
+        facet_scan_max: facet_scan_max?,
     })
 }
 

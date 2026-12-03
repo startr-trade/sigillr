@@ -10,6 +10,8 @@
 #   shots-guest   an invitation waiting
 #   shots-leaver  disables itself during the run
 #   shots-parked  parked by the park job, run with short times for this one identity only
+#   shots-dir-NN  seventy identities for the directory screens (FTR-035): interests, languages and
+#                 countries held by enough of them to clear every threshold (3, 10 and 10)
 #
 # Every name exists only in the run's local registry; none is a real person.
 
@@ -126,4 +128,46 @@ park_one() {
   done
   echo "seed: ${SHOTS_ID[parkee]} was not parked in 120 s" >&2
   exit 1
+}
+
+# The directory's identities (FTR-035): shots-dir-01 to shots-dir-70, each with its own certificate
+# (not loaded into the browser: they are only signed up here). Every one carries `rust`, so a
+# combined-tag screen has a long list; the other tags are spread so each group of the cloud has tags
+# above its threshold, and five countries clear 10 identities with counts from 10 to 40.
+dir_tags() { # dir_tags <n>: the JSON tags of shots-dir-<n>
+  local n=$1 t='"rust"'
+  [ $((n % 7)) -lt 5 ] && t="$t,\"identity\""
+  [ $((n % 2)) -eq 0 ] && t="$t,\"open-source\""
+  [ $((n % 9)) -eq 0 ] && t="$t,\"chess\""
+  [ $((n % 7)) -ne 0 ] && t="$t,\"lang:en\""
+  [ $((n % 2)) -eq 1 ] && t="$t,\"lang:fr\""
+  [ $((n % 4)) -eq 0 ] && t="$t,\"lang:de\""
+  [ $((n % 6)) -eq 0 ] && t="$t,\"lang:es\""
+  [ $((n % 7)) -eq 1 ] && t="$t,\"lang:ja\""
+  [ "$n" -le 40 ] && t="$t,\"geo:de\""
+  [ "$n" -ge 36 ] && [ "$n" -le 65 ] && t="$t,\"geo:fr\""
+  [ "$n" -ge 50 ] && [ "$n" -le 64 ] && t="$t,\"geo:ca\""
+  [ "$n" -ge 60 ] && t="$t,\"geo:jp\""
+  [ "$n" -ge 61 ] && t="$t,\"geo:br\""
+  printf '%s' "$t"
+}
+
+seed_directory() {
+  [ -f "$STATE/seeded-dir-v1" ] && return 0
+  notice_fields
+  compose_up
+  local n name
+  for n in $(seq 1 70); do
+    name="dir$(printf %02d "$n")"
+    SHOTS_ID[$name]="shots-dir-$(printf %02d "$n")"
+    mkdir -p "$STATE/$name"
+    if [ ! -f "$STATE/$name/client.key" ]; then
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$STATE/$name/client.key"
+      openssl req -config "$STATE/openssl.cnf" -new -x509 -key "$STATE/$name/client.key" \
+        -subj "/CN=sigillr screenshots - local development only" -extensions client -days 30 -sha256 \
+        -out "$STATE/$name/client.crt"
+    fi
+    signup "$name" ",\"pseudonym\":\"Directory Example $n\",\"tags\":[$(dir_tags "$n")]"
+  done
+  touch "$STATE/seeded-dir-v1"
 }

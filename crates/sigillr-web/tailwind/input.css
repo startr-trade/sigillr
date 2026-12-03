@@ -10,6 +10,8 @@
 @source "../src/ui.rs";
 @source "../src/content.rs";
 @source "../src/public/view.rs";
+@source "../src/public/directory.rs";
+@source "../src/public/map.rs";
 
 @theme {
   --color-*: initial;             /* only the tokens below exist: no default palette */
