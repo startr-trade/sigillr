@@ -368,16 +368,18 @@ fn form_removal(
     reason: Option<&str>,
     effective_from: Option<&str>,
     back: (&str, &str),
-) -> Result<orgs::RemovalInput, Response> {
+) -> Result<orgs::RemovalInput, Box<Response>> {
     use crate::api::orgs::RemovalInputError;
-    crate::api::orgs::removal_input(reason, effective_from).map_err(|e| match e {
-        RemovalInputError::Reason => message(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Not a reason",
-            "Choose one of the reasons the form lists.",
-            back,
-        ),
-        RemovalInputError::Time(t) => org_page_error(&OrgError::EffectiveTime(t), back),
+    crate::api::orgs::removal_input(reason, effective_from).map_err(|e| {
+        Box::new(match e {
+            RemovalInputError::Reason => message(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Not a reason",
+                "Choose one of the reasons the form lists.",
+                back,
+            ),
+            RemovalInputError::Time(t) => org_page_error(&OrgError::EffectiveTime(t), back),
+        })
     })
 }
 
@@ -563,7 +565,7 @@ pub async fn remove(
     }
     let input = match form_removal(f.reason.as_deref(), f.effective_from.as_deref(), back) {
         Ok(i) => i,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let ack = notice::form_ack(
         f.notice_ack.as_deref(),
@@ -1183,7 +1185,7 @@ pub async fn batch_confirm(
     };
     let input = match form_removal(f.reason.as_deref(), f.effective_from.as_deref(), back) {
         Ok(i) => i,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let ack = notice::form_ack(
         f.notice_ack.as_deref(),
