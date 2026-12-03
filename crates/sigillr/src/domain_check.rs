@@ -327,7 +327,7 @@ mod txt {
                 Ok(lookup) => Ok(lookup
                     .answers()
                     .iter()
-                    .filter_map(|rec| match rec.data() {
+                    .filter_map(|rec| match &rec.data {
                         RData::TXT(t) => Some(
                             t.txt_data
                                 .iter()
