@@ -213,6 +213,7 @@ pub static SETTINGS: &[Setting] = &[
     s("logout deliveries in flight", "SIGILLR_LOGOUT_MAX_IN_FLIGHT", Kind::Count, Value("8"), false, "FEAT-028"),
     s("logout deliveries to private addresses", "SIGILLR_LOGOUT_ALLOW_PRIVATE_TARGETS", Kind::Text, Value("false"), false, "FEAT-028"),
     s("sign-ups per client", "SIGILLR_LIMIT_SIGNUP", Kind::Text, Value("5/3600"), false, "FEAT-048"),
+    s("sign-ups per IPv6 /48", "SIGILLR_LIMIT_SIGNUP_WIDE", Kind::Text, Value("50/3600"), false, "FTR-033"),
     s("impersonation reports per client", "SIGILLR_LIMIT_REPORT", Kind::Text, Value("10/86400"), false, "FEAT-048"),
     s("appeals per client", "SIGILLR_LIMIT_APPEAL", Kind::Text, Value("3/86400"), false, "FEAT-048"),
     s("directory requests per client", "SIGILLR_LIMIT_DIRECTORY", Kind::Text, Value("120/60"), false, "FEAT-048"),

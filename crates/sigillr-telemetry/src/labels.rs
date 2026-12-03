@@ -464,16 +464,19 @@ pub enum RateClass {
     Invite,
     /// Directory listings.
     Directory,
+    /// Sign-ups counted per IPv6 /48 (FTR-033).
+    SignupWide,
 }
 
 impl RateClass {
     /// Every variant, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Signup,
         Self::Report,
         Self::Appeal,
         Self::Invite,
         Self::Directory,
+        Self::SignupWide,
     ];
 
     /// The label value.
@@ -484,6 +487,7 @@ impl RateClass {
             Self::Appeal => "appeal",
             Self::Invite => "invite",
             Self::Directory => "directory",
+            Self::SignupWide => "signup_wide",
         }
     }
 }

@@ -433,6 +433,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let limit =
         |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
     let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let signup_wide = limit(raw, "SIGILLR_LIMIT_SIGNUP_WIDE");
     let report = limit(raw, "SIGILLR_LIMIT_REPORT");
     let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
     let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
@@ -453,6 +454,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
+            (Class::SignupWide, signup_wide?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
