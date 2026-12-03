@@ -45,8 +45,8 @@
     },
     "configuration.md": {
       "words": 3737,
-      "allowance": 84,
-      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 146,
+      "reason": "DOC-010: the audit event reference table and four settings; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-041: the settings rows added by FTR-031 and FTR-033 (+62 words), measured on the integrated line"
     },
     "contributing.md": {
       "words": 250,
@@ -95,8 +95,8 @@
     },
     "observability-check.md": {
       "words": 1263,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 16,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-041: FTR-029 rows in the not-driven table (+16 words), measured on the integrated line"
     },
     "oidc.md": {
       "words": 2567,
@@ -140,8 +140,8 @@
     },
     "reporting.md": {
       "words": 436,
-      "allowance": 15,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-038: an email-like refusal cannot be appealed"
+      "allowance": 158,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-038: an email-like refusal cannot be appealed; DEF-041: FTR-029 section Watching for open reports (+143 words), measured on the integrated line"
     },
     "roadmap.md": {
       "words": 275,
@@ -195,8 +195,8 @@
     },
     "write-a-verifier.md": {
       "words": 2275,
-      "allowance": 246,
-      "reason": "FTR-028: the section Delegation, the check order for a verifier in another language; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 276,
+      "reason": "FTR-028: the section Delegation, the check order for a verifier in another language; time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-041: FTR-031 sentences (+30 words), measured on the integrated line"
     }
   }
 }
