@@ -579,6 +579,22 @@ async fn capture(
             }
             wait_ready(driver).await?;
         }
+        Action::Paste { field, value } => {
+            let before = driver.title().await?;
+            driver.find(By::Id(field)).await?.send_keys(value).await?;
+            driver
+                .find(By::Css("button[type=submit]"))
+                .await?
+                .click()
+                .await?;
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if driver.title().await.is_ok_and(|t| t != before) {
+                    break;
+                }
+            }
+            wait_ready(driver).await?;
+        }
         Action::Click(selector) => {
             let before = driver.title().await?;
             driver.find(By::Css(selector)).await?.click().await?;

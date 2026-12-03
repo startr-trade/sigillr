@@ -166,6 +166,12 @@ pub enum Action {
         field: &'static str,
         value: &'static str,
     },
+    /// Fill the element with id `field` and press the submit button of a form that has no
+    /// acknowledgement box, then wait for the page to change (a preview, not a refusal).
+    Paste {
+        field: &'static str,
+        value: &'static str,
+    },
     /// Click the element and wait for the page to change.
     Click(&'static str),
     /// A screen shown once: the page is reached by the two-factor flow, taken once for both
@@ -566,8 +572,8 @@ pub fn screens(forms: bool) -> Vec<Screen> {
         // capture pass pastes the seed's ids into the form's paste box (`ids`).
         v.push(Screen {
             forms: true,
-            action: Action::Submit {
-                field: "ids",
+            action: Action::Paste {
+                field: "batch-ids",
                 value: BATCH_IDS,
             },
             ..load(
@@ -1086,15 +1092,15 @@ mod tests {
             for text in [s.file, s.page, s.route, s.title] {
                 assert!(!text.contains('@'), "{}: {text}", s.file);
             }
+            if let Action::Paste { value, .. } = s.action {
+                // FTR-034: only demonstration identities of the run's own registry
+                assert_eq!(s.file, "organisation-batch-preview-1280.png");
+                assert_eq!(value, BATCH_IDS);
+                assert!(value.lines().all(|l| l.starts_with("shots-")), "{value}");
+            }
             if let Action::Submit { value, .. } = s.action {
-                if s.file == "organisation-batch-preview-1280.png" {
-                    // FTR-034: only demonstration identities of the run's own registry
-                    assert_eq!(value, BATCH_IDS);
-                    assert!(value.lines().all(|l| l.starts_with("shots-")), "{value}");
-                } else {
-                    assert_eq!(value, REFUSED_USER_ID);
-                    assert_eq!(s.file, "sign-up-refused-1280.png");
-                }
+                assert_eq!(value, REFUSED_USER_ID);
+                assert_eq!(s.file, "sign-up-refused-1280.png");
             }
         }
         // The only identity a page can show is the quickstart's, passed in as the user id.
