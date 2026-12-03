@@ -165,7 +165,7 @@ async fn appeal_against_email_like_refusal_is_not_appealable() {
     // DEF-038 R-1.
     let env = Env::new().await;
     let d = ModerationDeps::from(&env.deps);
-    for value in ["johnatgmail", "jane-at-example-com"] {
+    for value in ["johnatgmail", "jane-at-example-dot-com"] {
         let r = moderation::file_appeal(&d, Field::UserId, value, None).await;
         assert!(
             matches!(
