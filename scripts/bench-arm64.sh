@@ -6,10 +6,23 @@
 # copies them onto the service image's distroless base with the same libgcc_s.so.1. No arm64
 # instruction is run, so no emulator is needed. It pushes nothing.
 #
+# MNT-012: the crates built are the ones deploy/measure/bench-set.txt names (every bench of the
+# workspace), not a fixed five; `--packages` prints that list and builds nothing.
+#
 # Usage: scripts/bench-arm64.sh   (from the repository root; `make bench-arm64`)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# The `-p` list: one per crate that has a row in the set file.
+packages() {
+	grep -v '^#' deploy/measure/bench-set.txt | tail -n +2 | cut -f1 | sort -u | sed 's/^/-p /' | tr '\n' ' '
+}
+if [ "${1:-}" = --packages ]; then
+	packages
+	echo
+	exit 0
+fi
+BENCH_PKGS="$(packages)"
 BUILDER="$(sed -n 's/^FROM \([^ ]*\) AS chef$/\1/p' Dockerfile)"
 if [ -z "$BUILDER" ]; then
 	echo "the Dockerfile has no \`FROM <image> AS chef\` line" >&2
@@ -29,10 +42,10 @@ OUT=prebuilt/bench
 
 # 1. The bench executables, in the builder, as root (apt), on this machine's processor. cargo's
 # JSON messages name each executable; the files are handed back to the caller's user.
-mkdir -p prebuilt target
+mkdir -p prebuilt target/arm64-bench
 docker run --rm -v "$PWD":/src -w /src \
 	-v sigillr-arm64-cargo:/usr/local/cargo/registry \
-	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e BENCH_PKGS="$BENCH_PKGS" \
 	"$BUILDER" sh -c '
     set -eu
     dpkg --add-architecture arm64
@@ -42,7 +55,7 @@ docker run --rm -v "$PWD":/src -w /src \
     CARGO_TARGET_DIR=target/arm64-bench \
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
       cargo bench --no-run --locked --message-format=json --target aarch64-unknown-linux-gnu \
-        -p sigillr-store -p sigillr-index -p sigillr-account -p sigillr-oidc -p sigillr-private \
+        $BENCH_PKGS \
         > target/arm64-bench/messages.json
     mkdir -p prebuilt/bench-lib
     cp /lib/aarch64-linux-gnu/libgcc_s.so.1 prebuilt/bench-lib/

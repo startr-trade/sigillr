@@ -1,0 +1,3 @@
+bench rebuild_at_size n=1000 seconds=0.9 per_identity_ms=0.900 threads=2 waited_for_reads_s=0.1 peak_rss_mib=80
+bench rebuild_at_size n=1000000 seconds=640.2 per_identity_ms=0.640 threads=2 waited_for_reads_s=3.0 peak_rss_mib=900
+bench pack_space_at_size n=1000000 objects_bytes=3221225472 bytes_per_identity=3221 packs=9 deltas=1 full=2 plain=0

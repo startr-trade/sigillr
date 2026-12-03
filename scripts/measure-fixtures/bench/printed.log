@@ -1,0 +1,8 @@
+registry of 10000 identities built in 4.2s
+append_fsync p95 over 2000 appends: 2.5ms (budget 2 ms)
+GET /v1/keys/{fingerprint} p95 at 500/s over 10 s, 10000 keys: 18.4ms (budget 25 ms), non-200: 0
+latency (revoke commit -> POST received, one drain), n=200: p50 3.5ms, p95 3.9ms, max 8.9ms
+throughput, max_in_flight 8: 2000 deliveries in 7.8s, 255/s
+sync_clone_throughput/first_clone identities=10000 commits=10000 objects=40000 bytes=1000 time=12.34 s (budget 30 s at 10^4)
+sync_clone_throughput/peak_rss 120.5 MiB (budget 256 MiB; includes the upstream)
+ratelimit_memory: 100000 live entries, resident growth 6400000 bytes (64 bytes an entry)

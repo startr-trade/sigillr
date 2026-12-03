@@ -1,0 +1,115 @@
+# MNT-012: every benchmark of the workspace and the budget its header states, one line per figure.
+# Tab separated; `#` lines are comments. Read by scripts/bench-figures.sh, scripts/bench-x86.sh, scripts/measure-cluster.sh
+# and checked by crates/sigillr-archtest/tests/bench_set.rs.
+# env: `;`-separated NAME=value for the run that produces the row, plus flags (no `=`): `below` (the run's size is under the size the
+#   budget is stated at: record only), `extrapolated` (record only, labelled). A leading `large:` marks the row of the large run.
+#   `{REG:n}` is the folder of the filled registry of n identities. A row belongs to one run: the rows of a bench with the same env
+#   are one run.
+# figure: a criterion id (`{N}` = the run's size) or text of a printed line; `text@token` takes the value after `token` in that line
+#   (`token=` reads key=value; `per_s` the number before `/s`). direction: le, ge or record (no budget, `-`).
+# unit: us, ms, s, MiB, GiB, per_s, bytes. owner: the item whose Design stated the budget. doc: where the figure is folded.
+crate	bench	class	pg	env	figure	direction	limit	unit	owner	doc
+sigillr-model	names	quick	no		check_pseudonym_64	le	50	us	FEAT-013	architecture/components/index.md
+sigillr-model	names	quick	no		check_user_id_32	record	-	us	FEAT-013	architecture/components/index.md
+sigillr-api	ratelimit	quick	no		ratelimit_check_100k_live	le	2	us	FEAT-048	architecture/components/api.md
+sigillr-api	ratelimit	quick	no		ratelimit_check_v6_new_key	record	-	us	FEAT-048	architecture/components/api.md
+sigillr-api	ratelimit	quick	no		ratelimit_memory@resident growth	record	-	bytes	FEAT-048	architecture/components/api.md
+sigillr-api	sigstore	quick	no		sigstore_check_certificate	le	15	ms	FEAT-043	architecture/components/api.md
+sigillr-audit	spool	quick	no		append_fsync p95@appends:	le	2	ms	FTR-001	architecture/components/audit.md
+sigillr-client	cache	quick	no		client_cache_hit	le	5	us	FTR-004	architecture/components/client.md
+sigillr-account	passkey	quick	no		verify_assertion_es256	le	1	ms	FTR-010	architecture/components/account.md
+sigillr-account	passkey	quick	no		verify_assertion_ed25519	le	1	ms	FTR-010	architecture/components/account.md
+sigillr-account	passkey	quick	no		verify_registration_es256	le	2	ms	FTR-010	architecture/components/account.md
+sigillr-account	passkey	quick	no		parse_worst_case	le	100	us	FTR-010	architecture/components/account.md
+sigillr-account	recovery_hash	quick	no		recovery_hash/verify_m19456_t2_p1	le	100	ms	FEAT-032	architecture/components/account;guide/sizing.md#F-14.md
+sigillr-account	recovery_hash	quick	no		recovery_hash/generate_ten	record	-	ms	FEAT-032	architecture/components/account.md
+sigillr-account	totp	quick	no		totp_verify	le	15	ms	FEAT-032	architecture/components/account.md
+sigillr-oidc	sign	quick	no		sign_compact/es256	le	0.2	ms	FEAT-018	architecture/components/oidc.md
+sigillr-oidc	sign	quick	no		sign_compact/rs256_2048	le	3	ms	FEAT-018	architecture/components/oidc.md
+sigillr-oidc	sign	quick	no		sign_compact/rs256_3072	record	-	ms	FEAT-018	architecture/components/oidc.md
+sigillr-oidc	token	quick	no		oidc/code_exchange_cpu	le	40	ms	FEAT-019	architecture/components/oidc;guide/sizing.md#F-17.md
+sigillr-oidc	token	quick	no		oidc/userinfo_cpu	le	10	ms	FEAT-019	architecture/components/oidc;guide/sizing.md#F-17.md
+sigillr-oidc	token	quick	no		oidc/refresh_cpu	le	40	ms	FEAT-020	architecture/components/oidc;guide/sizing.md#F-17.md
+sigillr-oidc	introspection	quick	no		introspection/access_token	le	20	ms	FEAT-029	architecture/components/oidc.md
+sigillr-oidc	introspection	quick	no		introspection/refresh_token	le	30	ms	FEAT-029	architecture/components/oidc.md
+sigillr-oidc	introspection	quick	no		introspection/over_the_cap	record	-	ms	FEAT-029	architecture/components/oidc.md
+sigillr-oidc	par	quick	no		par_push_cpu	le	2	ms	FTR-009	architecture/components/oidc.md
+sigillr-oidc	par	quick	no		end_session_hint_cpu	le	1	ms	FTR-009	architecture/components/oidc.md
+sigillr-pki	revocation	quick	no		cached_check_p95:	le	50	us	FEAT-017	architecture/components/pki.md
+sigillr-pki	revocation	quick	no		ocsp_verify_p95:	le	1	ms	FEAT-017	architecture/components/pki.md
+sigillr-pki	revocation	quick	no		crl_lookup_p95:	le	10	us	FEAT-017	architecture/components/pki.md
+sigillr-telemetry	record	quick	no		sdk/registration	le	1	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		sdk/lookup	le	1	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		sdk/index_rebuild_finished	le	1	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		sdk/record_http_request	le	1	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		noop/registration	record	-	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		noop/lookup	record	-	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		noop/index_rebuild_finished	record	-	us	FEAT-024	architecture/observability.md
+sigillr-telemetry	record	quick	no		noop/record_http_request	record	-	us	FEAT-024	architecture/observability.md
+sigillr-web	identicon	quick	no		identicon_svg_32	le	5	ms	FEAT-047	architecture/components/web.md
+sigillr-account	key_revoke	pg	yes		key_revocation/key_revoke	le	500	ms	FEAT-030	architecture/components/account.md
+sigillr-account	login	pg	yes		login_self_signed	le	5	ms	FEAT-016	architecture/components/account.md
+sigillr-account	login	pg	yes		login_due_check	le	5	ms	FTR-022	architecture/components/account.md
+sigillr-account	login	pg	yes		trust_sets_build	le	50	ms	FTR-012	architecture/components/pki.md
+sigillr-account	login	pg	yes		certificate_self_signed	record	-	us	FEAT-016	architecture/components/account.md
+sigillr-account	login	pg	yes		certificate_public_ca	record	-	us	FTR-012	architecture/components/pki.md
+sigillr-account	login	pg	yes		certificate_operator_ca_with_public_set	record	-	us	FTR-012	architecture/components/pki.md
+sigillr-account	second_factor	pg	yes		second_factor/begin_renewal	le	1500	ms	FEAT-034	architecture/components/account.md
+sigillr-account	second_factor	pg	yes		second_factor/complete_renewal	le	100	ms	FEAT-034	architecture/components/account.md
+sigillr-api	did	pg	yes		GET /u/{user_id}/did.json p95@keys:	le	30	ms	FEAT-042	architecture/components/api.md
+sigillr-api	nip05	pg	yes		GET /.well-known/nostr.json p95@s:	le	10	ms	FEAT-044	architecture/components/api.md
+sigillr-oidc	logout_dispatch	pg	yes		latency (revoke commit@p95	le	2000	ms	FEAT-028	architecture/components/oidc.md
+sigillr-oidc	logout_dispatch	pg	yes		throughput, max_in_flight 8@per_s	ge	100	per_s	FEAT-028	architecture/components/oidc.md
+sigillr-private	revoke	pg	yes		revoke_p95:	le	50	ms	FEAT-027	architecture/components/private.md
+sigillr-private	rotate	pg	yes		rotate_p95:	le	20	ms	FEAT-014	architecture/components/private;guide/sizing.md#F-17.md
+sigillr-account	org_members_scale	sized	yes	SIGILLR_BENCH_SIZES=1000,10000	org_members_scale/1000	le	1000	ms	FEAT-046	architecture/components/account.md
+sigillr-account	org_members_scale	sized	yes	SIGILLR_BENCH_SIZES=1000,10000	org_members_scale/10000	le	1000	ms	FEAT-046	architecture/components/account.md
+sigillr-index	directory	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	directory_page/by_tag/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	directory_page/search_one/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	directory_page/search_four/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	directory_page/top_tags/{N}	le	20	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	large:SIGILLR_BENCH_SIZES=1000000	directory_page/by_tag/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	large:SIGILLR_BENCH_SIZES=1000000	directory_page/search_one/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	large:SIGILLR_BENCH_SIZES=1000000	directory_page/search_four/{N}	le	100	ms	FEAT-047	architecture/components/index.md
+sigillr-index	directory	sized	yes	large:SIGILLR_BENCH_SIZES=1000000	directory_page/top_tags/{N}	le	20	ms	FEAT-047	architecture/components/index.md
+sigillr-index	memberships	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	lookup_with_memberships/{N}	le	50	ms	FEAT-046	architecture/components/index.md
+sigillr-index	memberships	sized	yes	large:SIGILLR_BENCH_SIZES=1000000	lookup_with_memberships/{N}	le	50	ms	FEAT-046	architecture/components/index.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index;guide/sizing.md#F-10;guide/sizing.md#F-11.md
+sigillr-index	rebuild	sized	yes	large:SIGILLR_BENCH_REGISTRY={REG:1000000}	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index;guide/sizing.md#F-10;guide/sizing.md#F-11.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	rebuild_at_size/{N}	le	600	s	FEAT-012	architecture/components/index;guide/sizing.md#F-10.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000	apply_one_commit/{N}	le	50	ms	FEAT-012	architecture/components/index;guide/sizing.md#F-11.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000;below	park_candidates/{N}	le	50	ms	FTR-022	architecture/components/index.md
+sigillr-api	lookup	sized	yes	SIGILLR_BENCH_KEYS=10000;below	GET /v1/keys/{fingerprint} p95@keys:	le	25	ms	FEAT-021	architecture/components/api.md
+sigillr-api	lookup	sized	yes	SIGILLR_BENCH_KEYS=10000;below	GET /v1/identities/{user_id} p95@keys:	le	30	ms	FEAT-021	architecture/components/api.md
+sigillr-api	lookup	sized	yes	large:SIGILLR_BENCH_KEYS=1000000	GET /v1/keys/{fingerprint} p95@keys:	le	25	ms	FEAT-021	architecture/components/api.md
+sigillr-api	lookup	sized	yes	large:SIGILLR_BENCH_KEYS=1000000	GET /v1/identities/{user_id} p95@keys:	le	30	ms	FEAT-021	architecture/components/api.md
+sigillr-api	lookup	sized	yes	SIGILLR_BENCH_KEYS=10000;below	lookup_parked_key	le	25	ms	FTR-022	architecture/components/api.md
+sigillr-api	lookup	sized	yes	large:SIGILLR_BENCH_KEYS=1000000	lookup_parked_key	le	25	ms	FTR-022	architecture/components/api.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	register_one_at_size/{N}	le	250	ms	FEAT-010	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	large:SIGILLR_BENCH_SIZES=100000;extrapolated	register_one_at_size/{N}	le	250	ms	FEAT-010	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	verify_chain_at_size/{N}	le	120	s	FEAT-010	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	large:SIGILLR_BENCH_SIZES=100000;extrapolated	verify_chain_at_size/{N}	le	120	s	FEAT-010	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	rehash_at_size/{N}	le	300	s	DEF-007	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	large:SIGILLR_BENCH_SIZES=100000;extrapolated	rehash_at_size/{N}	le	300	s	DEF-007	architecture/components/store;guide/sizing.md#F-12.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	confirm_one_at_size/{N}	le	250	ms	FTR-022	architecture/components/store.md
+sigillr-store	commit	sized	no	large:SIGILLR_BENCH_SIZES=100000;extrapolated	confirm_one_at_size/{N}	le	250	ms	FTR-022	architecture/components/store.md
+sigillr-store	commit	sized	no	SIGILLR_BENCH_SIZES=1000,10000;below	park_one_at_size/{N}	le	250	ms	FTR-022	architecture/components/store.md
+sigillr-store	commit	sized	no	large:SIGILLR_BENCH_SIZES=100000;extrapolated	park_one_at_size/{N}	le	250	ms	FTR-022	architecture/components/store.md
+sigillr-store	pack	sized	no	SIGILLR_BENCH_SIZES=1000;below	bench pack_merge_at_size n={N}@seconds=	le	300	s	FTR-025	architecture/components/store;guide/sizing.md#F-22.md
+sigillr-store	pack	sized	no	large:SIGILLR_BENCH_SIZES=100000;SIGILLR_BENCH_REGISTRY={REG:1000000}	bench pack_merge_at_size n={N}@seconds=	le	300	s	FTR-025	architecture/components/store;guide/sizing.md#F-22.md
+sigillr-store	pack	sized	no	SIGILLR_BENCH_SIZES=1000;below	bench pack_merge_at_size n={N}@peak_rss_growth_mib=	le	256	MiB	FTR-025	architecture/components/store;guide/sizing.md#F-22.md
+sigillr-store	pack	sized	no	large:SIGILLR_BENCH_SIZES=100000;SIGILLR_BENCH_REGISTRY={REG:1000000}	bench pack_merge_at_size n={N}@peak_rss_growth_mib=	le	256	MiB	FTR-025	architecture/components/store;guide/sizing.md#F-22.md
+sigillr-store	pack	sized	no	SIGILLR_BENCH_SIZES=1000;below	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store;guide/sizing.md#F-21.md
+sigillr-store	pack	sized	no	large:SIGILLR_BENCH_SIZES=100000;SIGILLR_BENCH_REGISTRY={REG:1000000}	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store;guide/sizing.md#F-21.md
+sigillr	mirror	sized	no	SIGILLR_BENCH_IDENTITIES=10000;below	mirror_lookup_p95@identity	le	5	ms	FTR-002	architecture/components/api.md
+sigillr	mirror	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	mirror_lookup_p95@identity	le	5	ms	FTR-002	architecture/components/api.md
+sigillr	mirror	sized	no	SIGILLR_BENCH_IDENTITIES=10000;below	mirror_lookup_p95@key	le	5	ms	FTR-002	architecture/components/api.md
+sigillr	mirror	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	mirror_lookup_p95@key	le	5	ms	FTR-002	architecture/components/api.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/first_clone identities={N}@time=	le	30	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/first_clone identities={N}@time=	le	30	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/incremental_100@time=	le	2	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/incremental_100@time=	le	2	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/copy_check@time=	record	-	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/copy_check@time=	record	-	s	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	SIGILLR_BENCH_IDENTITIES=10000	sync_clone_throughput/peak_rss	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md
+sigillr	sync	sized	no	large:SIGILLR_BENCH_IDENTITIES=100000;extrapolated	sync_clone_throughput/peak_rss	le	256	MiB	FTR-008	architecture/components/store;architecture/deployment.md.md

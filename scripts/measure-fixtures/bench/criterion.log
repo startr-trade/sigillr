@@ -1,0 +1,8 @@
+Benchmarking check_pseudonym_64
+Benchmarking check_pseudonym_64: Warming up for 1.0000 s
+Benchmarking check_pseudonym_64: Collecting 10 samples in estimated 1.0000 s (10k iterations)
+check_pseudonym_64      time:   [41.250 µs 41.810 µs 42.400 µs]
+Benchmarking register_one_at_size/10000
+register_one_at_size/10000
+                        time:   [301.20 ms 305.10 ms 310.90 ms]
+rehash_at_size/10000    time:   [2.1000 s 2.2000 s 2.3000 s]

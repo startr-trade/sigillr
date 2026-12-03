@@ -17,8 +17,11 @@ registration 250 ms, an index apply 50 ms, the recovery hash 100 ms, a handshake
 rotation 20 ms). Where none exists, the threshold was set from the first cluster run with
 headroom.
 
-Until the measurement run on the public instance's cluster, a row says "not yet measured"; its
-"Measured on" and "Date" cells are then `-`, since nothing has been measured there yet.
+A row says "not yet measured" until a run has measured it; its "Measured on" and "Date" cells are
+then `-`. The rows F-10, F-11, F-12, F-14, F-17, F-21 and F-22 show the figures of the benches of
+the measurement set, run on 2026-12-03 on the arm64 node of the test cluster at the sizes the row
+states (at most 10,000 identities); what they leave out (a million identities, the start of the
+service) and every other row are not yet measured. No row is measured on the public instance.
 
 ## Figures
 
@@ -33,19 +36,19 @@ Until the measurement run on the public instance's cluster, a row says "not yet 
 | F-07 | Registration, four in flight | not yet measured | ≥ 15/s and p95 ≤ 250 ms (gate) | - | - | - |
 | F-08 | Registry commit during F-07 (p95) | not yet measured | ≤ 100 ms (gate) | - | - | - |
 | F-09 | Registry writer busy ratio, peak during F-07 | not yet measured | none: feeds the alert (record) | - | - | - |
-| F-10 | Index rebuild at start, per identity | not yet measured | 0.6 ms, 10 min at 10^6 (record) | - | - | - |
-| F-11 | Index benches: apply one commit (p95); the rebuild at 10^6, measured from the bench registry | not yet measured | apply ≤ 50 ms (gate); rebuild 10 min (record) | - | - | - |
-| F-12 | Store benches: register (p95); chain and rehash extrapolated to 10^6 | not yet measured | register ≤ 250 ms (gate); chain 120 s, rehash 300 s (record) | - | - | - |
+| F-10 | Index rebuild at start, per identity | bench `rebuild_at_size` at 10,000 identities: 4.19 s, 0.42 ms per identity; the start of the service and a million identities not measured | 0.6 ms, 10 min at 10^6 (record) | record, below the budget's size | arm64 node of the test cluster, bench Job | 2026-12-03 |
+| F-11 | Index benches: apply one commit (p95); the rebuild at 10^6, measured from the bench registry | apply 53.1 ms at 10,000 identities; rebuild not measured at 10^6 | apply ≤ 50 ms (gate); rebuild 10 min (record) | apply: miss (owner FEAT-012); rebuild: not measured at 10^6 | arm64 node of the test cluster, bench Job | 2026-12-03 |
+| F-12 | Store benches: register (p95); chain and rehash extrapolated to 10^6 | at 10,000 identities: register 45.7 ms, chain 1.99 s, rehash 3.57 s; not extrapolated | register ≤ 250 ms (gate); chain 120 s, rehash 300 s (record) | record, below the budget's size | arm64 node of the test cluster, bench Job | 2026-12-03 |
 | F-13 | Second-factor confirm: in sequence (p95); four at once | not yet measured | ≤ 1 s; four at once ≤ 2 s and ≤ 512 MiB working set (gate) | - | - | - |
-| F-14 | Recovery-code hash (p95) | not yet measured | ≤ 100 ms (gate) | - | - | - |
+| F-14 | Recovery-code hash (p95) | 31.8 ms | ≤ 100 ms (gate) | pass | arm64 node of the test cluster, bench Job | 2026-12-03 |
 | F-15 | Recovery with a code (p95) | not yet measured | ≤ 250 ms (record) | - | - | - |
 | F-16 | mTLS handshake, one in flight (p95); server CPU per handshake | not yet measured | ≤ 10 ms; ≤ 2 ms CPU (gate) | - | - | - |
-| F-17 | Token issue and refresh (CPU part); token rotation (p95) | not yet measured | ≤ 5 ms each; rotation ≤ 20 ms (gate) | - | - | - |
+| F-17 | Token issue and refresh (CPU part); token rotation (p95) | code exchange 0.245 ms, userinfo 0.338 ms, refresh 0.221 ms; rotation 3.12 ms | ≤ 5 ms each; rotation ≤ 20 ms (gate) | pass | arm64 node of the test cluster, bench Job | 2026-12-03 |
 | F-18 | Start: restart with the volume attached; scale from zero | not yet measured | restart ≤ 10 s (gate); scale from zero (record) | - | - | - |
 | F-19 | Volume use: bytes and inodes per identity | not yet measured | inode headroom ≥ 10 × the identities held (record) | - | - | - |
 | F-20 | Pool and slow-hash waits during F-04, F-07 and F-13 | not yet measured | index pool waiting = 0 at F-01's load (gate) | - | - | - |
-| F-21 | Registry objects at 10^6 identities, packed with deltas (`pack_space_at_size`) | not yet measured | ≤ 4 GiB (record) | - | - | - |
-| F-22 | Merge of 500,000 objects: time; memory above the process (`pack_merge_at_size`) | not yet measured | ≤ 5 min and ≤ 256 MiB (record) | - | - | - |
+| F-21 | Registry objects at 10^6 identities, packed with deltas (`pack_space_at_size`) | at 1,000 identities: 2,285 bytes per identity (2,284,640 bytes); not measured at 10^6 | ≤ 4 GiB (record) | record, below the budget's size | arm64 node of the test cluster, bench Job | 2026-12-03 |
+| F-22 | Merge of 500,000 objects: time; memory above the process (`pack_merge_at_size`) | at 1,000 identities (16,006 objects): 1.21 s, 31.9 MiB; not measured at 500,000 objects | ≤ 5 min and ≤ 256 MiB (record) | record, below the budget's size | arm64 node of the test cluster, bench Job | 2026-12-03 |
 
 Container CPU throttling and working set are the kubelet's figures, not the service's: read them
 from the node (`kubectl get --raw /api/v1/nodes/<node>/proxy/stats/summary`). The alerts below
@@ -157,6 +160,7 @@ Then run the steps one at a time, with no other heavy job on the node:
 | `second-factor` | F-13 and F-15 (needs the development OpenBao) |
 | `handshakes` | F-16 |
 | `benches` | the bench Job at sizes 1000 and 10000: F-11, F-12, F-14, F-17 |
+| `bench-set <class>` | every bench of `deploy/measure/bench-set.txt` of the class (`quick`, `pg`, `sized` or `large`), one Job with one container for each bench: the figures of F-10, F-11, F-12, F-14, F-17, F-21 and F-22 among them; benches that read fixture files from the source tree (`login`, `sigstore`, `revocation`) are left out with `SIGILLR_MEASURE_BENCH_SKIP` |
 | `benches-large` | the bench Job at 100000 for F-11 and F-12 only (about 1.5 h; run it alone), then the index rebuild at 1000000 from the claim `sigillr-measure-registry` when it holds a filled registry: F-11 |
 | `storage` | F-19 |
 | `waits` | F-20 from the metrics stack |
