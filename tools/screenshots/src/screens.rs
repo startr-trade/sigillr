@@ -1016,8 +1016,14 @@ mod tests {
                 assert!(!text.contains('@'), "{}: {text}", s.file);
             }
             if let Action::Submit { value, .. } = s.action {
-                assert_eq!(value, REFUSED_USER_ID);
-                assert_eq!(s.file, "sign-up-refused-1280.png");
+                if s.file == "organisation-batch-preview-1280.png" {
+                    // FTR-034: only demonstration identities of the run's own registry
+                    assert_eq!(value, BATCH_IDS);
+                    assert!(value.lines().all(|l| l.starts_with("shots-")), "{value}");
+                } else {
+                    assert_eq!(value, REFUSED_USER_ID);
+                    assert_eq!(s.file, "sign-up-refused-1280.png");
+                }
             }
         }
         // The only identity a page can show is the quickstart's, passed in as the user id.
