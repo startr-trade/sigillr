@@ -16,6 +16,8 @@ In the commands, `{{host}}` stands for the instance's sign-in host, the one its 
 
 {{#include ../../crates/sigillr-web/content/signup/check.md}}
 
+{{#include ../../crates/sigillr-web/content/signup/which-key.md}}
+
 {{#include ../../crates/sigillr-web/content/signup/safekeeping.md}}
 
 When you are ready, continue with [Registering and logging in](registering.md).

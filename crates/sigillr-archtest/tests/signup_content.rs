@@ -1,17 +1,18 @@
-//! FEAT-038: the certificate instructions are seven Markdown files, one source for the
+//! FEAT-038: the certificate instructions are eight Markdown files, one source for the
 //! certificates page and the guide. The files exist and are well formed, the guide page includes
 //! each of them, and the commands in them are the canonical ones. No network.
 
 use sigillr_archtest::read;
 
 const DIR: &str = "crates/sigillr-web/content/signup";
-const FILES: [&str; 7] = [
+const FILES: [&str; 8] = [
     "intro.md",
     "linux.md",
     "macos.md",
     "windows.md",
     "import.md",
     "check.md",
+    "which-key.md",
     "safekeeping.md",
 ];
 const GUIDE_PAGE: &str = "docs/guide/certificates.md";
@@ -185,4 +186,26 @@ fn signup_content_has_canonical_commands() {
     // The fault, once: one flag changed fails the check.
     let faulty = linux.replace("prime256v1", "secp256r1");
     assert!(!faulty.contains(OPENSSL_MAKE), "a changed flag passes");
+}
+
+/// FEAT-038 R-1 (supporting): the page says how each kind of software picks the key.
+#[test]
+fn certificates_page_says_which_key_is_used() {
+    let text = file("which-key.md");
+    for needle in [
+        "certificate chooser",
+        "user.signingkey",
+        "gpg.format ssh",
+        "IdentityFile",
+        "ssh -i",
+        "fingerprint",
+        "ssh-keygen -lf",
+    ] {
+        assert!(text.contains(needle), "which-key.md lacks {needle}");
+    }
+    let page = read(GUIDE_PAGE);
+    assert!(
+        page.contains("{{#include ../../crates/sigillr-web/content/signup/which-key.md}}"),
+        "the guide page does not include which-key.md"
+    );
 }

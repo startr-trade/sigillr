@@ -1,4 +1,4 @@
-//! The certificate instructions (FEAT-038): seven Markdown files under `content/signup`, rendered
+//! The certificate instructions (FEAT-038): eight Markdown files under `content/signup`, rendered
 //! once into HTML for the `/certificates` page and, as the same files, included into the guide.
 //! The renderer writes its own HTML from the Markdown events, so no raw HTML in a file reaches a
 //! page, and each element carries its classes from [`CLASSES`], which Tailwind reads as a source.
@@ -32,7 +32,7 @@ pub(crate) const CLASSES: &[(&str, &str)] = &[
 const SHORT_OPEN: &str = "<!-- short -->";
 const SHORT_CLOSE: &str = "<!-- /short -->";
 
-/// The seven files rendered once. `html` still holds the literal `{{host}}`.
+/// The eight files rendered once. `html` still holds the literal `{{host}}`.
 pub struct SignupContent {
     /// Every file, in order, as HTML.
     pub html: String,
@@ -210,8 +210,8 @@ pub fn render(files: &[(&str, &str)]) -> SignupContent {
     }
 }
 
-/// The seven compiled-in files, in the order intro, linux, macos, windows, import, check,
-/// safekeeping, rendered once per process.
+/// The eight compiled-in files, in the order intro, linux, macos, windows, import, check,
+/// which-key, safekeeping, rendered once per process.
 pub fn signup_content() -> &'static SignupContent {
     static CONTENT: OnceLock<SignupContent> = OnceLock::new();
     CONTENT.get_or_init(|| {
@@ -222,6 +222,10 @@ pub fn signup_content() -> &'static SignupContent {
             ("windows.md", include_str!("../content/signup/windows.md")),
             ("import.md", include_str!("../content/signup/import.md")),
             ("check.md", include_str!("../content/signup/check.md")),
+            (
+                "which-key.md",
+                include_str!("../content/signup/which-key.md"),
+            ),
             (
                 "safekeeping.md",
                 include_str!("../content/signup/safekeeping.md"),
