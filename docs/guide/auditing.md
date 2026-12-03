@@ -25,6 +25,54 @@ Four events concern the last verified registry head (DEF-008). Each carries comm
 The first three are written at the start after the command, once the audit sink is up; a crash
 before the start finishes writes them again at the next start (at least once, never dropped).
 
+## Event reference
+
+Every other event kind. The actor is the person's user_id unless the table says otherwise
+(`service` is the server's own job, `ca` the issuing certificate authority's revocation, `operator`
+an operator decision). Subjects are public ids, fingerprints, client ids and commit ids only.
+
+| Kind | Written when | Actor; subjects |
+|---|---|---|
+| `identity.provisional` | a sign-up is held before it is published | user_id; the key fingerprint, the issuer's kind |
+| `identity.registered` | a held sign-up is published | user_id; the commit |
+| `identity.provisional_expired` | a held sign-up lapses and is purged | service; whether the name was reserved |
+| `identity.provisional_cancelled` | the person cancels a held sign-up | user_id; whether the name was reserved |
+| `identity.parked` | the lifecycle job parks an identity | service; the commit |
+| `identity.unparked` | a parked identity is restored | user_id; the key, the commit |
+| `identity.disable.requested` | a disable starts its cancellation window | user_id; the commit |
+| `identity.disable.cancelled` | the person cancels a pending disable | user_id; the commit |
+| `identity.disable.completed` | the window ended and the identity is irrevocably disabled | service; the commit |
+| `identity.disable.purge_failed` | deleting the private data failed after the disable | service; no commit |
+| `key.challenge.issued` | a signing-key challenge is issued | user_id; the key kind |
+| `key.bound` | a key is bound | user_id; the key, the commit |
+| `key.bind_refused` | binding a signing key is refused | user_id; the key if known, the reason |
+| `key.confirmed` | a key is confirmed | user_id; the key, the commit |
+| `key.renewed` | a key is renewed with its new certificate | user_id; the key, the commit |
+| `key.revoked` | the person revokes a key | user_id; the key, the commit |
+| `key.marked_compromised` | the person marks a revoked key as compromised | user_id; the key, the commit |
+| `key.held_by_ca` | the key's CA first reports its certificate revoked (a hold) | ca; the user, the key |
+| `key.hold_lifted` | the CA again reports the certificate good | ca; the user, the key |
+| `key.revoked_by_ca` | the hold ends in a revocation by the CA | ca; the user, the key, the commit |
+| `nip05.enabled`, `nip05.disabled` | the person turns the Nostr name on or off | user_id; the commit |
+| `profile.edited`, `profile.retired` | the profile is edited or retired | user_id; the commit, the edited fields |
+| `org.invite_created` | an administrator invites a member | user_id; the organisation, the member |
+| `org.member_added`, `org.member_removed`, `org.member_role` | a member joins, leaves or changes role | user_id; the organisation, the member |
+| `org.code_issued` | an organisation issues a registration code | user_id; the issuer |
+| `org.code_used` | a registration with a code is stored | user_id; the issuer |
+| `2fa.renewed` | the second factor is renewed | user_id; the user |
+| `second_factor.enrolled`, `second_factor.locked` | a second factor is enrolled, or locked after failures | user_id; the user |
+| `passkey.enrolled`, `passkey.removed` | a passkey is added or removed | user_id; the user |
+| `recovery.requested`, `recovery.cancelled` | a recovery is requested or cancelled | user_id; the user, the recovery id |
+| `recovery.effective` | a recovery takes effect after its wait | service; the user, the recovery id |
+| `authorisation.revoked` | the person revokes an authorisation | user_id; the client, the grant |
+| `oidc.grant_created` | tokens are issued for a new grant | user_id; the client, the grant |
+| `oidc.grant_revoked` | a refresh ends a grant | service; the client, the grant |
+| `oidc.grant_ended_by_client_logout` | a client's logout ends its grants | user_id; the client, the grant |
+| `oidc.code_reuse` | an authorisation code is used twice | service; the client, the grant |
+| `oidc.refresh_reuse` | a refresh token is used twice | service; the client, the grant |
+| `logout.sent`, `logout.failed` | a back-channel logout notice is delivered or fails | service; the user, the client |
+| `moderation.report_resolved`, `moderation.appeal_resolved` | a decision is made (written within about a minute) | operator; the report or appeal id |
+
 ## Audit sink
 
 The sink is configured by the `SIGILLR_AUDIT_*` settings (see [Configuration](configuration.md)).
