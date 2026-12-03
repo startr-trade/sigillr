@@ -426,3 +426,39 @@ fn known_gaps_list_only_later_items() {
         "known-gaps.yaml lists gaps closed by items of this release (build them instead): {owed:?}"
     );
 }
+
+/// FTR-029 R-3: the threshold of the rule `ReportsLeftOpen` is the number of days the guide's
+/// reporting page states, times 86,400 seconds.
+#[test]
+fn reports_left_open_threshold_matches_guide() {
+    let rules = read("deploy/alerts/sigillr.rules.yaml");
+    let after = rules
+        .split("alert: ReportsLeftOpen")
+        .nth(1)
+        .expect("the rule ReportsLeftOpen is shipped");
+    let expr = after
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("expr:"))
+        .expect("the rule has an expr");
+    let (metric, seconds) = expr.split_once('>').expect("a bare comparison");
+    assert_eq!(metric.trim(), "sigillr_reports_oldest_open_age_seconds");
+    let seconds: u64 = seconds.trim().parse().expect("a whole number of seconds");
+
+    let guide = read("docs/guide/reporting.md");
+    let section = guide
+        .split("### Watching for open reports")
+        .nth(1)
+        .expect("the guide has the section Watching for open reports");
+    let words: Vec<&str> = section.split_whitespace().collect();
+    let days: Vec<u64> = words
+        .windows(4)
+        .filter(|w| w[0] == "older" && w[1] == "than" && w[3].starts_with("day"))
+        .map(|w| w[2].parse().expect("a number of days"))
+        .collect();
+    assert_eq!(
+        days.len(),
+        1,
+        "the section states the threshold once: {days:?}"
+    );
+    assert_eq!(days[0] * 86_400, seconds, "the guide and the rule agree");
+}
