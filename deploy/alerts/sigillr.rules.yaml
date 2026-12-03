@@ -213,3 +213,19 @@ groups:
             lookups until they are published; sign-ups go on. Look at the sign-up rate per address
             and the sigillr_provisional_held gauge for a flood, tighten SIGILLR_LIMIT_SIGNUP if
             so, or raise SIGILLR_RESERVED_NAMES_MAX (and this rule) when the growth is genuine.
+  - name: sigillr-moderation # FTR-029
+    rules:
+      - alert: ReportsLeftOpen
+        # An impersonation report has waited past the threshold with no decision.
+        expr: sigillr_reports_oldest_open_age_seconds > 259200
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "An impersonation report has been open for {{ $value | humanizeDuration }}"
+          runbook: >-
+            List the open reports with `sigillr moderation reports list --status open` (oldest
+            first), read each with `sigillr moderation reports show <id>`, and decide it with
+            `sigillr moderation reports resolve <id> --outcome dismissed|upheld --note <text>`.
+            The gauge falls to the age of the next-oldest open report within a minute of each
+            decision. If no one is deciding, the fault is the maintainers' attention, not the service.

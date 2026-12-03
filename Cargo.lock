@@ -3995,6 +3995,8 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "k256",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "proptest",
  "qrcode",
  "rustls",

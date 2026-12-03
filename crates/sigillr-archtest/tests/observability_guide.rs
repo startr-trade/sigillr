@@ -163,3 +163,17 @@ fn guide_not_driven_list_matches_dashboards_and_rules() {
     assert!(table_ids(&format!("{head}| `sigillr-service-health#2` |  |\n")).is_err());
     assert!(table_ids(&format!("{SECTION}\n\nNo table.\n")).is_err());
 }
+
+/// FTR-029 R-5: the table lists the rule `ReportsLeftOpen`, which the scripted traffic does not
+/// drive (it files no report), and the rule is a shipped one.
+#[test]
+fn not_driven_table_names_reports_left_open() {
+    let service = read("deploy/dashboards/service-health.json");
+    let release = read("deploy/dashboards/release-view.json");
+    let rules = read("deploy/alerts/sigillr.rules.yaml");
+    let shipped = shipped_ids(&[&service, &release], &rules);
+    let id = "sigillr-moderation/ReportsLeftOpen";
+    assert!(shipped.contains(id), "{shipped:#?}");
+    let ids = table_ids(&read(GUIDE)).unwrap_or_else(|e| panic!("{GUIDE}: {e}"));
+    assert!(ids.iter().any(|i| i == id), "{GUIDE} does not list {id}");
+}

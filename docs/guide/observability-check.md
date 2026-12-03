@@ -117,6 +117,9 @@ and rules (`<group>/<alert>`) below read a metric it leaves at 0, so their `stay
 | `sigillr-second-factor/KmsErrors` | a failing Transit engine |
 | `sigillr-revocation/CaStatusUnknown` | a key whose CA status cannot be fetched |
 | `sigillr-disable/DisableOverdue` | a disable past its deadline that the finaliser has not completed |
+| `sigillr-moderation/ReportsLeftOpen` | a report left open past the threshold |
+| `sigillr-service-health#28` | an impersonation report |
+| `sigillr-service-health#29` | an impersonation report |
 | `sigillr-service-health#26` | an index build over a registry that holds identities (the scenario's build runs at start, on an empty registry) |
 
 Local mode reads this table: a quiet panel or rule it does not list fails the run, and so does a
