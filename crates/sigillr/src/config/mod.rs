@@ -515,7 +515,7 @@ fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
         max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
         code_ttl: days(code_ttl?),
         codes_per_window: codes?,
-        end_notice_days: notice?,
+        end_notice_days: u32::try_from(notice?).unwrap_or(u32::MAX),
     })
 }
 
