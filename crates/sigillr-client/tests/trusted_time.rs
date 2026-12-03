@@ -247,3 +247,232 @@ fn base64_of(b: &[u8]) -> String {
     use base64ct::Encoding;
     base64ct::Base64::encode_string(b)
 }
+
+// ---- Forge statements (R-10) and requests (R-16) ----
+
+mod forge {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+    use sigillr_client::testing::{FakeClock, FakeTransport};
+    use sigillr_client::trusted_time::FORGE_NAMESPACE;
+    use sigillr_client::{Client, HttpResponse, MemberAtVerdict, TimeError, TimeSource};
+    use ssh_key::private::Ed25519Keypair;
+    use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey};
+
+    use super::{SUBJECT, sha256};
+
+    const INSTANCE: &str = "https://sigillr.provr.dev";
+    const COMMIT: &str = "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a";
+
+    fn key(seed: u8) -> PrivateKey {
+        PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]))
+    }
+
+    fn fp(k: &PrivateKey) -> String {
+        let blob = ssh_key::encoding::Encode::encode_vec(k.public_key().key_data()).unwrap();
+        sigillr_model::Fingerprint::of_ssh_blob(&blob).to_string()
+    }
+
+    fn line(k: &PrivateKey) -> String {
+        PublicKey::new(k.public_key().key_data().clone(), "")
+            .to_openssh()
+            .unwrap()
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// A statement by the forge of `org` with key `k`, at `at`, over `subject`.
+    fn statement(org: &str, k: &PrivateKey, at: &str, subject: &[u8]) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "v": 1, "org": org, "key": fp(k), "forge": "https://git.example.org",
+            "repo": "acme/site", "ref": "refs/heads/main", "event": "push",
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "object_sha256": hex(&sha256(subject)), "at": at,
+        }))
+        .unwrap()
+    }
+
+    fn sign(k: &PrivateKey, ns: &str, bytes: &[u8]) -> String {
+        k.sign(ns, HashAlg::Sha512, bytes)
+            .unwrap()
+            .to_pem(LineEnding::LF)
+            .unwrap()
+    }
+
+    /// The key answer of `k`, owned by `owner`.
+    fn key_answer(k: &PrivateKey, owner: &str, status: &str, forge: bool, nb: &str) -> Value {
+        json!({
+            "fingerprint": fp(k), "key_type": "ssh", "algorithm": "ssh-ed25519",
+            "usage": "signing", "status": status, "not_before": nb, "not_after": null,
+            "revoked": null, "issuer": "self-signed", "public_key": line(k), "user_id": owner,
+            "identity": {"user_id": owner, "kind": "organisation", "pseudonym": null,
+                         "proofing": "self-asserted", "status": "active",
+                         "pending_recovery": null},
+            "registry_commit": COMMIT, "checked_at": "2026-12-01T00:00:00Z",
+            "cache_max_age": 60, "instance": INSTANCE, "memberships": [],
+            "forge_attestation": forge,
+        })
+    }
+
+    fn client(answers: Vec<Value>) -> (Client, Arc<FakeTransport>) {
+        let t = FakeTransport::new();
+        for a in answers {
+            t.push(Ok(HttpResponse::new(
+                200,
+                vec![],
+                serde_json::to_vec(&a).unwrap(),
+            )));
+        }
+        let c = Client::builder(INSTANCE)
+            .transport(t.clone())
+            .clock(FakeClock::new())
+            .build()
+            .unwrap();
+        (c, t)
+    }
+
+    const AT: &str = "2026-11-20T10:00:00Z";
+    const BOUND: &str = "2026-01-01T00:00:00Z";
+
+    /// FTR-036 R-10: a statement signed by the organisation's designated, valid forge key
+    /// gives its time, exact, for that organisation.
+    #[test]
+    fn forge_attestation_from_designated_key_is_accepted() {
+        let k = key(1);
+        let (c, _) = client(vec![key_answer(&k, "acme", "active", true, BOUND)]);
+        let st = statement("acme", &k, AT, SUBJECT);
+        let t = c
+            .trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT)
+            .expect("a time");
+        assert_eq!(t.earliest(), t.latest());
+        assert_eq!(t.earliest().unix_timestamp(), 1_795_168_800);
+        assert!(
+            matches!(t.source(), TimeSource::Forge { org, event, .. } if org == "acme" && event == "push")
+        );
+        // Signed in another namespace (git's), it is not a forge statement.
+        let (c, _) = client(vec![key_answer(&k, "acme", "active", true, BOUND)]);
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, "git", &st), SUBJECT),
+            Err(TimeError::BadSignature)
+        );
+    }
+
+    /// FTR-036 R-10: a key the organisation did not designate for its forge is refused.
+    #[test]
+    fn forge_attestation_signed_by_undesignated_key_is_refused() {
+        let k = key(2);
+        let (c, _) = client(vec![key_answer(&k, "acme", "active", false, BOUND)]);
+        let st = statement("acme", &k, AT, SUBJECT);
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT),
+            Err(TimeError::NotAForgeKey)
+        );
+    }
+
+    /// FTR-036 R-10: a statement naming another organisation than the key's is refused, and a
+    /// forge time holds only for its own organisation.
+    #[test]
+    fn forge_attestation_for_another_org_is_refused() {
+        let k = key(3);
+        let (c, _) = client(vec![key_answer(&k, "acme", "active", true, BOUND)]);
+        let st = statement("beta", &k, AT, SUBJECT);
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT),
+            Err(TimeError::NotAForgeKey)
+        );
+        let spans = json!({
+            "org_user_id": "beta", "org_status": "active", "user_id": "alice",
+            "current": {"since": "2026-01-01T00:00:00Z", "admin": false}, "spans": [],
+            "truncated": false, "registry_commit": COMMIT,
+            "checked_at": "2026-12-01T00:00:00Z", "cache_max_age": 60, "instance": INSTANCE
+        });
+        let (c, _) = client(vec![key_answer(&k, "acme", "active", true, BOUND), spans]);
+        let st = statement("acme", &k, AT, SUBJECT);
+        let t = c
+            .trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT)
+            .expect("acme's time");
+        assert_eq!(c.member_at("beta", "alice", &t), Err(TimeError::WrongOrg));
+    }
+
+    /// FTR-036 R-10: a forge key revoked now voids every statement it made.
+    #[test]
+    fn forge_attestation_from_revoked_key_is_refused() {
+        let k = key(4);
+        let (c, _) = client(vec![key_answer(&k, "acme", "revoked", true, BOUND)]);
+        let st = statement("acme", &k, AT, SUBJECT);
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT),
+            Err(TimeError::ForgeKeyNotValid)
+        );
+    }
+
+    /// FTR-036 R-10: a statement dated before its key was bound is refused.
+    #[test]
+    fn forge_attestation_before_key_bound_is_refused() {
+        let k = key(5);
+        let (c, _) = client(vec![key_answer(
+            &k,
+            "acme",
+            "active",
+            true,
+            "2026-11-21T00:00:00Z",
+        )]);
+        let st = statement("acme", &k, AT, SUBJECT);
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT),
+            Err(TimeError::ForgeKeyBoundAfter)
+        );
+    }
+
+    /// FTR-036 R-10: a statement over other bytes than the subject is refused, before any
+    /// request.
+    #[test]
+    fn forge_attestation_digest_mismatch_is_refused() {
+        let k = key(6);
+        let (c, t) = client(vec![key_answer(&k, "acme", "active", true, BOUND)]);
+        let st = statement("acme", &k, AT, b"other bytes");
+        assert_eq!(
+            c.trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT),
+            Err(TimeError::ImprintMismatch)
+        );
+        assert_eq!(t.calls(), 0);
+    }
+
+    /// FTR-036 R-16: verifying an RFC 3161 token or a bundle makes no request; a forge
+    /// statement makes one registry lookup (its key) and `member_at` one (the spans), both to
+    /// the pinned instance.
+    #[test]
+    fn trusted_time_makes_no_request_besides_registry() {
+        let k = key(7);
+        let spans = json!({
+            "org_user_id": "acme", "org_status": "active", "user_id": "alice",
+            "current": {"since": "2026-01-01T00:00:00Z", "admin": false}, "spans": [],
+            "truncated": false, "registry_commit": COMMIT,
+            "checked_at": "2026-12-01T00:00:00Z", "cache_max_age": 60, "instance": INSTANCE
+        });
+        let (c, t) = client(vec![key_answer(&k, "acme", "active", true, BOUND), spans]);
+        sigillr_client::TrustedTime::from_rfc3161(super::GOOD, SUBJECT, &super::anchors())
+            .expect("a token");
+        sigillr_client::TrustedTime::from_sigstore_bundle(
+            super::V1.as_bytes(),
+            SUBJECT,
+            &super::rekor(),
+        )
+        .expect("a bundle");
+        assert_eq!(t.calls(), 0);
+        let st = statement("acme", &k, AT, SUBJECT);
+        let time = c
+            .trusted_time_from_forge(&st, &sign(&k, FORGE_NAMESPACE, &st), SUBJECT)
+            .expect("a time");
+        let at = c.member_at("acme", "alice", &time).expect("a verdict");
+        assert!(matches!(at.verdict, MemberAtVerdict::Member { .. }));
+        let urls = t.urls();
+        assert_eq!(urls.len(), 2, "{urls:?}");
+        assert!(urls.iter().all(|u| u.starts_with(INSTANCE)), "{urls:?}");
+        assert!(urls[0].contains("/v1/keys/"));
+        assert!(urls[1].ends_with("/v1/orgs/acme/members/alice/spans"));
+    }
+}

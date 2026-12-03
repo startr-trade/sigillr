@@ -30,6 +30,7 @@
 mod anchors;
 mod bundle;
 mod error;
+mod forge;
 mod merkle;
 mod rfc3161;
 
@@ -38,6 +39,7 @@ use time::OffsetDateTime;
 
 pub use anchors::TimeAnchors;
 pub use error::TimeError;
+pub use forge::FORGE_NAMESPACE;
 
 use crate::answer::{Lookup, Source};
 use crate::membership::{AtRefusal, MemberAtVerdict, verdict_at};
