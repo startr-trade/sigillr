@@ -603,3 +603,44 @@ async fn profile_events_emit_audit_without_values() {
         assert!(!text.contains(value), "{value} in {text}");
     }
 }
+
+/// FTR-031 R-6: the holder's profile page shows the date the identity is listed from while it is
+/// on probation, "Listed in the directory." once the period has passed, and neither when retired.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn profile_page_shows_the_listing_date() {
+    use sigillr_model::Clock as _;
+    let server = TestServer::start_with_env(
+        support::Options::default(),
+        &[("SIGILLR_DIRECTORY_PROBATION", "7d")],
+    )
+    .await;
+    let start = server.clock.now();
+    identity(&server, "s1", "alice-1", Some("Quiet Heron"), &[], true).await;
+    let c = server.client(Some("s1"));
+    let due = (start + time::Duration::days(7)).date().to_string();
+    let page = c.get("/me/profile").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(
+        page.body
+            .contains(&format!("Listed in the directory from {due}")),
+        "{due}: {}",
+        page.body
+    );
+    server.clock.set(start + time::Duration::days(8));
+    let page = c.get("/me/profile").await;
+    assert!(
+        page.body.contains("Listed in the directory."),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Listed in the directory from"));
+    let res = retire(&c).await;
+    assert_eq!(res.status, 303, "{}", res.body);
+    let page = c.get("/me/profile").await;
+    assert!(
+        !page.body.contains("Listed in the directory"),
+        "{}",
+        page.body
+    );
+}
