@@ -177,22 +177,34 @@ figures_from_log() {
 		"$(row_field "$row" 8)" "$verdict" "$note"
 }
 
+# env_size ENV: the size a run's figures are named after (`{N}`): the n of a `{REG:n}` registry,
+# else the last of SIGILLR_BENCH_SIZES, else SIGILLR_BENCH_KEYS or SIGILLR_BENCH_IDENTITIES.
+env_size() {
+	local env="${1#large:}" v
+	v="$(grep -o '{REG:[0-9]*}' <<<"$env" | head -n 1 | tr -dc '0-9' || true)"
+	[ -z "$v" ] || { echo "$v"; return; }
+	v="$(tr ';' '\n' <<<"$env" | sed -n 's/^SIGILLR_BENCH_SIZES=//p' | head -n 1 | awk -F, '{ print $NF }')"
+	[ -z "$v" ] || { echo "$v"; return; }
+	tr ';' '\n' <<<"$env" | sed -n -e 's/^SIGILLR_BENCH_KEYS=//p' -e 's/^SIGILLR_BENCH_IDENTITIES=//p' | head -n 1
+}
+
+# fixture_log DIR BENCH: the canned log standing for a bench's output in the selftests.
+fixture_log() {
+	case "$2" in
+	names | commit) echo "$1/criterion.log" ;;
+	rebuild | pack) echo "$1/kv.log" ;;
+	*) echo "$1/printed.log" ;;
+	esac
+}
+
 # figures_selftest FIXTURES: the canned logs of FIXTURES/bench give the figures of
 # FIXTURES/bench/figures.expected (the three output shapes: criterion, printed p95 and key=value
 # lines). Prints the differences and returns 1 on any.
 figures_selftest() {
-	local f="$1/bench" row log n got
+	local f="$1/bench" row got
 	got="$(mktemp)"
 	tail -n +2 "$f/rows.txt" | while IFS= read -r row; do
-		case "$(cut -f2 <<<"$row")" in
-		names | commit) log="$f/criterion.log" ;;
-		rebuild | pack) log="$f/kv.log" ;;
-		*) log="$f/printed.log" ;;
-		esac
-		n=10000
-		case "$row" in *'{REG:1000000}'*) n=1000000 ;; *1000,10000*) n=10000 ;; esac
-		[ "$(cut -f2 <<<"$row")" != rebuild ] || [[ "$row" == *large* ]] || n=1000
-		figures_from_log "$log" "$row" "$n"
+		figures_from_log "$(fixture_log "$f" "$(cut -f2 <<<"$row")")" "$row" "$(env_size "$(cut -f5 <<<"$row")")"
 	done >"$got"
 	if ! diff -u "$f/figures.expected" "$got"; then
 		rm -f "$got"

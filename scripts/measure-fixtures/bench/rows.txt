@@ -13,4 +13,4 @@ sigillr-api	ratelimit	quick	no		ratelimit_memory@resident growth	record	-	bytes	
 sigillr-index	rebuild	sized	yes	large:SIGILLR_BENCH_REGISTRY={REG:1000000}	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index.md
 sigillr-store	pack	sized	no	large:SIGILLR_BENCH_REGISTRY={REG:1000000}	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store.md
 sigillr-store	pack	sized	no	large:SIGILLR_BENCH_REGISTRY={REG:1000000};extrapolated	bench pack_space_at_size n={N}@objects_bytes=	le	4	GiB	FTR-025	architecture/components/store.md
-sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000,10000	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index.md
+sigillr-index	rebuild	sized	yes	SIGILLR_BENCH_SIZES=1000	bench rebuild_at_size n={N}@seconds=	le	600	s	FEAT-012	architecture/components/index.md

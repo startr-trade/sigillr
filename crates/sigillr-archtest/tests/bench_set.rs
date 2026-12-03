@@ -195,3 +195,118 @@ fn bench_set_budgets_match_the_bench_sources() {
         );
     }
 }
+
+/// The text of a shell function: from `name() {` to the closing `}` at the start of a line.
+fn shell_function(script: &str, name: &str) -> String {
+    let start = script
+        .find(&format!("\n{name}() {{"))
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let body = &script[start + 1..];
+    let end = body.find("\n}\n").expect("the function's end");
+    body[..end].to_string()
+}
+
+/// The lines of a function that are code (comments dropped).
+fn code(body: &str) -> String {
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs `scripts/bench-x86.sh selftest` and returns its output when it passes.
+#[cfg(unix)]
+fn x86_selftest() -> Option<String> {
+    let out = match sigillr_testkit::tool::run_tool(
+        std::process::Command::new("bash")
+            .arg("scripts/bench-x86.sh")
+            .arg("selftest")
+            .current_dir(repo_root()),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
+        Ok(out) => out,
+        Err(e) => {
+            println!("bench_x86 selftest: skipped, no bash: {e}");
+            return None;
+        }
+    };
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "selftest failed:\n{text}");
+    Some(text)
+}
+
+/// R-2. The script's `selftest` runs canned logs and fake executables through `run` and `table`,
+/// with no build, and ends in `selftest: ok`.
+#[cfg(unix)]
+#[test]
+fn bench_x86_script_selftest_passes() {
+    if let Some(text) = x86_selftest() {
+        assert!(text.contains("selftest: ok"), "{text}");
+    }
+}
+
+/// R-4. Every figure of the table names its processor, commit, date and database.
+#[cfg(unix)]
+#[test]
+fn bench_figures_name_processor_commit_and_date() {
+    if let Some(text) = x86_selftest() {
+        assert!(
+            text.contains("every figure names arch, rev, date and pg"),
+            "{text}"
+        );
+    }
+}
+
+/// R-5. A canned miss is listed under "Misses" with the item that owns it.
+#[cfg(unix)]
+#[test]
+fn bench_results_table_lists_each_miss_with_its_item() {
+    if let Some(text) = x86_selftest() {
+        assert!(
+            text.contains("each miss is listed with its owner"),
+            "{text}"
+        );
+    }
+}
+
+/// R-2, R-6. `run` and the steps it calls compile nothing and take no lock: no `sbuild`, `heavy`
+/// command, `cargo` or `docker` in them, `nice -n 19` and `timeout` on the measurement; `sbuild`
+/// appears in `build` only.
+#[test]
+fn bench_x86_script_runs_outside_the_lock() {
+    let script = read("scripts/bench-x86.sh");
+    let run = code(&shell_function(&script, "run_one"));
+    for bad in ["sbuild", "heavy ", "cargo", "docker"] {
+        assert!(!run.contains(bad), "run_one has `{bad}`");
+    }
+    assert!(
+        run.contains("nice -n 19 timeout"),
+        "run_one measures without `nice -n 19 timeout`"
+    );
+    // The step before it only reads the lock's status.
+    let wait = code(&shell_function(&script, "wait_for_compile_slot"));
+    assert!(wait.contains("heavy --status"));
+    for bad in ["sbuild", "cargo", "docker", "heavy compile", "heavy excl"] {
+        assert!(!wait.contains(bad), "wait_for_compile_slot has `{bad}`");
+    }
+    let build = code(&shell_function(&script, "step_build"));
+    assert!(build.contains("sbuild \"$full\" cargo bench --no-run --locked"));
+    for f in [
+        "step_run",
+        "step_fill",
+        "step_table",
+        "step_clean",
+        "step_selftest",
+    ] {
+        let body = code(&shell_function(&script, f));
+        for bad in ["sbuild", "cargo ", "docker"] {
+            assert!(!body.contains(bad), "{f} has `{bad}`");
+        }
+    }
+    // The set the run reads is the one file; nothing is hard-coded per bench.
+    assert!(script.contains("deploy/measure/bench-set.txt"));
+}
