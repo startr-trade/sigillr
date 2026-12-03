@@ -12,7 +12,7 @@ use sigillr_account::moderation::{
     self, AppealOutcome, ModerationConfig, ModerationDeps, ModerationError,
 };
 use sigillr_model::names::Field;
-use sigillr_model::{Actor, MemoryAuditSink, Subject};
+use sigillr_model::{Actor, Clock as _, MemoryAuditSink, Subject};
 use sigillr_private::{AppealStatus, NewReport, ReportReason};
 use support::Env;
 use time::Duration;
