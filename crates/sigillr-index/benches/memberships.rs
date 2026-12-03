@@ -5,11 +5,11 @@
 //! - `lookup_with_memberships`: a key lookup and the member's memberships, as the lookup route
 //!   answers them (budget: p95 <= 50 ms at 10^6 keys).
 //!
-//! - `former_members_page` (FTR-034 R-6): a page of 100 former members over 10,000 spans
+//! - `former_members_page` (FTR-034 R-6): a page of 100 former members at the ops cap's bound
 //!   (budget: p95 <= 50 ms).
 //! - `member_lifecycle_queries` (FTR-034 R-13): member search, former drill-down (years,
 //!   months, a month's page), current members by role, the organisation and person timelines,
-//!   on 2,000 members and 10,000 spans (budget: p95 <= 50 ms each). Written, measured once at
+//!   on 2,000 members and up to 17,500 spans (`SIGILLR_BENCH_SPANS`; budget: p95 <= 50 ms). Written, measured once at
 //!   the release's consolidation on ARM.
 //!
 //! Sizes come from `SIGILLR_BENCH_SIZES` (comma-separated, default `100,1000`); every tenth
@@ -96,9 +96,20 @@ fn lookup_with_memberships(c: &mut Criterion) {
     group.finish();
 }
 
-/// An organisation with 2,000 current members (registered persons) and 10,000 history spans
-/// (adds of unregistered ids removed 500 at a time by batch ops, spread over 2024 to 2026),
-/// indexed (FTR-034). Within the 20,000-ops cap: 12,020 ops.
+/// The history spans of the bench organisation: `SIGILLR_BENCH_SPANS` (default 17,500), in
+/// rounds of 500. R-6's bound is the ops cap (20,000 spans); with the 2,000 current members'
+/// adds and one batch op per round, 17,500 spans is the most the cap holds beside them.
+fn span_rounds() -> usize {
+    std::env::var("SIGILLR_BENCH_SPANS")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(17_500)
+        .div_ceil(500)
+}
+
+/// An organisation with 2,000 current members (registered persons) and the history spans of
+/// [`span_rounds`] (adds of unregistered ids removed 500 at a time by batch ops, spread over
+/// three years), indexed (FTR-034).
 fn big_org(
     rt: &tokio::runtime::Runtime,
     now: OffsetDateTime,
@@ -111,8 +122,10 @@ fn big_org(
     let org = req.user_id.clone();
     reg.register(req, now).expect("register organisation");
     let start = now - time::Duration::days(3 * 365);
-    for round in 0..20usize {
-        let at = start + time::Duration::days(i64::try_from(round * 50).unwrap_or(0));
+    let rounds = span_rounds();
+    for round in 0..rounds {
+        let day = round * 3 * 365 / rounds.max(1);
+        let at = start + time::Duration::days(i64::try_from(day).unwrap_or(0));
         let ids: Vec<String> = (0..500).map(|i| format!("gone{round:02}{i:03}")).collect();
         reg.commit(&org, at, move |e| {
             for m in &ids {
@@ -162,7 +175,8 @@ fn big_org(
     (tr, db, ix, org)
 }
 
-/// FTR-034 R-6: a page of 100 former members over 10,000 spans (budget: p95 <= 50 ms).
+/// FTR-034 R-6: a page of 100 former members at the most spans the ops cap allows beside 2,000
+/// members (budget: p95 <= 50 ms).
 fn former_members_page(c: &mut Criterion) {
     let now = OffsetDateTime::now_utc();
     let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
@@ -181,7 +195,7 @@ fn former_members_page(c: &mut Criterion) {
 }
 
 /// FTR-034 R-13: the member search, the drill-down levels, current members by role and the
-/// timelines on 2,000 members and 10,000 spans (budget: p95 <= 50 ms each).
+/// timelines on 2,000 members and the most spans the cap allows (budget: p95 <= 50 ms each).
 fn new_queries(c: &mut Criterion) {
     use sigillr_index::{Filters, Scope};
     let now = OffsetDateTime::now_utc();

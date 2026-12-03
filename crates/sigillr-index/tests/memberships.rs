@@ -1384,4 +1384,67 @@ mod lifecycle {
                 .is_empty()
         );
     }
+
+    /// FTR-034 R-13: each new query is one statement, counted by `pg_stat_statements` in the
+    /// test database (reset before each query, read after; the counting statements excluded).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: make test-pg"]
+    async fn new_queries_are_one_statement_each() {
+        let (w, org, ms) = five().await;
+        w.end(&org, &ms[0], "member-leave", day(2026, 2, 1)).await;
+        let c = w._db.client().await;
+        c.batch_execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+            .await
+            .expect("pg_stat_statements");
+        let f = Filters::default();
+        let now = day(2026, 11, 20);
+        let reset = || async {
+            c.query_one("SELECT pg_stat_statements_reset()", &[])
+                .await
+                .expect("reset");
+        };
+        let count = || async {
+            let n: i64 = c
+                .query_one(
+                    "SELECT coalesce(sum(calls), 0)::int8 FROM pg_stat_statements \
+                     WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                       AND query NOT ILIKE '%pg_stat_statements%'",
+                    &[],
+                )
+                .await
+                .expect("count")
+                .get(0);
+            n
+        };
+        macro_rules! one {
+            ($name:literal, $call:expr) => {{
+                // once to open the pool's connection, then counted
+                let _ = $call.await.expect($name);
+                reset().await;
+                let _ = $call.await.expect($name);
+                assert_eq!(count().await, 1, "{}", $name);
+            }};
+        }
+        one!(
+            "search_members",
+            w.ix.search_members(&org, "alice", Scope::Both, None, 50, None)
+        );
+        one!("former_years", w.ix.former_years(&org, &f));
+        one!("former_months", w.ix.former_months(&org, 2026, &f));
+        one!(
+            "former_month_page",
+            w.ix.former_month_page(&org, 2026, 2, &f, None, 50)
+        );
+        one!(
+            "members_by_role",
+            w.ix.members_by_role(&org, None, None, 100)
+        );
+        one!("org_timeline", w.ix.org_timeline(&org, now));
+        one!("person_timeline", w.ix.person_timeline(&ms[0]));
+        one!(
+            "removed_memberships_of",
+            w.ix.removed_memberships_of(&ms[0], now)
+        );
+        one!("former_members", w.ix.former_members(&org, None, 50));
+    }
 }

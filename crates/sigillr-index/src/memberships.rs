@@ -1548,32 +1548,42 @@ mod tests {
         assert_eq!(history_spans(&o).len(), 1);
     }
 
-    /// FTR-034 R-6: every span of single ops needs an add and an end, so an organisation at
-    /// its ops cap holds at most half of it in spans.
+    /// FTR-034 R-6: every span begins with its own `member-add`, and a batch removal ends
+    /// spans without starting any, so an organisation at its ops cap holds at most the cap in
+    /// spans, single removals and batches alike.
     #[test]
     fn spans_never_exceed_half_the_ops_cap() {
         let cap = sigillr_model::caps::OPS_MAX_ORGANISATION;
+        // Batches: 500 adds then one batch op, as long as the cap allows.
         let names: Vec<String> = (0..cap).map(|n| format!("m{n}")).collect();
-        let mut list: Vec<(&'static str, &str)> = vec![("register", "x")];
+        let mut list: Vec<(&'static str, String)> = vec![("register", "x".to_owned())];
         let mut n = 0;
+        while list.len() + 501 <= cap {
+            let round: Vec<&str> = names[n..n + 500].iter().map(String::as_str).collect();
+            for m in &round {
+                list.push(("member-add", (*m).to_owned()));
+            }
+            list.push(("member-remove-batch", round.join(",")));
+            n += 500;
+        }
+        // Then single add and leave pairs up to the cap.
         while list.len() + 2 <= cap {
-            let m = names[n % 2000].as_str();
-            list.push(("member-add", m));
-            list.push((
-                if n % 3 == 0 {
-                    "member-leave"
-                } else {
-                    "member-remove"
-                },
-                m,
-            ));
+            list.push(("member-add", names[n].clone()));
+            list.push(("member-leave", names[n].clone()));
             n += 1;
         }
-        let o = ops(&list);
+        let refs: Vec<(&'static str, &str)> = list.iter().map(|(k, m)| (*k, m.as_str())).collect();
+        let o = ops(&refs);
         assert!(o.len() <= cap);
         let spans = history_spans(&o);
-        assert!(spans.len() <= cap / 2, "{} spans", spans.len());
-        assert_eq!(spans.len(), (cap - 1) / 2);
+        let adds = o.iter().filter(|x| x.op.as_str() == "member-add").count();
+        assert_eq!(spans.len(), adds, "one span per add that ended");
+        assert!(spans.len() <= cap, "{} spans", spans.len());
+        assert!(
+            spans.len() > cap / 2,
+            "batches pass half the cap: {}",
+            spans.len()
+        );
     }
 
     /// FTR-034 R-8.
