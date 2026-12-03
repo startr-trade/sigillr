@@ -756,6 +756,7 @@ mod tests {
         let now = datetime!(2026-01-01 00:00 UTC);
         let user = UserId::from_registry("alice").unwrap();
         KeyAnswer {
+            forge_attestation: false,
             key: KeyRecord {
                 fingerprint: fp(name),
                 key_type: KeyType::X509,

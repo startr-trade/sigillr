@@ -326,6 +326,8 @@ impl LookupSource for SnapshotSource {
                         key: effective(key.clone(), policy.as_ref()),
                         identity: view(&dir),
                         commit: head,
+                        forge_attestation: dir.identity.kind == sigillr_model::Kind::Organisation
+                            && sigillr_model::membership::forge_keys_of(&dir.ops).contains(fp),
                     };
                     return Ok(Some((answer, KeyMatch::Primary)));
                 }

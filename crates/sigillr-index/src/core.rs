@@ -26,7 +26,7 @@ pub(crate) const KEY_COLS: &str = "k.fingerprint AS k_fingerprint, k.user_id AS 
      k.public_key AS k_public_key, k.not_before AS k_not_before, k.not_after AS k_not_after, \
      k.subkeys AS k_subkeys, k.issuer AS k_issuer, k.status AS k_status, \
      k.bound_at AS k_bound_at, k.bound_op AS k_bound_op, k.revoked AS k_revoked, \
-     k.binding_until AS k_binding_until";
+     k.binding_until AS k_binding_until, k.forge_attestation AS k_forge_attestation";
 
 /// Deletes the identities `ids` (their keys cascade).
 pub(crate) async fn delete(tx: &impl GenericClient, ids: &[UserId]) -> Result<(), IndexError> {

@@ -148,6 +148,8 @@ pub struct KeyAnswer {
     pub identity: IdentityView,
     /// The commit the answer was read at.
     pub commit: CommitId,
+    /// Whether the organisation that owns the key designates it for its forge (FTR-036).
+    pub forge_attestation: bool,
 }
 
 /// How a key lookup matched (DEF-027).
