@@ -558,6 +558,45 @@ pub struct MembersPage {
     pub registry_commit: String,
 }
 
+/// A former member of an organisation (FTR-034): only the user_id, the span's dates and how it
+/// ended, every one already public in the registry history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FormerMember {
+    /// The member's user_id.
+    pub user_id: String,
+    /// When the membership began.
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// `left`, `removed` (by an admin) or `ended` (the member's own identity ended).
+    pub how: String,
+}
+
+impl From<&sigillr_index::FormerMember> for FormerMember {
+    fn from(f: &sigillr_index::FormerMember) -> FormerMember {
+        FormerMember {
+            user_id: f.user_id.as_str().to_owned(),
+            from: f.from,
+            to: f.to,
+            how: f.how.as_str().to_owned(),
+        }
+    }
+}
+
+/// The answer to `GET /v1/orgs/{org}/former-members` (FTR-034).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FormerMembersPage {
+    /// The former members, newest end first.
+    pub former_members: Vec<FormerMember>,
+    /// The cursor of the next page (pass it as `after`); null on the last page.
+    #[schema(required = true)]
+    pub next: Option<String>,
+    /// The registry commit the answer was read at (40 hex).
+    pub registry_commit: String,
+}
+
 /// The answer to `GET /v1/identities/{user_id}/memberships` (FEAT-046).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Memberships {

@@ -68,6 +68,32 @@ impl pb::lookup_server::Lookup for GrpcLookup {
         Ok(Response::new(members_page(page)))
     }
 
+    async fn list_former_members(
+        &self,
+        req: Request<pb::ListFormerMembersRequest>,
+    ) -> Result<Response<pb::FormerMembersPage>, Status> {
+        let r = req.get_ref();
+        let limit = r.limit.map(|n| n.to_string());
+        let (page, _) =
+            orgs::former_members(&self.state, &r.org, r.after.as_deref(), limit.as_deref())
+                .await
+                .map_err(status)?;
+        Ok(Response::new(pb::FormerMembersPage {
+            former_members: page
+                .former_members
+                .into_iter()
+                .map(|f| pb::FormerMember {
+                    user_id: f.user_id,
+                    from: Some(ts(f.from)),
+                    to: Some(ts(f.to)),
+                    how: f.how,
+                })
+                .collect(),
+            next: page.next,
+            registry_commit: page.registry_commit,
+        }))
+    }
+
     async fn get_memberships(
         &self,
         req: Request<pb::GetMembershipsRequest>,
