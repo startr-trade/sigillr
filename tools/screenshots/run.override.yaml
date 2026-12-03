@@ -1,6 +1,8 @@
-# Used only by the screenshot run's seed step: the run makes seven sign-ups from one address,
-# more than the default per-client limit of five an hour.
+# Used only by the screenshot run's seed step: the run makes more than seventy sign-ups from one
+# address, more than the default per-client limit of five an hour, and its demonstration identities
+# are listed in the directory at once (no probation) so the directory screens show them.
 services:
   sigillr:
     environment:
-      SIGILLR_LIMIT_SIGNUP: 50/3600
+      SIGILLR_LIMIT_SIGNUP: 200/3600
+      SIGILLR_DIRECTORY_PROBATION: 0s
