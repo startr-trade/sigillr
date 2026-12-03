@@ -104,10 +104,24 @@ impl Reason {
         }
     }
 
-    /// Whether an upheld appeal may override this rule. Hidden characters and the user_id
-    /// grammar never can.
-    fn is_allowable(&self) -> bool {
-        !matches!(self, Reason::HiddenCharacters | Reason::Syntax)
+    /// Whether this is one of the five email-like rules: a plain address, a lookalike `@`, a
+    /// spelled-out address, a mixed-script address or a mail domain. The registry never holds an
+    /// email-like value, so none of them can be overridden.
+    pub fn is_email_like(&self) -> bool {
+        matches!(
+            self,
+            Reason::PlainEmail
+                | Reason::LookalikeAt
+                | Reason::SpelledOutEmail
+                | Reason::MixedScriptEmail
+                | Reason::MailDomain { .. }
+        )
+    }
+
+    /// Whether an upheld appeal may override this rule. Hidden characters, the user_id grammar
+    /// and every email-like rule never can.
+    pub fn is_allowable(&self) -> bool {
+        !matches!(self, Reason::HiddenCharacters | Reason::Syntax) && !self.is_email_like()
     }
 }
 
@@ -192,13 +206,13 @@ pub fn fold(input: &str) -> String {
 }
 
 /// [`check_user_id`] with every step except the one rule (`allowed`) an upheld appeal overrode.
-/// `HiddenCharacters` and `Syntax` are never skipped.
+/// `HiddenCharacters`, `Syntax` and the email-like rules are never skipped.
 pub fn check_user_id_allowing(input: &str, allowed: &Reason) -> Result<UserId, Refusal> {
     user_id(input, Some(allowed))
 }
 
 /// [`check_pseudonym`] with every step except the one rule (`allowed`) an upheld appeal overrode.
-/// `HiddenCharacters` is never skipped.
+/// `HiddenCharacters` and the email-like rules are never skipped.
 pub fn check_pseudonym_allowing(input: &str, allowed: &Reason) -> Result<Pseudonym, Refusal> {
     pseudonym(input, Some(allowed))
 }

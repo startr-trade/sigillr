@@ -41,7 +41,7 @@ sign up again with the same value: it is accepted once. Remember that whatever y
 published permanently ([What you publish is permanent](permanence.md)).
 
 Some refusals cannot be appealed: hidden characters, the user_id's letters-digits-hyphens
-grammar, a value that more than one rule refuses (an appeal can allow only one rule, so choose
+grammar, a value that looks like an email address (no appeal can allow one), a value that more than one rule refuses (an appeal can allow only one rule, so choose
 another value), and a user_id that already belongs to an identity (a user_id is never reused). An
 appeal is deleted some time after its decision (30 days by default).
 

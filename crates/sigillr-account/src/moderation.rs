@@ -253,7 +253,7 @@ pub async fn file_appeal(
     let Some(reason) = refusal(kind, value) else {
         return Err(ModerationError::NotRefused);
     };
-    if matches!(reason, Reason::Syntax | Reason::HiddenCharacters) {
+    if !reason.is_allowable() {
         return Err(ModerationError::NotAppealable(
             NotAppealable::RuleNeverOverridden,
         ));

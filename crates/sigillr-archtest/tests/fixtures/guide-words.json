@@ -130,8 +130,8 @@
     },
     "reporting.md": {
       "words": 436,
-      "allowance": 0,
-      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+      "allowance": 15,
+      "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration); DEF-038: an email-like refusal cannot be appealed"
     },
     "roadmap.md": {
       "words": 275,

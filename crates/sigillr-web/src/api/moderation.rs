@@ -119,7 +119,7 @@ pub(crate) fn moderation_error(e: &ModerationError) -> Response {
         ModerationError::NotAppealable(why) => {
             let detail = match why {
                 NotAppealable::RuleNeverOverridden => {
-                    "This refusal cannot be appealed: hidden characters and the user_id grammar are never overridden."
+                    "This refusal cannot be appealed: hidden characters, the user_id grammar and email-like values are never overridden."
                 }
                 NotAppealable::RefusedBySeveralRules => {
                     "This refusal cannot be appealed: more than one rule refuses this value, and an appeal can allow only one."
