@@ -184,6 +184,32 @@ fn error(status: StatusCode, code: &str, message: &str) -> Response {
 /// The JSON answer to a refused or failed organisation action.
 pub fn org_error(e: &OrgError) -> Response {
     match e {
+        OrgError::EffectiveTime(rule) => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "effective_time_invalid",
+            &rule.to_string(),
+        ),
+        OrgError::EffectiveBeforeJoin(ids) => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "effective_time_invalid",
+            &format!(
+                "the time is before these members joined: {}",
+                ids.iter()
+                    .map(|i| i.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+        OrgError::NotAForgeKey => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_a_forge_key",
+            "only an active SSH signing key of the organisation can be designated for its forge",
+        ),
+        OrgError::TooManyForgeKeys => error(
+            StatusCode::CONFLICT,
+            "too_many_forge_keys",
+            "the organisation designates the most forge keys it may (4)",
+        ),
         OrgError::NotAnOrganisation => error(
             StatusCode::NOT_FOUND,
             "not_an_organisation",

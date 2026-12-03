@@ -199,9 +199,51 @@ fn form_expired(back: (&str, &str)) -> Response {
     )
 }
 
+/// `s` with its first letter upper-case.
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 /// The page answering a refused or failed organisation action.
 fn org_page_error(e: &OrgError, back: (&str, &str)) -> Response {
+    let effective;
     let (status, title, reason) = match e {
+        OrgError::EffectiveTime(rule) => {
+            effective = format!("{}.", capitalise(&rule.to_string()));
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The time is not valid",
+                effective.as_str(),
+            )
+        }
+        OrgError::EffectiveBeforeJoin(ids) => {
+            effective = format!(
+                "The time is before these members joined: {}. Choose a later time (UTC) or leave them out.",
+                ids.iter()
+                    .map(|i| i.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The time is not valid",
+                effective.as_str(),
+            )
+        }
+        OrgError::NotAForgeKey => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Not a forge key",
+            "Only an active SSH signing key of the organisation can be designated for its forge.",
+        ),
+        OrgError::TooManyForgeKeys => (
+            StatusCode::CONFLICT,
+            "Too many forge keys",
+            "The organisation designates the most forge keys it may (4). Withdraw one first.",
+        ),
         OrgError::NotAnOrganisation => (
             StatusCode::NOT_FOUND,
             "Not an organisation",
