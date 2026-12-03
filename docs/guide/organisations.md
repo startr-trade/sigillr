@@ -107,6 +107,7 @@ lists each membership that ended: the user_id, when it began and ended, and whet
 left, was removed by an admin, or their identity ended. Nothing else about the member is shown.
 
 An organisation can authorise members to sign on its behalf: see [Delegation](delegation.md).
+An organisation can also prove that it controls a domain: see [Verify an organisation](verify-an-organisation.md).
 
 ![An organisation page listing its members](images/screens/organisation-1280.png)
 
