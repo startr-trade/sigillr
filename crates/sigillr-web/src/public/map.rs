@@ -37,6 +37,7 @@ fn shapes() -> &'static [(&'static str, &'static str)] {
 }
 
 /// The country codes of `world.txt`, in file order.
+#[cfg(test)]
 pub(crate) fn shape_codes() -> Vec<&'static str> {
     shapes().iter().map(|(c, _)| *c).collect()
 }

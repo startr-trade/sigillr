@@ -102,7 +102,6 @@ impl CloudItem {
 
 /// One group of the cloud: interests, languages or countries.
 pub(crate) struct CloudGroup {
-    pub(crate) kind: TagKind,
     pub(crate) title: &'static str,
     pub(crate) items: Vec<CloudItem>,
 }
@@ -237,9 +236,8 @@ pub(crate) fn cloud_groups(tags: &[TagCount]) -> Vec<CloudGroup> {
                 step: size_step(t.count, min, max),
             })
             .collect();
-        items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        items.sort_by_key(|a| a.label.to_lowercase());
         groups.push(CloudGroup {
-            kind,
             title: match kind {
                 TagKind::Interest => "Interests",
                 TagKind::Language => "Languages",
