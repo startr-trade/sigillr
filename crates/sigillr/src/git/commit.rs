@@ -130,6 +130,17 @@ pub fn read_commit(repo: &Path, rev: &str) -> Result<SignedCommit, GitError> {
     })
 }
 
+/// The raw commit object `id` (`git cat-file commit <id>`), signature included: the subject a
+/// trusted time over a commit is verified for (FTR-036).
+pub fn raw_object(repo: &Path, id: &str) -> Result<Vec<u8>, GitError> {
+    let args = ["cat-file", "commit", id];
+    let out = git(repo, &args)?;
+    if !out.status.success() {
+        return Err(failed(&args, &out));
+    }
+    Ok(out.stdout)
+}
+
 /// `git config --get <key>`: `Ok(None)` when the key is unset (git exits 1) or `repo` is not in a
 /// repository and the key is in no global or system file.
 pub fn config_get(repo: &Path, key: &str) -> Result<Option<String>, GitError> {
