@@ -1125,7 +1125,10 @@ mod lifecycle {
             day(2026, 11, 15),
             day(2026, 3, 1),
         ];
-        for (n, m) in ["ad1", "ad2", "ad3", "me1", "me2", "me3"].iter().enumerate() {
+        for (n, m) in ["ad1", "ad2", "ad3", "me1", "me2", "me3"]
+            .iter()
+            .enumerate()
+        {
             let id = w.person(m, m).await;
             w.add(&org, &id, dates[n]).await;
             if m.starts_with('a') {
@@ -1144,7 +1147,10 @@ mod lifecycle {
             w.ix.members_by_role(&org, None, None, 100)
                 .await
                 .expect("page");
-        assert_eq!(ids(&p.members), vec!["ad1", "ad2", "ad3", "me1", "me2", "me3"]);
+        assert_eq!(
+            ids(&p.members),
+            vec!["ad1", "ad2", "ad3", "me1", "me2", "me3"]
+        );
         assert!(p.members[..3].iter().all(|m| m.admin));
         assert!(p.members[3..].iter().all(|m| !m.admin));
         assert_eq!(p.members[3].since, day(2025, 1, 1));
