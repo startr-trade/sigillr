@@ -107,6 +107,7 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         metrics: service.metrics.clone(),
         limiter: Arc::clone(&service.limiter),
         origins: origins(&service.config),
+        directory_probation: service.config.directory.probation,
     })
 }
 

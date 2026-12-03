@@ -59,6 +59,9 @@ pub struct AppState {
     pub limiter: Arc<sigillr_api::ratelimit::RateLimiter>,
     /// The two hosts' origins, so a page can link to the other host (FTR-019).
     pub origins: Origins,
+    /// How long a new identity stays out of the directory (`SIGILLR_DIRECTORY_PROBATION`,
+    /// FTR-031), for the profile page's listing date.
+    pub directory_probation: std::time::Duration,
 }
 
 /// The origins of the two hosts, each without a trailing `/`. In single-host mode both are the
