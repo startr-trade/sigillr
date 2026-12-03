@@ -14,6 +14,8 @@ If your browser presents a certificate that is not registered yet, the site says
 
 ![The page for a certificate that is not registered, with a link to register it](images/screens/not-registered-1280.png)
 
+When the browser presents no certificate at all, the site shows this page instead:
+
 ![The page shown when the browser presents no certificate](images/screens/no-certificate-1280.png)
 
 ## Making a certificate
@@ -84,6 +86,8 @@ To bind a second certificate to the same identity, you use a ticket. A ticket ne
 one already registered, and the new one.
 
 ![The page after choosing Add a key: a ticket and a code to claim from the new certificate](images/screens/add-key-ticket-1280.png)
+
+The new certificate then opens the claim page, which you reach after the ticket is shown:
 
 ![The claim page, where the new certificate enters the ticket and the code](images/screens/claim-a-key-1280.png)
 
