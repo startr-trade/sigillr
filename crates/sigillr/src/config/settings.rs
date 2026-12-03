@@ -229,6 +229,7 @@ pub static SETTINGS: &[Setting] = &[
     s("organisation codes per identity in 30 days", "SIGILLR_ORG_CODES_PER_IDENTITY", Kind::Count, Value("5"), false, "FEAT-046"),
     s("directory page length", "SIGILLR_DIRECTORY_PAGE_SIZE", Kind::Count, Value("50"), false, "FEAT-047"),
     s("longest directory page", "SIGILLR_DIRECTORY_MAX_PAGE_SIZE", Kind::Count, Value("100"), false, "FEAT-047"),
+    s("directory probation", "SIGILLR_DIRECTORY_PROBATION", Kind::Duration, Value("7d"), false, "FTR-031"),
     s("key binding life", "SIGILLR_BINDING_LIFE", Kind::Duration, Value("395d"), false, "FTR-022"),
     s("confirmation window before a binding ends", "SIGILLR_BINDING_CONFIRM_WINDOW", Kind::Duration, Value("60d"), false, "FTR-022"),
     s("time with no valid key before parking", "SIGILLR_PARK_AFTER", Kind::Duration, Value("365d"), false, "FTR-022"),

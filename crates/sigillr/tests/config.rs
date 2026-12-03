@@ -1081,6 +1081,32 @@ fn config_reads_org_settings() {
     }
 }
 
+/// FTR-031 R-3: the directory probation defaults to 7 days, is read, and `0s` turns it off.
+#[test]
+fn probation_defaults_to_seven_days() {
+    let probation = |vars: &BTreeMap<String, String>| {
+        Config::from_map(vars).expect("valid").directory.probation
+    };
+    assert_eq!(
+        probation(&required()),
+        std::time::Duration::from_secs(7 * 86_400)
+    );
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "36h".into());
+    assert_eq!(probation(&vars), std::time::Duration::from_secs(36 * 3600));
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "0s".into());
+    assert_eq!(probation(&vars), std::time::Duration::ZERO);
+}
+
+/// FTR-031 R-3: an unreadable probation refuses to start and names the variable.
+#[test]
+fn probation_refused_when_unreadable() {
+    let mut vars = required();
+    vars.insert("SIGILLR_DIRECTORY_PROBATION".into(), "soon".into());
+    let e = Config::from_map(&vars).unwrap_err();
+    assert!(e.to_string().contains("SIGILLR_DIRECTORY_PROBATION"), "{e}");
+}
+
 /// FEAT-047 R-1: the directory's page sizes default to 50 and 100, are read, and refuse 0.
 #[test]
 fn directory_settings_defaults() {
@@ -1089,7 +1115,10 @@ fn directory_settings_defaults() {
     assert_eq!(c.directory.max_page_size, 100);
     assert_eq!(
         c.directory,
-        sigillr_api::directory::DirectoryConfig::default()
+        sigillr_api::directory::DirectoryConfig {
+            probation: std::time::Duration::from_secs(7 * 86_400),
+            ..sigillr_api::directory::DirectoryConfig::default()
+        }
     );
 
     let mut vars = required();
