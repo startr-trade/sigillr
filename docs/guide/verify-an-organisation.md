@@ -65,7 +65,7 @@ When a check fails, nothing is published at first: the organisation's admins see
 their account page and on the admin page, naming the domain and the date the proof lapses. A
 passing check clears the warning. When the checks have failed for 7 days, or the proof reaches
 its end without a renewal, the proof **lapses**: the record goes back to `self-asserted` and a
-`lapse` operation is published. A lookup reads `self-asserted` as soon as a proof's end date has
+`lapse` operation is published. A lookup reads `self-asserted` from the moment a proof's end date has
 passed, even before the lapse is published. To be verified again, start a new proof.
 
 An admin can also remove the verified domain on the admin page; the removal is published as a
