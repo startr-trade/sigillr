@@ -104,8 +104,8 @@ org_signup() { # org_signup <org persona>: a code from the quickstart identity, 
 
 # FTR-034: members that leave, are removed and drop out; an organisation whose only admin cannot
 # go; a parked organisation; a person with memberships over time; a large organisation for the
-# batch screens. Spans at fixed dates over three years (the drill-down screens) cannot be made
-# through the API, which dates every op by the service clock: see the item's build report.
+# batch screens. Every span is made at the time the seed runs, so the drill-down screens show
+# the run's own year and month.
 seed_lifecycle() {
   [ -f "$STATE/seeded-ftr034" ] && return 0
   notice_fields

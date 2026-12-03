@@ -265,6 +265,34 @@ pub const BATCH_IDS: &str = "shots-big-m01\nshots-big-m02\nshots-big-m03\nshots-
 shots-big-m05\nshots-big-m06\nshots-big-m07\nshots-big-m08\nshots-big-m09\nshots-big-m10\n\
 shots-big-m11\nshots-big-m12";
 
+/// `route` with `{year}` and `{month}` (two digits) set to the UTC month of `unix_secs`: the
+/// drill-down screens show the month the seed made its spans in (FTR-034).
+pub fn route_at(route: &str, unix_secs: u64) -> String {
+    if !route.contains('{') {
+        return route.to_owned();
+    }
+    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let z = i64::try_from(unix_secs / 86_400).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    route
+        .replace("{year}", &year.to_string())
+        .replace("{month}", &format!("{month:02}"))
+}
+
+/// [`route_at`] for now.
+pub fn route_now(route: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    route_at(route, secs)
+}
+
 /// The one address-looking string allowed on screen: the refusal screen's input.
 pub const REFUSED_USER_ID: &str = "someone@example.org";
 
@@ -479,7 +507,7 @@ pub fn screens(forms: bool) -> Vec<Screen> {
         public(load(
             "organisation-former-month-1280.png",
             "a month's former members, 50 a page",
-            "/o/shots-big-org/former/2026/03",
+            "/o/shots-big-org/former/{year}/{month}",
             None,
             1280,
             "Former members of shots-big-org in 2026-03",
@@ -1007,6 +1035,17 @@ mod tests {
     fn image_over_200_kilobytes_is_refused() {
         assert!(guard_size("a.png", &fake_png(1280, 800, 204_800), 1280).is_ok());
         assert!(guard_size("a.png", &fake_png(1280, 800, 204_801), 1280).is_err());
+    }
+
+    #[test]
+    fn month_routes_take_the_run_month() {
+        // 2026-03-04T00:00:00Z and 2024-12-31T23:59:59Z
+        assert_eq!(
+            route_at("/o/shots-big-org/former/{year}/{month}", 1_772_582_400),
+            "/o/shots-big-org/former/2026/03"
+        );
+        assert_eq!(route_at("/x/{year}/{month}", 1_735_689_599), "/x/2024/12");
+        assert_eq!(route_at("/me", 0), "/me");
     }
 
     #[test]
