@@ -42,6 +42,7 @@ A 200 to `GET /v1/keys/{fingerprint}` is a `KeyLookup`:
 | `instance` | string | The origin of the instance that answered, the same value as its OpenID Connect issuer (R1). |
 | `mirror` | object, absent | Only from a mirror: `upstream` (the registry address it syncs from), `synced_at` (RFC 3339), `stale` (true once that sync is older than `stale_after_seconds`) and `stale_after_seconds`. |
 | `memberships` | array | The active organisations whose member list names the identity: `org_user_id`, `org_pseudonym`, `since` (RFC 3339) and `admin`. Empty when there are none. |
+| `forge_attestation` | boolean | The owning organisation designated this SSH key for its forge. False when absent. |
 
 The `identity` object has `user_id`, `kind` (`person` or `organisation`), `pseudonym` (null once blanked by a retire or disable), `proofing` (`self-asserted` or `verified`), `status` (`active`, `disabling`, `disabled`, `retired`, `parked` or `provisional`), `parked_since` (absent unless parked), `pending_recovery` (null, or the recovery waiting for its deadline), `pending_disable` (null, or the disable waiting for its deadline) and `profile_state` (`active` or `retired`, with `retired_at`).
 
