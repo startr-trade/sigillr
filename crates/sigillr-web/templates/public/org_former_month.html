@@ -4,7 +4,7 @@
 {% block content %}
 <p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}">{{ name }}</a> · <a class="ui-link" href="{{ up }}">The year</a></p>
 <h1 class="ui-h1">Former members in {{ label }}</h1>
-<nav class="mt-4" aria-label="Filters">{% for l in filters %}<a class="ui-link mr-3" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
+<nav class="mt-4 flex flex-wrap gap-3" aria-label="Filters">{% for l in filters %}<a class="ui-link" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
 {% if rows.is_empty() %}
 <p class="ui-empty mt-4">No former members in this month.</p>
 {% else %}

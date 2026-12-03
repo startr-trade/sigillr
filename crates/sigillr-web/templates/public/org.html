@@ -12,9 +12,9 @@
 {% include "partials/chart_table.html" %}
 {% endif %}
 <h2 class="ui-h2 mt-8">Members</h2>
-<nav class="mt-2" aria-label="Joined">
-<a class="ui-link mr-3" href="/o/{{ org }}"{% if joined.is_none() %} aria-current="page"{% endif %}>All</a>
-<a class="ui-link mr-3" href="/o/{{ org }}?joined=30d"{% if joined.as_deref() == Some("30d") %} aria-current="page"{% endif %}>Joined in the last 30 days</a>
+<nav class="mt-2 flex flex-wrap gap-3" aria-label="Joined">
+<a class="ui-link" href="/o/{{ org }}"{% if joined.is_none() %} aria-current="page"{% endif %}>All</a>
+<a class="ui-link" href="/o/{{ org }}?joined=30d"{% if joined.as_deref() == Some("30d") %} aria-current="page"{% endif %}>Joined in the last 30 days</a>
 <a class="ui-link" href="/o/{{ org }}?joined=1y"{% if joined.as_deref() == Some("1y") %} aria-current="page"{% endif %}>Joined in the last year</a>
 </nav>
 {% if members.is_empty() %}

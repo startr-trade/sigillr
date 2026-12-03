@@ -4,7 +4,7 @@
 {% block content %}
 <p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}">{{ name }}</a> · <a class="ui-link" href="{{ up }}">All years</a></p>
 <h1 class="ui-h1">Former members in {{ year }}</h1>
-<nav class="mt-4" aria-label="Filters">{% for l in filters %}<a class="ui-link mr-3" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
+<nav class="mt-4 flex flex-wrap gap-3" aria-label="Filters">{% for l in filters %}<a class="ui-link" href="{{ l.href }}"{% if l.current %} aria-current="page"{% endif %}>{{ l.text }}</a>{% endfor %}</nav>
 {% let (svg, table) = chart %}
 <figure class="mt-4" data-chart>{{ svg|safe }}</figure>
 {% include "partials/chart_table.html" %}

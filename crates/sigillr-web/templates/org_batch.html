@@ -5,15 +5,15 @@
 {% block content %}
 <p class="ui-eyebrow"><a class="ui-link" href="/o/{{ org }}/admin">{{ org }}</a></p>
 <h1 class="ui-h1">Remove many members</h1>
-<p class="ui-lede">Load a CSV file of user_ids, one per line, with an optional <code>user_id</code> header, at most 500. You see who would be removed before anything is published.</p>
+<p class="ui-lede">Load a CSV file of User IDs, one per line, with an optional <code>user_id</code> header, at most 500. You see who would be removed before anything is published.</p>
 <p class="mt-2">The removal is published as one operation naming every member, and stays in the public history. The file itself is not stored.</p>
 <form method="post" action="/o/{{ org }}/admin/members/batch/preview" enctype="multipart/form-data" class="mt-6 space-y-4">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="ui-field"><label for="batch-file" class="ui-label">CSV file</label>
 <input id="batch-file" name="file" type="file" accept=".csv,text/csv,text/plain" class="ui-control"></div>
-<div class="ui-field"><label for="batch-ids" class="ui-label">Or paste the user_ids</label>
+<div class="ui-field"><label for="batch-ids" class="ui-label">Or paste the User IDs</label>
 <textarea id="batch-ids" name="ids" rows="8" class="ui-control font-mono" spellcheck="false" aria-describedby="batch-hint"></textarea>
-<p id="batch-hint" class="ui-hint">One user_id per line. A file, when chosen, is used instead.</p></div>
+<p id="batch-hint" class="ui-hint">One User ID per line. A file, when chosen, is used instead.</p></div>
 {% include "partials/permanence_line.html" %}
 <button type="submit" class="ui-btn-primary">Preview</button>
 <a class="ui-link ml-2" href="/o/{{ org }}/admin">Cancel</a>
