@@ -425,7 +425,7 @@ fn summary_pages() -> Vec<String> {
 
 /// The pages of `fixtures/release-pages.json` (T1 of DOC-008 writes it; absent, none).
 fn release_page_names() -> Vec<String> {
-    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let path = repo_root().join("crates/sigillr-archtest/tests/all/fixtures/release-pages.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -557,7 +557,7 @@ fn release_screens_are_in_the_manifest() {
         "a screen missing from the manifest passes"
     );
 
-    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let path = repo_root().join("crates/sigillr-archtest/tests/all/fixtures/release-pages.json");
     let screens: Vec<String> = std::fs::read_to_string(path)
         .ok()
         .map(|t| serde_json::from_str::<serde_json::Value>(&t).expect("JSON"))

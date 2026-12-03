@@ -442,8 +442,10 @@ fn ci_runs_observability_check() {
         })
         .collect();
     assert!(
-        recipe.iter().any(|l| l.contains("--test observability")),
-        "the Makefile's obs-check target must run --test observability"
+        recipe
+            .iter()
+            .any(|l| l.contains("--test all") && l.contains("observability::")),
+        "the Makefile's obs-check target must run the observability tests of --test all"
     );
 }
 

@@ -96,7 +96,7 @@ mod archtest {
     #[test]
     fn index_and_private_store_tests_pass_on_tokio_postgres() {
         let now = pg_tests();
-        let recorded = read("crates/sigillr-archtest/tests/fixtures/pg-tests.txt");
+        let recorded = read("crates/sigillr-archtest/tests/all/fixtures/pg-tests.txt");
         let gone: Vec<&str> = recorded
             .lines()
             .filter(|n| !n.is_empty() && !now.contains(*n))

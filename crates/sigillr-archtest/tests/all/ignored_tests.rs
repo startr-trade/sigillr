@@ -1,7 +1,7 @@
 //! Ignored tests are the container suite and nothing else (FEAT-012, B-039): every ignore
 //! attribute in the workspace's Rust code gives a reason that names PostgreSQL, or is
 //! `needs docker: versitygw` (the audit sink's object store, FTR-001), so `make test-pg` (which
-//! runs the ignored tests except the observability binary and the local Sigstore test) stays
+//! runs the ignored tests except the observability check's and the local Sigstore test) stays
 //! that suite. Only `crates/sigillr/tests/all/observability.rs` may also give
 //! `needs docker: otel-lgtm` or `needs a Grafana: SIGILLR_OBS_GRAFANA_URL` (FTR-007;
 //! `make obs-check` and `make obs-check-remote` run those), and only
@@ -535,8 +535,9 @@ mod archtest {
         );
         for run in runs {
             assert!(
-                run.contains("not binary(sigstore_local)")
-                    || run.contains("--skip cosign_signs_and_verifies_with_local_sigillr_issuer"),
+                run.contains(
+                    "not (binary_id(sigillr::all) and test(/^(observability|sigstore_local)::/))"
+                ) || run.contains("--skip cosign_signs_and_verifies_with_local_sigillr_issuer"),
                 "test-pg must skip the Sigstore tier: {run}"
             );
         }

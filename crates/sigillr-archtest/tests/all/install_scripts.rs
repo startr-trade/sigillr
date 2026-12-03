@@ -153,7 +153,7 @@ fn install_sh_picks_the_linux_arm64_archive() {
             .any(|l| l.trim() == "Linux/aarch64|Linux/arm64) TARGET=aarch64-unknown-linux-gnu ;;"),
         "install.sh maps Linux/aarch64 and Linux/arm64 to aarch64-unknown-linux-gnu"
     );
-    let this = read("crates/sigillr-archtest/tests/install_scripts.rs");
+    let this = read("crates/sigillr-archtest/tests/all/install_scripts.rs");
     assert!(
         this.contains(r#"("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-gnu","#),
         "host_target() knows Linux aarch64"

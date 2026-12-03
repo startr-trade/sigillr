@@ -13,7 +13,7 @@ const GUIDE: &str = "docs/guide";
 /// `words` of `fixtures/unreleased-features.json` (DOC-007; `ssh` left it when SSH keys shipped).
 fn unreleased() -> Vec<String> {
     let v: serde_json::Value = serde_json::from_str(&read(
-        "crates/sigillr-archtest/tests/fixtures/unreleased-features.json",
+        "crates/sigillr-archtest/tests/all/fixtures/unreleased-features.json",
     ))
     .expect("unreleased-features.json is JSON");
     v["words"]
@@ -487,7 +487,7 @@ fn every_diagram_sits_on_one_page() {
 /// The entries of `fixtures/release-pages.json` (DOC-008 T1 writes it): one per visible item of
 /// the release. Without the file the list is empty and T1's own check names the gap.
 fn release_pages() -> Vec<serde_json::Value> {
-    let path = repo_root().join("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let path = repo_root().join("crates/sigillr-archtest/tests/all/fixtures/release-pages.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };

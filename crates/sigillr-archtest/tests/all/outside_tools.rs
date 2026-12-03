@@ -25,11 +25,11 @@ const BUILDERS: &[(&str, &str, &str)] = &[(
 /// Files where `Command::new(` is text, not a program start: (repository path, reason).
 const FIXTURE_TEXT: &[(&str, &str)] = &[
     (
-        "crates/sigillr-archtest/tests/outside_tools.rs",
+        "crates/sigillr-archtest/tests/all/outside_tools.rs",
         "the rule's own examples are text",
     ),
     (
-        "crates/sigillr-archtest/tests/no_external_git.rs",
+        "crates/sigillr-archtest/tests/all/no_external_git.rs",
         "looks for the text Command::new(\"git\") in product code",
     ),
 ];
@@ -265,7 +265,7 @@ fn outside_tools_rule_covers_archtest_and_audit() {
     }
     let code = test_code();
     for path in [
-        "crates/sigillr-archtest/tests/image.rs",
+        "crates/sigillr-archtest/tests/all/image.rs",
         "crates/sigillr-audit/tests/all/support/versitygw.rs",
     ] {
         assert!(code.iter().any(|(p, _)| p == path), "{path} is not checked");

@@ -83,7 +83,7 @@ fn use_page_has_the_four_sections_each_short() {
 /// a string or `{ "term" | "phrase": <text>, "item": <code> }` (DOC-008).
 fn unreleased_terms() -> Vec<String> {
     let v: serde_json::Value = serde_json::from_str(&read(
-        "crates/sigillr-archtest/tests/fixtures/unreleased-features.json",
+        "crates/sigillr-archtest/tests/all/fixtures/unreleased-features.json",
     ))
     .expect("unreleased-features.json is JSON");
     ["words", "phrases"]

@@ -347,7 +347,7 @@ fn points_at_screens(pages: &[(String, String)]) -> bool {
 #[test]
 fn guide_and_readme_images_are_in_the_manifest() {
     // Fixtures: a manifest with one image, a page for each failure.
-    let fixture = read("crates/sigillr-archtest/tests/fixtures/screenshots-manifest.json");
+    let fixture = read("crates/sigillr-archtest/tests/all/fixtures/screenshots-manifest.json");
     let mut files = BTreeMap::new();
     files.insert(
         format!("{SCREENS_DIR}account-1280.png"),
@@ -393,7 +393,7 @@ fn guide_and_readme_images_are_in_the_manifest() {
 
 #[test]
 fn manifest_entries_have_files_with_the_listed_hash() {
-    let fixture = read("crates/sigillr-archtest/tests/fixtures/screenshots-manifest.json");
+    let fixture = read("crates/sigillr-archtest/tests/all/fixtures/screenshots-manifest.json");
     let mut files = BTreeMap::new();
     files.insert(
         format!("{SCREENS_DIR}account-1280.png"),
@@ -421,7 +421,7 @@ fn manifest_entries_have_files_with_the_listed_hash() {
 
 #[test]
 fn manifest_images_have_distinct_hashes() {
-    let fixture = read("crates/sigillr-archtest/tests/fixtures/screenshots-manifest.json");
+    let fixture = read("crates/sigillr-archtest/tests/all/fixtures/screenshots-manifest.json");
     assert!(duplicate_hash_problems(&fixture).is_empty());
     let mut v: serde_json::Value = serde_json::from_str(&fixture).unwrap();
     let mut twin = v["images"][0].clone();
@@ -441,7 +441,7 @@ fn manifest_images_have_distinct_hashes() {
 
 #[test]
 fn readme_shows_a_screenshot_from_the_manifest() {
-    let fixture = read("crates/sigillr-archtest/tests/fixtures/screenshots-manifest.json");
+    let fixture = read("crates/sigillr-archtest/tests/all/fixtures/screenshots-manifest.json");
     let with = "![x](docs/guide/images/screens/account-1280.png)";
     assert!(readme_problem(Some(&fixture), with).is_none());
     assert!(

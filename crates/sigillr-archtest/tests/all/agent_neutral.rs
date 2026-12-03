@@ -55,7 +55,7 @@ mod archtest {
 
     /// The deny list from the fixture, lowercased, one word per line.
     fn vendor_words() -> Vec<String> {
-        read("crates/sigillr-archtest/tests/fixtures/agent-vendors.txt")
+        read("crates/sigillr-archtest/tests/all/fixtures/agent-vendors.txt")
             .lines()
             .map(|l| l.trim().to_lowercase())
             .filter(|l| !l.is_empty())

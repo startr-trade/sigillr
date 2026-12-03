@@ -82,7 +82,7 @@ fn milestones_from_json(text: &str) -> Vec<Milestone> {
 
 fn milestones_fixture() -> Vec<Milestone> {
     milestones_from_json(&read(
-        "crates/sigillr-archtest/tests/fixtures/milestones.json",
+        "crates/sigillr-archtest/tests/all/fixtures/milestones.json",
     ))
 }
 
@@ -331,7 +331,7 @@ fn guide_has_comparison_and_threat_model() {
         .expect("roadmap has the milestone markers");
     let found: Vec<&str> = table.lines().filter(|l| l.starts_with("| MS-")).collect();
     let releases = milestone_releases(&read(
-        "crates/sigillr-archtest/tests/fixtures/milestones.json",
+        "crates/sigillr-archtest/tests/all/fixtures/milestones.json",
     ));
     let expected: Vec<String> = milestones_fixture()
         .into_iter()
@@ -500,7 +500,7 @@ fn changelog_names_each_released_item() {
     let log = read("CHANGELOG.md");
     // The fixture: the release the list is for, and the items a user or operator can see in it.
     let list: serde_json::Value = serde_json::from_str(&read(
-        "crates/sigillr-archtest/tests/fixtures/release-items.json",
+        "crates/sigillr-archtest/tests/all/fixtures/release-items.json",
     ))
     .expect("release-items.json is JSON");
     let version = list["version"]
@@ -871,7 +871,7 @@ fn roadmap_table_says_releases_per_milestone() {
         "a fixture without MS-008 passes: {found:?}"
     );
 
-    let fixture = read("crates/sigillr-archtest/tests/fixtures/milestones.json");
+    let fixture = read("crates/sigillr-archtest/tests/all/fixtures/milestones.json");
     let found = milestone_release_problems(&fixture, &notes_versions());
     assert!(found.is_empty(), "milestones.json: {found:#?}");
 
@@ -1001,7 +1001,7 @@ fn release_files_agree_once_notes_exist() {
         &read("README.md"),
         &read("docs/guide/introduction.md"),
         &read("docs/guide/roadmap.md"),
-        &read("crates/sigillr-archtest/tests/fixtures/milestones.json"),
+        &read("crates/sigillr-archtest/tests/all/fixtures/milestones.json"),
     );
     assert!(found.is_empty(), "{found:#?}");
 }

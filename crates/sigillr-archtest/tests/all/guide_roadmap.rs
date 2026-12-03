@@ -212,7 +212,7 @@ fn versions_problems(
 /// The versions the milestones fixture marks planned (`v<version> planned`).
 fn planned_versions() -> BTreeSet<Version> {
     let v: serde_json::Value = serde_json::from_str(&read(
-        "crates/sigillr-archtest/tests/fixtures/milestones.json",
+        "crates/sigillr-archtest/tests/all/fixtures/milestones.json",
     ))
     .expect("milestones.json is JSON");
     v.as_array()

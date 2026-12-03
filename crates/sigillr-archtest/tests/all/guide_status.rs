@@ -231,7 +231,7 @@ fn tied_entries(v: &serde_json::Value, list: &str, key: &str) -> Vec<(String, St
 }
 
 fn unreleased() -> Unreleased {
-    let v = json("crates/sigillr-archtest/tests/fixtures/unreleased-features.json");
+    let v = json("crates/sigillr-archtest/tests/all/fixtures/unreleased-features.json");
     let words = tied_entries(&v, "words", "term");
     assert!(
         !words.iter().any(|(w, _)| w == "ssh"),
@@ -386,7 +386,8 @@ fn unreleased_terms_name_only_parked_items() {
 // No time-relative word (R-8)
 // ---------------------------------------------------------------------------------------------
 
-const TIME_WORDS_FIXTURE: &str = "crates/sigillr-archtest/tests/fixtures/time-words-allowed.json";
+const TIME_WORDS_FIXTURE: &str =
+    "crates/sigillr-archtest/tests/all/fixtures/time-words-allowed.json";
 
 /// A line as lower-case words joined by one space and padded with spaces, so a phrase matches
 /// whole words only and `not_yet_valid` reads as `not yet valid`.
@@ -779,7 +780,7 @@ fn release_items_are_the_visible_items_of_the_release() {
         "a list code missing from the changelog passes"
     );
 
-    let list = json("crates/sigillr-archtest/tests/fixtures/release-items.json");
+    let list = json("crates/sigillr-archtest/tests/all/fixtures/release-items.json");
     let version = list["version"]
         .as_str()
         .filter(|v| !v.is_empty())
@@ -908,9 +909,9 @@ fn release_pages_name_every_visible_item() {
         "an entry for a stranger passes: {found:?}"
     );
 
-    let list = json("crates/sigillr-archtest/tests/fixtures/release-items.json");
+    let list = json("crates/sigillr-archtest/tests/all/fixtures/release-items.json");
     let items = strings(&list, "items");
-    let fixture = json("crates/sigillr-archtest/tests/fixtures/release-pages.json");
+    let fixture = json("crates/sigillr-archtest/tests/all/fixtures/release-pages.json");
     let found = release_page_problems(&fixture, &items, &read("docs/guide/SUMMARY.md"));
     assert!(found.is_empty(), "release-pages.json: {found:#?}");
 }
@@ -984,7 +985,7 @@ struct Budget {
 }
 
 fn budget() -> Budget {
-    let v = json("crates/sigillr-archtest/tests/fixtures/guide-words.json");
+    let v = json("crates/sigillr-archtest/tests/all/fixtures/guide-words.json");
     let n = |x: &serde_json::Value, k: &str| {
         usize::try_from(x[k].as_u64().unwrap_or_else(|| panic!("`{k}` is a count"))).expect("fits")
     };

@@ -1055,7 +1055,7 @@ fn tofu_tests_take_the_cache_lock() {
         tofu_lock_gaps(&stray)
     );
     let text = std::fs::read_to_string(
-        sigillr_archtest::repo_root().join("crates/sigillr-archtest/tests/image.rs"),
+        sigillr_archtest::repo_root().join("crates/sigillr-archtest/tests/all/image.rs"),
     )
     .expect("read image.rs");
     let gaps = tofu_lock_gaps(&text);
