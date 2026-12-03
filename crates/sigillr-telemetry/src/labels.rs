@@ -903,3 +903,45 @@ impl Nip05Result {
         }
     }
 }
+
+/// How one domain-proof check or proof change ended (FTR-030); `outcome` on
+/// `sigillr_domain_proof_checks_total`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DomainProofOutcome {
+    /// The challenge was found.
+    Ok,
+    /// Neither the record nor the file exists.
+    Absent,
+    /// A record or a file holds another value.
+    Mismatch,
+    /// The record or the file could not be read.
+    Unreachable,
+    /// A proof lapsed.
+    Lapsed,
+    /// A proof was renewed.
+    Renewed,
+}
+
+impl DomainProofOutcome {
+    /// Every variant, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Ok,
+        Self::Absent,
+        Self::Mismatch,
+        Self::Unreachable,
+        Self::Lapsed,
+        Self::Renewed,
+    ];
+
+    /// The label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Absent => "absent",
+            Self::Mismatch => "mismatch",
+            Self::Unreachable => "unreachable",
+            Self::Lapsed => "lapsed",
+            Self::Renewed => "renewed",
+        }
+    }
+}

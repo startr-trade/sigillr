@@ -18,6 +18,7 @@ use time::Duration;
 pub mod binding;
 pub mod ca_revocation;
 pub mod disable;
+pub mod domain_proof;
 pub mod factor_policy;
 pub mod guard;
 pub mod jobs;
@@ -97,6 +98,8 @@ pub struct AccountConfig {
     pub disable: disable::DisableConfig,
     /// Binding life, parking and provisional registrations (FTR-022).
     pub lifecycle: binding::LifecycleConfig,
+    /// Organisations' domain proofs (FTR-030).
+    pub domain_proof: domain_proof::DomainProofConfig,
 }
 
 impl Default for AccountConfig {
@@ -112,6 +115,7 @@ impl Default for AccountConfig {
             orgs: orgs::OrgConfig::default(),
             disable: disable::DisableConfig::default(),
             lifecycle: binding::LifecycleConfig::default(),
+            domain_proof: domain_proof::DomainProofConfig::default(),
         }
     }
 }
@@ -142,6 +146,9 @@ pub struct AccountDeps {
     /// The CA revocation checker (FEAT-017); `None`: no CA source, so every CA-issued
     /// certificate's status is unknown and it cannot log in.
     pub ca_checks: Option<Arc<RevocationChecker>>,
+    /// The domain checker of organisations' domain proofs (FTR-030); `None`: the feature
+    /// answers `Unavailable`.
+    pub domain_checker: Option<Arc<dyn domain_proof::DomainChecker>>,
 }
 
 impl std::fmt::Debug for AccountDeps {

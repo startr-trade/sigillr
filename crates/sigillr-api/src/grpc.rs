@@ -263,6 +263,12 @@ fn identity(i: Identity) -> pb::Identity {
             retired_at: i.profile_state.retired_at.map(ts),
         }),
         parked_since: i.parked_since.map(ts),
+        proof: i.proof.map(|p| pb::Proof {
+            basis: word(&p.basis),
+            basis_ref: p.basis_ref,
+            verified_at: Some(ts(p.verified_at)),
+            expires_at: Some(ts(p.expires_at)),
+        }),
     }
 }
 

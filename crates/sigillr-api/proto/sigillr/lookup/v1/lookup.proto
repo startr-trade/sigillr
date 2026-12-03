@@ -102,6 +102,19 @@ message Identity {
   ProfileState profile_state = 8;
   // When a parked identity was parked; absent otherwise (FTR-022).
   google.protobuf.Timestamp parked_since = 9;
+  // The proof behind a `verified` level; absent otherwise (FTR-030).
+  Proof proof = 10;
+}
+
+// The proof behind a `verified` level (FTR-030).
+message Proof {
+  // `domain`.
+  string basis = 1;
+  // For `domain`, the domain the organisation proved.
+  string basis_ref = 2;
+  google.protobuf.Timestamp verified_at = 3;
+  // From then the identity reads `self-asserted`.
+  google.protobuf.Timestamp expires_at = 4;
 }
 
 // The public profile's state.

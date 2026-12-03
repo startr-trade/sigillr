@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
+use crate::labels::DomainProofOutcome;
 use crate::labels::ResolveOutcome;
 use crate::labels::{
     ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
@@ -112,6 +113,8 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.domain_proof.checks` (`sigillr_domain_proof_checks_total`), FTR-030.
+pub const DOMAIN_PROOF_CHECKS: &str = "sigillr.domain_proof.checks";
 /// `sigillr.reports.oldest_open_age` (`sigillr_reports_oldest_open_age_seconds`), FTR-029.
 pub const REPORTS_OLDEST_OPEN_AGE: &str = "sigillr.reports.oldest_open_age";
 /// `sigillr.did.requests` (`sigillr_did_requests_total`), FEAT-042.
@@ -246,6 +249,7 @@ struct Instruments {
     reports_open: Gauge<u64>,
     reports_oldest_open_age: Gauge<u64>,
     did_requests: Counter<u64>,
+    domain_proof_checks: Counter<u64>,
     did_key_skipped: Counter<u64>,
     nip05_requests: Counter<u64>,
     lifecycle_parked: Counter<u64>,
@@ -342,6 +346,10 @@ fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
 
 fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
     [KeyValue::new(CLASS, class.as_str())]
+}
+
+fn domain_proof_attrs(outcome: DomainProofOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
 }
 
 fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
@@ -576,6 +584,11 @@ impl Metrics {
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
                 .build(),
+            domain_proof_checks: meter
+                .u64_counter(DOMAIN_PROOF_CHECKS)
+                .with_unit("{check}")
+                .with_description("Domain-proof checks and proof changes, by outcome")
+                .build(),
             reports_oldest_open_age: meter
                 .u64_gauge(REPORTS_OLDEST_OPEN_AGE)
                 .with_unit("s")
@@ -710,6 +723,9 @@ impl Metrics {
         i.reports_oldest_open_age.record(0, &[]);
         for o in DidOutcome::ALL {
             i.did_requests.add(0, &did_outcome_attrs(o));
+        }
+        for o in DomainProofOutcome::ALL {
+            i.domain_proof_checks.add(0, &domain_proof_attrs(o));
         }
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
@@ -1013,6 +1029,13 @@ impl Metrics {
         }
     }
 
+    /// A domain-proof check or proof change ended with `outcome` (FTR-030).
+    pub fn domain_proof_check(&self, outcome: DomainProofOutcome) {
+        if let Some(i) = &self.inner {
+            i.domain_proof_checks.add(1, &domain_proof_attrs(outcome));
+        }
+    }
+
     /// How many seconds the oldest impersonation report not yet decided has been open; 0 when
     /// none is. Set, not added (FTR-029).
     pub fn reports_oldest_open_age(&self, seconds: u64) {
@@ -1272,6 +1295,9 @@ mod tests {
         for o in DidOutcome::ALL {
             m.did_request(o);
         }
+        for o in DomainProofOutcome::ALL {
+            m.domain_proof_check(o);
+        }
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
@@ -1302,6 +1328,7 @@ mod tests {
             .chain(ResolveOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(DomainProofOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(Nip05Result::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])

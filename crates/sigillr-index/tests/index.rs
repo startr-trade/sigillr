@@ -953,3 +953,54 @@ async fn policy_change_forces_rebuild() {
         Some(p.legacy_binding_until)
     );
 }
+
+/// FTR-030 R-1: a verified record's `proof` survives an apply and a full rebuild, and both give
+/// equal `identities` rows.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn proof_round_trips_through_the_index() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let reader = reg.reader();
+    let db = TestDb::new();
+    let ix = index_on(&db).await;
+    ix.ensure(reader, reg.head()).await.expect("ensure");
+    let req = register_request(1, now());
+    let acme = req.user_id.clone();
+    let c = reg.register(req, now()).expect("register");
+    ix.apply(reader, c.commit).await.expect("apply register");
+    reg.register(register_request(2, now()), now())
+        .expect("register a second, self-asserted");
+    let proof = sigillr_model::Proof {
+        basis: sigillr_model::ProofBasis::Domain,
+        basis_ref: "example.org".to_owned(),
+        verified_at: now(),
+        expires_at: now() + time::Duration::days(90),
+    };
+    let p = proof.clone();
+    let c = reg
+        .commit(&acme, now(), move |e| {
+            let mut r = e.identity().expect("identity").clone();
+            r.proofing = sigillr_model::Proofing::Verified;
+            r.proof = Some(p);
+            e.put_identity(r)
+        })
+        .expect("verify");
+    ix.catch_up(reader, c.commit).await.expect("apply verify");
+    let (found, _) = ix.identity(&acme).await.expect("identity");
+    let found = found.expect("indexed");
+    assert_eq!(found.identity.record.proof.as_ref(), Some(&proof));
+    let (other, _) = ix.identity(&user_id(2)).await.expect("identity");
+    assert_eq!(other.expect("indexed").identity.record.proof, None);
+    let a = ix.dump().await.expect("dump A");
+
+    drop_live_schema(&db).await;
+    ix.rebuild(reader, reg.head()).await.expect("rebuild");
+    let b = ix.dump().await.expect("dump B");
+    assert_eq!(a, b, "record for record, the proof included");
+    assert!(
+        b.identities
+            .iter()
+            .any(|v| v.record.proof.as_ref() == Some(&proof))
+    );
+}

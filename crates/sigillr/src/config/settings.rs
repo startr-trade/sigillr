@@ -241,6 +241,10 @@ pub static SETTINGS: &[Setting] = &[
     s("provisional registration lifetime", "SIGILLR_PROVISIONAL_LIFETIME", Kind::Duration, Value("7d"), false, "FTR-022"),
     s("provisional registrations held at once", "SIGILLR_PROVISIONAL_MAX", Kind::Count, Value("50000"), false, "FTR-022"),
     s("reserved names before provisional identities stop", "SIGILLR_RESERVED_NAMES_MAX", Kind::Count, Value("1000000"), false, "FTR-022"),
+    s("domain proof re-check interval", "SIGILLR_DOMAIN_PROOF_RECHECK", Kind::Duration, Value("24h"), false, "FTR-030"),
+    s("domain proof grace window", "SIGILLR_DOMAIN_PROOF_GRACE", Kind::Duration, Value("7d"), false, "FTR-030"),
+    s("domain proof life", "SIGILLR_DOMAIN_PROOF_LIFE", Kind::Duration, Value("90d"), false, "FTR-030"),
+    s("domain proof checks to private addresses", "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES", Kind::Text, Value("false"), false, "FTR-030"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

@@ -375,6 +375,10 @@ pub fn scheduler(service: &Service, provider: &Arc<Provider>) -> Scheduler {
     jobs.add(sigillr_account::provisional::purge_job(Arc::clone(
         &service.account,
     )));
+    // FTR-030: re-checking organisations' verified domains, under `job:domain-proof-recheck`.
+    jobs.add(sigillr_account::domain_proof::recheck_job(Arc::clone(
+        &service.account,
+    )));
     jobs
 }
 

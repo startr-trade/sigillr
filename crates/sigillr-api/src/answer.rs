@@ -197,6 +197,29 @@ pub enum Proofing {
     Verified,
 }
 
+/// What a proof rests on (FTR-030): `domain`, the organisation proved control of the domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProofBasis {
+    /// The organisation proved control of the domain in `basis_ref`.
+    Domain,
+}
+
+/// The proof behind a `verified` level (FTR-030): present only while the proof stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProofAnswer {
+    /// What the proof rests on.
+    pub basis: ProofBasis,
+    /// For `domain`, the domain the organisation proved.
+    pub basis_ref: String,
+    /// When the proof was made or last renewed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub verified_at: OffsetDateTime,
+    /// When the proof ends unless it is renewed; from then the identity reads `self-asserted`.
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
 /// The identity's lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -226,8 +249,11 @@ pub struct Identity {
     /// The pseudonym; null once blanked by a retire or disable.
     #[schema(required = true)]
     pub pseudonym: Option<String>,
-    /// The proofing level.
+    /// The proofing level at the time of the answer: `verified` only while its proof stands.
     pub proofing: Proofing,
+    /// The proof behind a `verified` level; absent otherwise (FTR-030).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<ProofAnswer>,
     /// The lifecycle status.
     pub status: IdentityStatus,
     /// The recovery waiting for its deadline; null when none is pending.
@@ -884,7 +910,22 @@ fn identity_record(
     pending_recovery: Option<PendingRecovery>,
     pending_disable: Option<PendingDisable>,
     profile_retired_at: Option<OffsetDateTime>,
+    now: OffsetDateTime,
 ) -> Identity {
+    // FTR-030: the level at the request's time; a proof past its end reads self-asserted at
+    // once, whether or not its lapse is committed.
+    let effective = sigillr_model::effective_proofing(r, now);
+    let proof = match (effective, &r.proof) {
+        (ModelProofing::Verified, Some(p)) => Some(ProofAnswer {
+            basis: match p.basis {
+                sigillr_model::ProofBasis::Domain => ProofBasis::Domain,
+            },
+            basis_ref: p.basis_ref.clone(),
+            verified_at: p.verified_at,
+            expires_at: p.expires_at,
+        }),
+        _ => None,
+    };
     Identity {
         user_id: r.user_id.as_str().to_owned(),
         kind: match r.kind {
@@ -892,10 +933,11 @@ fn identity_record(
             ModelKind::Organisation => IdentityKind::Organisation,
         },
         pseudonym: r.pseudonym.as_ref().map(|p| p.as_str().to_owned()),
-        proofing: match r.proofing {
+        proofing: match effective {
             ModelProofing::SelfAsserted => Proofing::SelfAsserted,
             ModelProofing::Verified => Proofing::Verified,
         },
+        proof,
         status: match r.status {
             ModelIdentityStatus::Active => IdentityStatus::Active,
             ModelIdentityStatus::Disabling => IdentityStatus::Disabling,
@@ -909,8 +951,9 @@ fn identity_record(
     }
 }
 
-impl From<&IdentityView> for Identity {
-    fn from(v: &IdentityView) -> Identity {
+impl Identity {
+    /// The identity of `v` as answered at `now` (the proofing level is the one at `now`).
+    pub fn from_view(v: &IdentityView, now: OffsetDateTime) -> Identity {
         identity_record(
             &v.record,
             v.pending_recovery
@@ -920,6 +963,7 @@ impl From<&IdentityView> for Identity {
                 .as_ref()
                 .and_then(PendingDisable::from_index),
             v.profile_retired_at,
+            now,
         )
     }
 }
@@ -994,6 +1038,7 @@ fn parked_identity(
             ModelProofing::SelfAsserted => Proofing::SelfAsserted,
             ModelProofing::Verified => Proofing::Verified,
         },
+        proof: None,
         status: IdentityStatus::Parked,
         pending_recovery: None,
         pending_disable: None,
@@ -1010,6 +1055,7 @@ fn provisional_identity(hit: &ProvisionalHit) -> Identity {
         kind: identity_kind(hit.kind),
         pseudonym: None,
         proofing: Proofing::SelfAsserted,
+        proof: None,
         status: IdentityStatus::Provisional,
         pending_recovery: None,
         pending_disable: None,
@@ -1060,7 +1106,7 @@ impl KeyLookup {
             ca_checked_at: k.ca_checked_at,
             public_key: k.public_key,
             user_id: a.identity.record.user_id.as_str().to_owned(),
-            identity: Identity::from(&a.identity),
+            identity: Identity::from_view(&a.identity, now),
             registry_commit: a.commit.to_string(),
             checked_at: now,
             cache_max_age,
@@ -1082,7 +1128,7 @@ impl IdentityLookup {
     ) -> IdentityLookup {
         let now = checked_at(now);
         IdentityLookup {
-            identity: Identity::from(&a.identity),
+            identity: Identity::from_view(&a.identity, now),
             keys: a.keys.iter().map(|k| Key::from_record(k, now)).collect(),
             registry_commit: a.commit.to_string(),
             checked_at: now,

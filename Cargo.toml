@@ -50,6 +50,8 @@ gix = { version = "0.90.0", default-features = false, features = ["sha1", "revis
 gix-pack = { version = "0.77.0", default-features = false, features = ["sha1", "generate", "streaming-input"] }
 tempfile = "3.20.0"
 # rustls without a bundled provider: HttpFetch hands it a config built on graviola (Q-2).
+# FTR-030: the TXT lookup of organisations' domain proofs; pure Rust, no TLS or DNSSEC features.
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "rustls-tls-no-provider"] }
 criterion = { version = "0.5.1", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }

@@ -884,3 +884,34 @@ fn lifecycle_policy_is_written_once() {
     assert_eq!(snap.lifecycle().unwrap(), Some(p));
     assert!(snap.exists(layout::LIFECYCLE_SIG).unwrap());
 }
+
+/// FTR-030 R-1 (store half): a record whose level and proof disagree is refused when written,
+/// and nothing is committed.
+#[test]
+fn verified_without_basis_refused() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let req = register_request(1, NOW);
+    let alice = req.user_id.clone();
+    reg.register(req, NOW).unwrap();
+    let head = reg.head();
+    let later = NOW + time::Duration::minutes(1);
+    let r = reg.commit(&alice, later, |e| {
+        let mut rec = e.identity().expect("identity").clone();
+        rec.proofing = Proofing::Verified;
+        e.put_identity(rec)
+    });
+    assert!(matches!(r, Err(StoreError::ProofingRefused(_))), "{r:?}");
+    let r = reg.commit(&alice, later, |e| {
+        let mut rec = e.identity().expect("identity").clone();
+        rec.proof = Some(sigillr_model::Proof {
+            basis: sigillr_model::ProofBasis::Domain,
+            basis_ref: "example.org".into(),
+            verified_at: later,
+            expires_at: later + time::Duration::days(90),
+        });
+        e.put_identity(rec)
+    });
+    assert!(matches!(r, Err(StoreError::ProofingRefused(_))), "{r:?}");
+    assert_eq!(reg.head(), head, "nothing was committed");
+}

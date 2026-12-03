@@ -227,8 +227,27 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/v1/me/org-codes",
             get(api::orgs::codes).post(api::orgs::issue_code),
         )
+        .route(
+            "/v1/me/orgs/{org}/domain",
+            get(api::orgs::domain_status)
+                .put(api::orgs::domain_start)
+                .delete(api::orgs::domain_remove),
+        )
+        .route(
+            "/v1/me/orgs/{org}/domain/check",
+            post(api::orgs::domain_check),
+        )
         .route("/o/{org}/admin", get(pages::orgs::admin))
         .route("/o/{org}/admin/invites", post(pages::orgs::admin_invite))
+        .route("/o/{org}/admin/domain", post(pages::orgs::domain_start))
+        .route(
+            "/o/{org}/admin/domain/check",
+            post(pages::orgs::domain_check),
+        )
+        .route(
+            "/o/{org}/admin/domain/remove",
+            post(pages::orgs::domain_remove),
+        )
         .route(
             "/o/{org}/admin/members/{member}/remove",
             get(pages::orgs::remove_confirm).post(pages::orgs::remove),

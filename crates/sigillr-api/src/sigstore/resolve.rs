@@ -239,7 +239,7 @@ async fn resolve_inner(
         let e = ResolveError::IdentityNotFound;
         return Err((outcome(e), problem(e, Some(commit.to_string()))));
     };
-    let identity = Identity::from(&answer.identity);
+    let identity = Identity::from_view(&answer.identity, time::OffsetDateTime::now_utc());
     Ok(Resolved {
         user_id: claim.user_id.as_str().to_owned(),
         status: identity.status,

@@ -1194,3 +1194,64 @@ fn directory_settings_defaults() {
         );
     }
 }
+
+/// FTR-030 R-3: the domain-proof settings default to 24 h, 7 days, 90 days and no private
+/// addresses; an unreadable value or 0 fails the start naming it; a life not longer than the
+/// grace window plus the re-check interval is refused.
+#[test]
+fn domain_proof_settings_have_defaults() {
+    let c = Config::from_map(&required()).expect("defaults");
+    let d = &c.domain_proof;
+    assert_eq!(d.recheck, time::Duration::hours(24));
+    assert_eq!(d.grace, time::Duration::days(7));
+    assert_eq!(d.life, time::Duration::days(90));
+    assert_eq!(
+        d,
+        &sigillr_account::domain_proof::DomainProofConfig::default()
+    );
+    assert!(!c.domain_check.allow_private);
+
+    let mut vars = required();
+    vars.insert("SIGILLR_DOMAIN_PROOF_RECHECK".into(), "12h".into());
+    vars.insert("SIGILLR_DOMAIN_PROOF_GRACE".into(), "3d".into());
+    vars.insert("SIGILLR_DOMAIN_PROOF_LIFE".into(), "30d".into());
+    vars.insert(
+        "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES".into(),
+        "true".into(),
+    );
+    let c = Config::from_map(&vars).expect("valid domain-proof settings");
+    assert_eq!(c.domain_proof.recheck, time::Duration::hours(12));
+    assert_eq!(c.domain_proof.grace, time::Duration::days(3));
+    assert_eq!(c.domain_proof.life, time::Duration::days(30));
+    assert!(c.domain_check.allow_private);
+
+    for (env, bad) in [
+        ("SIGILLR_DOMAIN_PROOF_RECHECK", "0s"),
+        ("SIGILLR_DOMAIN_PROOF_GRACE", "0s"),
+        ("SIGILLR_DOMAIN_PROOF_LIFE", "soon"),
+        ("SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES", "maybe"),
+    ] {
+        let mut vars = required();
+        vars.insert(env.into(), bad.into());
+        let err = Config::from_map(&vars).expect_err("refused");
+        assert!(
+            err.invalid.iter().any(|(s, _)| s.env == env),
+            "{env}: {err}"
+        );
+    }
+
+    let mut vars = required();
+    vars.insert("SIGILLR_DOMAIN_PROOF_GRACE".into(), "60d".into());
+    vars.insert("SIGILLR_DOMAIN_PROOF_LIFE".into(), "61d".into());
+    let err = Config::from_map(&vars).expect_err("life too short");
+    let (s, why) = err
+        .invalid
+        .iter()
+        .find(|(s, _)| s.env == "SIGILLR_DOMAIN_PROOF_LIFE")
+        .expect("life refused");
+    assert_eq!(s.env, "SIGILLR_DOMAIN_PROOF_LIFE");
+    assert!(
+        why.contains("SIGILLR_DOMAIN_PROOF_GRACE") && why.contains("SIGILLR_DOMAIN_PROOF_RECHECK"),
+        "{why}"
+    );
+}

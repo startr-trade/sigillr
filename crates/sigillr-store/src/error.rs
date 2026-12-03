@@ -22,6 +22,9 @@ pub enum StoreError {
     /// address.
     #[error("{0}")]
     NameRefused(sigillr_model::names::Refusal),
+    /// The identity's proofing level and proof do not agree (FTR-030).
+    #[error("proofing refused: {0}")]
+    ProofingRefused(String),
     /// The user_id is already registered (user_ids are never reused).
     #[error("user_id `{0}` is taken")]
     UserIdTaken(UserId),

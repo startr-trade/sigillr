@@ -22,13 +22,15 @@ pub struct Notice {
     pub line: &'static str,
 }
 
-/// The permanence notice, version 2: version 1 plus the paragraph about the certificate's public
-/// key (FTR-012 R-4). Every identity acknowledges it once before its next publish.
+/// The permanence notice, version 3: version 2 (the paragraph about the certificate's public
+/// key, FTR-012 R-4) plus the paragraph naming a verified organisation's domain as a value
+/// published permanently (FTR-030 R-9). Every identity acknowledges it once before its next
+/// publish.
 pub const CURRENT: Notice = Notice {
     name: "permanence",
-    version: 2,
-    text: include_str!("../notices/permanence/2.md"),
-    line: include_str!("../notices/permanence/2.line.txt"),
+    version: 3,
+    text: include_str!("../notices/permanence/3.md"),
+    line: include_str!("../notices/permanence/3.line.txt"),
 };
 
 /// The binding-life line shown beside the permanence notice (FTR-022): a frozen line, not a new
@@ -123,6 +125,11 @@ mod tests {
             2,
             "fcda59f6eaebb4921b9580a38e94c8b4f76708a861c12b3bb02eb14b679ba89c",
             "4dd2cefdc60a9fb3370c0aa895924a676b9f54179013b074b91677eba4605157",
+        ),
+        (
+            3,
+            "19c7f01e44bf5a5ed27bbd60f6589c7b0b4e63b2387925c73ce0c2b31777af5f",
+            "8e7896434e255a288d4fb8db2195685c43c737c98476ac47299e14497bb15c6d",
         ),
     ];
 
