@@ -163,6 +163,7 @@ impl Site {
             clock: clock.clone(),
             metrics: sigillr_telemetry::Metrics::noop(),
             limiter: sigillr_api::ratelimit::RateLimiter::unlimited(),
+            directory_probation: std::time::Duration::ZERO,
             origins: Origins {
                 public: "https://sigillr.test".to_owned(),
                 cert: "https://cert.sigillr.test".to_owned(),
