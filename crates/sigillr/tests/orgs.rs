@@ -928,3 +928,646 @@ async fn member_removed_stops_reporting() {
     let members = server.public().get_json("/v1/orgs/rm-org/members").await;
     assert_eq!(members.json()["members"], json!([]), "{}", members.body);
 }
+
+// ---- FTR-034: leave, the last admin, batch removal, the account notices ----
+
+fn ack_now() -> sigillr_account::NoticeAck {
+    sigillr_account::NoticeAck::of(&sigillr_account::notice::CURRENT)
+}
+
+/// `org` (registered with `s2`) with each of `people` (certificate, user_id) a member, by
+/// invitation and acceptance.
+async fn org_with_members(server: &TestServer, org: &str, people: &[(&str, &str)]) {
+    org_with_people(server, org, people).await;
+    for (identity, id) in people {
+        let inv = invite(server, "s2", org, id).await;
+        assert_eq!(accept(server, identity, &inv).await.status, 200);
+    }
+}
+
+/// Gives `member` of `org` the admin role, as the organisation's login.
+async fn make_admin(server: &TestServer, org: &str, member: &str) {
+    orgs::set_admin(
+        &server.service.account,
+        &login_of(server, "s2", org),
+        &user(org),
+        &user(member),
+        true,
+        &ack_now(),
+    )
+    .await
+    .expect("admin role");
+}
+
+/// Revokes every login key of `id` by a fixture commit.
+fn revoke_keys(server: &TestServer, id: &str) {
+    let at = server.clock.now();
+    server
+        .service
+        .account
+        .registry
+        .commit(&user(id), at, |e| {
+            let keys: Vec<sigillr_model::KeyRecord> = e.keys().cloned().collect();
+            for mut k in keys {
+                let seq = e.push_op(
+                    sigillr_model::OpKind::REVOKE,
+                    sigillr_model::By::User,
+                    Some(k.fingerprint),
+                    sigillr_model::Mapping::new(),
+                )?;
+                k.status = sigillr_model::KeyStatus::Revoked;
+                k.revoked = Some(sigillr_model::Revocation {
+                    at,
+                    by: sigillr_model::By::User,
+                    reason: "user".into(),
+                    op: seq,
+                });
+                e.put_key(k)?;
+            }
+            Ok(())
+        })
+        .expect("revoke");
+}
+
+/// A hook that commits an unrelated op on `org` on the attempts in `on`.
+fn race_on(
+    server: &TestServer,
+    org: &str,
+    on: &'static [usize],
+) -> Arc<dyn Fn(usize) + Send + Sync> {
+    let reg = Arc::clone(&server.service.account.registry);
+    let org = user(org);
+    let clock = Arc::clone(&server.service.account.clock);
+    Arc::new(move |attempt| {
+        if on.contains(&attempt) {
+            reg.commit(&org, clock.now(), |e| {
+                e.push_op(
+                    sigillr_model::OpKind::new_static("profile_edit"),
+                    sigillr_model::By::User,
+                    None,
+                    sigillr_model::Mapping::new(),
+                )?;
+                Ok(())
+            })
+            .expect("racing commit");
+        }
+    })
+}
+
+/// FTR-034 R-1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn member_leaves_with_own_key() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "lv-org", &[("s3", "lv-alice"), ("s4", "lv-bob")]).await;
+    make_admin(&server, "lv-org", "lv-alice").await;
+    let c = orgs::leave(
+        &server.service.account,
+        &login_of(&server, "s3", "lv-alice"),
+        &user("lv-org"),
+        &ack_now(),
+    )
+    .await
+    .expect("left");
+    assert_eq!(server.head(), c.commit);
+    let yaml = identity_yaml(&server, "lv-org");
+    assert!(
+        !yaml.contains("lv-alice"),
+        "member and admin role gone: {yaml}"
+    );
+    assert!(yaml.contains("lv-bob"), "{yaml}");
+}
+
+/// FTR-034 R-1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn member_leave_op_names_member_and_key() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "lk-org", &[("s3", "lk-alice")]).await;
+    let res = server
+        .client(Some("s3"))
+        .send_json("DELETE", "/v1/me/orgs/lk-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let ops = head_ops(&server, "lk-org");
+    let op = ops.last().expect("an op");
+    let fp = TestCa::fingerprint("s3").to_string();
+    assert!(op.contains("op: member-leave"), "{op}");
+    assert!(op.contains("by: user"), "{op}");
+    assert!(op.contains("member: lk-alice"), "{op}");
+    assert!(op.contains(&format!("left_with: {fp}")), "{op}");
+    assert!(op.contains(&format!("key: {fp}")), "{op}");
+    assert!(!op.contains("acting:"), "{op}");
+}
+
+/// FTR-034 R-1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn leave_needs_the_permanence_ack() {
+    let server = TestServer::start().await;
+    org_with_people(&server, "la-org", &[]).await;
+    let account = &server.service.account;
+    // A member registered straight through the registry has acknowledged nothing.
+    let key = sigillr_testkit::keys::new_key(sigillr_testkit::keys::Alg::P256, server.clock.now());
+    let key_fp = key.fingerprint;
+    let c = account
+        .registry
+        .register(
+            sigillr_store::Register {
+                user_id: user("la-noack"),
+                kind: sigillr_model::Kind::Person,
+                pseudonym: None,
+                tags: Vec::new(),
+                key,
+                notice_version: None,
+                binding_until: None,
+            },
+            server.clock.now(),
+        )
+        .expect("register");
+    account
+        .index
+        .apply(account.registry.reader(), c.commit)
+        .await
+        .expect("apply");
+    account
+        .commit_and_index(&user("la-org"), |e| {
+            let mut r = e.identity().expect("org").clone();
+            r.members = vec![user("la-noack")];
+            e.put_identity(r)?;
+            let mut d = sigillr_model::Mapping::new();
+            d.insert("member", "la-noack");
+            e.push_op(orgs::MEMBER_ADD, sigillr_model::By::User, None, d)?;
+            Ok(())
+        })
+        .await
+        .expect("listed");
+    let mut who = login_of(&server, "s1", "la-noack");
+    who.key_fingerprint = key_fp;
+    let head = server.head();
+    let stale = sigillr_account::NoticeAck {
+        version: 0,
+        sha256: String::new(),
+    };
+    let err = orgs::leave(account, &who, &user("la-org"), &stale)
+        .await
+        .expect_err("notice required");
+    assert!(matches!(err, orgs::OrgError::Notice(_)), "{err:?}");
+    assert_eq!(server.head(), head, "nothing committed");
+    orgs::leave(account, &who, &user("la-org"), &ack_now())
+        .await
+        .expect("left with the acknowledgement");
+}
+
+/// FTR-034 R-1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn leave_by_a_non_member_is_refused() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "ln-org", &[("s3", "ln-alice")]).await;
+    sign_up(&server, "s4", "ln-bob").await;
+    let account = &server.service.account;
+    let head = server.head();
+    for (identity, who) in [("s4", "ln-bob"), ("s2", "ln-org")] {
+        let err = orgs::leave(
+            account,
+            &login_of(&server, identity, who),
+            &user("ln-org"),
+            &ack_now(),
+        )
+        .await
+        .expect_err("not a member");
+        assert!(matches!(err, orgs::OrgError::NotAMember), "{who}: {err:?}");
+    }
+    assert_eq!(server.head(), head);
+    // Leaving twice: the second time is NotAMember and writes nothing.
+    let alice = login_of(&server, "s3", "ln-alice");
+    orgs::leave(account, &alice, &user("ln-org"), &ack_now())
+        .await
+        .expect("left");
+    let head = server.head();
+    let err = orgs::leave(account, &alice, &user("ln-org"), &ack_now())
+        .await
+        .expect_err("again");
+    assert!(matches!(err, orgs::OrgError::NotAMember), "{err:?}");
+    assert_eq!(server.head(), head);
+    // No route takes a member name: the JSON route leaves for the login only.
+    let res = server
+        .client(Some("s4"))
+        .send_json("DELETE", "/v1/me/orgs/ln-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 404, "{}", res.body);
+    assert_eq!(res.error(), "not_a_member");
+}
+
+/// FTR-034 R-1.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn leave_retries_once_on_a_concurrent_change() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "lr-org", &[("s3", "lr-alice"), ("s4", "lr-bob")]).await;
+    let account = &server.service.account;
+    orgs::testing::leave_racing(
+        account,
+        &login_of(&server, "s3", "lr-alice"),
+        &user("lr-org"),
+        &ack_now(),
+        race_on(&server, "lr-org", &[0]),
+    )
+    .await
+    .expect("one retry, then left");
+    assert!(head_ops(&server, "lr-org")[0].contains("op: member-leave"));
+    assert!(!identity_yaml(&server, "lr-org").contains("lr-alice"));
+    let err = orgs::testing::leave_racing(
+        account,
+        &login_of(&server, "s4", "lr-bob"),
+        &user("lr-org"),
+        &ack_now(),
+        race_on(&server, "lr-org", &[0, 1]),
+    )
+    .await
+    .expect_err("two concurrent changes");
+    assert!(matches!(err, orgs::OrgError::Conflict), "{err:?}");
+    assert!(identity_yaml(&server, "lr-org").contains("lr-bob"));
+}
+
+/// FTR-034 R-3: a removal that read a valid organisation key and lost the race to the key's
+/// revocation retries and is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn org_key_revocation_races_the_removal() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "rk-org", &[("s3", "rk-alice"), ("s4", "rk-bob")]).await;
+    make_admin(&server, "rk-org", "rk-alice").await;
+    let account = &server.service.account;
+    let reg = Arc::clone(&account.registry);
+    let clock = Arc::clone(&account.clock);
+    let race: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |attempt| {
+        if attempt == 0 {
+            let at = clock.now();
+            reg.commit(&user("rk-org"), at, |e| {
+                let keys: Vec<sigillr_model::KeyRecord> = e.keys().cloned().collect();
+                for mut k in keys {
+                    let seq = e.push_op(
+                        sigillr_model::OpKind::REVOKE,
+                        sigillr_model::By::User,
+                        Some(k.fingerprint),
+                        sigillr_model::Mapping::new(),
+                    )?;
+                    k.status = sigillr_model::KeyStatus::Revoked;
+                    k.revoked = Some(sigillr_model::Revocation {
+                        at,
+                        by: sigillr_model::By::User,
+                        reason: "user".into(),
+                        op: seq,
+                    });
+                    e.put_key(k)?;
+                }
+                Ok(())
+            })
+            .expect("revoke");
+        }
+    });
+    let err = orgs::testing::remove_member_racing(
+        account,
+        &login_of(&server, "s3", "rk-alice"),
+        &user("rk-org"),
+        &user("rk-alice"),
+        &ack_now(),
+        race,
+    )
+    .await
+    .expect_err("the only admin without a valid key");
+    assert!(matches!(err, orgs::OrgError::LastAdmin), "{err:?}");
+    assert!(identity_yaml(&server, "rk-org").contains("rk-alice"));
+    // Another member may still go.
+    orgs::remove_member(
+        account,
+        &login_of(&server, "s3", "rk-alice"),
+        &user("rk-org"),
+        &user("rk-bob"),
+        &ack_now(),
+    )
+    .await
+    .expect("not an admin");
+    // And the JSON route answers 409 last_admin with its text.
+    let res = server
+        .client(Some("s3"))
+        .send_json("DELETE", "/v1/me/orgs/rk-org/membership", ack())
+        .await;
+    assert_eq!(res.status, 409, "{}", res.body);
+    assert_eq!(res.error(), "last_admin");
+    assert!(res.body.contains("renew the organisation"), "{}", res.body);
+}
+
+fn batch_ids(ids: &[&str]) -> Vec<UserId> {
+    ids.iter().map(|i| user(i)).collect()
+}
+
+/// FTR-034 R-11.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_refuses_unknown_and_non_members() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bu-org", &[("s3", "bu-alice")]).await;
+    sign_up(&server, "s4", "bu-bob").await;
+    let account = &server.service.account;
+    let head = server.head();
+    let err = orgs::remove_members(
+        account,
+        &login_of(&server, "s2", "bu-org"),
+        &user("bu-org"),
+        &batch_ids(&["bu-alice", "bu-bob", "bu-nobody"]),
+        &ack_now(),
+    )
+    .await
+    .expect_err("not members");
+    match err {
+        orgs::OrgError::BatchNotMembers(ids) => {
+            assert_eq!(ids, batch_ids(&["bu-bob", "bu-nobody"]))
+        }
+        e => panic!("{e:?}"),
+    }
+    assert_eq!(server.head(), head, "nothing written");
+    // A member who is not an admin may not remove anybody.
+    let err = orgs::remove_members(
+        account,
+        &login_of(&server, "s3", "bu-alice"),
+        &user("bu-org"),
+        &batch_ids(&["bu-alice"]),
+        &ack_now(),
+    )
+    .await
+    .expect_err("not an admin");
+    assert!(matches!(err, orgs::OrgError::NotAdmin), "{err:?}");
+}
+
+/// FTR-034 R-11.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_removal_publishes_one_op_naming_every_member() {
+    let server = TestServer::start().await;
+    org_with_members(
+        &server,
+        "bp-org",
+        &[
+            ("s3", "bp-alice"),
+            ("s4", "bp-bob"),
+            ("s_short", "bp-carol"),
+        ],
+    )
+    .await;
+    make_admin(&server, "bp-org", "bp-alice").await;
+    let account = &server.service.account;
+    let preview = orgs::preview_batch(
+        account,
+        &login_of(&server, "s3", "bp-alice"),
+        &user("bp-org"),
+        b"user_id\r\nbp-carol\r\nbp-bob\r\n",
+    )
+    .await
+    .expect("preview");
+    assert_eq!(preview.members, batch_ids(&["bp-bob", "bp-carol"]));
+    assert_eq!(preview.admins_among, 0);
+    orgs::remove_members(
+        account,
+        &login_of(&server, "s3", "bp-alice"),
+        &user("bp-org"),
+        &preview.members,
+        &ack_now(),
+    )
+    .await
+    .expect("removed");
+    let ops = head_ops(&server, "bp-org");
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    let op = &ops[0];
+    assert!(op.contains("op: member-remove-batch"), "{op}");
+    assert!(op.contains("- bp-bob"), "{op}");
+    assert!(op.contains("- bp-carol"), "{op}");
+    assert!(op.contains("count: 2"), "{op}");
+    assert!(op.contains("acting: bp-alice"), "{op}");
+    assert!(
+        op.contains(&format!("key: {}", TestCa::fingerprint("s3"))),
+        "{op}"
+    );
+    let yaml = identity_yaml(&server, "bp-org");
+    assert!(
+        !yaml.contains("bp-bob") && !yaml.contains("bp-carol"),
+        "{yaml}"
+    );
+    assert!(yaml.contains("bp-alice"), "{yaml}");
+}
+
+/// FTR-034 R-11.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_removal_retries_once_on_a_concurrent_change() {
+    let server = TestServer::start().await;
+    org_with_members(
+        &server,
+        "br-org",
+        &[
+            ("s3", "br-alice"),
+            ("s4", "br-bob"),
+            ("s_short", "br-carol"),
+        ],
+    )
+    .await;
+    let account = &server.service.account;
+    let org_login = login_of(&server, "s2", "br-org");
+    orgs::testing::remove_members_racing(
+        account,
+        &org_login,
+        &user("br-org"),
+        &batch_ids(&["br-alice"]),
+        &ack_now(),
+        race_on(&server, "br-org", &[0]),
+    )
+    .await
+    .expect("one retry, then removed");
+    let err = orgs::testing::remove_members_racing(
+        account,
+        &org_login,
+        &user("br-org"),
+        &batch_ids(&["br-bob"]),
+        &ack_now(),
+        race_on(&server, "br-org", &[0, 1]),
+    )
+    .await
+    .expect_err("two concurrent changes");
+    assert!(matches!(err, orgs::OrgError::Conflict), "{err:?}");
+    // A member who leaves between the read and the write: the re-read refuses the batch.
+    let reg = Arc::clone(&account.registry);
+    let clock = Arc::clone(&account.clock);
+    let leaves: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |attempt| {
+        if attempt == 0 {
+            reg.commit(&user("br-org"), clock.now(), |e| {
+                let mut r = e.identity().expect("org").clone();
+                r.members.retain(|m| m.as_str() != "br-carol");
+                e.put_identity(r)?;
+                let mut d = sigillr_model::Mapping::new();
+                d.insert("member", "br-carol");
+                e.push_op(orgs::MEMBER_LEAVE, sigillr_model::By::User, None, d)?;
+                Ok(())
+            })
+            .expect("leave");
+        }
+    });
+    let head = server.head();
+    let err = orgs::testing::remove_members_racing(
+        account,
+        &org_login,
+        &user("br-org"),
+        &batch_ids(&["br-bob", "br-carol"]),
+        &ack_now(),
+        leaves,
+    )
+    .await
+    .expect_err("carol left meanwhile");
+    assert!(matches!(err, orgs::OrgError::BatchNotMembers(_)), "{err:?}");
+    assert_ne!(server.head(), head, "only the racing commit");
+    assert!(identity_yaml(&server, "br-org").contains("br-bob"));
+}
+
+/// FTR-034 R-11.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_removal_audits_each_member() {
+    let sink = Arc::new(MemoryAuditSink::new());
+    let server = TestServer::start_with(Options {
+        audit: Some(Arc::clone(&sink) as Arc<dyn AuditSink>),
+        ..Options::default()
+    })
+    .await;
+    org_with_members(&server, "ba-org", &[("s3", "ba-alice"), ("s4", "ba-bob")]).await;
+    let before = sink.events().len();
+    orgs::remove_members(
+        &server.service.account,
+        &login_of(&server, "s2", "ba-org"),
+        &user("ba-org"),
+        &batch_ids(&["ba-alice", "ba-bob"]),
+        &ack_now(),
+    )
+    .await
+    .expect("removed");
+    let events = sink.events();
+    let removed: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == orgs::ORG_MEMBER_REMOVED)
+        .collect();
+    assert_eq!(removed.len(), 2);
+    let named = format!("{removed:?}");
+    assert!(
+        named.contains("ba-alice") && named.contains("ba-bob"),
+        "{named}"
+    );
+    assert!(named.contains("ba-org"), "{named}");
+}
+
+/// FTR-034 R-11: the ordinary reader (signature and chain checks included) reads the batch op.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn batch_op_is_read_back_by_the_ordinary_reader() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "bo-org", &[("s3", "bo-alice"), ("s4", "bo-bob")]).await;
+    let account = &server.service.account;
+    orgs::remove_members(
+        account,
+        &login_of(&server, "s2", "bo-org"),
+        &user("bo-org"),
+        &batch_ids(&["bo-alice", "bo-bob"]),
+        &ack_now(),
+    )
+    .await
+    .expect("removed");
+    let reader = account.registry.reader();
+    let snap = reader
+        .snapshot(reader.head().expect("head"))
+        .expect("snapshot");
+    let dir = snap.identity(&user("bo-org")).expect("read").expect("org");
+    let op = dir.ops.last().expect("op");
+    assert_eq!(op.op, orgs::MEMBER_REMOVE_BATCH);
+    match op.detail.get("members") {
+        Some(sigillr_model::Value::Seq(v)) => {
+            let names: Vec<&str> = v.iter().filter_map(|x| x.as_str()).collect();
+            assert_eq!(names, ["bo-alice", "bo-bob"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    // The index follows it: two removed spans.
+    account
+        .index
+        .apply(reader, reader.head().expect("head"))
+        .await
+        .expect("apply");
+    let page = account
+        .index
+        .former_members(&user("bo-org"), None, 50)
+        .await
+        .expect("former");
+    assert_eq!(page.former.len(), 2);
+}
+
+/// FTR-034 R-4: the account page of a member of a parked organisation has the tile.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn me_page_shows_the_organisations_tile() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "mp-org", &[("s3", "mp-alice")]).await;
+    let me = server.client(Some("s3")).get("/me").await;
+    assert!(
+        !me.body.contains("data-tile=\"organisations\""),
+        "{}",
+        me.body
+    );
+    let now = server.clock.now();
+    server
+        .service
+        .account
+        .commit_and_index(&user("mp-org"), move |e| {
+            let r = e.identity().expect("org").clone();
+            let from = e.snapshot().commit;
+            e.park(sigillr_model::ParkedRecord {
+                user_id: r.user_id,
+                kind: r.kind,
+                proofing: r.proofing,
+                parked_at: now,
+                no_valid_key_since: now,
+                parked_from: from,
+                last_op: sigillr_model::OpSeq::FIRST,
+                keys: vec![],
+            })
+            .map(|_| ())
+        })
+        .await
+        .expect("park");
+    let me = server.client(Some("s3")).get("/me").await;
+    assert_eq!(me.status, 200);
+    assert!(
+        me.body.contains("data-tile=\"organisations\""),
+        "{}",
+        me.body
+    );
+    assert!(me.body.contains("was parked on"), "{}", me.body);
+}
+
+/// FTR-034 R-12: a member an admin removed sees the removal on their account page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn me_page_shows_the_removal_notice() {
+    let server = TestServer::start().await;
+    org_with_members(&server, "mr-org", &[("s3", "mr-alice")]).await;
+    let res = server
+        .client(Some("s2"))
+        .send_json("DELETE", "/v1/me/orgs/mr-org/members/mr-alice", ack())
+        .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let me = server.client(Some("s3")).get("/me").await;
+    assert_eq!(me.status, 200);
+    assert!(
+        me.body.contains("data-tile=\"organisations\""),
+        "{}",
+        me.body
+    );
+    assert!(me.body.contains("removed you on"), "{}", me.body);
+}

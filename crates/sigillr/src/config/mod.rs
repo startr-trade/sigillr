@@ -451,6 +451,8 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let max_entries = raw.parse("SIGILLR_LIMIT_MAX_ENTRIES", parse::count);
     // Organisation invitations, per organisation a day (FEAT-046); `count` refuses 0.
     let invites = raw.parse("SIGILLR_ORG_INVITES_PER_ORG_PER_DAY", parse::count);
+    // Batch removal previews and confirmations, per organisation a day (FTR-034).
+    let batches = raw.parse("SIGILLR_ORG_BATCH_PER_ORG_PER_DAY", parse::count);
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
@@ -462,6 +464,13 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
                 Class::Invite,
                 sigillr_api::ratelimit::Limit {
                     max: invites?,
+                    window: Duration::from_secs(86_400),
+                },
+            ),
+            (
+                Class::OrgBatch,
+                sigillr_api::ratelimit::Limit {
+                    max: batches?,
                     window: Duration::from_secs(86_400),
                 },
             ),
@@ -499,11 +508,14 @@ fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
     });
     let code_ttl = raw.parse("SIGILLR_ORG_CODE_TTL_DAYS", parse::count);
     let codes = raw.parse("SIGILLR_ORG_CODES_PER_IDENTITY", parse::count);
+    // FTR-034: 0 turns the organisation notices off.
+    let notice = raw.parse("SIGILLR_ORG_END_NOTICE_DAYS", parse::count_or_zero);
     Some(sigillr_account::orgs::OrgConfig {
         invite_ttl: days(invite_ttl?),
         max_members: usize::try_from(max_members?).unwrap_or(usize::MAX),
         code_ttl: days(code_ttl?),
         codes_per_window: codes?,
+        end_notice_days: notice?,
     })
 }
 

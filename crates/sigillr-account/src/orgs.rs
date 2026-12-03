@@ -73,6 +73,9 @@ pub struct OrgConfig {
     pub code_ttl: time::Duration,
     /// Codes one identity may issue in any [`CODE_WINDOW`] (`SIGILLR_ORG_CODES_PER_IDENTITY`, 5).
     pub codes_per_window: u32,
+    /// Days a member sees on their account page that an organisation ended or removed them
+    /// (`SIGILLR_ORG_END_NOTICE_DAYS`, 30; 0 turns the notices off; FTR-034).
+    pub end_notice_days: u32,
 }
 
 impl Default for OrgConfig {
@@ -82,6 +85,7 @@ impl Default for OrgConfig {
             max_members: 1000,
             code_ttl: time::Duration::days(14),
             codes_per_window: 5,
+            end_notice_days: 30,
         }
     }
 }
@@ -835,7 +839,13 @@ struct Change {
     by: ChangeBy,
     /// Read which admins are still listed ([`HeadFacts::admins_listed`]).
     with_admins: bool,
+    /// Tests only: called with the attempt number (0, 1) after each read at head and before
+    /// the write, so a test can change the organisation in between.
+    race: Option<Race>,
 }
+
+/// A test's hook between the read at head and the write ([`testing`]).
+type Race = Arc<dyn Fn(usize) + Send + Sync>;
 
 /// A change to `org`: read at head, authorised, planned by `plan` (which sees the record and
 /// the [`HeadFacts`] of the same head), published with the change's kind and detail (plus
@@ -856,6 +866,7 @@ where
         mut detail,
         by,
         with_admins,
+        race,
     } = change;
     let mut retried = false;
     loop {
@@ -889,6 +900,9 @@ where
         let Some(planned) = plan(&at.rec, &at.facts)? else {
             return Ok(None);
         };
+        if let Some(race) = &race {
+            race(usize::from(retried));
+        }
         let key = who.key_fingerprint;
         let ops_head = at.ops_head;
         let (k, det) = (kind.clone(), detail.clone());
@@ -919,6 +933,17 @@ pub async fn remove_member(
     member: &UserId,
     ack: &NoticeAck,
 ) -> Result<Committed, OrgError> {
+    remove_member_with(d, who, org, member, ack, None).await
+}
+
+async fn remove_member_with(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    member: &UserId,
+    ack: &NoticeAck,
+    race: Option<Race>,
+) -> Result<Committed, OrgError> {
     let mut detail = Mapping::new();
     detail.insert("member", member.as_str());
     let m = member.clone();
@@ -927,6 +952,7 @@ pub async fn remove_member(
         detail,
         by: ChangeBy::Admin,
         with_admins: false,
+        race,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
         let planned = plan_remove(o, &m)?;
@@ -963,6 +989,7 @@ pub async fn set_admin(
         detail,
         by: ChangeBy::Admin,
         with_admins: false,
+        race: None,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
         let planned = plan_set_admin(o, &m, admin)?;
@@ -993,6 +1020,16 @@ pub async fn leave(
     org: &UserId,
     ack: &NoticeAck,
 ) -> Result<Committed, OrgError> {
+    leave_with(d, who, org, ack, None).await
+}
+
+async fn leave_with(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    ack: &NoticeAck,
+    race: Option<Race>,
+) -> Result<Committed, OrgError> {
     let mut detail = Mapping::new();
     detail.insert("member", who.user_id.as_str());
     detail.insert("left_with", who.key_fingerprint.to_string());
@@ -1002,6 +1039,7 @@ pub async fn leave(
         detail,
         by: ChangeBy::SelfMember,
         with_admins: false,
+        race,
     };
     let c = admin_change(d, who, org, ack, change, move |o, f| {
         let planned = plan_leave(o, &m)?;
@@ -1074,6 +1112,17 @@ pub async fn remove_members(
     members: &[UserId],
     ack: &NoticeAck,
 ) -> Result<Committed, OrgError> {
+    remove_members_with(d, who, org, members, ack, None).await
+}
+
+async fn remove_members_with(
+    d: &AccountDeps,
+    who: &LoggedIn,
+    org: &UserId,
+    members: &[UserId],
+    ack: &NoticeAck,
+    race: Option<Race>,
+) -> Result<Committed, OrgError> {
     let mut sorted = members.to_vec();
     sorted.sort();
     sorted.dedup();
@@ -1094,6 +1143,7 @@ pub async fn remove_members(
         detail,
         by: ChangeBy::Admin,
         with_admins: true,
+        race,
     };
     let ms = sorted.clone();
     let c = admin_change(d, who, org, ack, change, move |o, f| {
@@ -1233,6 +1283,48 @@ pub fn purge_job(d: Arc<AccountDeps>, every: std::time::Duration) -> Job {
                 Ok(())
             })
         }),
+    }
+}
+
+/// Hooks for tests of the retry on a concurrent change (FTR-034): each runs the act with
+/// `race` called after every read at head, before the write. Not for production use.
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+
+    /// [`leave`] with a hook.
+    pub async fn leave_racing(
+        d: &AccountDeps,
+        who: &LoggedIn,
+        org: &UserId,
+        ack: &NoticeAck,
+        race: Arc<dyn Fn(usize) + Send + Sync>,
+    ) -> Result<Committed, OrgError> {
+        leave_with(d, who, org, ack, Some(race)).await
+    }
+
+    /// [`remove_member`] with a hook.
+    pub async fn remove_member_racing(
+        d: &AccountDeps,
+        who: &LoggedIn,
+        org: &UserId,
+        member: &UserId,
+        ack: &NoticeAck,
+        race: Arc<dyn Fn(usize) + Send + Sync>,
+    ) -> Result<Committed, OrgError> {
+        remove_member_with(d, who, org, member, ack, Some(race)).await
+    }
+
+    /// [`remove_members`] with a hook.
+    pub async fn remove_members_racing(
+        d: &AccountDeps,
+        who: &LoggedIn,
+        org: &UserId,
+        members: &[UserId],
+        ack: &NoticeAck,
+        race: Arc<dyn Fn(usize) + Send + Sync>,
+    ) -> Result<Committed, OrgError> {
+        remove_members_with(d, who, org, members, ack, Some(race)).await
     }
 }
 

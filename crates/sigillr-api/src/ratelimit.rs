@@ -43,17 +43,20 @@ pub enum Class {
     Directory,
     /// Sign-up attempts counted per IPv6 /48, after [`Class::Signup`] allows them (FTR-033).
     SignupWide,
+    /// Batch removal previews and confirmations, per organisation (FTR-034).
+    OrgBatch,
 }
 
 impl Class {
     /// Every class.
-    pub const ALL: [Class; 6] = [
+    pub const ALL: [Class; 7] = [
         Class::Signup,
         Class::Report,
         Class::Appeal,
         Class::Invite,
         Class::Directory,
         Class::SignupWide,
+        Class::OrgBatch,
     ];
 
     /// The class counted after this one is allowed: `Signup` -> `SignupWide`, others none.
@@ -72,6 +75,7 @@ impl Class {
             Class::Invite => RateClass::Invite,
             Class::Directory => RateClass::Directory,
             Class::SignupWide => RateClass::SignupWide,
+            Class::OrgBatch => RateClass::OrgBatch,
         }
     }
 }

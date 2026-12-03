@@ -228,12 +228,33 @@ pub(crate) async fn render(
         identity: binding::identity_life(&answer.keys, Some(p), now, cfg),
         confirmed,
     });
+    // FTR-034: organisations that ended, and removals, within the notice window
+    let days = st.account.cfg.orgs.end_notice_days;
+    let mut org_notices = Vec::new();
+    if days > 0 {
+        match st.account.index.ended_memberships_of(&who.user_id).await {
+            Ok((ended, _)) => org_notices.extend(ended),
+            Err(e) => tracing::warn!(error = %e, "index unavailable: /me organisations tile"),
+        }
+        let since = now - time::Duration::days(i64::from(days));
+        match st
+            .account
+            .index
+            .removed_memberships_of(&who.user_id, since)
+            .await
+        {
+            Ok((removed, _)) => org_notices.extend(removed),
+            Err(e) => tracing::warn!(error = %e, "index unavailable: /me organisations tile"),
+        }
+    }
     let tiles = dashboard::build(&DashboardInputs {
         keys: &answer.keys,
         live_grants,
         second_factor_missing: who.notices.contains(&LoginNotice::SecondFactorMissing),
         lifecycle,
         now,
+        org_notices: &org_notices,
+        org_notice_days: days,
     });
     let session = session_of(who);
     let park_warning = binding::identity_life(&answer.keys, policy.as_ref(), now, cfg)

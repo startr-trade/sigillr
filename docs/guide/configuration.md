@@ -159,6 +159,8 @@ or file). Secrets are printed as `(set)`, never their value.
 | organisation invitations per organisation a day | `SIGILLR_ORG_INVITES_PER_ORG_PER_DAY` | `50` | read |
 | organisation code lifetime (days) | `SIGILLR_ORG_CODE_TTL_DAYS` | `14` | read |
 | organisation codes per identity in 30 days | `SIGILLR_ORG_CODES_PER_IDENTITY` | `5` | read |
+| days members see that an organisation ended or removed them (0 off) | `SIGILLR_ORG_END_NOTICE_DAYS` | `30` | read |
+| batch removals per organisation a day | `SIGILLR_ORG_BATCH_PER_ORG_PER_DAY` | `20` | read |
 | directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
 | longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
 | directory probation | `SIGILLR_DIRECTORY_PROBATION` | `7d` | read |
