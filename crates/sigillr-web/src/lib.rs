@@ -24,6 +24,7 @@ pub mod api;
 pub mod audit_gate;
 pub mod auth;
 pub mod conn;
+pub mod content;
 pub mod csrf;
 pub mod host_guard;
 pub mod icons;
@@ -87,6 +88,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
     let limit = move |class| sigillr_api::ratelimit::layer(Arc::clone(&limiter), class);
     Router::new()
         .route("/", get(pages::home::index))
+        .route("/certificates", get(pages::certificates::show))
         .route(
             "/signup",
             get(pages::signup::show)
@@ -596,6 +598,22 @@ pub(crate) mod tests {
             class_tokens(r#"<a class="a {{ x.badge }} b{% if y %}c{% else %}d{% endif %}">"#),
             ["a", "b", "c", "d"]
         );
+    }
+
+    /// FEAT-038 R-2: every class of the rendered content's class table has a rule in
+    /// `assets/app.css`; red when `make css` was not run after the table changed.
+    #[test]
+    fn content_classes_are_in_app_css() {
+        let css = include_str!("../assets/app.css");
+        let mut missing = Vec::new();
+        for (element, classes) in crate::content::CLASSES {
+            for token in classes.split_whitespace() {
+                if !css_has_class(css, token) {
+                    missing.push(format!("{element}: {token}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "run `make css`; missing: {missing:#?}");
     }
 
     #[test]

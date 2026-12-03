@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}Make a certificate{% endblock %}
+{% block nav %}
+<nav aria-label="On this page" class="ui-nav">
+<a class="ui-nav-link" href="#linux">Linux</a>
+<a class="ui-nav-link" href="#macos">macOS</a>
+<a class="ui-nav-link" href="#windows">Windows</a>
+<a class="ui-nav-link" href="#import">Import</a>
+<a class="ui-nav-link" href="#check">Check</a>
+<a class="ui-nav-link" href="#safekeeping">Keep it safe</a>
+</nav>
+{% endblock %}
+{% block content %}
+<p class="ui-eyebrow">Before you sign up</p>
+<h1 class="ui-h1">Make a certificate</h1>
+{{ content|safe }}
+{% endblock %}

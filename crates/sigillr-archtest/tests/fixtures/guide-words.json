@@ -2,8 +2,8 @@
   "rule": "words outside fenced code, lines holding {{#include, inline SVG and front matter; a link counts as its text; table separator rows ignored; a word is a whitespace-separated token holding a letter or digit",
   "taken_at": "eb2c368",
   "guide_total": 37620,
-  "guide_growth_max": 1219,
-  "guide_growth_reason": "DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box",
+  "guide_growth_max": 1316,
+  "guide_growth_reason": "DOC-010: the audit event reference table and four settings (+619 words net: auditing.md +535, configuration.md +84). Before that: the guide as a whole (every page under docs/guide but the release notes and SUMMARY.md) grows by at most 600 words net over the baseline of the v0.2.2 line with every other item merged; the cuts are the swept time-relative sentences and the landing page's rewritten box; FEAT-038 adds 97 words (the page Making a certificate 74, and a sentence with a link in registering.md 19 and in register-in-five-minutes.md 4)",
   "exempt": {
     "introduction.md": "the landing page keeps its own limit of 250 words (landing_page_is_at_most_250_words)"
   },
@@ -22,6 +22,11 @@
       "words": 1164,
       "allowance": 0,
       "reason": "time-relative words rewritten as facts or removed; no new section (the folded allowances of the tracks are added at integration)"
+    },
+    "certificates.md": {
+      "words": 74,
+      "allowance": 0,
+      "reason": "new page (FEAT-038): Making a certificate; its lead-in, the rest is included from the content files"
     },
     "choosing-a-user-id.md": {
       "words": 494,
@@ -120,13 +125,13 @@
     },
     "register-in-five-minutes.md": {
       "words": 705,
-      "allowance": 80,
-      "reason": "the box and steps for provisional sign-up and the dashboard, with time and trouble per step (T6)"
+      "allowance": 84,
+      "reason": "the box and steps for provisional sign-up and the dashboard, with time and trouble per step (T6); a link to Making a certificate, 4 words (FEAT-038)"
     },
     "registering.md": {
       "words": 971,
-      "allowance": 6,
-      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the identity-life figure"
+      "allowance": 25,
+      "reason": "time-relative words rewritten as facts or removed; no new section; track f: the caption of the identity-life figure; a sentence with a link to Making a certificate, 19 words (FEAT-038)"
     },
     "reporting.md": {
       "words": 436,

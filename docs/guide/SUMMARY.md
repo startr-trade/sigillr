@@ -11,6 +11,7 @@
 # Use
 
 - [Registering and logging in](registering.md)
+- [Making a certificate](certificates.md)
 - [Choosing a user_id and pseudonym](choosing-a-user-id.md)
 - [What you publish is permanent](permanence.md)
 - [Two-factor](two-factor.md)

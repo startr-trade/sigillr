@@ -68,6 +68,8 @@ struct EnrolPage<'a> {
     secret_b32: &'a str,
     csrf: String,
     error: Option<&'static str>,
+    /// The short safekeeping text (FEAT-038).
+    safekeeping: &'static str,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
@@ -76,6 +78,8 @@ struct EnrolPage<'a> {
 #[template(path = "two_factor_codes.html")]
 struct CodesPage<'a> {
     codes: &'a [String],
+    /// The short safekeeping text (FEAT-038).
+    safekeeping: &'static str,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
@@ -89,6 +93,8 @@ struct RenewPage<'a> {
     error: Option<&'static str>,
     notice: Option<NoticeView>,
     permanence_line: &'static str,
+    /// The short safekeeping text (FEAT-038).
+    safekeeping: &'static str,
     /// The pending-recovery banner (FEAT-033).
     recovery: Option<crate::pages::recover::RecoveryNotice>,
 }
@@ -241,6 +247,7 @@ fn enrol_page(
             secret_b32: &e.secret_b32,
             csrf,
             error,
+            safekeeping: crate::content::safekeeping_short(),
             recovery: crate::pages::recover::notice(st, who),
         },
     )
@@ -368,6 +375,7 @@ async fn renew_page(
             error,
             notice,
             permanence_line: notice::line(),
+            safekeeping: crate::content::safekeeping_short(),
             recovery: crate::pages::recover::notice(st, who),
         },
     )
@@ -499,6 +507,7 @@ pub async fn confirm(
             StatusCode::OK,
             &CodesPage {
                 codes: codes.as_slice(),
+                safekeeping: crate::content::safekeeping_short(),
                 recovery: crate::pages::recover::notice(&st, &who),
             },
         ),
@@ -514,5 +523,63 @@ pub async fn confirm(
             Err(e) => factor_error(&e, now),
         },
         Err(e) => factor_error(&e, now),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINK: &str = "href=\"/certificates#safekeeping\"";
+
+    /// FEAT-038 R-2: the three screens that show a secret once hold the short safekeeping text
+    /// and the link to the full advice, after the secret and the codes; the short text holds no
+    /// `<code` element, so a test that splits a screen on the code element counts only codes.
+    #[test]
+    fn enrolment_screen_links_safekeeping() {
+        let short = crate::content::safekeeping_short();
+        assert!(!short.contains("<code"), "{short}");
+
+        let qr = EnrolPage {
+            qr_svg: "<svg></svg>",
+            secret_b32: "JBSWY3DPEHPK3PXP",
+            csrf: "t".to_owned(),
+            error: None,
+            safekeeping: short,
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        let codes_list = vec!["aaaa-bbbb".to_owned(), "cccc-dddd".to_owned()];
+        let codes = CodesPage {
+            codes: &codes_list,
+            safekeeping: short,
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        let renew = RenewPage {
+            shown: Some(Shown {
+                qr_svg: "<svg></svg>",
+                totp_uri: "otpauth://totp/x",
+                codes: &codes_list,
+            }),
+            csrf: "t".to_owned(),
+            error: None,
+            notice: None,
+            permanence_line: "line",
+            safekeeping: short,
+            recovery: None,
+        }
+        .render()
+        .unwrap();
+        for (name, html) in [("qr", &qr), ("codes", &codes), ("renew", &renew)] {
+            assert!(html.contains(LINK), "{name}: {html}");
+            assert!(html.contains(short), "{name}");
+        }
+        // the secret and the codes still come before the added text
+        assert!(qr.find("Or enter this secret by hand") < qr.find(LINK));
+        assert!(codes.find("aaaa-bbbb") < codes.find(LINK));
+        assert_eq!(codes.matches("<code class=\"font-mono\">").count(), 2);
     }
 }

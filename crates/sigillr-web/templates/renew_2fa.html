@@ -46,5 +46,6 @@
 </form>
 </li>
 </ol>
+{% if shown.is_some() %}{% include "partials/safekeeping.html" %}{% endif %}
 <p class="mt-6"><a class="ui-btn-secondary" href="/me/2fa">Cancel and keep my current second factor</a></p>
 {% endblock %}

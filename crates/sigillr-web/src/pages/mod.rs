@@ -16,6 +16,7 @@ use crate::conn::ConnInfo;
 
 pub mod authorisations;
 pub mod authorize;
+pub mod certificates;
 mod dashboard;
 pub mod disable;
 pub mod end_session;

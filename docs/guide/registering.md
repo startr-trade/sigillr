@@ -28,7 +28,7 @@ openssl req -new -x509 -key client.key -subj "/CN=my test certificate" -days 30 
 
 Keep `client.key` private. Load the key and certificate into your browser (as a PKCS#12 file made
 with `openssl pkcs12 -export`), or pass them to `curl` with `--cert` and `--key`. The
-[quickstart](quickstart.md) does exactly this and signs up for you.
+[quickstart](quickstart.md) does exactly this and signs up for you. This recipe is short-lived on purpose; [Making a certificate](certificates.md) shows how to make one to keep, on each system.
 
 Nothing of a certificate's subject or alternative names is stored, logged or published: not the
 name, not an email address. Sigillr keeps the public key, its validity and the issuing CA's name.

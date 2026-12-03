@@ -8,6 +8,7 @@
 @import "tailwindcss" source(none);
 @source "../templates/**/*.html";
 @source "../src/ui.rs";
+@source "../src/content.rs";
 @source "../src/public/view.rs";
 
 @theme {
