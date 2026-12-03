@@ -300,7 +300,9 @@ async fn browse_by_tag_lists_active_identities() {
 }
 
 /// R-1: a change of tags (as the profile page commits it) moves the identity from the old tag
-/// to the new one on the next answer, and the counts follow.
+/// to the new one on the next answer, and the counts follow. The counts list only tags at or
+/// above their aggregate threshold (FTR-035: 3 for an interest), so each tag counted here has
+/// at least three holders.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn browse_by_tag_follows_tag_changes() {
@@ -312,24 +314,31 @@ async fn browse_by_tag_follows_tag_changes() {
         Some("Ann"),
         &["chess", "lang:en"],
     );
-    register(&server, "chg-ben", Kind::Person, Some("Ben"), &["chess"]);
+    for (id, name) in [("chg-ben", "Ben"), ("chg-cy", "Cy"), ("chg-di", "Di")] {
+        register(&server, id, Kind::Person, Some(name), &["chess"]);
+    }
+    for (id, name) in [("chg-eve", "Eve"), ("chg-fay", "Fay"), ("chg-gus", "Gus")] {
+        register(&server, id, Kind::Person, Some(name), &["go"]);
+    }
     let tags = get(&server, "/v1/directory/tags").await.json();
+    let list = tags["tags"].as_array().expect("tags");
     assert!(
-        tags["tags"]
-            .as_array()
-            .expect("tags")
-            .contains(&serde_json::json!({"tag": "chess", "count": 2})),
+        list.contains(&serde_json::json!({"tag": "chess", "count": 4})),
+        "{tags}"
+    );
+    assert!(
+        list.contains(&serde_json::json!({"tag": "go", "count": 3})),
         "{tags}"
     );
 
     edit(&server, "chg-ann", Some(&["go", "lang:en"]), None);
     assert_eq!(
         ids(&get(&server, "/v1/directory/tags/chess").await),
-        vec!["chg-ben"]
+        vec!["chg-ben", "chg-cy", "chg-di"]
     );
     assert_eq!(
         ids(&get(&server, "/v1/directory/tags/go").await),
-        vec!["chg-ann"]
+        vec!["chg-ann", "chg-eve", "chg-fay", "chg-gus"]
     );
     assert_eq!(
         ids(&get(&server, "/v1/directory/tags/lang:en").await),
@@ -338,26 +347,28 @@ async fn browse_by_tag_follows_tag_changes() {
     let tags = get(&server, "/v1/directory/tags").await.json();
     let list = tags["tags"].as_array().expect("tags");
     assert!(
-        list.contains(&serde_json::json!({"tag": "chess", "count": 1})),
+        list.contains(&serde_json::json!({"tag": "chess", "count": 3})),
         "{tags}"
     );
     assert!(
-        list.contains(&serde_json::json!({"tag": "go", "count": 1})),
+        list.contains(&serde_json::json!({"tag": "go", "count": 4})),
         "{tags}"
     );
 
-    // Every tag removed: the identity is listed under none, and an empty tag leaves the counts.
+    // Every tag removed: the identity is listed under none, and the counts follow.
     edit(&server, "chg-ann", Some(&[]), None);
-    assert!(ids(&get(&server, "/v1/directory/tags/go").await).is_empty());
+    assert_eq!(
+        ids(&get(&server, "/v1/directory/tags/go").await),
+        vec!["chg-eve", "chg-fay", "chg-gus"]
+    );
+    assert!(ids(&get(&server, "/v1/directory/tags/lang:en").await).is_empty());
     let tags = get(&server, "/v1/directory/tags").await.json();
+    let list = tags["tags"].as_array().expect("tags");
     assert!(
-        !tags["tags"]
-            .as_array()
-            .expect("tags")
-            .iter()
-            .any(|t| t["tag"] == "go" || t["tag"] == "lang:en"),
+        list.contains(&serde_json::json!({"tag": "go", "count": 3})),
         "{tags}"
     );
+    assert!(!list.iter().any(|t| t["tag"] == "lang:en"), "{tags}");
 }
 
 /// R-2: a search lists the active identities with a pseudonym word starting with each word

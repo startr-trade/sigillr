@@ -258,7 +258,7 @@ async fn acknowledgement_op_records_notice_version() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn existing_identity_acknowledges_v2_once() {
-    assert!(CURRENT.version >= 2, "a version after 1 is current");
+    const { assert!(CURRENT.version >= 2, "a version after 1 is current") };
     let server = TestServer::start().await;
     let (s2, s3, s4) = (
         server.client(Some("s2")),

@@ -1,5 +1,6 @@
 {
   "fingerprint": "gpg:0123456789abcdef0123456789abcdef01234567",
+  "forge_attestation": false,
   "key_type": "openpgp",
   "algorithm": "ed25519",
   "usage": "signing",

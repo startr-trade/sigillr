@@ -801,7 +801,7 @@ async fn delete_user_leaves_nothing() {
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn every_private_table_has_a_purger() {
     let db = TestDb::new();
-    let _s = store(&db).await;
+    let s = store(&db).await;
     let conn = raw(&db).await;
     let names = |sql: &'static str| {
         let conn = &conn;
@@ -855,6 +855,7 @@ async fn every_private_table_has_a_purger() {
     let mut unclassified = Vec::new();
     for t in &tables {
         let purged = with_user.contains(t)
+            || PURGED_BY_OTHER_KEY.iter().any(|(o, _)| o == t)
             || edges
                 .iter()
                 .any(|(child, parent)| child == t && with_user.contains(parent));
@@ -874,7 +875,34 @@ async fn every_private_table_has_a_purger() {
     for t in listed.keys() {
         assert!(tables.contains(*t), "{t} is listed but is not a table");
     }
+    // A table keyed by another column is purged by delete_user under that column.
+    for (t, column) in PURGED_BY_OTHER_KEY {
+        assert!(tables.contains(*t), "{t} is not a table");
+        let who = user_id(1);
+        conn.execute(
+            "INSERT INTO domain_proofs (org, domain, token, state, created_at) \
+             VALUES ($1, 'example.org', 'token', 'pending', now())",
+            &[&who.as_str()],
+        )
+        .await
+        .expect("a domain proof row");
+        s.delete_user(&who).await.expect("delete_user");
+        let left: i64 = conn
+            .query_one(
+                format!("SELECT count(*) FROM \"{t}\" WHERE \"{column}\" = $1").as_str(),
+                &[&who.as_str()],
+            )
+            .await
+            .expect("count")
+            .get(0);
+        assert_eq!(left, 0, "{t}: delete_user leaves the row keyed by {column}");
+    }
 }
+
+/// Tables that hold a person's rows under another column than `user_id`, which
+/// [`sigillr_private::PrivateStore::delete_user`] deletes by name: an organisation's domain proof
+/// (FTR-030), keyed by `org`.
+const PURGED_BY_OTHER_KEY: &[(&str, &str)] = &[("domain_proofs", "org")];
 
 /// `purge` deletes grants ended longer ago than the retention, and nothing else.
 #[tokio::test]

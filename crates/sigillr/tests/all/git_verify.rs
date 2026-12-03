@@ -834,10 +834,25 @@ fn allowed_signers_from_mirror_offline() {
     assert_eq!(mi_files.1, on_files.1, "revocation file");
     assert_eq!(mi_json["source"], "mirror");
     assert!(mi_json["mirror"].is_object(), "{mi_json}");
+    // `checked_at` is the answering server's wall clock (the mirror's clock above only judges
+    // staleness), so the mirror's answer may come a second or more after the online one.
+    let rfc = |v: &serde_json::Value| {
+        time::OffsetDateTime::parse(
+            v["checked_at"].as_str().expect("checked_at"),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .expect("rfc3339")
+    };
+    let late = rfc(&mi_json) - rfc(&on_json);
+    assert!(
+        late >= time::Duration::ZERO && late < time::Duration::minutes(5),
+        "the mirror answered {late} after the online service"
+    );
     let strip = |mut v: serde_json::Value| {
         let o = v.as_object_mut().unwrap();
         o.remove("source");
         o.remove("mirror");
+        o.remove("checked_at");
         v
     };
     assert_eq!(strip(mi_json), strip(on_json));
@@ -916,10 +931,9 @@ fn remove_from(
 
 /// Runs openssl with `args` in `dir`; `false` when it is missing or fails.
 fn openssl(dir: &Path, args: &[&str]) -> bool {
-    std::process::Command::new("openssl")
-        .current_dir(dir)
-        .args(args)
-        .output()
+    let mut c = std::process::Command::new("openssl");
+    c.current_dir(dir).args(args);
+    sigillr_testkit::tool::run_tool(&mut c, sigillr_testkit::tool::TOOL_TIMEOUT)
         .is_ok_and(|o| o.status.success())
 }
 

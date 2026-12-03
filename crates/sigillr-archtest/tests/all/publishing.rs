@@ -149,6 +149,12 @@ mod archtest {
             "crates/sigillr-account/src/disable.rs",
             Some("plan_complete_revokes_every_key_in_one_change"),
         ),
+        // a domain proof's renewal or lapse by the service (FTR-030): re-publishes the domain the
+        // organisation already published through the gate, or removes it; adds no entered value
+        (
+            "crates/sigillr-account/src/domain_proof.rs",
+            Some("service_commit"),
+        ),
         // park and unpark: move an identity's published directory; unpark checks the notice itself
         ("crates/sigillr-account/src/park.rs", Some("park_one")),
         ("crates/sigillr-account/src/park.rs", Some("unpark")),

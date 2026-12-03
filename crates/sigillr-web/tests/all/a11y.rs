@@ -665,10 +665,12 @@ fn motion_respects_reduced_motion() {
     assert!(!moves("motion-safe:transition-colors"));
 }
 
-/// The stylesheet stays small, and was regenerated after the theme changed (`make css`).
+/// The stylesheet stays small, and was regenerated after the theme changed (`make css`). The
+/// budget is 26 KiB since the public directory's map and tag cloud (FTR-035) added their fill and
+/// size classes (25,775 bytes); it was 24 KiB before.
 #[test]
 fn app_css_stays_small() {
-    assert!(APP_CSS.len() <= 24 * 1024, "{} bytes", APP_CSS.len());
+    assert!(APP_CSS.len() <= 26 * 1024, "{} bytes", APP_CSS.len());
     assert!(APP_CSS.contains("[data-theme=dark]"), "run `make css`");
     assert!(APP_CSS.contains("prefers-reduced-motion"), "run `make css`");
     assert!(APP_CSS.contains(":focus-visible"), "run `make css`");

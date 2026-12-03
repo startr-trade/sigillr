@@ -1,5 +1,6 @@
 {
   "fingerprint": "sha256:abababababababababababababababababababababababababababababababab",
+  "forge_attestation": false,
   "key_type": "x509",
   "usage": "login",
   "status": "active",

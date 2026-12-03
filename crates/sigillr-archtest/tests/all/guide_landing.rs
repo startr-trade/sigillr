@@ -676,12 +676,12 @@ fn adjacent_pictures(page: &str, text: &str) -> Vec<String> {
     let mut last: Option<usize> = None;
     let mut words = 0usize;
     let mut picture = |n: usize, last: &mut Option<usize>, words: &mut usize| {
-        if let Some(prev) = *last {
-            if *words < 12 {
-                out.push(format!(
-                    "{page}:{n}: picture follows the one at line {prev} with {words} words and no heading between"
-                ));
-            }
+        if let Some(prev) = *last
+            && *words < 12
+        {
+            out.push(format!(
+                "{page}:{n}: picture follows the one at line {prev} with {words} words and no heading between"
+            ));
         }
         *last = Some(n);
         *words = 0;
@@ -716,7 +716,7 @@ fn adjacent_pictures(page: &str, text: &str) -> Vec<String> {
             continue;
         }
         if caption {
-            caption = t.contains("</figcaption") == false;
+            caption = !t.contains("</figcaption");
             continue;
         }
         if t.starts_with("<figcaption") {

@@ -58,24 +58,6 @@ fn is_spans_path(path: &str) -> bool {
     matches!(parts.as_slice(), [org, "members", user, "spans"] if !org.is_empty() && !user.is_empty())
 }
 
-#[cfg(test)]
-mod spans_route_tests {
-    use super::*;
-
-    #[test]
-    fn mirror_serves_membership_spans() {
-        assert!(served(&Method::GET, "/v1/orgs/acme/members/bob/spans"));
-        assert!(served(
-            &Method::POST,
-            "/sigillr.lookup.v1.Lookup/MembershipSpans"
-        ));
-        assert!(!served(&Method::GET, "/v1/orgs/acme/members"));
-        assert!(!served(&Method::GET, "/v1/orgs/acme/members/bob"));
-        assert!(!served(&Method::GET, "/v1/orgs//members/bob/spans"));
-        assert!(!served(&Method::POST, "/v1/orgs/acme/members/bob/spans"));
-    }
-}
-
 /// The guard around [`sigillr_api::router`] over `state` (a mirror's: a snapshot source and no
 /// CA status): what [`served`] allows reaches the lookup API, everything else (the site, the
 /// account routes, OAuth and OIDC, the instance document, the interoperability routes) answers
@@ -155,5 +137,23 @@ impl ReadinessSource for MirrorReadiness {
             vec!["registry: the copy is not verified; restart the mirror".to_owned()]
         };
         Readiness::new(registry, true, true, problems)
+    }
+}
+
+#[cfg(test)]
+mod spans_route_tests {
+    use super::*;
+
+    #[test]
+    fn mirror_serves_membership_spans() {
+        assert!(served(&Method::GET, "/v1/orgs/acme/members/bob/spans"));
+        assert!(served(
+            &Method::POST,
+            "/sigillr.lookup.v1.Lookup/MembershipSpans"
+        ));
+        assert!(!served(&Method::GET, "/v1/orgs/acme/members"));
+        assert!(!served(&Method::GET, "/v1/orgs/acme/members/bob"));
+        assert!(!served(&Method::GET, "/v1/orgs//members/bob/spans"));
+        assert!(!served(&Method::POST, "/v1/orgs/acme/members/bob/spans"));
     }
 }
