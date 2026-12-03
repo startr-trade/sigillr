@@ -331,16 +331,7 @@ fn screen_text_refuses_contact_details() {
 
 #[test]
 fn allowing_skips_only_the_named_rule() {
-    let any_domain = Reason::MailDomain {
-        domain: String::new(),
-    };
-    // The allowed rule is skipped, whatever its payload.
-    assert_eq!(
-        check_user_id_allowing("gmail-com", &any_domain)
-            .unwrap()
-            .as_str(),
-        "gmail-com"
-    );
+    // The allowed rule is skipped.
     assert_eq!(
         check_user_id_allowing("555-123-4567", &Reason::PhoneNumber)
             .unwrap()
@@ -362,12 +353,10 @@ fn allowing_skips_only_the_named_rule() {
         "mail_domain"
     );
     assert_eq!(
-        check_pseudonym_allowing("alice@example.com", &Reason::PlainEmail)
+        check_pseudonym_allowing("alice@example.com", &Reason::PhoneNumber)
             .unwrap_err()
             .reason,
-        Reason::MailDomain {
-            domain: "com".to_owned()
-        }
+        Reason::PlainEmail
     );
     assert_eq!(
         check_user_id_allowing("sigillr", &Reason::PhoneNumber)
@@ -390,4 +379,62 @@ fn allowing_skips_only_the_named_rule() {
     );
     // An ordinary name passes whatever is allowed.
     assert!(check_pseudonym_allowing("Alice Smith", &Reason::PlainEmail).is_ok());
+}
+
+fn email_like_reasons() -> Vec<Reason> {
+    vec![
+        Reason::PlainEmail,
+        Reason::LookalikeAt,
+        Reason::SpelledOutEmail,
+        Reason::MixedScriptEmail,
+        Reason::MailDomain {
+            domain: "gmail.com".to_owned(),
+        },
+    ]
+}
+
+#[test]
+fn email_like_reasons_are_never_allowable() {
+    // DEF-038 R-1.
+    for r in email_like_reasons() {
+        assert!(r.is_email_like(), "{}", r.code());
+        assert!(!r.is_allowable(), "{}", r.code());
+    }
+    for r in [Reason::PhoneNumber, Reason::Reserved] {
+        assert!(!r.is_email_like(), "{}", r.code());
+        assert!(r.is_allowable(), "{}", r.code());
+    }
+    for r in [Reason::Syntax, Reason::HiddenCharacters] {
+        assert!(!r.is_allowable(), "{}", r.code());
+    }
+}
+
+#[test]
+fn allowance_never_skips_email_like_rule() {
+    // DEF-038 R-1: naming the email-like rule an allowance would skip changes nothing.
+    for r in email_like_reasons() {
+        assert!(
+            check_user_id_allowing("johnatgmail", &r).is_err(),
+            "{}",
+            r.code()
+        );
+        assert!(
+            check_pseudonym_allowing("alice@example.com", &r).is_err(),
+            "{}",
+            r.code()
+        );
+    }
+    // The refusal is the very rule an appeal would have named.
+    assert_eq!(
+        check_user_id_allowing(
+            "johnatgmail",
+            &Reason::MailDomain {
+                domain: String::new()
+            }
+        )
+        .unwrap_err()
+        .reason
+        .code(),
+        "mail_domain"
+    );
 }

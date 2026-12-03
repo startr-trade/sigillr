@@ -57,7 +57,7 @@ async fn moderation_cli_resolves_appeal_and_report() {
     let res = anonymous
         .post_json(
             "/v1/appeals",
-            json!({ "kind": "user_id", "value": "johnatgmail" }),
+            json!({ "kind": "user_id", "value": "555-123-4567" }),
         )
         .await;
     assert_eq!(res.status, 201, "{}", res.body);
@@ -76,12 +76,12 @@ async fn moderation_cli_resolves_appeal_and_report() {
     let (rc, out, _) = moderation(&server, &["appeals", "list"]);
     assert_eq!(rc, Some(0));
     assert!(
-        out.contains(&appeal) && out.contains("mail_domain"),
+        out.contains(&appeal) && out.contains("phone_number"),
         "{out}"
     );
     let (rc, out, _) = moderation(&server, &["appeals", "show", &appeal]);
     assert_eq!(rc, Some(0));
-    assert!(out.contains("value: johnatgmail"), "{out}");
+    assert!(out.contains("value: 555-123-4567"), "{out}");
 
     // Deciding.
     let (rc, out, err) = moderation(
