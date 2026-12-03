@@ -12,7 +12,6 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use futures::StreamExt;
 use sigillr_model::{
     Actor, AuditEvent, By, CommitId, IdentityRecord, IdentityStatus, Kind, Mapping, OpKind, Proof,
