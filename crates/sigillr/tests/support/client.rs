@@ -230,6 +230,18 @@ impl CertClient {
         &self.base
     }
 
+    /// `POST path` with a raw body of `content_type` (a multipart upload, FTR-034).
+    pub async fn post_body(&self, path: &str, content_type: &str, body: Vec<u8>) -> Answer {
+        self.send(
+            self.http
+                .post(self.url(path))
+                .header(CONTENT_TYPE, content_type)
+                .header("sec-fetch-site", "same-origin")
+                .body(body),
+        )
+        .await
+    }
+
     /// `POST path` with an urlencoded form body (already encoded) and the headers a browser
     /// sends with a same-origin form post: `Sec-Fetch-Site: same-origin` and `Origin: origin`.
     pub async fn post_form_from(&self, path: &str, form: &str, origin: &str) -> Answer {
