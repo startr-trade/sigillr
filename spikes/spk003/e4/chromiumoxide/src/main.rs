@@ -11,7 +11,7 @@
 use std::time::Instant;
 
 use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
-use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use chromiumoxide::cdp::browser_protocol::page::{CaptureScreenshotFormat, Viewport};
 use chromiumoxide::cdp::browser_protocol::target::{
     CreateBrowserContextParams, CreateTargetParams,
 };
@@ -75,24 +75,33 @@ async fn main() -> R<()> {
                 )
                 .await?;
             std::fs::write(out.join("sign-up-1280.png"), png)?;
-            // The notice band: as the current tool's band_shot, 16 px above and below the block.
-            page.evaluate(
-                r#"(() => { const r = document.querySelector("form[data-publishes] [data-notice]").getBoundingClientRect();
+            // The notice band: as the current tool's band_shot, 16 px above and below the block,
+            // the viewport's full width. chromiumoxide 0.9.1's Element::screenshot adds the scroll
+            // offset twice (element.rs, screenshot), so the clip is given in page coordinates here.
+            let band: Vec<f64> = page
+                .evaluate(
+                    r#"(() => { const r = document.querySelector("form[data-publishes] [data-notice]").getBoundingClientRect();
 const top = Math.max(0, Math.floor(r.top + window.scrollY) - 16);
-const height = Math.ceil(r.bottom + window.scrollY) + 16 - top;
-const b = document.createElement("div"); b.id = "spk-band";
-b.style.cssText = "position:absolute;left:0;top:" + top + "px;width:" + document.documentElement.clientWidth + "px;height:" + height + "px;background:transparent;pointer-events:none;z-index:2147483647";
-document.documentElement.appendChild(b); return true; })()"#,
-            )
-            .await?;
-            let band = page
-                .find_element("#spk-band")
+return [top, Math.ceil(r.bottom + window.scrollY) + 16 - top, document.documentElement.clientWidth]; })()"#,
+                )
                 .await?
-                .screenshot(CaptureScreenshotFormat::Png)
+                .into_value()?;
+            let png = page
+                .screenshot(
+                    ScreenshotParams::builder()
+                        .format(CaptureScreenshotFormat::Png)
+                        .capture_beyond_viewport(true)
+                        .clip(Viewport {
+                            x: 0.0,
+                            y: band[0],
+                            width: band[2],
+                            height: band[1],
+                            scale: 1.0,
+                        })
+                        .build(),
+                )
                 .await?;
-            std::fs::write(out.join("permanence-notice-1280.png"), band)?;
-            page.evaluate("document.getElementById('spk-band').remove()")
-                .await?;
+            std::fs::write(out.join("permanence-notice-1280.png"), png)?;
             println!("two captures {:.2}s", t.elapsed().as_secs_f64());
 
             // The form flow through the browser's own TLS: CSRF token, Origin/Sec-Fetch-Site.
