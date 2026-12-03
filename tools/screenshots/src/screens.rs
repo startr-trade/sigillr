@@ -200,6 +200,8 @@ pub const RELEASE_SCREENS: &[&str] = &[
     "organisation-admin-1280.png",
     "invitations-1280.png",
     "directory-1280.png",
+    "directory-combined-1280.png",
+    "directory-map-1280.png",
     "profile-1280.png",
     "profile-retire-1280.png",
     "disable-1280.png",
@@ -456,6 +458,28 @@ pub fn screens(forms: bool) -> Vec<Screen> {
                 "Directory",
             )
         },
+        Screen {
+            host: Host::Public,
+            ..load(
+                "directory-combined-1280.png",
+                "a tag page with two tags selected, the chips and the narrowing tags with counts",
+                "/tags/rust?also=geo%3Ade",
+                None,
+                1280,
+                "Tag rust",
+            )
+        },
+        Screen {
+            host: Host::Public,
+            ..load(
+                "directory-map-1280.png",
+                "the country map shaded in five steps, with its legend and table",
+                "/directory/map",
+                None,
+                1280,
+                "Country map",
+            )
+        },
         load(
             "profile-1280.png",
             "the profile page with a pseudonym and tags",
@@ -640,13 +664,13 @@ mod tests {
 
     #[test]
     fn screens_table_lists_every_screen_once() {
-        assert_eq!(screens(false).len(), 31);
-        assert_eq!(screens(true).len(), 33);
+        assert_eq!(screens(false).len(), 33);
+        assert_eq!(screens(true).len(), 35);
         let all = screens(true);
         let mut files: Vec<_> = all.iter().map(|s| s.file).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files.len(), 33, "file names are unique");
+        assert_eq!(files.len(), 35, "file names are unique");
         for s in &all {
             assert!(s.file.ends_with(&format!("-{}.png", s.width)), "{}", s.file);
             assert!(s.route.starts_with('/'), "{}", s.file);
@@ -768,6 +792,8 @@ mod tests {
             public,
             [
                 "directory-1280.png",
+                "directory-combined-1280.png",
+                "directory-map-1280.png",
                 "home-1280.png",
                 "home-390.png",
                 "organisation-1280.png"
@@ -796,7 +822,7 @@ mod tests {
         files.sort();
         files.dedup();
         assert_eq!(files.len(), n, "every file name once");
-        assert_eq!(n, 66);
+        assert_eq!(n, 70);
         assert_eq!(THEME_KEY, "sigillr-theme");
     }
 

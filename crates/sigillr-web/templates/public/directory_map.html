@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block title %}Country map{% endblock %}
+{% block nav %}{% let current = "directory" %}{% include "partials/public_nav.html" %}{% endblock %}
+{% block content %}
+<p class="ui-eyebrow"><a class="ui-link" href="/directory">Directory</a></p>
+<h1 class="ui-h1">Where listed identities are</h1>
+<p class="ui-lede">Countries that identities declare, shaded by how many. Only countries with at least 10 listed identities are shown, so no one stands out.</p>
+{% include "partials/jump_box.html" %}
+<div class="mt-6">{{ svg|safe }}</div>
+{% if legend.is_empty() %}
+<p class="ui-empty mt-4">No country has 10 listed identities yet.</p>
+{% else %}
+<ul class="mt-4 flex flex-wrap gap-x-6 gap-y-2" aria-label="Legend">
+{% for l in legend %}<li class="flex items-center gap-2"><span class="inline-block h-4 w-6 border border-line {{ l.swatch }}" aria-hidden="true"></span><span>Shade {{ l.step }}: {{ l.range }} identities</span></li>
+{% endfor %}
+</ul>
+<div class="ui-table-wrap mt-6" tabindex="0" role="region" aria-label="Countries">
+<table class="ui-table">
+<thead><tr><th scope="col">Country</th><th scope="col">Identities</th></tr></thead>
+<tbody>
+{% for r in rows %}<tr data-country><td><a class="ui-link" href="{{ r.href }}">{{ r.name }}</a></td><td>{{ r.count }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+<p class="ui-hint mt-4">Countries with fewer than 10 listed identities are not shown. Read from the registry at commit <code class="font-mono">{{ commit }}</code>.</p>
+<p class="mt-2"><a class="ui-link" href="/v1/directory/countries">The same answer as JSON</a></p>
+{% endblock %}

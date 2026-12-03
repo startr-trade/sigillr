@@ -8,6 +8,7 @@
 //! the route template only.
 
 pub(crate) mod directory;
+pub(crate) mod map;
 pub(crate) mod orgs;
 pub(crate) mod view;
 
@@ -50,6 +51,8 @@ pub fn public_page_routes(state: PublicState) -> Router {
     // FEAT-047: the directory's pages, behind the directory's rate limit (the icons are not).
     let directory_pages = Router::new()
         .route("/directory", get(directory::directory))
+        .route("/directory/map", get(directory::map))
+        .route("/go", get(directory::go))
         .route("/tags/{tag}", get(directory::tag))
         .route("/search", get(directory::search_page))
         .layer(sigillr_api::ratelimit::layer(
