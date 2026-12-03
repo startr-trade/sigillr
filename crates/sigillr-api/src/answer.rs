@@ -739,6 +739,17 @@ impl Problem {
         )
     }
 
+    /// 400 `too_many_tags` (FTR-035): a selection of more than three tags (the path tag and two
+    /// `also`).
+    pub fn too_many_tags() -> Problem {
+        Problem::new(
+            400,
+            "Bad Request",
+            "too_many_tags",
+            "A selection holds at most three tags: the tag and two also.",
+        )
+    }
+
     /// 400 `bad_kind` (FEAT-047): a `kind` other than `person` or `organisation`.
     pub fn bad_kind() -> Problem {
         Problem::new(

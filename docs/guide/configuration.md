@@ -162,6 +162,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | directory page length | `SIGILLR_DIRECTORY_PAGE_SIZE` | `50` | read |
 | longest directory page | `SIGILLR_DIRECTORY_MAX_PAGE_SIZE` | `100` | read |
 | directory probation | `SIGILLR_DIRECTORY_PROBATION` | `7d` | read |
+| directory facet scan limit | `SIGILLR_DIRECTORY_FACET_SCAN_MAX` | `50000` | read |
 | key binding life | `SIGILLR_BINDING_LIFE` | `395d` | read |
 | confirmation window before a binding ends | `SIGILLR_BINDING_CONFIRM_WINDOW` | `60d` | read |
 | time with no valid key before parking | `SIGILLR_PARK_AFTER` | `365d` | read |

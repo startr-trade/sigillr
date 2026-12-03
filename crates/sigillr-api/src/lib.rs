@@ -276,6 +276,8 @@ pub fn route_table() -> Vec<(Method, &'static str)> {
         (Method::GET, "/v1/identities/{user_id}/memberships"),
         (Method::GET, "/v1/directory/tags"),
         (Method::GET, "/v1/directory/tags/{tag}"),
+        (Method::GET, "/v1/directory/tags/{tag}/facets"),
+        (Method::GET, "/v1/directory/countries"),
         (Method::GET, "/v1/directory/search"),
     ]
 }
