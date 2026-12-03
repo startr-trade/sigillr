@@ -45,6 +45,7 @@ use time::OffsetDateTime;
 
 pub use directory::{Entry, Page};
 pub use dump::IndexDump;
+pub use memberships::{CurrentSpan, MembershipSpans, SPANS_MAX};
 pub use memberships::{
     DRILLDOWN_PAGE, EndedHow, EndedOrg, Filters, FormerCursor, FormerMember, FormerMembersPage,
     HitState, MEMBER_QUERY_MAX, MEMBER_QUERY_MIN, MemberCursor, MemberHit, MemberQuery, MemberRef,
@@ -829,6 +830,17 @@ impl Index {
         limit: u32,
     ) -> Result<FormerMembersPage, IndexError> {
         memberships::former_members(&self.pool(), org, after, limit).await
+    }
+
+    /// The membership spans of `member` in the organisation `org` (FTR-036): the current
+    /// membership, the ended spans (newest first, at most [`SPANS_MAX`]) and the organisation's
+    /// status; `None` when `org` is not an organisation with a record. One statement.
+    pub async fn membership_spans(
+        &self,
+        org: &UserId,
+        member: &UserId,
+    ) -> Result<Option<MembershipSpans>, IndexError> {
+        memberships::membership_spans(&self.pool(), org, member).await
     }
 
     /// The organisations listing `member` that are disabling, disabled or retired, or were

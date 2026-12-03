@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use sigillr_model::membership::{RemovalReason, removal_of, removal_unreadable, vouched_until};
 use sigillr_model::{
     CommitId, IdentityRecord, IdentityStatus, Kind, OpRecord, OpSeq, ParkedRecord, UserId,
     from_yaml,
@@ -73,6 +74,11 @@ pub struct Span {
     pub how: EndedHow,
     /// Whether the member held the admin role when it ended.
     pub was_admin: bool,
+    /// Why it ended ([`removal_of`] on the end op, FTR-036).
+    pub reason: RemovalReason,
+    /// Until when the organisation vouched for the member ([`vouched_until`]): the for-cause
+    /// effective time, else `to_at`.
+    pub vouched_until: OffsetDateTime,
 }
 
 fn detail_member(o: &OpRecord) -> Option<&str> {
@@ -112,6 +118,7 @@ pub fn history_spans(ops: &[OpRecord]) -> Vec<Span> {
         let (Some((from_op, from_at)), Ok(member)) = (from, UserId::from_registry(m)) else {
             return false;
         };
+        let removal = removal_of(o);
         out.push(Span {
             member,
             from_op,
@@ -120,6 +127,8 @@ pub fn history_spans(ops: &[OpRecord]) -> Vec<Span> {
             to_at: o.at,
             how,
             was_admin,
+            reason: removal.reason,
+            vouched_until: vouched_until(&removal, o.at),
         });
         true
     };
@@ -297,11 +306,21 @@ pub(crate) async fn insert_history(
 ) -> Result<(), IndexError> {
     let (mut org, mut member, mut from_op, mut from_at) = (vec![], vec![], vec![], vec![]);
     let (mut to_op, mut to_at, mut how, mut was_admin) = (vec![], vec![], vec![], vec![]);
+    let (mut reason, mut vouched) = (vec![], vec![]);
     for d in dirs
         .iter()
         .filter(|d| d.identity.kind == Kind::Organisation)
     {
+        for o in d.ops.iter().filter(|o| removal_unreadable(o)) {
+            tracing::warn!(
+                org = %d.identity.user_id,
+                seq = o.seq.get(),
+                "removal_reason_unreadable"
+            );
+        }
         for sp in history_spans(&d.ops) {
+            reason.push(sp.reason.as_str());
+            vouched.push(sp.vouched_until);
             org.push(d.identity.user_id.as_str().to_owned());
             member.push(sp.member.into_string());
             from_op.push(op_to_db(sp.from_op)?);
@@ -320,18 +339,50 @@ pub(crate) async fn insert_history(
     let st = tx
         .prepare_cached(
             "INSERT INTO membership_history (org_user_id, member_user_id, from_op, from_at, \
-             to_op, to_at, how, was_admin) \
+             to_op, to_at, how, was_admin, reason, vouched_until) \
              SELECT * FROM UNNEST($1::text[], $2::text[], $3::int4[], $4::timestamptz[], \
-             $5::int4[], $6::timestamptz[], $7::text[], $8::bool[]) ON CONFLICT DO NOTHING",
+             $5::int4[], $6::timestamptz[], $7::text[], $8::bool[], $9::text[], \
+             $10::timestamptz[]) ON CONFLICT DO NOTHING",
         )
         .await?;
     tx.execute(
         &st,
         &[
-            &org, &member, &from_op, &from_at, &to_op, &to_at, &how, &was_admin,
+            &org, &member, &from_op, &from_at, &to_op, &to_at, &how, &was_admin, &reason, &vouched,
         ],
     )
     .await?;
+    Ok(())
+}
+
+/// Marks the keys each organisation of `dirs` designates for its forge
+/// ([`sigillr_model::membership::forge_keys_of`], FTR-036): `keys.forge_attestation`. The key
+/// rows are already inserted; one statement.
+pub(crate) async fn insert_forge_keys(
+    tx: &impl GenericClient,
+    dirs: &[IdentityDir],
+) -> Result<(), IndexError> {
+    let (mut owner, mut fp) = (vec![], vec![]);
+    for d in dirs
+        .iter()
+        .filter(|d| d.identity.kind == Kind::Organisation)
+    {
+        for f in sigillr_model::membership::forge_keys_of(&d.ops) {
+            owner.push(d.identity.user_id.as_str().to_owned());
+            fp.push(f.to_string());
+        }
+    }
+    if owner.is_empty() {
+        return Ok(());
+    }
+    let st = tx
+        .prepare_cached(
+            "UPDATE keys k SET forge_attestation = true \
+             FROM UNNEST($1::text[], $2::text[]) AS f(user_id, fingerprint) \
+             WHERE k.user_id = f.user_id AND k.fingerprint = f.fingerprint",
+        )
+        .await?;
+    tx.execute(&st, &[&owner, &fp]).await?;
     Ok(())
 }
 
@@ -494,14 +545,16 @@ pub(crate) async fn members_of(
 
 /// The ended spans of the organisation `$1`: its `membership_history` rows, and its members
 /// whose own identity ended (disabled or retired, dated by `ended_at`; parked, dated by
-/// `parked_at`). Columns: `member, from_op, from_at, to_at, how, was_admin`. A fixed fragment,
-/// never built from input text; every former-members view reads it.
+/// `parked_at`). Columns: `member, from_op, from_at, to_at, how, was_admin, reason,
+/// vouched_until` (FTR-036: an ended identity's span reads `ended`, vouched until its end). A
+/// fixed fragment, never built from input text; every former-members view reads it.
 const ENDED_SPANS: &str = "SELECT h.member_user_id AS member, h.from_op, h.from_at, h.to_at, \
-       h.how, h.was_admin \
+       h.how, h.was_admin, h.reason, coalesce(h.vouched_until, h.to_at) AS vouched_until \
      FROM membership_history h WHERE h.org_user_id = $1 \
      UNION ALL \
      SELECT m.member_user_id, m.since_op, m.since, coalesce(i.ended_at, p.parked_at, i.created), \
-       'ended', m.member_user_id = ANY(o.admins) \
+       'ended', m.member_user_id = ANY(o.admins), 'ended', \
+       coalesce(i.ended_at, p.parked_at, i.created) \
      FROM memberships m JOIN identities o ON o.user_id = m.org_user_id \
      LEFT JOIN identities i ON i.user_id = m.member_user_id \
      LEFT JOIN parked p ON p.user_id = m.member_user_id \
@@ -528,6 +581,10 @@ pub struct FormerMember {
     pub was_admin: bool,
     /// The op that began it (the cursor's third part).
     pub from_op: OpSeq,
+    /// Why it ended (FTR-036).
+    pub reason: RemovalReason,
+    /// Until when the organisation vouched for the member (FTR-036).
+    pub vouched_until: OffsetDateTime,
 }
 
 /// One page of an organisation's former members.
@@ -634,7 +691,8 @@ async fn spans_page(
     limit: i64,
 ) -> Result<FormerMembersPage, IndexError> {
     let sql = format!(
-        "SELECT mt.commit AS commit, x.member, x.from_op, x.from_at, x.to_at, x.how, x.was_admin \
+        "SELECT mt.commit AS commit, x.member, x.from_op, x.from_at, x.to_at, x.how, x.was_admin, \
+           x.reason, x.vouched_until \
          FROM index_meta mt LEFT JOIN ( \
            SELECT s.* FROM ({ENDED_SPANS}) s \
            WHERE {ACTIVE_ORG} \
@@ -674,16 +732,7 @@ async fn spans_page(
         let Some(m) = row.try_get::<_, Option<String>>("member")? else {
             continue;
         };
-        let how: String = row.try_get("how")?;
-        former.push(FormerMember {
-            user_id: user_id(m)?,
-            from: row.try_get("from_at")?,
-            to: row.try_get("to_at")?,
-            how: EndedHow::parse(&how)
-                .ok_or_else(|| IndexError::Corrupt(format!("how `{how}`")))?,
-            was_admin: row.try_get("was_admin")?,
-            from_op: op_from_db(row.try_get("from_op")?)?,
-        });
+        former.push(former_of_row(row, m)?);
     }
     let full = i64::try_from(former.len()).ok() == Some(limit);
     let next = if full {
@@ -696,6 +745,141 @@ async fn spans_page(
         next,
         commit,
     })
+}
+
+/// A [`FormerMember`] from a row of [`ENDED_SPANS`] columns, `m` its member.
+fn former_of_row(row: &sigillr_pg::Row, m: String) -> Result<FormerMember, IndexError> {
+    let how: String = row.try_get("how")?;
+    let reason: String = row.try_get("reason")?;
+    Ok(FormerMember {
+        user_id: user_id(m)?,
+        from: row.try_get("from_at")?,
+        to: row.try_get("to_at")?,
+        how: EndedHow::parse(&how).ok_or_else(|| IndexError::Corrupt(format!("how `{how}`")))?,
+        was_admin: row.try_get("was_admin")?,
+        from_op: op_from_db(row.try_get("from_op")?)?,
+        reason: RemovalReason::parse(&reason)
+            .ok_or_else(|| IndexError::Corrupt(format!("reason `{reason}`")))?,
+        vouched_until: row.try_get("vouched_until")?,
+    })
+}
+
+/// The current membership of a member in an organisation (FTR-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentSpan {
+    /// When it began.
+    pub since: OffsetDateTime,
+    /// Whether the member holds the admin role.
+    pub admin: bool,
+}
+
+/// One identity's membership spans in one organisation (FTR-036).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MembershipSpans {
+    /// The organisation.
+    pub org: UserId,
+    /// Its status now.
+    pub org_status: IdentityStatus,
+    /// The member asked about.
+    pub member: UserId,
+    /// The current membership, if the member is listed now.
+    pub current: Option<CurrentSpan>,
+    /// The ended spans, newest `to` first, at most [`SPANS_MAX`].
+    pub ended: Vec<FormerMember>,
+    /// Whether more ended spans exist than were returned.
+    pub truncated: bool,
+    /// The commit read at.
+    pub commit: CommitId,
+}
+
+/// The most ended spans [`membership_spans`] returns.
+pub const SPANS_MAX: usize = 1000;
+
+/// The spans of `member` in the organisation `org` (any status but parked): its current
+/// membership when its `memberships` row exists and the member is listed, an `ended` span when
+/// the row exists and the member's identity ended (as [`ENDED_SPANS`] reads it), and its
+/// `membership_history` rows, newest `to` first, at most [`SPANS_MAX`] (`truncated` when there
+/// are more). `None` when `org` has no row or is not an organisation. One statement.
+pub(crate) async fn membership_spans(
+    pool: &Pool,
+    org: &UserId,
+    member: &UserId,
+) -> Result<Option<MembershipSpans>, IndexError> {
+    let limit = i64::try_from(SPANS_MAX + 1).unwrap_or(i64::MAX);
+    let c = pool.get().await?;
+    let rows = c
+        .query(
+            "SELECT mt.commit AS commit, o.status AS org_status, x.kind, x.member, x.from_op, \
+               x.from_at, x.to_at, x.how, x.was_admin, x.reason, x.vouched_until \
+             FROM index_meta mt \
+             LEFT JOIN identities o ON o.user_id = $1 AND o.kind = 'organisation' \
+             LEFT JOIN LATERAL ( \
+               SELECT 'current' AS kind, m.member_user_id AS member, m.since_op AS from_op, \
+                 m.since AS from_at, NULL::timestamptz AS to_at, NULL::text AS how, \
+                 m.member_user_id = ANY(o.admins) AS was_admin, NULL::text AS reason, \
+                 NULL::timestamptz AS vouched_until \
+               FROM memberships m LEFT JOIN identities i ON i.user_id = m.member_user_id \
+               WHERE m.org_user_id = $1 AND m.member_user_id = $2 \
+                 AND i.status IN ('active', 'disabling') \
+               UNION ALL \
+               SELECT 'ended', m.member_user_id, m.since_op, m.since, \
+                 coalesce(i.ended_at, p.parked_at, i.created), 'ended', \
+                 m.member_user_id = ANY(o.admins), 'ended', \
+                 coalesce(i.ended_at, p.parked_at, i.created) \
+               FROM memberships m LEFT JOIN identities i ON i.user_id = m.member_user_id \
+               LEFT JOIN parked p ON p.user_id = m.member_user_id \
+               WHERE m.org_user_id = $1 AND m.member_user_id = $2 \
+                 AND (i.status IN ('disabled', 'retired') \
+                   OR (i.user_id IS NULL AND p.user_id IS NOT NULL)) \
+               UNION ALL \
+               SELECT * FROM ( \
+                 SELECT 'ended', h.member_user_id, h.from_op, h.from_at, h.to_at, h.how, \
+                   h.was_admin, h.reason, coalesce(h.vouched_until, h.to_at) \
+                 FROM membership_history h \
+                 WHERE h.org_user_id = $1 AND h.member_user_id = $2 \
+                 ORDER BY h.to_at DESC LIMIT $3 \
+               ) hist \
+             ) x ON o.user_id IS NOT NULL \
+             ORDER BY x.kind DESC, x.to_at DESC NULLS FIRST, x.from_op",
+            &[&org.as_str(), &member.as_str(), &limit],
+        )
+        .await?;
+    let commit = commit_of(&rows)?;
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    let Some(status) = first.try_get::<_, Option<String>>("org_status")? else {
+        return Ok(None);
+    };
+    let org_status: IdentityStatus = crate::core::word(status)?;
+    let mut current = None;
+    let mut ended = Vec::new();
+    for row in &rows {
+        let Some(kind) = row.try_get::<_, Option<String>>("kind")? else {
+            continue;
+        };
+        let m: String = row.try_get("member")?;
+        if kind == "current" {
+            current = Some(CurrentSpan {
+                since: row.try_get("from_at")?,
+                admin: row.try_get("was_admin")?,
+            });
+        } else {
+            ended.push(former_of_row(row, m)?);
+        }
+    }
+    ended.sort_by(|a, b| b.to.cmp(&a.to).then(a.from_op.cmp(&b.from_op)));
+    let truncated = ended.len() > SPANS_MAX;
+    ended.truncate(SPANS_MAX);
+    Ok(Some(MembershipSpans {
+        org: org.clone(),
+        org_status,
+        member: member.clone(),
+        current,
+        ended,
+        truncated,
+        commit,
+    }))
 }
 
 /// One page of the active organisation `org`'s former members, newest `to` first, then
@@ -743,6 +927,10 @@ pub struct EndedOrg {
     pub state: OrgEnd,
     /// When.
     pub ended_at: OffsetDateTime,
+    /// For a removal: why (FTR-036); `None` for an organisation that ended.
+    pub reason: Option<RemovalReason>,
+    /// For a removal: until when the organisation vouched for the member (FTR-036).
+    pub vouched_until: Option<OffsetDateTime>,
 }
 
 fn org_end(s: &str) -> Result<OrgEnd, IndexError> {
@@ -764,11 +952,20 @@ fn ended_orgs(rows: &[sigillr_pg::Row]) -> Result<(Vec<EndedOrg>, CommitId), Ind
             continue;
         };
         let state: String = row.try_get("state")?;
+        let reason = match row.try_get::<_, Option<String>>("reason")? {
+            Some(r) => Some(
+                RemovalReason::parse(&r)
+                    .ok_or_else(|| IndexError::Corrupt(format!("reason `{r}`")))?,
+            ),
+            None => None,
+        };
         out.push(EndedOrg {
             org_user_id: user_id(org)?,
             org_name: row.try_get("org_name")?,
             state: org_end(&state)?,
             ended_at: row.try_get("ended_at")?,
+            reason,
+            vouched_until: row.try_get("vouched_until")?,
         });
     }
     Ok((out, commit))
@@ -783,7 +980,8 @@ pub(crate) async fn ended_memberships_of(
     let c = pool.get().await?;
     let rows = c
         .query(
-            "SELECT mt.commit AS commit, x.org_user_id, x.org_name, x.state, x.ended_at \
+            "SELECT mt.commit AS commit, x.org_user_id, x.org_name, x.state, x.ended_at, \
+               NULL::text AS reason, NULL::timestamptz AS vouched_until \
              FROM index_meta mt LEFT JOIN ( \
                SELECT o.user_id AS org_user_id, coalesce(o.pseudonym, o.user_id) AS org_name, \
                  o.status AS state, \
@@ -814,10 +1012,12 @@ pub(crate) async fn removed_memberships_of(
     let c = pool.get().await?;
     let rows = c
         .query(
-            "SELECT mt.commit AS commit, x.org_user_id, x.org_name, x.state, x.ended_at \
+            "SELECT mt.commit AS commit, x.org_user_id, x.org_name, x.state, x.ended_at, \
+               x.reason, x.vouched_until \
              FROM index_meta mt LEFT JOIN ( \
                SELECT h.org_user_id, coalesce(o.pseudonym, o.user_id) AS org_name, \
-                 'removed' AS state, h.to_at AS ended_at \
+                 'removed' AS state, h.to_at AS ended_at, h.reason, \
+                 coalesce(h.vouched_until, h.to_at) AS vouched_until \
                FROM membership_history h JOIN identities o ON o.user_id = h.org_user_id \
                WHERE h.member_user_id = $1 AND h.how = 'removed' AND h.to_at >= $2 \
                  AND o.status = 'active' AND o.kind = 'organisation' \
@@ -1475,6 +1675,69 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// FTR-036 R-3: a span ended for cause is vouched for until the effective time, in a single
+    /// and in a batch removal alike.
+    #[test]
+    fn span_vouched_until_is_effective_time_for_cause() {
+        let mut o = ops(&[
+            ("register", "x"),
+            ("member-add", "alice"),
+            ("member-add", "bob"),
+            ("member-add", "carol"),
+            ("member-remove", "alice"),
+            ("member-remove-batch", "bob,carol"),
+        ]);
+        let t = t0() + Duration::hours(36);
+        let stamp = sigillr_model::format::rfc3339(t).expect("rfc3339");
+        o[4].detail.insert("reason", "for_cause");
+        o[4].detail.insert("effective_from", stamp.as_str());
+        o[5].detail.insert("reason", "for_cause");
+        o[5].detail.insert("effective_from", stamp.as_str());
+        let spans = history_spans(&o);
+        assert_eq!(spans.len(), 3);
+        for sp in &spans {
+            assert_eq!(sp.reason, RemovalReason::ForCause, "{sp:?}");
+            assert_eq!(sp.vouched_until, t, "{sp:?}");
+            assert!(sp.vouched_until < sp.to_at);
+            assert_eq!(sp.how, EndedHow::Removed);
+        }
+    }
+
+    /// FTR-036 R-3: any other end is vouched for until the span's end, with its reason.
+    #[test]
+    fn span_vouched_until_is_end_otherwise() {
+        let mut o = ops(&[
+            ("register", "x"),
+            ("member-add", "alice"),
+            ("member-add", "bob"),
+            ("member-add", "carol"),
+            ("member-add", "dave"),
+            ("member-leave", "alice"),
+            ("member-remove", "bob"),
+            ("member-remove", "carol"),
+            ("member-remove", "dave"),
+        ]);
+        o[7].detail.insert("reason", "ended");
+        // A time on a reason other than for cause is not read.
+        o[8].detail.insert("reason", "left");
+        o[8].detail.insert("effective_from", "2026-01-02T00:00:00Z");
+        let spans = history_spans(&o);
+        let got: Vec<(&str, RemovalReason, bool)> = spans
+            .iter()
+            .map(|s| (s.member.as_str(), s.reason, s.vouched_until == s.to_at))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("alice", RemovalReason::Left, true),
+                ("bob", RemovalReason::Removed, true),
+                ("carol", RemovalReason::Ended, true),
+                ("dave", RemovalReason::Left, true),
+            ]
+        );
+        assert_eq!(spans[3].how, EndedHow::Removed);
     }
 
     /// FTR-034 R-2.
