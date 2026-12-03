@@ -286,6 +286,12 @@ async fn metrics_exposed() {
             "{report}".to_owned(),
             "gauge",
         ),
+        // FTR-029: primed at start
+        (
+            sigillr_telemetry::REPORTS_OLDEST_OPEN_AGE.to_owned(),
+            "s".to_owned(),
+            "gauge",
+        ),
         // FEAT-042: primed at start
         (
             sigillr_telemetry::DID_REQUESTS.to_owned(),

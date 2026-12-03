@@ -437,6 +437,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     let limit =
         |raw: &mut Raw, env: &str| raw.parse(env, |t| parse_limit(t).map_err(|e| e.to_string()));
     let signup = limit(raw, "SIGILLR_LIMIT_SIGNUP");
+    let signup_wide = limit(raw, "SIGILLR_LIMIT_SIGNUP_WIDE");
     let report = limit(raw, "SIGILLR_LIMIT_REPORT");
     let appeal = limit(raw, "SIGILLR_LIMIT_APPEAL");
     let directory = limit(raw, "SIGILLR_LIMIT_DIRECTORY");
@@ -457,6 +458,7 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     Some(RateLimitConfig {
         limits: [
             (Class::Signup, signup?),
+            (Class::SignupWide, signup_wide?),
             (Class::Report, report?),
             (Class::Appeal, appeal?),
             (Class::Directory, directory?),
@@ -476,11 +478,29 @@ fn limits(raw: &mut Raw) -> Option<sigillr_api::ratelimit::RateLimitConfig> {
     })
 }
 
+/// `n`, or why it is over the record cap `cap` of `what` (FTR-032).
+fn at_most_the_cap(n: u32, cap: usize, what: &str) -> Result<u32, String> {
+    if usize::try_from(n).is_ok_and(|n| n <= cap) {
+        Ok(n)
+    } else {
+        Err(format!(
+            "must be at most {cap}, the record cap on {what} per identity"
+        ))
+    }
+}
+
 /// The organisation settings (FEAT-046); the invitations a day go to the limiter instead.
 fn orgs(raw: &mut Raw) -> Option<sigillr_account::orgs::OrgConfig> {
     let days = |n: u32| time::Duration::days(i64::from(n));
     let invite_ttl = raw.parse("SIGILLR_ORG_INVITE_TTL_DAYS", parse::count);
-    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", parse::count);
+    // FTR-032: an organisation's members are held to the record cap.
+    let max_members = raw.parse("SIGILLR_ORG_MAX_MEMBERS", |t| {
+        at_most_the_cap(
+            parse::count(t)?,
+            sigillr_model::caps::MEMBERS_MAX,
+            "members",
+        )
+    });
     let code_ttl = raw.parse("SIGILLR_ORG_CODE_TTL_DAYS", parse::count);
     let codes = raw.parse("SIGILLR_ORG_CODES_PER_IDENTITY", parse::count);
     Some(sigillr_account::orgs::OrgConfig {
@@ -557,13 +577,16 @@ fn domain_proof(
     ))
 }
 
-/// The directory's page sizes (FEAT-047); `count` refuses 0.
+/// The directory's page sizes (FEAT-047; `count` refuses 0) and probation (FTR-031; `0s` turns
+/// it off).
 fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
     let page_size = raw.parse("SIGILLR_DIRECTORY_PAGE_SIZE", parse::count);
     let max_page_size = raw.parse("SIGILLR_DIRECTORY_MAX_PAGE_SIZE", parse::count);
+    let probation = raw.parse("SIGILLR_DIRECTORY_PROBATION", parse::duration_or_zero);
     Some(sigillr_api::directory::DirectoryConfig {
         page_size: page_size?,
         max_page_size: max_page_size?,
+        probation: probation?,
     })
 }
 
@@ -1069,7 +1092,10 @@ impl Config {
         let key_ticket_ttl = raw.duration("SIGILLR_KEY_TICKET_TTL");
         let key_challenge_ttl = raw.duration("SIGILLR_KEY_CHALLENGE_TTL");
         let key_challenges_per_hour = raw.parse("SIGILLR_KEY_CHALLENGES_PER_HOUR", parse::count);
-        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", parse::count);
+        // FTR-032: an identity's keys are held to the record cap.
+        let max_keys_per_identity = raw.parse("SIGILLR_MAX_KEYS_PER_IDENTITY", |t| {
+            at_most_the_cap(parse::count(t)?, sigillr_model::caps::KEYS_MAX, "keys")
+        });
         let key_min_rsa_bits = raw.parse("SIGILLR_KEY_MIN_RSA_BITS", parse::count);
         let key_max_bytes = raw.parse("SIGILLR_KEY_MAX_BYTES", parse::count);
         let sig_max_bytes = raw.parse("SIGILLR_SIG_MAX_BYTES", parse::count);

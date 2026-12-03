@@ -68,7 +68,7 @@ Apply the rules R5 and R6 to each key of an identity answer, with the identity's
 
 ### Directory
 
-`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`.
+`GET /v1/directory/tags?limit=` lists the most used `tags` (`tag`, `count`). `GET /v1/directory/tags/{tag}` and `GET /v1/directory/search?q=` list active identities as `items` (`user_id`, `pseudonym`, `kind`, `tags`, `proofing`, `icon`), with `next` and `registry_commit`; both take `kind`, `after` and `limit`. Errors are `400` (`invalid_tag`, `query_too_short`, `query_too_long`, `bad_cursor`, `bad_kind`, `bad_limit`), `409` on a mirror and `429 rate_limited` with `Retry-After`. A new identity is verifiable at once by key or user_id, but it is listed and counted here only after a probation period (7 days by default) from its publication.
 
 ### Problems and headers
 
@@ -157,6 +157,31 @@ python3 conformance/runner/run.py conformance/lookup/v1
 ```
 
 When the Rust client and a vector disagree, the client's tests fail; a changed rule brings new vectors and a note on this page.
+
+## Delegation
+
+A [delegation](delegation.md) statement is checked in this order; the first failure decides, and
+every check before step 7 needs no lookup.
+
+1. The statement is at most 4096 bytes, its signature at most 8192, and it parses strictly: `v`
+   is 1, no unknown or repeated member, `delegator.key` is `ssh:` and 64 lower-case hex,
+   `delegate.key` is a key type the registry binds, and `not_after` is later than `not_before`.
+2. `not_after - not_before` is at most the cap, 24 hours by default.
+3. `audience` equals the verifier's own, byte for byte.
+4. The verifier's own time is at or after `not_before` and before `not_after`.
+5. The work's SSH signature is in the expected namespace (never `sigillr-delegation`,
+   `sigillr-op` or `sigillr`), not `ssh-rsa` SHA-1, embeds `delegate.key` and verifies.
+6. The statement's signature is in `sigillr-delegation`, not SHA-1, and verifies by the key it
+   embeds, whose registry fingerprint equals `delegator.key`.
+7. Look up `delegator.key`: found, `key_type` `ssh`, `usage` `signing`, its status recomputed
+   at the verifier's time (R5) `active`, its identity `active` or `disabling`.
+8. If the key's user_id is `delegator.user_id` and a person, accept. If it is an organisation,
+   go to 9. Otherwise its `memberships` must name `delegator.user_id` with `admin: true`, and
+   that user_id must look up as an active or disabling organisation.
+9. Look up the delegate key's registry fingerprint: found, valid as in 7, and its `memberships`
+   name the organisation. Accept.
+
+A failed lookup is no verdict: fail closed, and record the check as not made rather than refused.
 
 ## Generated clients
 

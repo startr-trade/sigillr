@@ -42,6 +42,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
 criterion.workspace = true
 proptest.workspace = true
 secrecy.workspace = true

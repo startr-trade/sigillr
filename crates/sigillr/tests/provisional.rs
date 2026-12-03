@@ -55,6 +55,62 @@ async fn signup_is_provisional_until_second_login() {
     assert!(key.contains("binding_until"), "{key}");
 }
 
+/// FTR-031 R-4: the probation period counts from the identity's publication, not from its
+/// sign-up: the published record's `created` is the publication time, and the identity is out
+/// of the listings at once under a one-hour probation.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn probation_counts_from_publication_not_signup() {
+    // The probation reads the wall clock, so the fixed clock starts there.
+    let start = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole seconds");
+    let server = TestServer::start_with_env(
+        Options {
+            start: Some(start),
+            ..Options::default()
+        },
+        &[
+            ("SIGILLR_PROVISIONAL_CONFIRM_AFTER", "24h"),
+            ("SIGILLR_DIRECTORY_PROBATION", "1h"),
+        ],
+    )
+    .await;
+    let res = server
+        .client(Some("s1"))
+        .post_json_raw(
+            "/signup",
+            support::with_ack(json!({ "user_id": "prov-prob", "tags": ["rust"] })),
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.body);
+    server.clock.set(start + Duration::hours(24));
+    assert_eq!(server.client(Some("s1")).get("/me").await.status, 200);
+    let user = UserId::from_registry("prov-prob").unwrap();
+    assert!(server.read(&layout::identity_file(&user)).is_some());
+    let record = server
+        .service
+        .registry
+        .reader()
+        .snapshot(server.head())
+        .expect("snapshot")
+        .identity(&user)
+        .expect("read")
+        .expect("identity")
+        .identity;
+    assert!(record.created >= start + Duration::hours(24), "{record:?}");
+    // Published a day after the sign-up, but still new: hidden from the listing.
+    let listed = server
+        .public()
+        .get_json("/v1/directory/tags/rust")
+        .await
+        .json();
+    assert!(
+        listed["items"].as_array().expect("items").is_empty(),
+        "{listed}"
+    );
+}
+
 /// R-15: an unconfirmed registration is purged after its lifetime and its name signs up again.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]

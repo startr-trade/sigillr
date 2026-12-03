@@ -215,3 +215,41 @@ async fn moderation_store_roundtrip() {
         .unwrap();
     assert_eq!(n.allowances, 1);
 }
+
+/// FTR-029 R-1: the count and the oldest open day come from one read; a decided report does not
+/// count, however old.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn open_reports_summary_reads_count_and_oldest_day() {
+    let db = TestDb::new();
+    let s = store(&db).await;
+    let m = s.moderation();
+    let d0 = day0();
+
+    let none = m.open_reports_summary().await.unwrap();
+    assert_eq!((none.count, none.oldest_day), (0, None));
+
+    let report = |n: usize, day: Date| NewReport {
+        target: user_id(n),
+        reason: ReportReason::Impersonation,
+        note: None,
+        day,
+    };
+    // A decided report on an older day than every open one.
+    let old = m
+        .insert_report(&report(1, d0 - Duration::days(9)))
+        .await
+        .unwrap();
+    m.decide_report(old, ReportStatus::Dismissed, None, d0)
+        .await
+        .unwrap();
+    // Three open on three days.
+    for (n, back) in [(2usize, 3i64), (3, 5), (4, 1)] {
+        m.insert_report(&report(n, d0 - Duration::days(back)))
+            .await
+            .unwrap();
+    }
+    let got = m.open_reports_summary().await.unwrap();
+    assert_eq!(got.count, 3);
+    assert_eq!(got.oldest_day, Some(d0 - Duration::days(5)));
+}

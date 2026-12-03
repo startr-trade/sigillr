@@ -4,6 +4,7 @@
 //! from here (`architecture/components.md` on the sigillr board).
 
 pub mod audit;
+pub mod caps;
 pub mod clock;
 pub mod format;
 pub mod id;

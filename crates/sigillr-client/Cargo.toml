@@ -19,9 +19,12 @@ workspace = true
 [features]
 # Exports `testing::{FakeTransport, FakeClock}` for a dependent crate's tests; adds no dependency.
 testing = []
+# FTR-028: `delegation::*` and `Client::verify_delegation`, the check of a signed delegation
+# statement. Off by default: the default tree is unchanged (ADR-0039).
+delegation = ["dep:ssh-key", "dep:base64ct"]
 
 [package.metadata.docs.rs]
-features = ["testing"]
+features = ["testing", "delegation"]
 
 [dependencies]
 serde = { workspace = true }
@@ -35,6 +38,8 @@ rustls = { workspace = true }
 rustls-graviola = { workspace = true }
 rustls-native-certs = { workspace = true }
 rustls-pki-types = { workspace = true }
+ssh-key = { workspace = true, optional = true, features = ["p256", "p384", "p521", "rsa"] }
+base64ct = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The crate's own tests use the fakes it exports.
@@ -51,7 +56,14 @@ secrecy = { workspace = true }
 tokio = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }
+# FTR-028: the delegation tests sign statements and work with keys derived from fixed seeds.
+ssh-key = { workspace = true, features = ["ed25519", "p256", "rsa", "rand_core"] }
 
 [[bench]]
 name = "cache"
 harness = false
+
+[[bench]]
+name = "delegation"
+harness = false
+required-features = ["delegation"]

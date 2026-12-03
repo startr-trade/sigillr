@@ -4182,6 +4182,8 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "k256",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "proptest",
  "qrcode",
  "rustls",
@@ -4289,6 +4291,7 @@ dependencies = [
 name = "sigillr-client"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "criterion",
  "http",
  "percent-encoding",
@@ -4307,6 +4310,7 @@ dependencies = [
  "sigillr-store",
  "sigillr-telemetry",
  "sigillr-testkit",
+ "ssh-key",
  "thiserror",
  "time",
  "tokio",

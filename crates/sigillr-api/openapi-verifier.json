@@ -315,7 +315,7 @@
           "directory"
         ],
         "summary": "Search the directory by pseudonym.",
-        "description": "The active identities whose pseudonym has, for each of the first four words of `q`, a word\nthat starts with it (accents and case ignored), by user_id, a page at a time.",
+        "description": "The active identities whose pseudonym has, for each of the first four words of `q`, a word\nthat starts with it (accents and case ignored), by user_id, a page at a time.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "search_directory",
         "parameters": [
           {
@@ -455,7 +455,7 @@
           "directory"
         ],
         "summary": "List the most used directory tags.",
-        "description": "The tags active identities carry, most used first, then by tag, with their counts.",
+        "description": "The tags active identities carry, most used first, then by tag, with their counts.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "list_tags",
         "parameters": [
           {
@@ -568,7 +568,7 @@
           "directory"
         ],
         "summary": "List the active identities carrying a tag.",
-        "description": "The active identities whose tags fold to `tag`, by user_id, a page at a time.",
+        "description": "The active identities whose tags fold to `tag`, by user_id, a page at a time.\nIdentities published less than the probation period ago are neither listed nor counted;\nlookups still answer.",
         "operationId": "list_by_tag",
         "parameters": [
           {

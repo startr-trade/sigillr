@@ -201,6 +201,8 @@ fn default_vars(registry: &TempRegistry, db: &TestDb) -> BTreeMap<String, String
         ("SIGILLR_LIMIT_REPORT", "1000000/3600".to_owned()),
         ("SIGILLR_LIMIT_APPEAL", "1000000/3600".to_owned()),
         ("SIGILLR_LIMIT_DIRECTORY", "1000000/3600".to_owned()),
+        // FTR-031: no directory probation unless a test sets its own.
+        ("SIGILLR_DIRECTORY_PROBATION", "0s".to_owned()),
         // FTR-022: a sign-up is published by the next login, at once.
         ("SIGILLR_PROVISIONAL_CONFIRM_AFTER", "0s".to_owned()),
     ]

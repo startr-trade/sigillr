@@ -187,6 +187,18 @@ impl AccountDeps {
     }
 }
 
+/// The text a person sees when a registry write was refused for a record cap (FTR-032): the
+/// field, what they hold and the cap, never a value. `None` for any other store error.
+pub fn cap_text(e: &StoreError) -> Option<String> {
+    match e {
+        StoreError::CapExceeded(c) => Some(format!(
+            "this identity is at the most a record may hold: {} ({} of {})",
+            c.field, c.found, c.cap
+        )),
+        _ => None,
+    }
+}
+
 /// Runs a registry write on the blocking pool.
 pub(crate) async fn blocking<T, F>(f: F) -> Result<T, StoreError>
 where
@@ -196,4 +208,24 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| StoreError::Io(std::io::Error::other(e.to_string())))?
+}
+
+#[cfg(test)]
+mod cap_text_tests {
+    use super::*;
+
+    /// FTR-032 R-4: a cap error has text naming the cap; no other store error does.
+    #[test]
+    fn cap_text_names_the_cap_for_a_cap_error_only() {
+        let cap = StoreError::CapExceeded(sigillr_model::caps::CapError {
+            field: "identity.keys",
+            cap: 100,
+            found: 101,
+        });
+        let text = cap_text(&cap).expect("text for a cap error");
+        assert!(text.contains("identity.keys") && text.contains("101") && text.contains("100"));
+        assert_eq!(cap_text(&StoreError::Locked), None);
+        let user = UserId::from_registry("alice").unwrap();
+        assert_eq!(cap_text(&StoreError::UnknownIdentity(user)), None);
+    }
 }

@@ -160,6 +160,15 @@ impl std::fmt::Debug for NewAppeal {
     }
 }
 
+/// What the open reports are: how many, and the day the oldest was filed (FTR-029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenReports {
+    /// How many reports are not decided yet.
+    pub count: i64,
+    /// The day the oldest of them was filed; `None` when none is open.
+    pub oldest_day: Option<Date>,
+}
+
 /// A stored report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportRow {
@@ -538,6 +547,24 @@ impl<'a> Moderation<'a> {
         let c = self.pool.get().await?;
         c.execute(sql, &[&id]).await?;
         Ok(())
+    }
+
+    /// How many reports are not decided yet, and the day the oldest of them was filed, read in
+    /// one statement so both come from one snapshot (FTR-029). Names no report, target or
+    /// reporter.
+    pub async fn open_reports_summary(&self) -> Result<OpenReports, PrivateError> {
+        let c = self.pool.get().await?;
+        let row = c
+            .query_one(
+                "SELECT count(*) AS n, min(created_day) AS oldest \
+                 FROM abuse_reports WHERE status = 'open'",
+                &[],
+            )
+            .await?;
+        Ok(OpenReports {
+            count: col(&row, "n")?,
+            oldest_day: col(&row, "oldest")?,
+        })
     }
 
     /// Reports not decided yet.

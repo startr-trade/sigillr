@@ -29,13 +29,16 @@ service Lookup {
   rpc GetMemberships(GetMembershipsRequest) returns (Memberships);
   // The most used directory tags (FEAT-047), as GET /v1/directory/tags; FAILED_PRECONDITION
   // (not_served_by_a_mirror) on a mirror, RESOURCE_EXHAUSTED (rate_limited) over the
-  // directory's limit.
+  // directory's limit. Identities published less than the probation period ago are not
+  // counted (FTR-031).
   rpc ListTags(ListTagsRequest) returns (TagCounts);
   // One page of the active identities carrying a tag (FEAT-047), as
-  // GET /v1/directory/tags/{tag}.
+  // GET /v1/directory/tags/{tag}. Identities published less than the probation period ago
+  // are not listed (FTR-031).
   rpc ListByTag(ListByTagRequest) returns (EntryPage);
   // One page of the active identities whose pseudonym matches (FEAT-047), as
-  // GET /v1/directory/search.
+  // GET /v1/directory/search. Identities published less than the probation period ago are not
+  // listed (FTR-031).
   rpc Search(SearchRequest) returns (EntryPage);
   // Resolve a Sigstore signing certificate (PEM) to the identity it names, and its status now.
   rpc ResolveSigstore(ResolveSigstoreRequest) returns (ResolveSigstoreReply);

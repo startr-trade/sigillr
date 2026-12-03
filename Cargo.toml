@@ -42,6 +42,8 @@ sha2 = "0.10.9"
 thiserror = "2.0.18"
 time = { version = "0.3.47", features = ["serde", "formatting", "parsing"] }
 tracing = "0.1.44"
+# FTR-028: the delegation trailers in sigillr-client (already in the tree through ssh-encoding).
+base64ct = { version = "1.8", features = ["alloc"] }
 ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["ed25519", "std", "alloc"] }
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "parallel"] }
 # The registry packer (DEF-026): the version gix 0.90 pins.
