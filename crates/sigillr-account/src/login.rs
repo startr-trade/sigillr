@@ -512,7 +512,7 @@ impl LoginCheck {
             key_fingerprint: fp,
             cert_der_sha256: checked.cert.cert_sha256,
             cert_not_after: checked.cert.not_after,
-            proofing: answer.identity.record.proofing,
+            proofing: sigillr_model::effective_proofing(&answer.identity.record, now),
             auth_time: now,
             notices,
         })

@@ -50,7 +50,9 @@ fn tombstone(e: &Edit<'_>, cutoff: OffsetDateTime) -> Result<Option<ParkedRecord
     Ok(Some(ParkedRecord {
         user_id: id.user_id.clone(),
         kind: id.kind,
-        proofing: id.proofing,
+        // a verified organisation's proof lapses with the park: the tombstone holds no proof,
+        // so it holds no verified level (DEF-042)
+        proofing: sigillr_model::Proofing::SelfAsserted,
         parked_at: now,
         no_valid_key_since: since,
         parked_from: e.snapshot().commit,

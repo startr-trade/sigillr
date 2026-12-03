@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use sigillr_model::{CommitId, IdentityStatus, Kind, Proofing, UserId};
 use sigillr_pg::{GenericClient, Pool, Row};
 use sigillr_store::IdentityDir;
+use time::OffsetDateTime;
 
 use crate::IndexError;
-use crate::core::{user_id, word, word_of};
+use crate::core::{corrupt, user_id, word, word_of};
 use crate::schema::commit_id;
 use fold::{fold_search_terms, fold_tag};
 
@@ -42,8 +43,11 @@ pub struct Entry {
     pub kind: Kind,
     /// Its tags as stored in `identity.yaml` (not folded).
     pub tags: Vec<String>,
-    /// Its proofing level.
+    /// Its proofing level, as stored.
     pub proofing: Proofing,
+    /// When its proof ends, if it has one: a reader treats a proof past this as lapsed
+    /// (DEF-042).
+    pub proof_expires_at: Option<OffsetDateTime>,
 }
 
 /// One page of a list, ordered by user_id.
@@ -150,9 +154,10 @@ pub(crate) async fn insert(
 
 /// The columns of an entry, aliased `e_*`, of `identities i`.
 const ENTRY_COLS: &str = "i.user_id AS e_user_id, i.pseudonym AS e_pseudonym, i.kind AS e_kind, \
-     i.tags AS e_tags, i.proofing AS e_proofing";
+     i.tags AS e_tags, i.proofing AS e_proofing, \
+     i.proof->>'expires_at' AS e_proof_exp";
 /// The same columns, read back from the subquery `x`.
-const X_COLS: &str = "x.e_user_id, x.e_pseudonym, x.e_kind, x.e_tags, x.e_proofing";
+const X_COLS: &str = "x.e_user_id, x.e_pseudonym, x.e_kind, x.e_tags, x.e_proofing, x.e_proof_exp";
 
 /// The SQL predicate over `identities i` that keeps the identities listed by the cutoff
 /// (FTR-031): parameter `$n` is unix seconds, or NULL for no cutoff.
@@ -184,6 +189,10 @@ fn page_from_rows(rows: &[Row], limit: i64) -> Result<Page<Entry>, IndexError> {
             kind: word(row.try_get("e_kind")?)?,
             tags: row.try_get("e_tags")?,
             proofing: word(row.try_get("e_proofing")?)?,
+            proof_expires_at: row
+                .try_get::<_, Option<String>>("e_proof_exp")?
+                .map(|s| sigillr_model::format::parse_rfc3339(&s).map_err(corrupt))
+                .transpose()?,
         });
     }
     let full = i64::try_from(items.len()).ok() == Some(limit);
