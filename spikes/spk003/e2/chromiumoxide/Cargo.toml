@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "e2-chromiumoxide"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+chromiumoxide = { version = "0.9", default-features = false, features = ["bytes"] }
+tokio = { version = "1", features = ["rt", "macros"] }

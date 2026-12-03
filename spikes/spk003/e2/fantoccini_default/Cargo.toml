@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "e2-fantoccini_default"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+fantoccini = "0.22"
+tokio = { version = "1", features = ["rt", "macros"] }
