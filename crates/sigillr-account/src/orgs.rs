@@ -1705,10 +1705,10 @@ mod tests {
             parse_batch_csv(b"dave\n").expect("parsed"),
             vec![uid("dave")]
         );
-        // A header later than the first line is a bad line.
+        // Only the first line can be the header; later it is an id like any other.
         assert_eq!(
-            bad_lines(parse_batch_csv(b"dave\nuser_id\n")),
-            vec![(2, BatchProblem::BadId)]
+            parse_batch_csv(b"dave\nuser_id\n").expect("parsed"),
+            vec![uid("dave"), uid("user_id")]
         );
         assert!(matches!(
             parse_batch_csv(b"user_id\n\n"),
