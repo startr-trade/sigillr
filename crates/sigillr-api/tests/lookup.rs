@@ -932,3 +932,75 @@ async fn lookup_shows_retired_profile() {
         .into_inner();
     assert_same_answer(rest, pb_identity_lookup(&grpc));
 }
+
+/// FTR-036 R-11: a key the organisation designated for its forge answers `forge_attestation:
+/// true` in the key lookup; any other key answers false.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn forge_designation_shows_in_key_lookup() {
+    let e = env().await;
+    let t = now();
+    let c = e
+        .reg()
+        .register(
+            Register {
+                user_id: uid("acme"),
+                kind: Kind::Organisation,
+                pseudonym: Some(Pseudonym::from_registry("Acme").expect("pseudonym")),
+                tags: Vec::new(),
+                key: new_key(Alg::P256, t),
+                notice_version: None,
+                binding_until: None,
+            },
+            t,
+        )
+        .expect("register");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    let blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20forge-designation-key-blob-32-by";
+    let forge = Fingerprint::of_ssh_blob(blob);
+    let other_blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20forge-undesignated-key-blob-32by";
+    let other = Fingerprint::of_ssh_blob(other_blob);
+    let c = e
+        .reg()
+        .commit(&uid("acme"), t, move |ed| {
+            for fp in [forge, other] {
+                let seq = ed.push_op(OpKind::BIND, By::User, Some(fp), Mapping::new())?;
+                ed.put_key(KeyRecord {
+                    fingerprint: fp,
+                    key_type: sigillr_model::KeyType::Ssh,
+                    usage: sigillr_model::KeyUsage::Signing,
+                    algorithm: "ssh-ed25519".into(),
+                    public_key: "ssh-ed25519 AAAA".into(),
+                    not_before: t,
+                    not_after: None,
+                    issuer: sigillr_model::Issuer::SelfSigned,
+                    status: KeyStatus::Active,
+                    bound: Bound { at: t, op: seq },
+                    binding_until: None,
+                    revoked: None,
+                    subkeys: Vec::new(),
+                })?;
+            }
+            let mut d = Mapping::new();
+            d.insert("forge_key", forge.to_string());
+            d.insert("forge", true);
+            ed.push_op(OpKind::new_static("forge-key-set"), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("designate");
+    e.ix.apply(e.reg().reader(), c.commit).await.expect("apply");
+    let (st, _, body) = get(&e.app, &format!("/v1/keys/{forge}")).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["forge_attestation"], true);
+    let (_, _, body) = get(&e.app, &format!("/v1/keys/{other}")).await;
+    assert_eq!(body["forge_attestation"], false);
+    let mut client = LookupClient::new(e.app.clone());
+    let k = client
+        .get_key(pb::GetKeyRequest {
+            fingerprint: forge.to_string(),
+        })
+        .await
+        .expect("GetKey")
+        .into_inner();
+    assert!(k.forge_attestation);
+}

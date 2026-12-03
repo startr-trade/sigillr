@@ -576,3 +576,178 @@ fn park(reg: &Registry, id: &str) {
     })
     .expect("park");
 }
+
+// ---- FTR-036: membership spans ----
+
+/// Registers `acme` (an organisation) and `members` (persons), lists the members, then ends
+/// alice's membership for cause, lists her again, has bob leave, carol removed with reason
+/// `ended`, and dave's identity disabled while listed.
+fn spans_registry(reg: &Registry) {
+    let t = now();
+    for (id, kind) in [
+        ("acme", Kind::Organisation),
+        ("alice", Kind::Person),
+        ("bob", Kind::Person),
+        ("carol", Kind::Person),
+        ("dave", Kind::Person),
+    ] {
+        reg.register(
+            Register {
+                user_id: uid(id),
+                kind,
+                pseudonym: Some(Pseudonym::from_registry("Name").expect("pseudonym")),
+                tags: Vec::new(),
+                key: new_key(Alg::P256, t),
+                notice_version: None,
+                binding_until: None,
+            },
+            t,
+        )
+        .expect("register");
+    }
+    let op = |kind: &'static str, m: &'static str, extra: &[(&'static str, String)]| {
+        let mut d = Mapping::new();
+        d.insert("member", m);
+        for (k, v) in extra {
+            d.insert(*k, v.as_str());
+        }
+        (kind, m, d)
+    };
+    let rfc = |t: OffsetDateTime| sigillr_model::format::rfc3339(t).expect("rfc3339");
+    let steps = vec![
+        op("member-add", "alice", &[]),
+        op("member-add", "bob", &[]),
+        op("member-add", "carol", &[]),
+        op("member-add", "dave", &[]),
+        op(
+            "member-remove",
+            "alice",
+            &[
+                ("reason", "for_cause".to_owned()),
+                ("effective_from", rfc(t + time::Duration::seconds(2))),
+            ],
+        ),
+        op("member-add", "alice", &[]),
+        op("member-leave", "bob", &[]),
+        op("member-remove", "carol", &[("reason", "ended".to_owned())]),
+    ];
+    for (n, (kind, m, d)) in steps.into_iter().enumerate() {
+        let at = t + time::Duration::seconds(n as i64 + 1);
+        reg.commit(&uid("acme"), at, move |e| {
+            let mut r = e.identity().expect("acme").clone();
+            if kind == "member-add" {
+                r.members.push(uid(m));
+                r.members.sort();
+            } else {
+                r.members.retain(|x| x.as_str() != m);
+            }
+            e.put_identity(r)?;
+            e.push_op(OpKind::new_static(kind), By::User, None, d)?;
+            Ok(())
+        })
+        .expect("op");
+    }
+    reg.commit(&uid("dave"), t + time::Duration::seconds(20), |e| {
+        let mut r = e.identity().expect("dave").clone();
+        r.status = sigillr_model::IdentityStatus::Disabled;
+        e.put_identity(r)?;
+        e.push_op(
+            OpKind::new_static("disable_effective"),
+            By::User,
+            None,
+            Mapping::new(),
+        )?;
+        Ok(())
+    })
+    .expect("disable");
+}
+
+/// FTR-036 R-3: the index and a mirror over the same commit give the same spans, reasons and
+/// vouched-until times for every member, and refuse the same non-organisations.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn mirror_spans_match_index() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    spans_registry(reg);
+    let db = TestDb::new();
+    let ix = Index::connect(IndexConfig::new(SecretString::from(db.url()), db.tls()))
+        .await
+        .expect("connect");
+    ix.ensure(reg.reader(), reg.head()).await.expect("ensure");
+    let index = IndexSource::new(ix.clone(), reg.reader().clone(), Duration::from_secs(2));
+    let mirror = SnapshotSource::for_tests(
+        reg.reader().clone(),
+        Arc::new(sigillr_model::SystemClock),
+        UPSTREAM,
+        now(),
+    );
+    for who in ["alice", "bob", "carol", "dave", "nobody"] {
+        let a = index
+            .membership_spans(&uid("acme"), &uid(who))
+            .await
+            .expect("index");
+        let b = mirror
+            .membership_spans(&uid("acme"), &uid(who))
+            .await
+            .expect("mirror");
+        assert_eq!(a, b, "{who}");
+        assert!(a.is_some());
+    }
+    let alice = index
+        .membership_spans(&uid("acme"), &uid("alice"))
+        .await
+        .expect("index")
+        .expect("acme");
+    assert!(alice.current.is_some());
+    assert_eq!(
+        alice.ended[0].reason,
+        sigillr_model::RemovalReason::ForCause
+    );
+    assert!(alice.ended[0].vouched_until < alice.ended[0].to);
+    let dave = mirror
+        .membership_spans(&uid("acme"), &uid("dave"))
+        .await
+        .expect("mirror")
+        .expect("acme");
+    assert_eq!(dave.ended[0].how, sigillr_index::EndedHow::Ended);
+    for (org, who) in [("alice", "bob"), ("nobody", "bob")] {
+        assert_eq!(
+            index
+                .membership_spans(&uid(org), &uid(who))
+                .await
+                .expect("i"),
+            None
+        );
+        assert_eq!(
+            mirror
+                .membership_spans(&uid(org), &uid(who))
+                .await
+                .expect("m"),
+            None
+        );
+    }
+}
+
+/// FTR-036 R-5: a mirror answers the spans route (unlike the former-members list), with its
+/// mirror block.
+#[tokio::test]
+async fn membership_spans_served_by_a_mirror() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    spans_registry(reg);
+    let clock = FixedClock::new(now());
+    let app = mirror_app(reg.reader(), clock, now());
+    let (st, h, body) = get(&app, "/v1/orgs/acme/members/alice/spans").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        h["sigillr-registry-commit"],
+        reg.head().to_string().as_str()
+    );
+    assert_eq!(body["mirror"]["upstream"], UPSTREAM);
+    assert_eq!(body["instance"], TEST_ORIGIN);
+    assert_eq!(body["spans"][0]["reason"], "for_cause");
+    assert!(body["current"].is_object());
+    let (st, _, body) = get(&app, "/v1/orgs/acme/former-members").await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+}
