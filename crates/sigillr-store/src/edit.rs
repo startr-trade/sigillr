@@ -163,6 +163,8 @@ impl<'a> Edit<'a> {
         if r.user_id != self.user_id {
             return Err(StoreError::UnknownIdentity(r.user_id));
         }
+        sigillr_model::check_proofing(r.proofing, r.proof.as_ref())
+            .map_err(|e| StoreError::ProofingRefused(e.to_string()))?;
         self.removed.remove(&layout::identity_file(&self.user_id));
         self.staged
             .insert(layout::identity_file(&self.user_id), to_yaml(&r));
