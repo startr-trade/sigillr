@@ -345,8 +345,9 @@ async fn tag_page_shows_facets_and_selected_tags() {
     assert!(body.contains(r#"name="also" value="chess""#), "{body}");
     assert!(body.contains(r#"label for="addtag""#) || body.contains(r#"for="addtag""#));
     assert!(
-        body.contains(r#"href="/tags/rust?also=chess&amp;after="#)
-            || body.contains(r#"href="/tags/rust?also=chess&after="#),
+        ["&#38;", "&amp;", "&"]
+            .iter()
+            .any(|amp| body.contains(&format!(r#"href="/tags/rust?also=chess{amp}after="#))),
         "{body}"
     );
     // A combination under its threshold lists nobody and says so.
