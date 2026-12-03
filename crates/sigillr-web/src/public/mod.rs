@@ -7,6 +7,7 @@
 //! Nothing here logs what was looked up: the handlers log nothing, and the request span holds
 //! the route template only.
 
+pub(crate) mod charts;
 pub(crate) mod directory;
 pub(crate) mod orgs;
 pub(crate) mod view;
