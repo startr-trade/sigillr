@@ -409,7 +409,7 @@ pub(crate) async fn go(
                 StatusCode::BAD_REQUEST,
                 &IdentityListPage::refused(
                     Nav::of(&s),
-                    "Go to a user_id".to_owned(),
+                    "Go to a User ID".to_owned(),
                     None,
                     NOT_A_USER_ID.to_owned(),
                 ),

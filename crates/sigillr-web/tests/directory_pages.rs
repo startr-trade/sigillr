@@ -394,7 +394,10 @@ async fn directory_pages_carry_no_script() {
         "/go?user_id=a%2Fb",
     ] {
         let (_, h, body) = fetch(&app, path).await;
-        let lower = body.to_lowercase();
+        // The layout's own theme script (an external file the CSP allows) is the only one.
+        let lower = body
+            .to_lowercase()
+            .replace("<script src=\"/assets/theme.js\"></script>", "");
         assert!(!lower.contains("<script"), "{path}");
         assert!(!lower.contains(" style="), "{path}");
         for ev in [
