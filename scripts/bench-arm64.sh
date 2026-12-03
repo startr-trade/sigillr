@@ -42,7 +42,7 @@ OUT=prebuilt/bench
 
 # 1. The bench executables, in the builder, as root (apt), on this machine's processor. cargo's
 # JSON messages name each executable; the files are handed back to the caller's user.
-mkdir -p prebuilt target
+mkdir -p prebuilt target/arm64-bench
 docker run --rm -v "$PWD":/src -w /src \
 	-v sigillr-arm64-cargo:/usr/local/cargo/registry \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e BENCH_PKGS="$BENCH_PKGS" \
