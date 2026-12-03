@@ -217,6 +217,19 @@ token file is re-read when it changes. Without a Transit engine, setting up two-
   outbox, the recovery finaliser); `SIGILLR_LOG=info,sigillr_account::jobs=debug` brings those lines
   back.
 
+## Command-line variables
+
+The `sigillr` commands that run beside the service read their own variables, set by a flag first:
+
+- `SIGILLR_CLIENT_INSTANCE` is the instance origin the verifying commands query; required unless
+  `--instance` or git config `sigillr.instance` gives it.
+- `SIGILLR_CLIENT_ONLINE` is the online service's base URL, else git config `sigillr.online`;
+  unset, the instance is used.
+- `SIGILLR_CLIENT_MIRROR` is a mirror to read every answer from, else git config `sigillr.mirror`;
+  unset, none.
+- `SIGILLR_HEALTHCHECK_ADDR` is the address `sigillr healthcheck` probes; unset, it is 127.0.0.1
+  on the port of `SIGILLR_LISTEN`.
+
 ## Notes
 
 - The code, token and refresh lifetimes, the pushed request lifetime and the OCSP/CRL cache
