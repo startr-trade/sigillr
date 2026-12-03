@@ -4244,9 +4244,20 @@
             "$ref": "#/components/schemas/IdentityProfileState",
             "description": "Whether the public profile (pseudonym and tags) is active or retired. Retiring leaves\n`status` alone."
           },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProofAnswer",
+                "description": "The proof behind a `verified` level; absent otherwise (FTR-030)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proofing": {
             "$ref": "#/components/schemas/Proofing",
-            "description": "The proofing level."
+            "description": "The proofing level at the time of the answer: `verified` only while its proof stands."
           },
           "pseudonym": {
             "type": [
@@ -5674,6 +5685,43 @@
         "enum": [
           "active",
           "retired"
+        ]
+      },
+      "ProofAnswer": {
+        "type": "object",
+        "description": "The proof behind a `verified` level (FTR-030): present only while the proof stands.",
+        "required": [
+          "basis",
+          "basis_ref",
+          "verified_at",
+          "expires_at"
+        ],
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ProofBasis",
+            "description": "What the proof rests on."
+          },
+          "basis_ref": {
+            "type": "string",
+            "description": "For `domain`, the domain the organisation proved."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof ends unless it is renewed; from then the identity reads `self-asserted`."
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the proof was made or last renewed."
+          }
+        }
+      },
+      "ProofBasis": {
+        "type": "string",
+        "description": "What a proof rests on (FTR-030): `domain`, the organisation proved control of the domain.",
+        "enum": [
+          "domain"
         ]
       },
       "Proofing": {
