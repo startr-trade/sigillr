@@ -74,6 +74,8 @@ header override it; the choice stays in your browser and is never sent.
 
 ![The account page in the light theme, listing your user_id and your key with its status](images/screens/account-1280.png)
 
+The same page looks like this when your system or the header buttons choose the dark theme:
+
 ![The same account page in the dark theme](images/screens/account-1280-dark.png)
 
 **Takes:** under 1 minute.
