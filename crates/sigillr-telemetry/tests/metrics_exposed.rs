@@ -297,6 +297,12 @@ async fn metrics_exposed() {
             "{key}".to_owned(),
             "sum",
         ),
+        // FTR-030: primed at start
+        (
+            sigillr_telemetry::DOMAIN_PROOF_CHECKS.to_owned(),
+            "{check}".to_owned(),
+            "sum",
+        ),
         // FEAT-044: primed at start
         (
             sigillr_telemetry::NIP05_REQUESTS.to_owned(),

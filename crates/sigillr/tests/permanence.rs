@@ -258,7 +258,7 @@ async fn acknowledgement_op_records_notice_version() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn existing_identity_acknowledges_v2_once() {
-    assert_eq!(CURRENT.version, 2);
+    assert!(CURRENT.version >= 2, "a version after 1 is current");
     let server = TestServer::start().await;
     let (s2, s3, s4) = (
         server.client(Some("s2")),
@@ -297,7 +297,11 @@ async fn existing_identity_acknowledges_v2_once() {
     let ops = head_ops(&server, &old);
     assert_eq!(ops.len(), 2, "{ops:?}");
     assert!(ops[0].contains("op: acknowledge"), "{}", ops[0]);
-    assert!(ops[0].contains("notice_version: 2"), "{}", ops[0]);
+    assert!(
+        ops[0].contains(&format!("notice_version: {}", CURRENT.version)),
+        "{}",
+        ops[0]
+    );
     assert!(ops[1].contains("op: bind"), "{}", ops[1]);
 
     // A second publish needs no acknowledgement.

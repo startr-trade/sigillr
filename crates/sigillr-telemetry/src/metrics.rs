@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter, ObservableGauge};
 
+use crate::labels::DomainProofOutcome;
 use crate::labels::ResolveOutcome;
 use crate::labels::{
     ACTIVE, BY, CLASS, CheckResult, CheckSource, CommitResult, DidKeyKind, DidOutcome,
@@ -112,6 +113,8 @@ pub const REPORTS: &str = "sigillr.reports";
 pub const APPEALS: &str = "sigillr.appeals";
 /// `sigillr.reports.open` (`sigillr_reports_open`), FEAT-048.
 pub const REPORTS_OPEN: &str = "sigillr.reports.open";
+/// `sigillr.domain_proof.checks` (`sigillr_domain_proof_checks_total`), FTR-030.
+pub const DOMAIN_PROOF_CHECKS: &str = "sigillr.domain_proof.checks";
 /// `sigillr.did.requests` (`sigillr_did_requests_total`), FEAT-042.
 pub const DID_REQUESTS: &str = "sigillr.did.requests";
 /// `sigillr.did.key_skipped` (`sigillr_did_key_skipped_total`), FEAT-042.
@@ -243,6 +246,7 @@ struct Instruments {
     appeals: Counter<u64>,
     reports_open: Gauge<u64>,
     did_requests: Counter<u64>,
+    domain_proof_checks: Counter<u64>,
     did_key_skipped: Counter<u64>,
     nip05_requests: Counter<u64>,
     lifecycle_parked: Counter<u64>,
@@ -339,6 +343,10 @@ fn key_challenge_attrs(kind: SigningKeyKind) -> [KeyValue; 1] {
 
 fn rate_class_attrs(class: RateClass) -> [KeyValue; 1] {
     [KeyValue::new(CLASS, class.as_str())]
+}
+
+fn domain_proof_attrs(outcome: DomainProofOutcome) -> [KeyValue; 1] {
+    [KeyValue::new(OUTCOME, outcome.as_str())]
 }
 
 fn did_outcome_attrs(outcome: DidOutcome) -> [KeyValue; 1] {
@@ -573,6 +581,11 @@ impl Metrics {
                 .with_unit("{report}")
                 .with_description("Impersonation reports not yet decided")
                 .build(),
+            domain_proof_checks: meter
+                .u64_counter(DOMAIN_PROOF_CHECKS)
+                .with_unit("{check}")
+                .with_description("Domain-proof checks and proof changes, by outcome")
+                .build(),
             did_requests: meter
                 .u64_counter(DID_REQUESTS)
                 .with_unit("{request}")
@@ -699,6 +712,9 @@ impl Metrics {
         i.reports_open.record(0, &[]);
         for o in DidOutcome::ALL {
             i.did_requests.add(0, &did_outcome_attrs(o));
+        }
+        for o in DomainProofOutcome::ALL {
+            i.domain_proof_checks.add(0, &domain_proof_attrs(o));
         }
         for k in DidKeyKind::ALL {
             i.did_key_skipped.add(0, &did_key_kind_attrs(k));
@@ -1002,6 +1018,13 @@ impl Metrics {
         }
     }
 
+    /// A domain-proof check or proof change ended with `outcome` (FTR-030).
+    pub fn domain_proof_check(&self, outcome: DomainProofOutcome) {
+        if let Some(i) = &self.inner {
+            i.domain_proof_checks.add(1, &domain_proof_attrs(outcome));
+        }
+    }
+
     /// A did:web document request ended with `outcome` (FEAT-042).
     pub fn did_request(&self, outcome: DidOutcome) {
         if let Some(i) = &self.inner {
@@ -1252,6 +1275,9 @@ mod tests {
         for o in DidOutcome::ALL {
             m.did_request(o);
         }
+        for o in DomainProofOutcome::ALL {
+            m.domain_proof_check(o);
+        }
         for k in DidKeyKind::ALL {
             m.did_key_skipped(k);
         }
@@ -1282,6 +1308,7 @@ mod tests {
             .chain(ResolveOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(RateClass::ALL.iter().map(|v| v.as_str()))
             .chain(DidOutcome::ALL.iter().map(|v| v.as_str()))
+            .chain(DomainProofOutcome::ALL.iter().map(|v| v.as_str()))
             .chain(DidKeyKind::ALL.iter().map(|v| v.as_str()))
             .chain(Nip05Result::ALL.iter().map(|v| v.as_str()))
             .chain([active_as_str(true), active_as_str(false)])

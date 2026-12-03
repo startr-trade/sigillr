@@ -197,7 +197,7 @@ mod tests {
         assert!(NoticeView::current(false).html.starts_with("<p><strong>"));
     }
 
-    /// FTR-020 R-1: a blank line starts a new paragraph; the notice has two.
+    /// FTR-020 R-1: a blank line starts a new paragraph; the notice has three (FTR-030 R-9).
     #[test]
     fn notice_html_splits_paragraphs() {
         assert_eq!(
@@ -205,17 +205,18 @@ mod tests {
             "<p><strong>a</strong> b</p><p class=\"mt-2\">c <strong>d</strong></p>"
         );
         let html = NoticeView::current(false).html;
-        assert_eq!(html.matches("<p").count(), 2, "{html}");
-        assert_eq!(html.matches("</p>").count(), 2, "{html}");
+        assert_eq!(html.matches("<p").count(), 3, "{html}");
+        assert_eq!(html.matches("</p>").count(), 3, "{html}");
     }
 
-    /// FTR-020: the rendering changed, the text did not; an acknowledgement stays valid.
+    /// FTR-020: the rendering changed, the text did not; an acknowledgement stays valid. The
+    /// version and hash are those of the current notice (version 3 since FTR-030 R-9).
     #[test]
     fn notice_hash_and_version_unchanged() {
-        assert_eq!(CURRENT.version, 2);
+        assert_eq!(CURRENT.version, 3);
         assert_eq!(
             notice::sha256_hex(&CURRENT),
-            "fcda59f6eaebb4921b9580a38e94c8b4f76708a861c12b3bb02eb14b679ba89c"
+            "19c7f01e44bf5a5ed27bbd60f6589c7b0b4e63b2387925c73ce0c2b31777af5f"
         );
         assert_eq!(
             NoticeView::current(false).sha256,
