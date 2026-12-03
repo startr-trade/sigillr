@@ -18,6 +18,11 @@ PERSONAS="org admin member pending leaver parkee soloorg soloadmin parkedorg str
 declare -A SHOTS_ID=([org]=shots-org [admin]=shots-admin [member]=shots-member [pending]=shots-guest [leaver]=shots-leaver [parkee]=shots-parked
   [soloorg]=shots-solo-org [soloadmin]=shots-solo [parkedorg]=shots-parked-org [stranded]=shots-stranded [multi]=shots-multi
   [bigorg]=shots-big-org [bigadmin]=shots-big-admin [removed]=shots-removed [samcur]=sam-current [samold]=sam-former)
+# FTR-034: the twelve members of shots-big-org that the batch-preview screen's ids name
+# (`BATCH_IDS` in src/screens.rs).
+for _n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  PERSONAS="$PERSONAS bigm$_n"; SHOTS_ID[bigm$_n]="shots-big-m$_n"
+done
 
 persona_dir() { if [ "$1" = registered ]; then echo "$STATE/client"; else echo "$STATE/$1"; fi; }
 
@@ -127,6 +132,9 @@ seed_lifecycle() {
   org_signup bigorg
   join bigorg bigadmin
   join bigorg multi
+  for p in bigm01 bigm02 bigm03 bigm04 bigm05 bigm06 bigm07 bigm08 bigm09 bigm10 bigm11 bigm12; do
+    signup "$p"; join bigorg "$p"
+  done
   out="$(api bigorg PUT /v1/me/orgs/shots-big-org/admins/shots-big-admin "$(ack_json ',"admin":true')")"
   ok "giving shots-big-admin the admin role" 200 "$out"
   out="$(api bigorg DELETE /v1/me/orgs/shots-big-org/members/shots-multi "$(ack_json)")"
