@@ -8,6 +8,7 @@ pub mod caps;
 pub mod clock;
 pub mod format;
 pub mod id;
+pub mod membership;
 pub mod names;
 pub mod record;
 pub mod restore;
@@ -16,6 +17,7 @@ pub use audit::{Actor, AuditEvent, AuditSink, MemoryAuditSink, Subject, TracingA
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use format::{FormatError, Mapping, Value, Versioned, from_yaml, to_yaml};
 pub use id::{CommitId, Fingerprint, FingerprintError, FpAlg, IdError, OpSeq, Pseudonym, UserId};
+pub use membership::{EffectiveTimeError, Removal, RemovalReason};
 pub use record::{
     Bound, By, EffectiveKeyStatus, IdentityRecord, IdentityStatus, Issuer, KeyRecord, KeyStatus,
     KeyType, KeyUsage, Kind, LifecyclePolicy, OpKind, OpRecord, ParkedKey, ParkedRecord, Proofing,
