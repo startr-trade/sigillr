@@ -835,3 +835,25 @@ fn org_delegation_named_person_refused() {
         Err(DelegationError::NotAnOrganisation)
     );
 }
+
+// Docs
+
+/// The guide's example statement is the built form (R-1 support).
+#[test]
+fn guide_statement_example_parses() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/delegation.md");
+    let bytes = std::fs::read(path).expect("docs/guide/delegation.md");
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    let block: String = text
+        .lines()
+        .skip_while(|l| l.trim() != "```json")
+        .skip(1)
+        .take_while(|l| l.trim() != "```")
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!block.is_empty(), "the page has a JSON block");
+    let s = sigillr_client::Statement::parse(block.as_bytes()).expect("the example parses");
+    assert_eq!(s.delegator_user_id, "alice");
+    assert_eq!(s.not_after - s.not_before, time::Duration::hours(8));
+}
