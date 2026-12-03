@@ -13,6 +13,12 @@
 {% if let Some(d) = identity.disable_after %}<div class="ui-alert-warn mt-4" role="region" aria-label="Pending disable">{{ crate::ui::ICON_WARN|safe }}<p>This identity is being disabled. It takes effect after {{ d }}.</p></div>{% endif %}
 {% if identity.kind == "Organisation" %}<p class="mt-4"><a class="ui-link" href="/o/{{ identity.user_id }}" data-members-link>Members</a></p>{% endif %}
 {% include "partials/membership_badges.html" %}
+{% if let Some((svg, table)) = timeline %}
+<h2 class="ui-h2 mt-8">Memberships over time</h2>
+<figure class="mt-4" data-membership-timeline>{{ svg|safe }}</figure>
+{% include "partials/chart_table.html" %}
+<p class="ui-hint mt-2">Dates are UTC. A dashed bar is a current membership.</p>
+{% endif %}
 <h2 class="ui-h2 mt-8">Keys</h2>
 {% if keys.is_empty() %}<p class="ui-empty mt-4">No key is bound to this identity.</p>{% else %}
 <ul class="ui-list mt-4">

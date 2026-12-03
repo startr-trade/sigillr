@@ -139,6 +139,35 @@ pub(crate) struct IdentityPage {
     pub(crate) read: ReadAt,
     /// The organisations the identity is a member of (FEAT-046).
     pub(crate) memberships: Vec<MembershipBadge>,
+    /// The memberships over time, as a chart and its table; none without a membership
+    /// (FTR-034).
+    pub(crate) timeline: Option<(String, charts::Table)>,
+}
+
+impl IdentityPage {
+    timeline: None,
+    /// The page with the person's membership timeline from `spans` at `now`.
+    pub(crate) fn with_timeline(
+        mut self,
+        spans: &[sigillr_account::index::PersonSpan],
+        now: time::OffsetDateTime,
+    ) -> IdentityPage {
+        timeline: None,
+        if spans.is_empty() {
+            return self;
+        }
+        let rows: Vec<charts::SpanRow> = spans
+            .iter()
+            .map(|p| charts::SpanRow {
+                org: p.org_name.clone(),
+                from: p.from,
+                to: p.to,
+                how: p.how.map(|h| orgs::how_text(h.as_str()).to_owned()).unwrap_or_default(),
+            })
+            .collect();
+        self.timeline = Some((charts::span_chart(&rows, now, 600), charts::spans_table(&rows)));
+        self
+    }
 }
 
 #[derive(Template)]
@@ -285,7 +314,17 @@ async fn identity(
                     .iter()
                     .map(MembershipBadge::from_membership)
                     .collect(),
+                timeline: None,
             };
+            // FTR-034: the membership timeline, from the index (a mirror has none)
+            let spans = match (s.api.source.index(), sigillr_model::UserId::from_registry(&a.identity.user_id)) {
+                (Some(ix), Ok(uid)) => match ix.person_timeline(&uid).await {
+                    Ok((spans, _)) => spans,
+                    Err(e) => return problem(&s, false, &id.to_lowercase(), sigillr_api::fresh::index_problem(&e)),
+                },
+                _ => Vec::new(),
+            };
+            let p = p.with_timeline(&spans, time::OffsetDateTime::now_utc());
             found(&p, n, &a.registry_commit)
         }
         Err(p) => problem(&s, false, &id.to_lowercase(), p),
@@ -530,6 +569,7 @@ mod tests {
         let link =
             r#"href="https://cert.sigillr.test/report?target=alice">Report impersonation</a>"#;
         let identity = IdentityPage {
+            timeline: None,
             nav: nav(),
             identity: sample_identity(),
             keys: vec![KeyCard::from_key(&sample_key())],
@@ -560,6 +600,7 @@ mod tests {
         let pages = [
             HomePage { nav: nav() }.render().unwrap(),
             IdentityPage {
+                timeline: None,
                 nav: nav(),
                 identity: sample_identity(),
                 keys: vec![KeyCard::from_key(&sample_key())],

@@ -208,6 +208,7 @@ fn joined_since(joined: Option<&str>, now: OffsetDateTime) -> Result<Option<Offs
     }
 }
 
+#[allow(clippy::result_large_err, reason = "the refusal is a page, built once and returned")]
 /// The active organisation `org` checked through the members route (fresh index, mirror
 /// refusal, `not_an_organisation`), with its name and the index; or the page that refuses.
 pub(crate) async fn checked_org(
@@ -661,7 +662,6 @@ pub(crate) struct FindPage {
     pub(crate) org: String,
     pub(crate) name: String,
     pub(crate) q: String,
-    pub(crate) scope: &'static str,
     pub(crate) scopes: Vec<FilterLink>,
     pub(crate) hits: Vec<HitLine>,
     pub(crate) next: Option<String>,
@@ -788,7 +788,6 @@ pub(crate) async fn find(
             .map(|n| format!("{base}&scope={scope_word}&after={}", enc(n))),
         hits: page.hits.iter().map(hit_line).collect(),
         q: text.trim().to_owned(),
-        scope: scope_word,
         scopes,
         org,
         name,
@@ -961,6 +960,7 @@ mod tests {
             admin: true,
         });
         let html = IdentityPage {
+            timeline: None,
             nav: nav(),
             identity: facts(IdentityKind::Person),
             keys: Vec::<KeyCard>::new(),
@@ -974,6 +974,7 @@ mod tests {
         assert!(html.contains(">admin</span>"));
         assert!(!html.contains("data-members-link"));
         let html = IdentityPage {
+            timeline: None,
             nav: nav(),
             identity: facts(IdentityKind::Organisation),
             keys: Vec::new(),
