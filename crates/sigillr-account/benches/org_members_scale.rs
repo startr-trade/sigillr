@@ -1,7 +1,7 @@
 //! One membership commit against a growing member list (FEAT-046): the signed commit that
 //! rewrites an organisation's `identity.yaml` with N members and adds one `member-add` op,
 //! through `Registry::commit` with `put_identity`. It sets `SIGILLR_ORG_MAX_MEMBERS` (accept
-//! budget: p95 <= 1 s). Sizes come from `SIGILLR_BENCH_SIZES` (default `1000,10000`). Compile
+//! budget: p95 <= 1 s). Sizes come from `SIGILLR_BENCH_SIZES` (default `1000,2000`; 2,000 is the record cap on members, FTR-032). Compile
 //! it under `heavy`; run it outside it with `nice -n 19` and a `timeout`.
 
 use std::hint::black_box;
@@ -17,7 +17,7 @@ fn sizes() -> Vec<usize> {
         .ok()
         .map(|s| s.split(',').filter_map(|n| n.trim().parse().ok()).collect())
         .filter(|v: &Vec<usize>| !v.is_empty())
-        .unwrap_or_else(|| vec![1000, 10_000])
+        .unwrap_or_else(|| vec![1000, 2000])
 }
 
 fn org_members_scale(c: &mut Criterion) {
