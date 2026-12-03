@@ -173,7 +173,7 @@ pub fn vouched_until(r: &Removal, end: OffsetDateTime) -> OffsetDateTime {
 }
 
 fn format(s: &'static str) -> Vec<BorrowedFormatItem<'static>> {
-    time::format_description::parse(s).expect("a fixed format description")
+    time::format_description::parse_borrowed::<1>(s).expect("a fixed format description")
 }
 
 /// An RFC 3339 time from the registry, accepted only in UTC.
