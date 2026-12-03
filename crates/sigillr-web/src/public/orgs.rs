@@ -821,6 +821,46 @@ mod tests {
         }
     }
 
+    /// FTR-034 R-9: admins first with the since column, the joined filter links, and Next
+    /// keeping the filter. (The API's `members` route is unchanged: it pages by user_id.)
+    #[test]
+    fn org_page_shows_since_and_the_joined_filter() {
+        let page = MembersPage {
+            members: vec![
+                Member {
+                    user_id: "zed".to_owned(),
+                    since: datetime!(2026-11-20 10:00 UTC),
+                    admin: true,
+                },
+                Member {
+                    user_id: "amy".to_owned(),
+                    since: datetime!(2026-11-25 10:00 UTC),
+                    admin: false,
+                },
+            ],
+            next: Some("1:amy".to_owned()),
+            registry_commit: "0123456789abcdef".to_owned(),
+        };
+        let html = OrgPage::of(nav(), "acme", "Acme".to_owned(), &page, true)
+            .with_joined(Some("30d"))
+            .render()
+            .unwrap();
+        let zed = html.find(r#"href="/id/zed">zed</a>"#).expect("zed");
+        let amy = html.find(r#"href="/id/amy">amy</a>"#).expect("amy");
+        assert!(zed < amy, "admins first");
+        assert!(html.contains("Member since (UTC)"), "{html}");
+        assert!(html.contains("2026-11-20"), "{html}");
+        assert!(
+            html.contains(r#"href="/o/acme?joined=30d" aria-current="page""#),
+            "{html}"
+        );
+        assert!(html.contains(r#"href="/o/acme?joined=1y""#), "{html}");
+        assert!(
+            html.contains(r#"href="/o/acme?after=1:amy&#38;joined=30d" rel="next""#),
+            "{html}"
+        );
+    }
+
     /// FTR-034 R-5: the Former members section shows the table, its own Next (keeping the
     /// member list's page) and the JSON link; with none, one line.
     #[test]
