@@ -2,13 +2,13 @@
 # Runs inside the grid container as seluser: leave exactly one certificate in the browser's NSS
 # database, the persona's, or none. Chromium reads client certificates from that database.
 #
-#   persona.sh <registered|newcomer|org|admin|member|pending|leaver|parkee|none>
+#   persona.sh <registered|newcomer|none|one of seed.sh's PERSONAS>
 set -euo pipefail
 
 db="sql:${HOME}/.pki/nssdb"
 name="${1:-}"
 case "$name" in
-  registered|newcomer|none|org|admin|member|pending|leaver|parkee) ;;
+  registered|newcomer|none|org|admin|member|pending|leaver|parkee|soloorg|soloadmin|parkedorg|stranded|multi|bigorg|bigadmin|removed|samcur|samold) ;;
   *) echo "persona.sh: unknown persona '$name' (registered, newcomer, none or a demonstration identity)" >&2; exit 2 ;;
 esac
 
