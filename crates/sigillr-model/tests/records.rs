@@ -7,6 +7,7 @@ use sigillr_model::{
     to_yaml,
 };
 use sigillr_model::{Fingerprint, format};
+use sigillr_model::{Proof, ProofBasis, check_proofing, effective_proofing, normalise_domain};
 use time::OffsetDateTime;
 use time::macros::datetime;
 
@@ -388,4 +389,128 @@ fn parked_record_round_trips() {
     assert!(text.contains("public_key: "), "{text}");
     assert_eq!(from_yaml::<ParkedRecord>(&yaml).unwrap(), rec);
     assert_eq!(to_yaml(&rec), yaml, "deterministic");
+}
+
+// ---- FTR-030: the proof behind a verified level ----
+
+fn verified_org() -> IdentityRecord {
+    let mut org = IdentityRecord::new(
+        UserId::from_registry("acme").unwrap(),
+        Kind::Organisation,
+        Pseudonym::from_registry("Acme").unwrap(),
+        vec![],
+        NOW,
+    );
+    org.proofing = Proofing::Verified;
+    org.proof = Some(Proof {
+        basis: ProofBasis::Domain,
+        basis_ref: "example.org".into(),
+        verified_at: datetime!(2026-12-03 10:00:00 UTC),
+        expires_at: datetime!(2027-03-03 10:00:00 UTC),
+    });
+    org
+}
+
+/// R-1: a verified organisation's record carries its proof after the level, and reads back equal.
+#[test]
+fn proofing_record_round_trips() {
+    let org = verified_org();
+    let yaml = String::from_utf8(to_yaml(&org)).expect("utf-8");
+    assert!(
+        yaml.contains(
+            "proofing: verified\nproof:\n  basis: domain\n  basis_ref: example.org\n  \
+             verified_at: \"2026-12-03T10:00:00Z\"\n  expires_at: \"2027-03-03T10:00:00Z\"\n\
+             status: active\n"
+        ),
+        "{yaml}"
+    );
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, org);
+    assert!(check_proofing(back.proofing, back.proof.as_ref()).is_ok());
+}
+
+/// R-1: a record without a proof keeps the bytes it had before the field existed.
+#[test]
+fn identity_without_proof_serialises_as_before() {
+    let a = alice();
+    assert!(a.proof.is_none());
+    let yaml = String::from_utf8(to_yaml(&a)).expect("utf-8");
+    assert_eq!(
+        yaml,
+        "format: sigillr.identity/v1\nuser_id: alice\nkind: person\npseudonym: Alice\ntags: []\n\
+         proofing: self-asserted\nstatus: active\nnip05: false\nmembers: []\n\
+         created: \"2026-11-22T10:00:00Z\"\n"
+    );
+    assert!(!yaml.contains("proof:"));
+    let back: IdentityRecord = from_yaml(yaml.as_bytes()).expect("read");
+    assert_eq!(back, a);
+}
+
+/// R-1: level and proof must agree.
+#[test]
+fn verified_without_basis_refused() {
+    assert!(check_proofing(Proofing::Verified, None).is_err());
+    let org = verified_org();
+    assert!(check_proofing(Proofing::SelfAsserted, org.proof.as_ref()).is_err());
+    assert!(check_proofing(Proofing::SelfAsserted, None).is_ok());
+    let mut p = org.proof.clone().unwrap();
+    p.expires_at = p.verified_at;
+    assert!(check_proofing(Proofing::Verified, Some(&p)).is_err());
+    let mut p = org.proof.unwrap();
+    p.basis_ref = "Example.ORG".into();
+    assert!(
+        check_proofing(Proofing::Verified, Some(&p)).is_err(),
+        "a basis reference must already be normalised"
+    );
+}
+
+/// R-1: a basis reference that looks like a name, an email address, a URL or an IP is refused.
+#[test]
+fn basis_value_that_looks_like_a_name_or_email_refused() {
+    for bad in [
+        "alice@example.org",
+        "Jane Doe",
+        "https://example.org/x",
+        "10.0.0.1",
+        "::1",
+        "localhost",
+        "example",
+        "",
+        "example..org",
+        "example.123",
+        "exa_mple.org",
+    ] {
+        assert!(normalise_domain(bad).is_err(), "{bad:?} must be refused");
+        let mut org = verified_org();
+        org.proof.as_mut().unwrap().basis_ref = bad.into();
+        assert!(
+            check_proofing(org.proofing, org.proof.as_ref()).is_err(),
+            "{bad:?} as basis_ref"
+        );
+    }
+    assert_eq!(normalise_domain("example.org").unwrap(), "example.org");
+    assert_eq!(
+        normalise_domain("team.example.org").unwrap(),
+        "team.example.org"
+    );
+    assert_eq!(normalise_domain("Example.ORG").unwrap(), "example.org");
+    assert_eq!(
+        normalise_domain("bücher.example").unwrap(),
+        "xn--bcher-kva.example"
+    );
+    let long = format!("{}.org", "a".repeat(64));
+    assert!(normalise_domain(&long).is_err());
+}
+
+/// R-1: a proof past its end reads as self-asserted.
+#[test]
+fn expired_proof_reads_as_self_asserted() {
+    let org = verified_org();
+    let end = org.proof.as_ref().unwrap().expires_at;
+    assert_eq!(
+        effective_proofing(&org, end - time::Duration::seconds(1)),
+        Proofing::Verified
+    );
+    assert_eq!(effective_proofing(&org, end), Proofing::SelfAsserted);
+    assert_eq!(effective_proofing(&alice(), NOW), Proofing::SelfAsserted);
 }

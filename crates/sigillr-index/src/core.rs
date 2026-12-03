@@ -219,6 +219,7 @@ pub(crate) fn identity_from_row(row: &Row) -> Result<IdentityView, IndexError> {
             .transpose()?,
         tags,
         proofing: word(row.try_get("i_proofing")?)?,
+        proof: None,
         status: word(row.try_get("i_status")?)?,
         nip05: row.try_get("i_nip05")?,
         nip05_pubkey: row.try_get("i_nip05_pubkey")?,

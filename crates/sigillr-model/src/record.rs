@@ -266,6 +266,9 @@ pub struct IdentityRecord {
     pub tags: Vec<String>,
     /// The proofing level (G-6).
     pub proofing: Proofing,
+    /// The proof behind a `verified` level (FTR-030); omitted when `None`.
+    #[serde(default)]
+    pub proof: Option<crate::proof::Proof>,
     /// The lifecycle status.
     pub status: IdentityStatus,
     /// Whether the user_id may be used as a NIP-05 name (FEAT-044).
@@ -305,6 +308,7 @@ impl IdentityRecord {
             pseudonym: Some(pseudonym),
             tags,
             proofing: Proofing::SelfAsserted,
+            proof: None,
             status: IdentityStatus::Active,
             nip05: false,
             nip05_pubkey: None,
@@ -317,7 +321,7 @@ impl IdentityRecord {
 
 impl Serialize for IdentityRecord {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("IdentityRecord", 12)?;
+        let mut st = s.serialize_struct("IdentityRecord", 13)?;
         st.serialize_field("format", Self::FORMAT)?;
         st.serialize_field("user_id", &self.user_id)?;
         st.serialize_field("kind", &self.kind)?;
@@ -327,6 +331,10 @@ impl Serialize for IdentityRecord {
         }
         st.serialize_field("tags", &self.tags)?;
         st.serialize_field("proofing", &self.proofing)?;
+        match &self.proof {
+            Some(p) => st.serialize_field("proof", p)?,
+            None => st.skip_field("proof")?,
+        }
         st.serialize_field("status", &self.status)?;
         st.serialize_field("nip05", &self.nip05)?;
         match &self.nip05_pubkey {
