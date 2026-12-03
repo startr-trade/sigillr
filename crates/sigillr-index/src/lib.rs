@@ -45,7 +45,7 @@ use time::OffsetDateTime;
 
 pub use directory::{Entry, Page};
 pub use dump::IndexDump;
-pub use memberships::{CurrentSpan, MembershipSpans, SPANS_MAX};
+pub use memberships::{CurrentSpan, MembershipSpans, SPANS_MAX, ended_at};
 pub use memberships::{
     DRILLDOWN_PAGE, EndedHow, EndedOrg, Filters, FormerCursor, FormerMember, FormerMembersPage,
     HitState, MEMBER_QUERY_MAX, MEMBER_QUERY_MIN, MemberCursor, MemberHit, MemberQuery, MemberRef,
