@@ -536,7 +536,10 @@ async fn walk_and_verify(
                             )));
                         }
                     }
-                    frontier.extend(obj.links.iter().copied());
+                    // DEF-044: only links not met yet: a registry's trees share most entries
+                    // with the previous commit's, and queueing every entry of every tree held
+                    // millions of repeated ids at once (about 300 MiB at 10^4 identities)
+                    frontier.extend(obj.links.iter().copied().filter(|l| !seen.contains(l)));
                     known.insert(obj.id, obj);
                 }
             }
