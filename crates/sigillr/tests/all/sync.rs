@@ -386,6 +386,137 @@ async fn sync_copies_delta_packed_registry() {
         .expect("the copy checks");
 }
 
+/// The copy's loose objects and pack files.
+fn copy_files(copy: &Path) -> (usize, usize) {
+    let objects = copy.join("objects");
+    let mut loose = 0;
+    for e in std::fs::read_dir(&objects).expect("objects").flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            loose += std::fs::read_dir(e.path()).expect("fan-out").count();
+        }
+    }
+    let packs = std::fs::read_dir(objects.join("pack"))
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".pack"))
+                .count()
+        })
+        .unwrap_or(0);
+    (loose, packs)
+}
+
+/// DEF-044 R-2: a copy synced from a packed registry keeps the packs it receives, on the first
+/// clone and on an incremental sync, with no object exploded into a loose file; the copy then
+/// checks, and a corrupted pack fails its full check.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_keeps_received_packs_and_a_corrupt_pack_fails_the_check() {
+    let mut fx = Fixture::new(20).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    let r = reg.housekeep().expect("pass");
+    assert_eq!(r.loose, 0, "{r:?}");
+    sigillr::sync::sync(&fx.opts()).await.expect("first sync");
+    let (loose, packs) = copy_files(&fx.clone_dir());
+    assert_eq!(loose, 0, "the first clone keeps packs, nothing loose");
+    assert!(packs >= 1);
+    let now = OffsetDateTime::now_utc();
+    for i in 21..=30 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    reg.housekeep().expect("second pass");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts()).await.expect("incremental");
+    assert_eq!(report.head, head);
+    let (loose, packs2) = copy_files(&fx.clone_dir());
+    assert_eq!(loose, 0, "the incremental sync keeps packs too");
+    assert!(packs2 > packs, "{packs} then {packs2} packs");
+    assert!(
+        !fx.clone_dir()
+            .join(sigillr_store::clone::PROMOTING_FILE)
+            .exists()
+    );
+    LocalCopy::open_or_init(&fx.clone_dir())
+        .expect("copy")
+        .check(&fx.trusted, ORIGIN, head)
+        .expect("the copy checks");
+    // one byte of each pack's object data flipped
+    let dir = fx.clone_dir().join("objects").join("pack");
+    for e in std::fs::read_dir(&dir).expect("packs").flatten() {
+        if e.file_name().to_string_lossy().ends_with(".pack") {
+            let p = e.path();
+            let mut perms = std::fs::metadata(&p).expect("meta").permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            std::fs::set_permissions(&p, perms).expect("writable");
+            let mut bytes = std::fs::read(&p).expect("read");
+            let mid = bytes.len() / 2;
+            bytes[mid] ^= 0xff;
+            std::fs::write(&p, bytes).expect("write");
+        }
+    }
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("corrupt pack");
+    assert_eq!(err.exit_code(), 6, "{err}");
+}
+
+/// DEF-044: packs a crash left half moved (the promotion's marker still present) are removed
+/// before the next sync reads the copy, and that sync completes the copy again.
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_pack_move_is_undone_by_the_next_sync() {
+    let mut fx = Fixture::new(5).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    sigillr::sync::sync(&fx.opts()).await.expect("first sync");
+    let now = OffsetDateTime::now_utc();
+    for i in 6..=10 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    reg.housekeep().expect("pass");
+    // a pack the crashed promotion had moved in, named in the marker
+    let stray = "0123456789abcdef0123456789abcdef01234567";
+    let dir = fx.clone_dir().join("objects").join("pack");
+    std::fs::create_dir_all(&dir).expect("pack dir");
+    std::fs::write(dir.join(format!("pack-{stray}.pack")), b"PACK half").expect("pack");
+    std::fs::write(dir.join(format!("pack-{stray}.idx")), b"idx half").expect("idx");
+    std::fs::write(
+        fx.clone_dir().join(sigillr_store::clone::PROMOTING_FILE),
+        format!("{stray}\n"),
+    )
+    .expect("marker");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts())
+        .await
+        .expect("sync after the crash");
+    assert_eq!(report.head, head);
+    assert!(!dir.join(format!("pack-{stray}.pack")).exists());
+    assert!(!dir.join(format!("pack-{stray}.idx")).exists());
+    assert!(
+        !fx.clone_dir()
+            .join(sigillr_store::clone::PROMOTING_FILE)
+            .exists()
+    );
+    LocalCopy::open_or_init(&fx.clone_dir())
+        .expect("copy")
+        .check(&fx.trusted, ORIGIN, head)
+        .expect("the copy checks");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_second_run_exits_4_while_locked() {
     let fx = Fixture::new(1).await;
