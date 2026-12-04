@@ -98,6 +98,8 @@ impl Fixture {
             max_bytes: 512 << 20,
             max_objects: 5_000_000,
             parallel: 8,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         }
     }
 

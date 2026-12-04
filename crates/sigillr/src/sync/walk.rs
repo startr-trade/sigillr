@@ -14,7 +14,7 @@ use sigillr_store::clone::{Incoming, LocalCopy, ObjectId, VerifiedObject};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::{JoinSet, block_in_place};
 
-use super::state::{self, FollowedRestore, MirrorState, SyncLock};
+use super::state::{self, FollowedRestore, FullCheck, MirrorState, SyncLock};
 use super::upstream::{self, RemotePath, Upstream};
 use super::{
     MAX_IDX_BYTES, MAX_LIST_BYTES, MAX_LOOSE_BYTES, MAX_OBJECT_BYTES, SyncError, SyncOptions,
@@ -233,6 +233,8 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         .as_ref()
         .map(|s| s.restores.clone())
         .unwrap_or_default();
+    let pins = pins_digest(opts);
+    let mut full_check = prior.as_ref().and_then(|s| s.full_check.clone());
     let verified_before = match local {
         None => 0,
         Some(_) => {
@@ -248,8 +250,32 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
                     st.instance, opts.instance
                 )));
             }
-            block_in_place(|| copy.check(&opts.trusted, &opts.instance, st.head))
-                .map_err(copy_invalid)?;
+            // DEF-044: every object re-hashed and the chain verified when asked, when due, or
+            // when the pins changed; otherwise only that the copy is at its recorded head, and
+            // the sync then verifies every object it fetches
+            if opts.full_check
+                || state::full_check_due(
+                    st.full_check.as_ref(),
+                    &pins,
+                    opts.full_check_every,
+                    time::OffsetDateTime::now_utc(),
+                )
+            {
+                block_in_place(|| copy.check(&opts.trusted, &opts.instance, st.head))
+                    .map_err(copy_invalid)?;
+                full_check = Some(FullCheck {
+                    at: state::now_rfc3339(),
+                    pins: pins.clone(),
+                });
+            } else {
+                let head = block_in_place(|| copy.head()).map_err(copy_invalid)?;
+                if head != Some(st.head) {
+                    return Err(SyncError::CopyInvalid(format!(
+                        "the copy's head is not the recorded head {}",
+                        st.head
+                    )));
+                }
+            }
             st.verified_commits
         }
     };
@@ -273,6 +299,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
                 synced_at: state::now_rfc3339(),
                 verified_commits: verified_before,
                 restores: restores_before,
+                full_check,
             },
         )?;
         tracing::info!(upstream = %opts.upstream, head = %remote, "registry copy up to date");
@@ -323,6 +350,15 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
             synced_at: state::now_rfc3339(),
             verified_commits: verified_before + n,
             restores,
+            // a first clone verified every object it holds
+            full_check: if local.is_none() {
+                Some(FullCheck {
+                    at: state::now_rfc3339(),
+                    pins,
+                })
+            } else {
+                full_check
+            },
         },
     )?;
     drop(fetcher);
@@ -426,6 +462,26 @@ fn warn_over_cap(opts: &SyncOptions, local: Option<CommitId>, remote: CommitId) 
             });
         }
     });
+}
+
+/// The pins a full check was made against, as text (DEF-044): the pinned instance, then each
+/// pinned signer's principals, namespaces and key, one per line in the file's order.
+fn pins_digest(opts: &SyncOptions) -> String {
+    let mut out = opts.instance.clone();
+    for e in opts.trusted.entries() {
+        out.push('\n');
+        out.push_str(&e.principals.join(","));
+        out.push(' ');
+        out.push_str(
+            &e.namespaces
+                .as_ref()
+                .map(|n| n.join(","))
+                .unwrap_or_default(),
+        );
+        out.push(' ');
+        out.push_str(&e.key.to_openssh().unwrap_or_default());
+    }
+    out
 }
 
 /// How many threads read the records `warn_over_cap` checks (DEF-044).

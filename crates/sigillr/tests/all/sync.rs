@@ -99,6 +99,8 @@ impl Fixture {
             max_bytes: 512 << 20,
             max_objects: 5_000_000,
             parallel: 8,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         }
     }
 
@@ -598,9 +600,10 @@ async fn sync_refuses_copy_failing_check_exits_6() {
     .expect("overwrite");
     let before = snapshot(&fx.clone_dir());
     let seen = fx.served.requests();
-    let err = sigillr::sync::sync(&fx.opts())
-        .await
-        .expect_err("copy invalid");
+    // DEF-044: an altered old object is found by the full check (here asked for)
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("copy invalid");
     assert_eq!(err.exit_code(), 6, "{err}");
     assert_eq!(snapshot(&fx.clone_dir()), before);
     assert_eq!(
@@ -608,6 +611,50 @@ async fn sync_refuses_copy_failing_check_exits_6() {
         seen,
         "no request reaches the upstream"
     );
+}
+
+/// DEF-044 R-2: between full checks an incremental sync verifies only what it fetches, so a
+/// tampered old object of the copy is not read; the scheduled full check (when due) and
+/// `--full-check` find it before any request reaches the upstream.
+#[tokio::test(flavor = "multi_thread")]
+async fn incremental_sync_checks_new_objects_and_full_check_finds_old_tamper() {
+    let mut fx = Fixture::new(3).await;
+    let first = sigillr::sync::sync(&fx.opts()).await.expect("first");
+    // a blob of the first clone (identity 1's record), substituted in the copy by another blob
+    // of the copy
+    use sigillr_testkit::tamper;
+    let path = sigillr_store::layout::identity_file(&sigillr_testkit::fixtures::user_id(1));
+    let target = tamper::blob_at(&fx.clone_dir(), first.head, &path);
+    let spare = tamper::blob_at(&fx.clone_dir(), first.head, ".sigillr/format");
+    tamper::substitute(&fx.clone_dir(), &target, &spare);
+    let st = state::read(&fx.clone_dir())
+        .expect("state")
+        .expect("present");
+    assert!(
+        st.full_check.is_some(),
+        "a first clone counts as a full check"
+    );
+    // within the interval: the incremental sync does not read the old object
+    fx.add(1);
+    let inc = sigillr::sync::sync(&fx.opts()).await.expect("incremental");
+    assert_eq!(inc.new_commits, 1);
+    // asked for: the full check refuses the copy, before any request
+    fx.add(1);
+    let seen = fx.served.requests();
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("tampered");
+    assert_eq!(err.exit_code(), 6, "{err}");
+    assert_eq!(
+        fx.served.requests(),
+        seen,
+        "no request reaches the upstream"
+    );
+    // due (an interval of zero: every sync): refused the same way
+    let mut due = fx.opts();
+    due.full_check_every = Duration::ZERO;
+    let err = sigillr::sync::sync(&due).await.expect_err("tampered");
+    assert_eq!(err.exit_code(), 6, "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -920,6 +967,8 @@ async fn sync_reads_registry_packed_during_walk() {
         max_bytes: 512 << 20,
         max_objects: 5_000_000,
         parallel: 8,
+        full_check: false,
+        full_check_every: Duration::from_secs(24 * 3600),
     };
     let report = sigillr::sync::sync(&opts).await.expect("sync");
     assert_eq!(report.head, head);

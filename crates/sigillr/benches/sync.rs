@@ -200,6 +200,8 @@ fn main() {
             max_bytes: 16 << 30,
             max_objects: u32::MAX,
             parallel: SYNC_PARALLEL,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         };
 
         let t = Instant::now();
