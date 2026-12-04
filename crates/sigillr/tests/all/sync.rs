@@ -696,7 +696,7 @@ async fn sync_full_clone_into_emptied_copy() {
 }
 
 /// As built (coordinator, 2026-11-28): a record in the copy altered on the volume (here an
-/// identity's record swapped for other bytes) fails the copy's check before anything is used.
+/// identity's record swapped for other bytes) fails the copy's full check before anything is used.
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_refuses_copy_with_altered_record_exits_6() {
     let fx = Fixture::new(2).await;
@@ -716,9 +716,10 @@ async fn sync_refuses_copy_with_altered_record_exits_6() {
     .expect("swap");
     let before = snapshot(&fx.clone_dir());
     let seen = fx.served.requests();
-    let err = sigillr::sync::sync(&fx.opts())
-        .await
-        .expect_err("copy invalid");
+    // DEF-044: found by the full check (asked for here; also when due)
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("copy invalid");
     assert_eq!(err.exit_code(), 6, "{err}");
     assert!(
         err.to_string().contains(&blob.to_hex().to_string()),
