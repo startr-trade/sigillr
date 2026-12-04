@@ -78,12 +78,28 @@ jq -r 'select(.reason == "compiler-artifact" and (.target.kind | index("bench"))
 }
 cp prebuilt/bench-lib/libgcc_s.so.1 prebuilt/bench-lib/libgcc-s1.status "$OUT/"
 
+# DEF-044: the fixture files the login, sigstore and revocation benches read. They name them by
+# `env!("CARGO_MANIFEST_DIR")`, which step 1 compiled as /src/crates/<crate>, so the image holds
+# them at that very path: each bench crate's directory (the `..` of the path resolves through it)
+# and the fixture folders under /src/crates/sigillr/tests/all/fixtures.
+FIXTURES=prebuilt/bench-src
+rm -rf "$FIXTURES"
+mkdir -p "$FIXTURES/crates/sigillr/tests/all/fixtures"
+for crate in $(packages | sed 's/-p //g'); do
+	mkdir -p "$FIXTURES/crates/$crate"
+	touch "$FIXTURES/crates/$crate/.bench"
+done
+for dir in pki sigstore; do
+	cp -r "crates/sigillr/tests/all/fixtures/$dir" "$FIXTURES/crates/sigillr/tests/all/fixtures/"
+done
+
 # 3. The image: copies only, onto the service image's base.
-docker buildx build --platform linux/arm64 --load -t "$TAG" -f - "$OUT" <<EOF
+docker buildx build --platform linux/arm64 --load -t "$TAG" --build-context fixtures="$FIXTURES" -f - "$OUT" <<EOF
 FROM $BASE
 COPY --chmod=0755 . /bench/
 COPY libgcc_s.so.1 /lib/aarch64-linux-gnu/libgcc_s.so.1
 COPY libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
+COPY --from=fixtures . /src/
 WORKDIR /bench
 EOF
 
