@@ -289,7 +289,13 @@ async fn migrate_fails_on_copy_refused() {
     let out = migrate(up.env(&private, &fresh, true)).await;
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stderr.contains("registry copy invalid:"), "{stderr}");
+    // DEF-044: within the full-check interval the copy's check does not re-hash old objects;
+    // the pre-build's checked reads then refuse the altered record
+    assert!(
+        stderr.contains("registry copy invalid:")
+            || stderr.contains(&format!("object {blob} does not match its content")),
+        "{stderr}"
+    );
     assert_eq!(
         forge::files_under(&up.claim()),
         before,
