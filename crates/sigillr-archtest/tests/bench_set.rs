@@ -387,7 +387,7 @@ fn bench_image_holds_the_fixtures_its_benches_read() {
             "fixtures/{dir} exists"
         );
         assert!(
-            script.contains(&format!("for dir in pki sigstore"))
+            script.contains("for dir in pki sigstore")
                 && ["pki", "sigstore"].contains(&dir.as_str()),
             "bench-arm64.sh copies fixtures/{dir} into the image"
         );
