@@ -54,6 +54,8 @@ sigillr-account	login	pg	yes		trust_sets_build	le	50	ms	FTR-012	architecture/com
 sigillr-account	login	pg	yes		certificate_self_signed	record	-	us	FEAT-016	architecture/components/account.md
 sigillr-account	login	pg	yes		certificate_public_ca	record	-	us	FTR-012	architecture/components/pki.md
 sigillr-account	login	pg	yes		certificate_operator_ca_with_public_set	record	-	us	FTR-012	architecture/components/pki.md
+sigillr-account	domain_proof	pg	yes		domain_proof/probe_fake	le	6	s	FTR-030	architecture/components/account.md
+sigillr-account	domain_proof	pg	yes		domain_proof/tick_50_rows	le	60	s	FTR-030	architecture/components/account.md
 sigillr-account	second_factor	pg	yes		second_factor/begin_renewal	le	1500	ms	FEAT-034	architecture/components/account.md
 sigillr-account	second_factor	pg	yes		second_factor/complete_renewal	le	100	ms	FEAT-034	architecture/components/account.md
 sigillr-api	did	pg	yes		GET /u/{user_id}/did.json p95@keys:	le	30	ms	FEAT-042	architecture/components/api.md

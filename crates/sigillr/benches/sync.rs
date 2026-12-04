@@ -116,6 +116,53 @@ fn counters(at: &str) {
     );
 }
 
+/// DEF-044 T9: resident KiB of the process's mappings by kind, from `/proc/self/smaps`: the
+/// heap and anonymous maps, the copy's packs, the quarantine's, the upstream's, other files.
+fn mapped() -> String {
+    let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap_or_default();
+    let (mut anon, mut copy, mut incoming, mut upstream, mut other) =
+        (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut kind = 0u8;
+    for line in smaps.lines() {
+        if let Some(kib) = line.strip_prefix("Rss:") {
+            let k: u64 = kib
+                .trim()
+                .trim_end_matches("kB")
+                .trim()
+                .parse()
+                .unwrap_or(0);
+            match kind {
+                0 => anon += k,
+                1 => incoming += k,
+                2 => copy += k,
+                3 => upstream += k,
+                _ => other += k,
+            }
+        } else if line
+            .split_whitespace()
+            .next()
+            .is_some_and(|f| f.contains('-'))
+            && line.split_whitespace().nth(1).is_some_and(|p| p.len() == 4)
+        {
+            let path = line.split_whitespace().nth(5).unwrap_or("");
+            kind = if path.is_empty() || path.starts_with('[') {
+                0
+            } else if path.contains("sigillr-incoming") {
+                1
+            } else if path.contains("copy.git") {
+                2
+            } else if path.contains("/objects/") {
+                3
+            } else {
+                4
+            };
+        }
+    }
+    format!(
+        "map_anon={anon} map_incoming={incoming} map_copy={copy} map_upstream={upstream} map_other={other}"
+    )
+}
+
 fn secs(d: Duration) -> String {
     format!("{:.2} s", d.as_secs_f64())
 }
@@ -142,11 +189,12 @@ fn main() {
                         .unwrap_or_default()
                 };
                 eprintln!(
-                    "rss t={} VmRSS={} RssAnon={} Threads={}",
+                    "rss t={} VmRSS={} RssAnon={} Threads={} {}",
                     time::OffsetDateTime::now_utc().unix_timestamp(),
                     get("VmRSS:"),
                     get("RssAnon:"),
-                    get("Threads:")
+                    get("Threads:"),
+                    mapped()
                 );
                 std::thread::sleep(Duration::from_secs(2));
             }
