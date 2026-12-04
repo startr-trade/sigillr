@@ -227,6 +227,18 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         .map_err(|e| SyncError::Local(format!("{}: {e}", opts.clone.display())))?;
     let _lock = SyncLock::take(&opts.clone)?;
     let copy = block_in_place(|| LocalCopy::open_or_init(&opts.clone)).map_err(copy_invalid)?;
+    // DEF-044: packs a crash left half moved are taken out again, before the copy is read
+    let copy = if opts
+        .clone
+        .join(sigillr_store::clone::PROMOTING_FILE)
+        .exists()
+    {
+        block_in_place(|| copy.recover_promotion()).map_err(copy_invalid)?;
+        drop(copy);
+        block_in_place(|| LocalCopy::open_or_init(&opts.clone)).map_err(copy_invalid)?
+    } else {
+        copy
+    };
     let local = block_in_place(|| copy.head()).map_err(copy_invalid)?;
     let prior = state::read(&opts.clone)?;
     let restores_before = prior

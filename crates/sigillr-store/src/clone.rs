@@ -28,6 +28,9 @@ pub const INCOMING_DIR: &str = "sigillr-incoming";
 pub const SYNC_LOCK_FILE: &str = "sigillr-sync.lock";
 /// The sync state file inside a copy; its presence alone does not make the directory non-empty.
 pub const STATE_FILE: &str = "sigillr-mirror.json";
+/// The marker a promotion writes while it moves packs into the copy (DEF-044): the packs being
+/// moved, one hash per line.
+pub const PROMOTING_FILE: &str = "sigillr-promoting";
 
 /// A bare local copy made by `sigillr sync`: `refs/heads/main` only ever points at a verified,
 /// complete commit, and every object in it was hash-checked on the way in.
@@ -93,10 +96,12 @@ fn sync_signature() -> gix::actor::Signature {
 /// for about a millisecond, so a first clone's 160,000 objects synced one by one spend minutes
 /// waiting; syncs in flight together overlap those waits (and the file system commits them in
 /// shared journal transactions).
+#[cfg_attr(all(target_os = "linux", not(test)), allow(dead_code))]
 pub(crate) const SYNC_WRITERS: usize = 16;
 
 /// `sync` on every path in `paths`, `SYNC_WRITERS` at once; all of them have been synced when it
 /// returns `Ok`, and an error stops the rest and is returned.
+#[cfg_attr(all(target_os = "linux", not(test)), allow(dead_code))]
 pub(crate) fn sync_each(
     paths: &[PathBuf],
     sync: &(dyn Fn(&Path) -> io::Result<()> + Sync),
@@ -130,6 +135,25 @@ pub(crate) fn sync_each(
                 .unwrap_or_else(|_| Err(io::Error::other("a sync thread panicked")))
         })
     })
+}
+
+/// Puts `paths` on disk as one batch (DEF-044): on Linux one `syncfs` of the file system that
+/// holds the first of them (the copy is on a volume of its own), which commits every written
+/// file and directory entry in one go; elsewhere each path is synced, `SYNC_WRITERS` at once.
+pub(crate) fn sync_batch(paths: &[PathBuf]) -> io::Result<()> {
+    let Some(first) = paths.first() else {
+        return Ok(());
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let f = File::open(first)?;
+        rustix::fs::syncfs(&f).map_err(io::Error::from)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = first;
+        sync_each(paths, &fsync_path)
+    }
 }
 
 pub(crate) fn fsync_path(path: &Path) -> io::Result<()> {
@@ -306,29 +330,35 @@ impl LocalCopy {
         })
     }
 
-    /// Copies each id in `order` from `incoming` into the copy's object store with
-    /// `write_buf(kind, data)`. If the returned id differs from the expected one, that is
+    /// Promotes what the quarantine holds into the copy (DEF-044: the copy keeps the packs it
+    /// received). First every pack the quarantine received, each object in it re-hashed through
+    /// the pack, is moved into `objects/pack` as it is, under a marker that a crash leaves for
+    /// [`LocalCopy::recover_promotion`] to undo. Then each id of `order` that neither the copy nor
+    /// those packs hold is copied from the quarantine as a loose object with
+    /// `write_buf(kind, data)`; if the returned id differs from the expected one, that is
     /// `ObjectMismatch`. `order` is children before parents (blobs, then trees, then commits
     /// oldest first), so an interrupted promotion never leaves an object whose links are
-    /// missing. Then every object it wrote, and the directories they are in, are synced to disk
-    /// (DEF-008 T16), so the head that [`LocalCopy::advance`] moves next never points at objects
-    /// a crash could lose; a failed sync is an error and the head does not move.
+    /// missing. Everything written is synced to disk, in batches (DEF-008 T16, DEF-044), so the
+    /// head that [`LocalCopy::advance`] moves next never points at objects a crash could lose; a
+    /// failed sync is an error and the head does not move.
     pub fn promote(&self, incoming: &Incoming, order: &[ObjectId]) -> Result<(), StoreError> {
-        self.promote_with(incoming, order, &fsync_path)
+        self.promote_with(incoming, order, &sync_batch)
     }
 
-    /// [`LocalCopy::promote`] with the sync of each written file and directory done by `sync`.
+    /// [`LocalCopy::promote`] with each batch of written files and directories synced by `sync`.
     fn promote_with(
         &self,
         incoming: &Incoming,
         order: &[ObjectId],
-        sync: &(dyn Fn(&Path) -> io::Result<()> + Sync),
+        sync: &(dyn Fn(&[PathBuf]) -> io::Result<()> + Sync),
     ) -> Result<(), StoreError> {
         let repo = self.repo()?;
         let src = incoming.repo.to_thread_local();
+        let objects = self.path.join("objects");
+        let moved = self.promote_packs(incoming, &src, sync)?;
         let mut written = Vec::new();
         for id in order {
-            if repo.has_object(id) {
+            if repo.has_object(id) || moved.iter().any(|f| f.lookup(id).is_some()) {
                 continue;
             }
             // checked on the way out of the quarantine too; an object that does not inflate
@@ -343,9 +373,8 @@ impl LocalCopy {
             }
             written.push(w);
         }
-        // the written loose files, then their fan-out directories, then `objects`; each group
-        // synced by several threads at once (DEF-044)
-        let objects = self.path.join("objects");
+        // the written loose files, then their fan-out directories, then `objects`: one batch
+        // each (DEF-044)
         let mut files = Vec::with_capacity(written.len());
         let mut dirs: Vec<PathBuf> = Vec::new();
         for id in &written {
@@ -356,11 +385,112 @@ impl LocalCopy {
                 dirs.push(dir);
             }
         }
-        sync_each(&files, sync)?;
-        sync_each(&dirs, sync)?;
         if !written.is_empty() {
-            sync(&objects)?;
+            sync(&files)?;
+            sync(&dirs)?;
+            sync(std::slice::from_ref(&objects))?;
         }
+        Ok(())
+    }
+
+    /// Moves the quarantine's packs (those the copy does not hold already) into the copy's
+    /// `objects/pack`, after re-hashing every object of each through the pack. Returns their
+    /// indexes. The move runs under [`PROMOTING_FILE`], which lists the packs, so that
+    /// [`LocalCopy::recover_promotion`] removes a partly moved set after a crash.
+    fn promote_packs(
+        &self,
+        incoming: &Incoming,
+        src: &gix::Repository,
+        sync: &(dyn Fn(&[PathBuf]) -> io::Result<()> + Sync),
+    ) -> Result<Vec<gix::odb::pack::index::File>, StoreError> {
+        let from = incoming.path.join("objects").join("pack");
+        let to = self.path.join("objects").join("pack");
+        let mut names = Vec::new();
+        for e in std::fs::read_dir(&from).into_iter().flatten() {
+            let name = e?.file_name().to_string_lossy().into_owned();
+            if let Some(hash) = name
+                .strip_prefix("pack-")
+                .and_then(|n| n.strip_suffix(".idx"))
+                .filter(|h| is_hex40(h))
+                && !to.join(format!("pack-{hash}.idx")).exists()
+            {
+                names.push(hash.to_owned());
+            }
+        }
+        names.sort();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        // every object of every pack, re-hashed through the pack before any is used
+        for hash in &names {
+            let idx = gix::odb::pack::index::File::at(
+                from.join(format!("pack-{hash}.idx")),
+                gix::hash::Kind::Sha1,
+            )
+            .map_err(git)?;
+            for entry in idx.iter() {
+                checked::find(src, entry.oid, &Integrity::default()).map_err(|e| match e {
+                    StoreError::Git(_) => StoreError::ObjectMismatch {
+                        id: entry.oid.to_string(),
+                    },
+                    other => other,
+                })?;
+            }
+        }
+        std::fs::create_dir_all(&to)?;
+        let marker = self.path.join(PROMOTING_FILE);
+        {
+            let mut f = File::create(&marker)?;
+            for hash in &names {
+                writeln!(f, "{hash}")?;
+            }
+        }
+        sync(&[marker.clone(), self.path.clone()])?;
+        let mut moved_files = Vec::new();
+        for hash in &names {
+            // the pack first: an index without its pack is never visible
+            for ext in ["pack", "idx"] {
+                let name = format!("pack-{hash}.{ext}");
+                std::fs::rename(from.join(&name), to.join(&name))?;
+                moved_files.push(to.join(name));
+            }
+        }
+        sync(&moved_files)?;
+        sync(&[to.clone(), self.path.join("objects")])?;
+        std::fs::remove_file(&marker)?;
+        sync(std::slice::from_ref(&self.path))?;
+        names
+            .iter()
+            .map(|hash| {
+                gix::odb::pack::index::File::at(
+                    to.join(format!("pack-{hash}.idx")),
+                    gix::hash::Kind::Sha1,
+                )
+                .map_err(git)
+            })
+            .collect()
+    }
+
+    /// Undoes a pack move a crash interrupted (DEF-044): when [`PROMOTING_FILE`] is present,
+    /// the packs it lists are removed from `objects/pack` (each index before its pack), then the
+    /// marker. The copy's head never moved past them, so nothing it references is lost; the next
+    /// sync fetches them again.
+    pub fn recover_promotion(&self) -> Result<(), StoreError> {
+        let marker = self.path.join(PROMOTING_FILE);
+        let Ok(text) = std::fs::read_to_string(&marker) else {
+            return Ok(());
+        };
+        let dir = self.path.join("objects").join("pack");
+        for hash in text.lines().map(str::trim).filter(|h| is_hex40(h)) {
+            for ext in ["idx", "pack"] {
+                match std::fs::remove_file(dir.join(format!("pack-{hash}.{ext}"))) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+            }
+        }
+        std::fs::remove_file(&marker)?;
+        sync_batch(&[dir, self.path.clone()])?;
         Ok(())
     }
 
@@ -931,7 +1061,7 @@ mod tests {
             inc.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
         }
         // an injected failure between promotion and the ref update
-        let failing = |_: &Path| Err(io::Error::other("injected sync failure"));
+        let failing = |_: &[PathBuf]| Err(io::Error::other("injected sync failure"));
         match copy.promote_with(&inc, &order, &failing) {
             Err(StoreError::Io(e)) => assert_eq!(e.to_string(), "injected sync failure"),
             other => panic!("expected the sync failure, got {other:?}"),
@@ -944,9 +1074,9 @@ mod tests {
             inc2.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
         }
         let synced: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-        let record = |p: &Path| {
-            synced.lock().expect("lock").push(p.to_path_buf());
-            fsync_path(p)
+        let record = |ps: &[PathBuf]| {
+            synced.lock().expect("lock").extend(ps.iter().cloned());
+            ps.iter().try_for_each(|p| fsync_path(p))
         };
         copy2.promote_with(&inc2, &order, &record).expect("promote");
         let synced = synced.into_inner().expect("lock");

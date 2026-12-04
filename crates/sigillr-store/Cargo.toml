@@ -19,6 +19,10 @@ time.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# DEF-044: one `syncfs` per batch of written files (the copy's promotion)
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
+
 [dev-dependencies]
 criterion.workspace = true
 sigillr-testkit.workspace = true
