@@ -53,6 +53,44 @@ fn peak_rss_kib() -> Option<u64> {
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
+/// DEF-044: the process's and its control group's counters at one point of the run, one line,
+/// so a slow or large step shows whether it read the disk, waited on it or grew in memory.
+fn counters(at: &str) {
+    fn field(text: &str, key: &str) -> String {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|v| v.trim().trim_end_matches("kB").trim().to_owned())
+            .unwrap_or_else(|| "-".to_owned())
+    }
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let io = read("/proc/self/io");
+    let st = read("/proc/self/status");
+    let mem = read("/sys/fs/cgroup/memory.stat");
+    let cpu = read("/sys/fs/cgroup/cpu.stat");
+    let peak = read("/sys/fs/cgroup/memory.peak");
+    let fld = |t: &str, k: &str| field(t, &format!("{k} "));
+    eprintln!(
+        "counters at={at} read_bytes={} write_bytes={} rchar={} vm_rss_kib={} rss_anon_kib={} \
+         rss_file_kib={} vm_hwm_kib={} threads={} cg_anon={} cg_file={} cg_pgmajfault={} \
+         cg_workingset_refault_file={} cg_memory_peak={} cg_usage_usec={} cg_throttled_usec={}",
+        field(&io, "read_bytes:"),
+        field(&io, "write_bytes:"),
+        field(&io, "rchar:"),
+        field(&st, "VmRSS:"),
+        field(&st, "RssAnon:"),
+        field(&st, "RssFile:"),
+        field(&st, "VmHWM:"),
+        field(&st, "Threads:"),
+        fld(&mem, "anon"),
+        fld(&mem, "file"),
+        fld(&mem, "pgmajfault"),
+        fld(&mem, "workingset_refault_file"),
+        peak.trim(),
+        fld(&cpu, "usage_usec"),
+        fld(&cpu, "throttled_usec"),
+    );
+}
+
 fn secs(d: Duration) -> String {
     format!("{:.2} s", d.as_secs_f64())
 }
@@ -62,6 +100,13 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(10_000);
+    // DEF-044: SIGILLR_BENCH_TRACE=sigillr::sync=debug prints the time of each sync step
+    if let Ok(filter) = std::env::var("SIGILLR_BENCH_TRACE") {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -82,6 +127,7 @@ fn main() {
                 .expect("register");
         }
         eprintln!("setup: {n} registrations in {}", secs(t.elapsed()));
+        counters("setup");
         let app = sigillr_api::registry_git::router(reg.reader().clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
@@ -114,6 +160,7 @@ fn main() {
         let t = Instant::now();
         let first = sigillr::sync::sync(&opts).await.expect("first clone");
         let first_t = t.elapsed();
+        counters("first_clone");
         println!(
             "sync_clone_throughput/first_clone identities={n} commits={} objects={} bytes={} time={} (budget 30 s at 10^4)",
             first.new_commits,
@@ -127,8 +174,10 @@ fn main() {
                 .register(register_request(i, now), now)
                 .expect("register");
         }
+        counters("registered_100");
         let t = Instant::now();
         let inc = sigillr::sync::sync(&opts).await.expect("incremental");
+        counters("incremental");
         println!(
             "sync_clone_throughput/incremental_100 commits={} objects={} bytes={} time={} (budget 2 s)",
             inc.new_commits,
@@ -141,6 +190,7 @@ fn main() {
         let t = Instant::now();
         copy.check(&trusted, &opts.instance, inc.head).expect("check");
         let check_t = t.elapsed();
+        counters("copy_check");
         println!(
             "sync_clone_throughput/copy_check commits={} time={} (budget 10 s at 10^5 commits; {:.1} s scaled)",
             first.new_commits + inc.new_commits,

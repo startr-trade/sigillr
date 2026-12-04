@@ -221,6 +221,7 @@ fn post_order(roots: &[ObjectId], known: &HashMap<ObjectId, VerifiedObject>) -> 
 /// `sigillr-mirror.json` unless every check passed. Gix calls run inside
 /// `tokio::task::block_in_place`, so it needs a multi-thread runtime.
 pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
+    let mut clock = Steps::start();
     // 1. the lock, the copy and its check
     std::fs::create_dir_all(&opts.clone)
         .map_err(|e| SyncError::Local(format!("{}: {e}", opts.clone.display())))?;
@@ -252,6 +253,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
             st.verified_commits
         }
     };
+    clock.lap("1 copy check");
 
     // 2. where the upstream's main is
     let up = Upstream::new(opts).await?;
@@ -294,7 +296,8 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         objects: AtomicU64::new(0),
         max_objects: u64::from(opts.max_objects),
     });
-    let result = walk_and_verify(opts, &copy, &fetcher, local, remote).await;
+    clock.lap("2 upstream head");
+    let result = walk_and_verify(opts, &copy, &fetcher, local, remote, &mut clock).await;
     let fetcher = match Arc::try_unwrap(fetcher) {
         Ok(f) => f,
         Err(_) => return Err(SyncError::Local("the walk's tasks outlived it".to_owned())),
@@ -304,6 +307,7 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
     // 7. promote, then move the ref
     block_in_place(|| copy.promote(&fetcher.incoming, &order)).map_err(promote_err)?;
     block_in_place(|| copy.advance(local, remote)).map_err(promote_err)?;
+    clock.lap("7 promote");
 
     // 8. the state, then the quarantine goes
     let objects = fetcher.objects.load(Ordering::SeqCst);
@@ -322,7 +326,9 @@ pub async fn sync(opts: &SyncOptions) -> Result<SyncReport, SyncError> {
         },
     )?;
     drop(fetcher);
+    clock.lap("8 state and quarantine");
     block_in_place(|| warn_over_cap(opts, local, remote));
+    clock.lap("9 caps");
     tracing::info!(
         upstream = %opts.upstream, head = %remote, new_commits = n, objects, bytes,
         full_clone = local.is_none(), "registry copy synced"
@@ -415,6 +421,7 @@ async fn walk_and_verify(
     fetcher: &Arc<Fetcher>,
     local: Option<CommitId>,
     remote: CommitId,
+    clock: &mut Steps,
 ) -> Result<(u64, Vec<ObjectId>, Option<FollowedRestore>), SyncError> {
     // 3. first parents from the remote head, until the copy has one
     let mut commits = Vec::new(); // newest first
@@ -440,6 +447,7 @@ async fn walk_and_verify(
         next = obj.links.get(1).copied();
     }
 
+    clock.lap("3 commit walk");
     // 4. the signatures, before any tree or blob is downloaded
     block_in_place(|| fetcher.incoming.set_head(remote)).map_err(refused)?;
     let chain = block_in_place(|| {
@@ -472,6 +480,7 @@ async fn walk_and_verify(
         (Err(e), _, _, _) => return Err(refused(e)),
     };
 
+    clock.lap("4 chain");
     // 5. the content walk, breadth first, `parallel` objects in flight
     let mut known: HashMap<ObjectId, VerifiedObject> = HashMap::new();
     let mut seen: HashSet<ObjectId> = HashSet::new();
@@ -517,6 +526,7 @@ async fn walk_and_verify(
     .await;
     set.shutdown().await;
     outcome?;
+    clock.lap("5 content walk");
 
     // 6. the origin and format at the fetched head
     block_in_place(|| -> Result<(), SyncError> {
@@ -548,7 +558,28 @@ async fn walk_and_verify(
 
     let mut order = post_order(&trees, &known);
     order.extend(commits.iter().rev().copied());
+    clock.lap("6 origin");
     Ok((n, order, followed))
+}
+
+/// The time each step of one sync took, as debug events (`sigillr::sync::walk`, field `step`),
+/// so a slow sync shows which step it spends its time in (DEF-044).
+struct Steps {
+    last: std::time::Instant,
+}
+
+impl Steps {
+    fn start() -> Self {
+        Self {
+            last: std::time::Instant::now(),
+        }
+    }
+
+    fn lap(&mut self, step: &'static str) {
+        let now = std::time::Instant::now();
+        tracing::debug!(step, ms = (now - self.last).as_millis() as u64, "sync step");
+        self.last = now;
+    }
 }
 
 /// Step 6b: whether `notice` (the oldest fetched commit, whose parent `t` the copy has) is a
