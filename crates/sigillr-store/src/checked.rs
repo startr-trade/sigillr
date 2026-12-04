@@ -264,38 +264,132 @@ pub(crate) fn rehash_reachable(
         if !seen.insert(id) {
             continue;
         }
-        let obj = find(repo, id, integrity)?;
-        match obj.kind {
-            gix::object::Kind::Commit => {
-                let c = gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
-                    .map_err(git)?;
-                stack.push(c.tree());
-                stack.extend(c.parents());
-            }
-            gix::object::Kind::Tree => {
-                let t = gix::objs::TreeRef::from_bytes(&obj.data, gix::hash::Kind::Sha1)
-                    .map_err(git)?;
-                for e in &t.entries {
-                    if e.mode.is_commit() {
-                        return Err(StoreError::Git(format!(
-                            "tree {id} holds a gitlink; a registry has none"
-                        )));
-                    }
-                    let child = e.oid.to_owned();
-                    if !seen.contains(&child) {
-                        stack.push(child);
-                    }
-                }
-            }
-            gix::object::Kind::Blob => {}
-            gix::object::Kind::Tag => {
-                return Err(StoreError::Git(format!(
-                    "object {id} is a tag; a registry has none"
-                )));
-            }
-        }
+        stack.extend(
+            links_checked(repo, id, integrity)?
+                .into_iter()
+                .filter(|child| !seen.contains(child)),
+        );
     }
     Ok(seen.len() as u64)
+}
+
+/// The object `id`, read through `find` (so rehashed), and what it links to: a commit's tree
+/// then its parents, a tree's entries, nothing for a blob. A gitlink or a tag is refused: a
+/// registry has none.
+fn links_checked(
+    repo: &gix::Repository,
+    id: ObjectId,
+    integrity: &Integrity,
+) -> Result<Vec<ObjectId>, StoreError> {
+    let obj = find(repo, id, integrity)?;
+    match obj.kind {
+        gix::object::Kind::Commit => {
+            let c =
+                gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1).map_err(git)?;
+            let mut out = vec![c.tree()];
+            out.extend(c.parents());
+            Ok(out)
+        }
+        gix::object::Kind::Tree => {
+            let t =
+                gix::objs::TreeRef::from_bytes(&obj.data, gix::hash::Kind::Sha1).map_err(git)?;
+            let mut out = Vec::with_capacity(t.entries.len());
+            for e in &t.entries {
+                if e.mode.is_commit() {
+                    return Err(StoreError::Git(format!(
+                        "tree {id} holds a gitlink; a registry has none"
+                    )));
+                }
+                out.push(e.oid.to_owned());
+            }
+            Ok(out)
+        }
+        gix::object::Kind::Blob => Ok(Vec::new()),
+        gix::object::Kind::Tag => Err(StoreError::Git(format!(
+            "object {id} is a tag; a registry has none"
+        ))),
+    }
+}
+
+/// How many objects `rehash_reachable_parallel` reads at once (DEF-044): on a network block
+/// volume a read that misses the page cache waits about half a millisecond, so one reader at a
+/// time spends a 10^4-identity copy's check waiting; reads in flight together overlap those
+/// waits.
+pub(crate) const REHASH_READERS: usize = 16;
+
+/// As `rehash_reachable`, with `readers` threads reading at once: every object reachable from
+/// `head`, each rehashed, the count of distinct objects returned. On a failure the walk stops and
+/// one failure is returned (not necessarily the first in `rehash_reachable`'s order).
+pub(crate) fn rehash_reachable_parallel(
+    repo: &gix::ThreadSafeRepository,
+    head: ObjectId,
+    integrity: &Integrity,
+    readers: usize,
+) -> Result<u64, StoreError> {
+    struct Walk {
+        queue: Vec<ObjectId>,
+        seen: HashSet<ObjectId>,
+        busy: usize,
+        failed: Option<StoreError>,
+    }
+    let walk = std::sync::Mutex::new(Walk {
+        queue: vec![head],
+        seen: HashSet::from([head]),
+        busy: 0,
+        failed: None,
+    });
+    let turn = std::sync::Condvar::new();
+    let lock = || walk.lock().unwrap_or_else(|p| p.into_inner());
+    std::thread::scope(|s| {
+        for _ in 0..readers.max(1) {
+            s.spawn(|| {
+                let mut local = repo.to_thread_local();
+                local.objects.refresh_never();
+                loop {
+                    let id = {
+                        let mut w = lock();
+                        loop {
+                            if w.failed.is_some() {
+                                return;
+                            }
+                            if let Some(id) = w.queue.pop() {
+                                w.busy += 1;
+                                break id;
+                            }
+                            if w.busy == 0 {
+                                turn.notify_all();
+                                return;
+                            }
+                            w = turn.wait(w).unwrap_or_else(|p| p.into_inner());
+                        }
+                    };
+                    let links = links_checked(&local, id, integrity);
+                    let mut w = lock();
+                    w.busy -= 1;
+                    match links {
+                        Ok(links) => {
+                            for child in links {
+                                if w.seen.insert(child) {
+                                    w.queue.push(child);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if w.failed.is_none() {
+                                w.failed = Some(e);
+                            }
+                        }
+                    }
+                    turn.notify_all();
+                }
+            });
+        }
+    });
+    let w = walk.into_inner().unwrap_or_else(|p| p.into_inner());
+    match w.failed {
+        Some(e) => Err(e),
+        None => Ok(w.seen.len() as u64),
+    }
 }
 
 #[cfg(test)]
@@ -589,6 +683,56 @@ mod tests {
             other => panic!("expected ObjectMismatch, got {other:?}"),
         }
         assert_eq!(integrity.not_verified(), Some(Fault::ObjectMismatch(b1)));
+    }
+
+    /// DEF-044: the parallel rehash reads every reachable object, as many as the serial one,
+    /// and refuses a substituted or missing object.
+    #[test]
+    fn rehash_parallel_matches_serial_and_refuses() {
+        let (dir, repo) = scratch();
+        let mut parent = None;
+        let mut blobs = Vec::new();
+        for i in 0..40u32 {
+            let b = blob(&repo, format!("blob {i}\n").as_bytes());
+            blobs.push(b);
+            let entries: Vec<(String, EntryKind, ObjectId)> = blobs
+                .iter()
+                .enumerate()
+                .map(|(n, b)| (format!("f{n}"), EntryKind::Blob, *b))
+                .collect();
+            let refs: Vec<(&str, EntryKind, ObjectId)> = entries
+                .iter()
+                .map(|(n, k, b)| (n.as_str(), *k, *b))
+                .collect();
+            let t = tree(&repo, &refs);
+            parent = Some(commit(&repo, t, parent));
+        }
+        let head = parent.expect("head");
+        let serial = rehash_reachable(&repo, head, &Integrity::default()).expect("serial");
+        let sync_repo = repo.clone().into_sync();
+        for readers in [1, 4, 16] {
+            assert_eq!(
+                rehash_reachable_parallel(&sync_repo, head, &Integrity::default(), readers)
+                    .expect("parallel"),
+                serial,
+                "{readers} readers"
+            );
+        }
+        let spare = blob(&repo, b"spare\n");
+        tamper::substitute(dir.path(), &blobs[7], &spare);
+        let sync_repo = reopen(dir.path()).into_sync();
+        match rehash_reachable_parallel(&sync_repo, head, &Integrity::default(), 16) {
+            Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, blobs[7].to_string()),
+            other => panic!("expected ObjectMismatch, got {other:?}"),
+        }
+        let gone = blobs[3].to_hex().to_string();
+        std::fs::remove_file(dir.path().join("objects").join(&gone[..2]).join(&gone[2..]))
+            .expect("remove a loose object");
+        let sync_repo = reopen(dir.path()).into_sync();
+        match rehash_reachable_parallel(&sync_repo, head, &Integrity::default(), 16) {
+            Err(StoreError::ObjectMismatch { .. } | StoreError::MissingObject { .. }) => {}
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     #[test]

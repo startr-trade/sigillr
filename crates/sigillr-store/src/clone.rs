@@ -89,6 +89,49 @@ fn sync_signature() -> gix::actor::Signature {
 /// fsync a file, or a directory on Unix (elsewhere a directory cannot be opened to sync, and
 /// the call succeeds without doing anything). On Unix a file is synced through a handle opened
 /// for reading; elsewhere through one opened for writing, which Windows needs (DEF-013).
+/// How many files `sync_each` syncs at once (DEF-044): on a network block volume one fsync waits
+/// for about a millisecond, so a first clone's 160,000 objects synced one by one spend minutes
+/// waiting; syncs in flight together overlap those waits (and the file system commits them in
+/// shared journal transactions).
+pub(crate) const SYNC_WRITERS: usize = 16;
+
+/// `sync` on every path in `paths`, `SYNC_WRITERS` at once; all of them have been synced when it
+/// returns `Ok`, and an error stops the rest and is returned.
+pub(crate) fn sync_each(
+    paths: &[PathBuf],
+    sync: &(dyn Fn(&Path) -> io::Result<()> + Sync),
+) -> io::Result<()> {
+    if paths.len() < 2 * SYNC_WRITERS {
+        return paths.iter().try_for_each(|p| sync(p));
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..SYNC_WRITERS)
+            .map(|_| {
+                s.spawn(|| -> io::Result<()> {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    while !failed.load(Relaxed) {
+                        let i = next.fetch_add(1, Relaxed);
+                        let Some(p) = paths.get(i) else {
+                            return Ok(());
+                        };
+                        if let Err(e) = sync(p) {
+                            failed.store(true, Relaxed);
+                            return Err(e);
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| {
+            w.join()
+                .unwrap_or_else(|_| Err(io::Error::other("a sync thread panicked")))
+        })
+    })
+}
+
 pub(crate) fn fsync_path(path: &Path) -> io::Result<()> {
     if path.is_dir() {
         #[cfg(unix)]
@@ -225,9 +268,15 @@ impl LocalCopy {
     /// Reads every object reachable from `head` (commits, trees and blobs, loose or packed),
     /// recomputes its hash and refuses one whose content does not match its id
     /// (`ObjectMismatch`) or that is missing (`MissingObject`). Returns how many it checked.
+    /// The objects are read by `checked::REHASH_READERS` threads at once (DEF-044), so a copy on a
+    /// network block volume, whose reads mostly miss the page cache, overlaps their waits.
     pub fn rehash(&self, head: CommitId) -> Result<u64, StoreError> {
-        let repo = self.repo()?;
-        checked::rehash_reachable(&repo, head.object_id(), &Integrity::default())
+        checked::rehash_reachable_parallel(
+            &self.repo,
+            head.object_id(),
+            &Integrity::default(),
+            checked::REHASH_READERS,
+        )
     }
 
     /// Whether the copy's own object store (not the quarantine) holds `id`.
@@ -265,7 +314,7 @@ impl LocalCopy {
     /// (DEF-008 T16), so the head that [`LocalCopy::advance`] moves next never points at objects
     /// a crash could lose; a failed sync is an error and the head does not move.
     pub fn promote(&self, incoming: &Incoming, order: &[ObjectId]) -> Result<(), StoreError> {
-        self.promote_with(incoming, order, &mut fsync_path)
+        self.promote_with(incoming, order, &fsync_path)
     }
 
     /// [`LocalCopy::promote`] with the sync of each written file and directory done by `sync`.
@@ -273,7 +322,7 @@ impl LocalCopy {
         &self,
         incoming: &Incoming,
         order: &[ObjectId],
-        sync: &mut dyn FnMut(&Path) -> io::Result<()>,
+        sync: &(dyn Fn(&Path) -> io::Result<()> + Sync),
     ) -> Result<(), StoreError> {
         let repo = self.repo()?;
         let src = incoming.repo.to_thread_local();
@@ -294,22 +343,23 @@ impl LocalCopy {
             }
             written.push(w);
         }
-        // the written loose files, their fan-out directories, then `objects`
+        // the written loose files, then their fan-out directories, then `objects`; each group
+        // synced by several threads at once (DEF-044)
         let objects = self.path.join("objects");
+        let mut files = Vec::with_capacity(written.len());
         let mut dirs: Vec<PathBuf> = Vec::new();
         for id in &written {
             let hex = id.to_hex().to_string();
             let dir = objects.join(&hex[..2]);
-            sync(&dir.join(&hex[2..]))?;
+            files.push(dir.join(&hex[2..]));
             if !dirs.contains(&dir) {
                 dirs.push(dir);
             }
         }
+        sync_each(&files, sync)?;
+        sync_each(&dirs, sync)?;
         if !written.is_empty() {
-            dirs.push(objects);
-        }
-        for d in &dirs {
-            sync(d)?;
+            sync(&objects)?;
         }
         Ok(())
     }
@@ -881,8 +931,8 @@ mod tests {
             inc.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
         }
         // an injected failure between promotion and the ref update
-        let mut failing = |_: &Path| Err(io::Error::other("injected sync failure"));
-        match copy.promote_with(&inc, &order, &mut failing) {
+        let failing = |_: &Path| Err(io::Error::other("injected sync failure"));
+        match copy.promote_with(&inc, &order, &failing) {
             Err(StoreError::Io(e)) => assert_eq!(e.to_string(), "injected sync failure"),
             other => panic!("expected the sync failure, got {other:?}"),
         }
@@ -893,14 +943,13 @@ mod tests {
         for id in &order {
             inc2.put_loose(id, &loose_bytes(&up.path, id)).expect("put");
         }
-        let mut synced: Vec<PathBuf> = Vec::new();
-        let mut record = |p: &Path| {
-            synced.push(p.to_path_buf());
+        let synced: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        let record = |p: &Path| {
+            synced.lock().expect("lock").push(p.to_path_buf());
             fsync_path(p)
         };
-        copy2
-            .promote_with(&inc2, &order, &mut record)
-            .expect("promote");
+        copy2.promote_with(&inc2, &order, &record).expect("promote");
+        let synced = synced.into_inner().expect("lock");
         let objects = dir.path().join("copy2.git").join("objects");
         for id in &order {
             let hex = id.to_hex().to_string();
@@ -918,6 +967,37 @@ mod tests {
         assert_eq!(synced.last(), Some(&objects));
         copy2.advance(None, up.root).expect("advance");
         assert_eq!(copy2.head().expect("head"), Some(up.root));
+    }
+
+    /// DEF-044: `sync_each` syncs every path, with several threads, and stops on a failure,
+    /// returning it.
+    #[test]
+    fn sync_each_syncs_every_path_and_stops_on_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let paths: Vec<PathBuf> = (0..500).map(|i| PathBuf::from(format!("p{i}"))).collect();
+        let seen: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        sync_each(&paths, &|p: &Path| {
+            seen.lock().expect("lock").push(p.to_path_buf());
+            Ok(())
+        })
+        .expect("all synced");
+        let mut seen = seen.into_inner().expect("lock");
+        seen.sort();
+        let mut want = paths.clone();
+        want.sort();
+        assert_eq!(seen, want, "each path synced once");
+        let calls = AtomicUsize::new(0);
+        let e = sync_each(&paths, &|p: &Path| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            if p == Path::new("p10") {
+                Err(io::Error::other("injected"))
+            } else {
+                Ok(())
+            }
+        })
+        .expect_err("the failure is returned");
+        assert_eq!(e.to_string(), "injected");
+        assert!(calls.load(Ordering::Relaxed) <= paths.len());
     }
 
     #[test]
