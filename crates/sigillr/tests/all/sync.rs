@@ -343,9 +343,15 @@ async fn sync_reads_packed_upstream() {
         "every object counts: {}",
         report.objects
     );
-    // the copy holds loose objects only
+    // DEF-044: the copy keeps the pack it received, and nothing loose
     let files = forge::files_under(&fx.clone_dir().join("objects"));
-    assert!(files.iter().all(|f| !f.starts_with("pack")), "{files:?}");
+    assert!(files.iter().any(|f| f.starts_with("pack/")), "{files:?}");
+    assert!(
+        files
+            .iter()
+            .all(|f| f.starts_with("pack") || f.starts_with("info")),
+        "{files:?}"
+    );
     LocalCopy::open_or_init(&fx.clone_dir())
         .expect("copy")
         .check(&fx.trusted, ORIGIN, fx.head())
