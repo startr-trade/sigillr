@@ -1,5 +1,5 @@
 //! `sync_clone_throughput` (FTR-008 Performance budget): `sigillr sync` against a loopback
-//! instance serving loose objects.
+//! instance serving loose objects, or (`SIGILLR_BENCH_PACKED=1`, DEF-044) packs.
 //!
 //! Measures a first clone of N identities (`SIGILLR_BENCH_IDENTITIES`, default 10 000), an
 //! incremental sync of 100 new commits, `LocalCopy::check` on the copy, the copy's disk use and
@@ -163,6 +163,16 @@ fn main() {
         tr.close();
         let mut cfg = tr.config().clone();
         cfg.gc_every = 0;
+        // DEF-044: SIGILLR_BENCH_PACKED=1 packs the upstream after the setup and again before the
+        // incremental sync, as the service's housekeeping does, so the copy receives packs
+        let packed = std::env::var("SIGILLR_BENCH_PACKED").is_ok_and(|v| v == "1");
+        if packed {
+            cfg.pack = sigillr_store::PackPolicy {
+                grace: Duration::ZERO,
+                merge_min_age: Duration::ZERO,
+                ..sigillr_store::PackPolicy::default()
+            };
+        }
         let reg = Registry::open(&cfg).expect("open");
         let now = OffsetDateTime::now_utc();
         let t = Instant::now();
@@ -172,6 +182,11 @@ fn main() {
                 .expect("register");
         }
         eprintln!("setup: {n} registrations in {}", secs(t.elapsed()));
+        if packed {
+            let t = Instant::now();
+            let r = reg.housekeep().expect("pack the upstream");
+            eprintln!("upstream packed in {}: {r:?}", secs(t.elapsed()));
+        }
         counters("setup");
         let app = sigillr_api::registry_git::router(reg.reader().clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -220,6 +235,10 @@ fn main() {
             reg
                 .register(register_request(i, now), now)
                 .expect("register");
+        }
+        if packed {
+            let r = reg.housekeep().expect("pack the upstream");
+            eprintln!("upstream packed again: {r:?}");
         }
         counters("registered_100");
         let t = Instant::now();
