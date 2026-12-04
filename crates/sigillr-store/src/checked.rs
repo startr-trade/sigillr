@@ -319,7 +319,8 @@ pub(crate) const REHASH_READERS: usize = 16;
 
 /// As `rehash_reachable`, with `readers` threads reading at once: every object reachable from
 /// `head`, each rehashed, the count of distinct objects returned. On a failure the walk stops and
-/// one failure is returned (not necessarily the first in `rehash_reachable`'s order).
+/// one failure is returned (not necessarily the first in `rehash_reachable`'s order), a cause in
+/// preference to the `NotVerified` other readers meet once `integrity` has recorded it.
 pub(crate) fn rehash_reachable_parallel(
     repo: &gix::ThreadSafeRepository,
     head: ObjectId,
@@ -374,8 +375,9 @@ pub(crate) fn rehash_reachable_parallel(
                                 }
                             }
                         }
+                        // the cause, not a reader refused after another recorded it
                         Err(e) => {
-                            if w.failed.is_none() {
+                            if matches!(w.failed, None | Some(StoreError::NotVerified { .. })) {
                                 w.failed = Some(e);
                             }
                         }
