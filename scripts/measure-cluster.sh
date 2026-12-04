@@ -684,9 +684,9 @@ set_rows() {
 		$3 == c && $5 !~ /^large:/ { print }'
 }
 
-# bench_skipped BENCH: a bench the run leaves out (SIGILLR_MEASURE_BENCH_SKIP, space separated):
-# one that reads fixture files from the source tree, which the image does not hold. Its rows are
-# written as failed figures, never dropped.
+# bench_skipped BENCH: a bench the run leaves out (SIGILLR_MEASURE_BENCH_SKIP, space separated).
+# Its rows are written as failed figures, never dropped. Since DEF-044 the image holds the fixture
+# files the login, sigstore and revocation benches read, so none needs leaving out by default.
 bench_skipped() {
 	case " ${SIGILLR_MEASURE_BENCH_SKIP:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }
@@ -771,7 +771,7 @@ emit_bench_set() {
 		[ "$dir" != record ] && ! grep -qE 'below|extrapolated' <<<"$(cut -f5 <<<"$row")" || kind=record
 		[ "$value" != - ] || value=""
 		if bench_skipped "$b"; then
-			fail_figure "$b/$fig" "not run: the bench reads fixture files of the source tree, which the image lacks (owner $(cut -f10 <<<"$row"))"
+			fail_figure "$b/$fig" "not run: left out by SIGILLR_MEASURE_BENCH_SKIP (owner $(cut -f10 <<<"$row"))"
 			continue
 		fi
 		emit "$b/$fig" "$value" "$unit" "$thr" "$kind" "${note:+$note; }owner $(cut -f10 <<<"$row"), doc $(cut -f11 <<<"$row")"
