@@ -65,14 +65,38 @@ fn counters(at: &str) {
     let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
     let io = read("/proc/self/io");
     let st = read("/proc/self/status");
-    let mem = read("/sys/fs/cgroup/memory.stat");
-    let cpu = read("/sys/fs/cgroup/cpu.stat");
-    let peak = read("/sys/fs/cgroup/memory.peak");
+    // the control group's memory and CPU, from cgroup v2 or (as on the OKE nodes) v1
+    let v1 = std::path::Path::new("/sys/fs/cgroup/memory/memory.stat").exists();
+    let (mem, cpu, peak, limit) = if v1 {
+        (
+            read("/sys/fs/cgroup/memory/memory.stat"),
+            read("/sys/fs/cgroup/cpu,cpuacct/cpu.stat"),
+            read("/sys/fs/cgroup/memory/memory.max_usage_in_bytes"),
+            read("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+        )
+    } else {
+        (
+            read("/sys/fs/cgroup/memory.stat"),
+            read("/sys/fs/cgroup/cpu.stat"),
+            read("/sys/fs/cgroup/memory.peak"),
+            read("/sys/fs/cgroup/memory.max"),
+        )
+    };
     let fld = |t: &str, k: &str| field(t, &format!("{k} "));
+    let (anon, file, refault, throttled) = if v1 {
+        (
+            "total_rss",
+            "total_cache",
+            "workingset_refault_file",
+            "throttled_time",
+        )
+    } else {
+        ("anon", "file", "workingset_refault_file", "throttled_usec")
+    };
     eprintln!(
         "counters at={at} read_bytes={} write_bytes={} rchar={} vm_rss_kib={} rss_anon_kib={} \
          rss_file_kib={} vm_hwm_kib={} threads={} cg_anon={} cg_file={} cg_pgmajfault={} \
-         cg_workingset_refault_file={} cg_memory_peak={} cg_usage_usec={} cg_throttled_usec={}",
+         cg_refault_file={} cg_memory_peak={} cg_memory_limit={} cg_nr_throttled={} cg_throttled={}",
         field(&io, "read_bytes:"),
         field(&io, "write_bytes:"),
         field(&io, "rchar:"),
@@ -81,13 +105,14 @@ fn counters(at: &str) {
         field(&st, "RssFile:"),
         field(&st, "VmHWM:"),
         field(&st, "Threads:"),
-        fld(&mem, "anon"),
-        fld(&mem, "file"),
-        fld(&mem, "pgmajfault"),
-        fld(&mem, "workingset_refault_file"),
+        fld(&mem, anon),
+        fld(&mem, file),
+        fld(&mem, if v1 { "total_pgmajfault" } else { "pgmajfault" }),
+        fld(&mem, refault),
         peak.trim(),
-        fld(&cpu, "usage_usec"),
-        fld(&cpu, "throttled_usec"),
+        limit.trim(),
+        fld(&cpu, "nr_throttled"),
+        fld(&cpu, throttled),
     );
 }
 
