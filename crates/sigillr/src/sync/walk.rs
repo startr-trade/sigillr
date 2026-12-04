@@ -405,12 +405,31 @@ fn warn_over_cap(opts: &SyncOptions, local: Option<CommitId>, remote: CommitId) 
     let Ok(ids) = ids else {
         return;
     };
-    let dirs: Vec<_> = ids
-        .iter()
-        .filter_map(|id| snap.identity(id).ok().flatten())
-        .collect();
-    warn_records(&dirs);
+    drop(snap);
+    // DEF-044: the records are read by several threads, each through its own snapshot, and each
+    // record is checked as it is read rather than all held at once: on a network block volume a
+    // first clone's 10^4 records mostly miss the page cache, and one reader at a time waits on
+    // each of them in turn
+    let per = ids.len().div_ceil(CAP_READERS).max(1);
+    std::thread::scope(|s| {
+        for chunk in ids.chunks(per) {
+            let reader = &reader;
+            s.spawn(move || {
+                let Ok(snap) = reader.snapshot(remote) else {
+                    return;
+                };
+                for id in chunk {
+                    if let Ok(Some(dir)) = snap.identity(id) {
+                        warn_records([&dir]);
+                    }
+                }
+            });
+        }
+    });
 }
+
+/// How many threads read the records `warn_over_cap` checks (DEF-044).
+const CAP_READERS: usize = 8;
 
 /// Steps 3 to 6b: the commit walk, the chain check, the content walk, the origin check, and
 /// (only for a head that does not descend from the copy's) the restore notice. Returns the number
