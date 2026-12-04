@@ -131,6 +131,26 @@ fn main() {
             .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
             .with_writer(std::io::stderr)
             .init();
+        // and the resident memory every 2 s, to place the peak within the steps
+        std::thread::spawn(|| {
+            loop {
+                let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+                let get = |k: &str| {
+                    st.lines()
+                        .find_map(|l| l.strip_prefix(k))
+                        .map(|v| v.trim().to_owned())
+                        .unwrap_or_default()
+                };
+                eprintln!(
+                    "rss t={} VmRSS={} RssAnon={} Threads={}",
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                    get("VmRSS:"),
+                    get("RssAnon:"),
+                    get("Threads:")
+                );
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
