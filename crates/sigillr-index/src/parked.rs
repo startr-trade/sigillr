@@ -180,9 +180,12 @@ pub(crate) async fn parked_key(
          LEFT JOIN parked_keys pk ON pk.fingerprint = $1 \
          LEFT JOIN parked p ON p.user_id = pk.user_id"
     );
+    // DEF-044: a lookup statement is prepared once per connection, so the server plans it once
+    // rather than on every request
     let c = pool.get().await?;
+    let st = c.prepare_cached(&sql).await?;
     let row = c
-        .query_opt(sql.as_str(), &[&fp.to_string()])
+        .query_opt(&st, &[&fp.to_string()])
         .await?
         .ok_or(IndexError::Empty)?;
     let commit = commit_id(row.try_get("commit")?)?;
@@ -218,8 +221,11 @@ pub(crate) async fn parked_identity(
          LEFT JOIN parked_keys pk ON pk.user_id = p.user_id \
          ORDER BY pk.fingerprint"
     );
+    // DEF-044: a lookup statement is prepared once per connection, so the server plans it once
+    // rather than on every request
     let c = pool.get().await?;
-    let rows = c.query(sql.as_str(), &[&id.as_str()]).await?;
+    let st = c.prepare_cached(&sql).await?;
+    let rows = c.query(&st, &[&id.as_str()]).await?;
     let first = rows.first().ok_or(IndexError::Empty)?;
     let commit = commit_id(first.try_get("commit")?)?;
     let found: Option<String> = first.try_get("p_user_id")?;

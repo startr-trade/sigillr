@@ -457,9 +457,11 @@ pub(crate) async fn memberships_of(
     pool: &Pool,
     member: &UserId,
 ) -> Result<(Vec<MemberRef>, CommitId), IndexError> {
+    // DEF-044: a lookup statement is prepared once per connection, so the server plans it once
+    // rather than on every request
     let c = pool.get().await?;
-    let rows = c
-        .query(
+    let st = c
+        .prepare_cached(
             "SELECT mt.commit AS commit, x.org_user_id, x.org_pseudonym, x.since, x.admin \
              FROM index_meta mt LEFT JOIN ( \
                SELECT m.org_user_id, coalesce(o.pseudonym, o.user_id) AS org_pseudonym, \
@@ -469,9 +471,9 @@ pub(crate) async fn memberships_of(
                  AND mi.status IN ('active', 'disabling') \
                WHERE m.member_user_id = $1 AND o.status = 'active' AND o.kind = 'organisation' \
              ) x ON true ORDER BY x.org_user_id",
-            &[&member.as_str()],
         )
         .await?;
+    let rows = c.query(&st, &[&member.as_str()]).await?;
     let first = rows.first().ok_or(IndexError::Empty)?;
     let commit = commit_id(first.try_get("commit")?)?;
     let mut out = Vec::new();
