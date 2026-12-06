@@ -1,5 +1,6 @@
-//! FEAT-025 R-1: cosign signs a blob through a local Fulcio, Rekor v2 and TSA that trust a local
-//! Sigillr as OIDC issuer, and the certificate it is issued names Sigillr's `iss` and the user's
+//! FEAT-025 R-1, DEF-046 R-7: cosign signs a blob through a local Fulcio, Rekor v2 and TSA that
+//! trust a local Sigillr as OIDC issuer, signing in through its own browser flow (scope `openid
+//! email`, no DPoP proof), and the certificate it is issued names Sigillr's `iss` and the user's
 //! `sub`. Needs the stack of `scripts/sigstore/up.sh`: run `make sigstore-test`.
 
 mod support;
@@ -10,13 +11,11 @@ use std::process::Output;
 
 use der::Decode as _;
 use der::asn1::{ObjectIdentifier, Utf8StringRef};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, LOCATION};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
 use serde_json::{Value, json};
-use sigillr_oidc::{Alg, JwkSet, verify_compact};
-use sigillr_pki::PrivateKey;
 use support::sigstore::{
-    CERT_HOST, DECISION, DISCOVERY, Identity, PUBLIC_HOST, REGISTER, SIGNUP, Stack, cosign,
-    dpop_proof, log_tail, pod_logs, redact, sigillr_client,
+    CERT_HOST, DECISION, Identity, SIGNUP, Stack, cosign, log_tail, pod_logs, redact,
+    sigillr_client,
 };
 use url::Url;
 use x509_cert::Certificate;
@@ -31,8 +30,10 @@ const OID_ISSUER_V2: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.
 const OID_ISSUER_V1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.57264.1.1");
 /// The SAN extension.
 const OID_SAN: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
-/// configure-fulcio.sh waits up to 3 minutes for Fulcio's new revision.
-const CONFIGURE_FULCIO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// How long cosign may take to open the browser (DEF-046).
+const BROWSER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// The stack's public client for cosign, `dpop_exempt` (scripts/sigstore/up.sh, DEF-046).
+const OIDC_CLIENT_ID: &str = "sigstore";
 
 /// The subject domain Fulcio's issuer entry for Sigillr names (configure-fulcio.sh).
 const SUBJECT_DOMAIN: &str = "sigillr.localhost";
@@ -75,10 +76,6 @@ fn ensure(stack: &Stack, check: bool, step: &str, detail: &str, log: Option<&str
     if !check {
         failed(stack, step, detail, log);
     }
-}
-
-fn now() -> i64 {
-    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
 fn random_hex(n: usize) -> String {
@@ -272,94 +269,78 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
     );
     person.user_id = user_id.clone();
 
-    // 3. A public OIDC client with a loopback redirect, by Dynamic Client Registration.
-    let public = sigillr_client(&stack, None);
+    // 3. cosign's own sign-in, as a person runs it: the signing config names Sigillr as the OIDC
+    // provider (up.sh), the client is the stack's `sigstore` (dpop_exempt, DEF-046), and the
+    // "browser" is a script that writes the authorisation URL to a file.
+    let artifact: Vec<u8> = (0..64)
+        .flat_map(|_| sigillr_pki::crypto::random_bytes::<16>())
+        .collect();
+    std::fs::write(dir.join("artifact"), &artifact).expect("artifact");
+    let opened = dir.join("browser-url");
+    let browser_script = dir.join("browser.sh");
+    std::fs::write(
+        &browser_script,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >>'{}'\n", opened.display()),
+    )
+    .expect("browser script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&browser_script, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
+    }
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("a free port")
         .local_addr()
         .expect("addr")
         .port();
-    let redirect = format!("http://127.0.0.1:{port}/callback");
-    let res = public
-        .post(stack.url(PUBLIC_HOST, REGISTER))
-        .header(AUTHORIZATION, format!("Bearer {}", stack.dcr_token))
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "application/json")
-        .body(
-            json!({
-                "client_name": "FEAT-025 local Sigstore test",
-                "token_endpoint_auth_method": "none",
-                "redirect_uris": [redirect],
-            })
-            .to_string(),
-        )
-        .send()
-        .await
-        .expect("register request");
-    let status = res.status().as_u16();
-    let text = res.text().await.unwrap_or_default();
-    ensure(
-        &stack,
-        status == 201,
-        "3 register the OIDC client",
-        &format!("{status} {text}"),
-        None,
-    );
-    let client_id = serde_json::from_str::<Value>(&text).expect("JSON")["client_id"]
-        .as_str()
-        .expect("client_id")
-        .to_owned();
+    let redirect = format!("http://127.0.0.1:{port}/auth/callback");
+    let mut sign = cosign(&stack);
+    sign.current_dir(dir)
+        .env("SSL_CERT_FILE", &stack.ca_pem)
+        .env("BROWSER", &browser_script)
+        .args(["sign-blob", "--yes", "--signing-config"])
+        .arg(&stack.signing_config)
+        .args(["--oidc-client-id", OIDC_CLIENT_ID, "--oidc-redirect-url"])
+        .arg(&redirect)
+        .args(["--bundle", "artifact.sigstore.json", "artifact"]);
+    let signing = tokio::task::spawn_blocking(move || run_tool(&mut sign, TOOL_TIMEOUT));
 
-    // 4. Fulcio trusts Sigillr for that client id.
-    let out = run_tool(
-        std::process::Command::new(stack.root.join("scripts/sigstore/configure-fulcio.sh"))
-            .arg(&client_id),
-        CONFIGURE_FULCIO_TIMEOUT,
-    )
-    .expect("run configure-fulcio.sh");
-    ensure(
-        &stack,
-        out.status.success(),
-        "4 configure Fulcio",
-        &output_text(&out),
-        Some("fulcio-config.log"),
+    // 4. cosign opens the authorisation URL: it asks for the email scope and sends no DPoP key.
+    let deadline = std::time::Instant::now() + BROWSER_TIMEOUT;
+    let url = loop {
+        if let Some(line) = std::fs::read_to_string(&opened)
+            .ok()
+            .and_then(|t| t.lines().next().map(str::to_owned))
+        {
+            break line;
+        }
+        if signing.is_finished() || std::time::Instant::now() > deadline {
+            let out = signing.await.expect("cosign task");
+            let detail = match &out {
+                Ok(o) => output_text(o),
+                Err(e) => e.to_string(),
+            };
+            failed(&stack, "4 cosign opens the browser", &detail, None);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    let authorize = Url::parse(&url).expect("4 the browser gets a URL");
+    let q: std::collections::HashMap<String, String> =
+        authorize.query_pairs().into_owned().collect();
+    assert!(
+        q.get("scope")
+            .is_some_and(|s| s.split(' ').any(|v| v == "email")),
+        "4 cosign asks for the email scope: {q:?}"
     );
+    assert!(
+        !q.keys().any(|k| k.starts_with("dpop")),
+        "4 cosign sends no DPoP parameter: {q:?}"
+    );
+    assert_eq!(q.get("client_id").map(String::as_str), Some(OIDC_CLIENT_ID));
+    let state = q.get("state").expect("4 a state").clone();
 
-    // 5. The authorisation code flow with PKCE S256, a nonce and the client certificate.
-    let discovery: Value = public
-        .get(stack.url(PUBLIC_HOST, DISCOVERY))
-        .send()
-        .await
-        .expect("discovery")
-        .text()
-        .await
-        .map(|t| serde_json::from_str(&t).expect("discovery JSON"))
-        .expect("discovery body");
-    assert_eq!(
-        discovery["issuer"],
-        stack.issuer.as_str(),
-        "5 discovery names the issuer"
-    );
-    let verifier = format!("v{}{}", random_hex(32), random_hex(16));
-    let nonce = random_hex(16);
-    let state = random_hex(8);
-    let challenge = sigillr_oidc::pkce::challenge_of(&verifier);
-    let mut authorize = Url::parse(
-        discovery["authorization_endpoint"]
-            .as_str()
-            .expect("authorize"),
-    )
-    .expect("url");
-    authorize
-        .query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect)
-        .append_pair("scope", "openid")
-        .append_pair("state", &state)
-        .append_pair("nonce", &nonce)
-        .append_pair("code_challenge", challenge.as_str())
-        .append_pair("code_challenge_method", "S256");
+    // 5. The person signs in with their certificate and approves; the redirect goes to cosign.
     let res = browser
         .get(authorize.as_str())
         .send()
@@ -395,111 +376,25 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
         &format!("{status} Location: {location}"),
         None,
     );
-    let q = params(&location);
-    assert_eq!(q.get("state"), Some(&state), "5 state comes back");
-    let code = q.get("code").expect("5 a code").clone();
-    let token_endpoint = discovery["token_endpoint"]
-        .as_str()
-        .expect("token endpoint");
-    let dpop_key = PrivateKey::generate_p256().expect("DPoP key");
-    let form = Url::parse_with_params(
-        "https://x.invalid/",
-        [
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("code_verifier", verifier.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("client_id", client_id.as_str()),
-        ],
-    )
-    .expect("form")
-    .query()
-    .expect("query")
-    .to_owned();
-    let res = public
-        .post(token_endpoint)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header("DPoP", dpop_proof(&dpop_key, "POST", token_endpoint, now()))
-        .body(form)
+    let back = params(&location);
+    assert_eq!(back.get("state"), Some(&state), "5 state comes back");
+    assert!(back.contains_key("code"), "5 a code");
+    let res = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("loopback client")
+        .get(&location)
         .send()
-        .await
-        .expect("token request");
-    let status = res.status().as_u16();
-    let text = res.text().await.unwrap_or_default();
-    ensure(
-        &stack,
-        status == 200,
-        "5 exchange the code",
-        &format!("{status} {text}"),
-        None,
-    );
-    let tokens: Value = serde_json::from_str(&text).expect("token JSON");
-    let id_token = tokens["id_token"]
-        .as_str()
-        .expect("5 an ID token")
-        .to_owned();
-    let jwks: JwkSet = public
-        .get(discovery["jwks_uri"].as_str().expect("jwks_uri"))
-        .send()
-        .await
-        .expect("jwks")
-        .text()
-        .await
-        .map(|t| serde_json::from_str(&t).expect("jwks JSON"))
-        .expect("jwks body");
-    let (_, claims) = verify_compact(&id_token, &jwks, &[Alg::ES256, Alg::RS256], Some("JWT"))
-        .expect("5 the ID token's signature verifies against the JWKS");
-    assert_eq!(
-        claims["iss"],
-        stack.issuer.as_str(),
-        "5 iss is the issuer URL"
-    );
-    assert_eq!(claims["sub"], user_id.as_str(), "5 sub is the user_id");
-    assert_eq!(claims["aud"], client_id.as_str(), "5 aud is the client id");
-    assert_eq!(claims["nonce"], nonce.as_str(), "5 the nonce comes back");
-    for claim in [
-        "email",
-        "email_verified",
-        "name",
-        "given_name",
-        "family_name",
-        "preferred_username",
-        "nickname",
-        "picture",
-        "phone_number",
-        "address",
-    ] {
-        assert!(
-            claims.get(claim).is_none(),
-            "5 no identity claim {claim} in the ID token"
-        );
+        .await;
+    if let Err(e) = &res {
+        failed(&stack, "5 return to cosign", &format!("{e:?}"), None);
     }
 
-    // 6. Sign a 1 KiB random artifact; the token reaches cosign only through a 0600 file.
-    let artifact: Vec<u8> = (0..64)
-        .flat_map(|_| sigillr_pki::crypto::random_bytes::<16>())
-        .collect();
-    std::fs::write(dir.join("artifact"), &artifact).expect("artifact");
-    let token_file = dir.join("id-token");
-    std::fs::write(&token_file, &id_token).expect("token file");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600))
-            .expect("chmod");
-    }
-    let out = run_tool(
-        cosign(&stack)
-            .current_dir(dir)
-            .args(["sign-blob", "--yes", "--signing-config"])
-            .arg(&stack.signing_config)
-            .args(["--bundle", "artifact.sigstore.json", "--identity-token"])
-            .arg(&token_file)
-            .arg("artifact"),
-        TOOL_TIMEOUT,
-    )
-    .expect("run cosign sign-blob");
-    std::fs::remove_file(&token_file).expect("remove the token file");
+    // 6. cosign exchanges the code without a DPoP proof, gets its certificate and signs.
+    let out = signing
+        .await
+        .expect("cosign task")
+        .expect("run cosign sign-blob");
     ensure(
         &stack,
         out.status.success(),
