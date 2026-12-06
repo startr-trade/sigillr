@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sigillr_model::CommitId;
 use sigillr_store::StoreError;
 use sigillr_store::clone::{Incoming, LocalCopy, ObjectId, VerifiedObject};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Mutex;
 use tokio::task::{JoinSet, block_in_place};
 
 use super::state::{self, FollowedRestore, FullCheck, MirrorState, SyncLock};
@@ -276,6 +276,50 @@ impl Graph {
         }
         out
     }
+}
+
+/// Fetches every id of `frontier`, and every id `handle` adds to it, breadth first: an id for
+/// which `skip` is true is not fetched; each fetched object goes to `handle` in the order the
+/// fetches finish. At most `parallel` fetches are started and not yet handled at any time
+/// (DEF-044 T9): before, the walk started a fetch whenever one finished and handled the
+/// results only once the frontier was empty, so tens of thousands of fetched trees, with their
+/// entries, waited in memory at once (about 115 MiB at 10^4 identities). The first error ends
+/// the walk; fetches still running are cancelled.
+async fn walk_bounded<T, Fut>(
+    mut frontier: VecDeque<ObjectId>,
+    parallel: usize,
+    mut skip: impl FnMut(&ObjectId) -> Result<bool, SyncError>,
+    fetch: impl Fn(ObjectId) -> Fut,
+    mut handle: impl FnMut(T, &mut VecDeque<ObjectId>) -> Result<(), SyncError>,
+) -> Result<(), SyncError>
+where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = Result<T, SyncError>> + Send + 'static,
+{
+    let mut set: JoinSet<Result<T, SyncError>> = JoinSet::new();
+    let outcome: Result<(), SyncError> = async {
+        loop {
+            while set.len() < parallel.max(1) {
+                let Some(id) = frontier.pop_front() else {
+                    break;
+                };
+                if skip(&id)? {
+                    continue;
+                }
+                set.spawn(fetch(id));
+            }
+            match set.join_next().await {
+                None => return Ok(()),
+                Some(joined) => {
+                    let obj = joined.map_err(|e| SyncError::Local(e.to_string()))??;
+                    handle(obj, &mut frontier)?;
+                }
+            }
+        }
+    }
+    .await;
+    set.shutdown().await;
+    outcome
 }
 
 /// One sync, as in the Design's Algorithms. Never touches `refs/heads/main` or
@@ -637,49 +681,31 @@ async fn walk_and_verify(
             frontier.push_back(*t);
         }
     }
-    let sem = Arc::new(Semaphore::new(opts.parallel.max(1) as usize));
-    let mut set: JoinSet<Result<VerifiedObject, SyncError>> = JoinSet::new();
-    let outcome: Result<(), SyncError> = async {
-        loop {
-            while let Some(id) = frontier.pop_front() {
-                if block_in_place(|| copy.has(&id)).map_err(local_err)? {
-                    continue;
-                }
-                let permit = sem
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|e| SyncError::Local(e.to_string()))?;
-                let f = fetcher.clone();
-                set.spawn(async move {
-                    let _permit = permit;
-                    f.obtain(id).await
-                });
-            }
-            match set.join_next().await {
-                None => return Ok(()),
-                Some(joined) => {
-                    let obj = joined.map_err(|e| SyncError::Local(e.to_string()))??;
-                    match obj.kind {
-                        sigillr_store::clone::Kind::Tree | sigillr_store::clone::Kind::Blob => {}
-                        _ => {
-                            return Err(SyncError::Refused(format!(
-                                "{} is a {} where a tree entry belongs",
-                                obj.id, obj.kind
-                            )));
-                        }
-                    }
-                    // DEF-044: only links not met yet: a registry's trees share most entries
-                    // with the previous commit's, and queueing every entry of every tree held
-                    // millions of repeated ids at once (about 300 MiB at 10^4 identities)
-                    graph.fetched(obj.id, &obj.links, |l| frontier.push_back(l))?;
+    walk_bounded(
+        frontier,
+        opts.parallel.max(1) as usize,
+        |id| block_in_place(|| copy.has(id)).map_err(local_err),
+        |id| {
+            let f = fetcher.clone();
+            async move { f.obtain(id).await }
+        },
+        |obj: VerifiedObject, frontier| {
+            match obj.kind {
+                sigillr_store::clone::Kind::Tree | sigillr_store::clone::Kind::Blob => {}
+                _ => {
+                    return Err(SyncError::Refused(format!(
+                        "{} is a {} where a tree entry belongs",
+                        obj.id, obj.kind
+                    )));
                 }
             }
-        }
-    }
-    .await;
-    set.shutdown().await;
-    outcome?;
+            // DEF-044: only links not met yet: a registry's trees share most entries with the
+            // previous commit's, and queueing every entry of every tree held millions of
+            // repeated ids at once (about 300 MiB at 10^4 identities)
+            graph.fetched(obj.id, &obj.links, |l| frontier.push_back(l))
+        },
+    )
+    .await?;
     clock.lap("5 content walk");
 
     // 6. the origin and format at the fetched head
@@ -844,6 +870,47 @@ mod tests {
         let pos = |x| order.iter().position(|o| *o == id(x)).expect("listed");
         assert_eq!(order.len(), 4);
         assert!(pos(3) < pos(2) && pos(2) < pos(1) && pos(4) < pos(1));
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): the content walk holds at most `parallel` fetched
+    /// objects not yet handled, however wide the frontier, and still fetches every id once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn content_walk_holds_at_most_parallel_unhandled_objects() {
+        use std::sync::atomic::AtomicUsize;
+        let started = Arc::new(AtomicUsize::new(0));
+        let mut handled = 0usize;
+        let mut most = 0usize;
+        // 2 000 roots, each linking 3 children
+        let frontier: VecDeque<ObjectId> = (0..2_000u32)
+            .map(|i| ObjectId::from_bytes_or_panic(&[[0u8; 16].as_slice(), &i.to_be_bytes()].concat()))
+            .collect();
+        let s = started.clone();
+        walk_bounded(
+            frontier,
+            4,
+            |_| Ok(false),
+            move |id| {
+                s.fetch_add(1, Ordering::SeqCst);
+                async move { Ok::<ObjectId, SyncError>(id) }
+            },
+            |id: ObjectId, frontier| {
+                handled += 1;
+                most = most.max(started.load(Ordering::SeqCst) - handled + 1);
+                if id.as_bytes()[0] == 0 {
+                    for k in 1..=3u8 {
+                        let mut b = *id.as_bytes();
+                        b[0] = k;
+                        frontier.push_back(ObjectId::from_bytes_or_panic(&b));
+                    }
+                }
+                Ok(())
+            },
+        )
+        .await
+        .expect("walk");
+        assert_eq!(handled, 8_000);
+        assert_eq!(started.load(Ordering::SeqCst), 8_000);
+        assert!(most <= 4, "{most} fetched objects waited at once");
     }
 
     /// DEF-044 T9 (R-2, peak memory): the content walk keeps each id once and a link as a
