@@ -74,11 +74,9 @@ clients:
 `allowed_resources`, the audiences the client may ask access tokens for, is read only from this
 file.
 
-`dpop_exempt: true`, also read only from this file, lets a public client that cannot send DPoP
-proofs (cosign, see [Sigstore](sigstore.md)) exchange its code without one. It gets its ID token
-and an access token with no `cnf`, of `token_type` `Bearer`, which every resource server refuses;
-a proof it does send still binds the token. The member is refused on a confidential client and
-beside the `refresh_token` grant, and Dynamic Client Registration drops it.
+`dpop_exempt: true`, also file-only, lets a public client exchange its code without a DPoP proof
+([Sigstore](sigstore.md)); its access token is then unbound and refused everywhere. It is refused
+on a confidential client and beside `refresh_token`.
 
 ### By Dynamic Client Registration
 
@@ -162,9 +160,8 @@ GET https://login.sigillr.provr.dev/oauth2/authorize
     &code_challenge_method=S256
 ```
 
-- `scope` must include `openid`, optionally with `offline_access`. Other values, such as
-  `profile`, `email`, `phone` or `address`, are ignored (OpenID Connect Core §3.1.2.1): sigillr
-  holds no such data, grants only `openid` and `offline_access`, and adds no claim.
+- `scope` is `openid`, optionally with `offline_access`. Other values, such as `profile` or
+  `email`, are ignored: sigillr holds no such data.
 - The redirect URI must match a registered one exactly.
 - The person's browser logs in with their registered certificate. They see a screen naming your
   application and what it asks for, and approve or deny. A person who approved your application

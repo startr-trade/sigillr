@@ -361,8 +361,7 @@ The `sigillr` commands that run beside the service read their own variables, set
   stolen backup alone opens nothing.
 - `SIGILLR_CLIENTS_FILE` is the path of the YAML file of operator-registered OIDC clients (see
   the OpenID Connect page); unset, there are none. Changes take effect at the next start. Only
-  this file can mark a public client `dpop_exempt` (no DPoP proof at the token endpoint, an
-  unbound access token); on a confidential client or beside `refresh_token` it stops the start.
+  this file can mark a public client `dpop_exempt`.
 - `SIGILLR_DCR_INITIAL_TOKEN_HASHES` is a comma-separated list of the SHA-256 hashes, in hex, of
   the initial access tokens that may register clients at `/oauth2/register`
   (`sigillr oidc new-initial-token` prints a token and its hash). Unset, every registration is

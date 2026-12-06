@@ -14,14 +14,12 @@ this page is for that operator, and for the Sigillr operator who resolves certif
 
 Fulcio's users sign with a public client: client id `sigstore`, token endpoint authentication
 `none` (PKCE with `S256`), the code grant only, and a redirect URI on `127.0.0.1`, the loopback
-port the signing tool listens on (any port is accepted). cosign asks for the scopes `openid
-email`; Sigillr ignores `email` and issues only `iss` and `sub`. Register the client as an entry
-in the operator's clients file (`SIGILLR_CLIENTS_FILE`, see [OpenID Connect](oidc.md)).
+port the signing tool listens on (any port is accepted). Sigillr ignores the `email` scope cosign
+asks for. Register it in the operator's clients file (`SIGILLR_CLIENTS_FILE`, see
+[OpenID Connect](oidc.md)).
 
 cosign's sign-in sends no DPoP proof, so the entry carries `dpop_exempt: true`: the client gets
-its ID token without a proof, and its access token is unbound, so no resource server, userinfo
-included, accepts it. Only the clients file can grant this, only to a public client without the
-`refresh_token` grant.
+its ID token without one, and an unbound access token that no resource server accepts.
 
 ```yaml
 clients:
@@ -65,8 +63,7 @@ instance. Verifiers install that Fulcio's trust root, and signing never reaches 
 
 ## Sign and verify with cosign
 
-cosign 3 takes the OIDC provider from a signing config, beside Fulcio, Rekor and the TSA; it
-refuses `--oidc-issuer` next to `--signing-config`. Name Sigillr in the config once:
+cosign 3 refuses `--oidc-issuer` beside `--signing-config`; name Sigillr in the signing config:
 
 ```sh
 cosign signing-config create \
@@ -77,8 +74,6 @@ cosign signing-config create \
   --tsa "url=https://tsa.example/api/v1/timestamp,api-version=1,start-time=2026-12-01T00:00:00Z,operator=example" \
   --tsa-config ANY --out signing_config.json
 ```
-
-Then sign and verify:
 
 ```sh
 cosign sign-blob --signing-config signing_config.json --oidc-client-id sigstore \
