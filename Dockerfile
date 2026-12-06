@@ -67,9 +67,12 @@ COPY --from=bin /out/lib/ /lib/
 COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 COPY crates/sigillr-account/data/PLACES-NOTICE.txt /usr/share/doc/sigillr/places/
-# DEF-044 T9: two malloc arenas, not one for each thread that allocates: on the cluster's nodes the
-# heap of a registry sync stood about 100 MiB higher with glibc's default
-ENV MALLOC_ARENA_MAX=2
+# DEF-044 T9, glibc's heap: two malloc arenas, not one for each thread that allocates, and a fixed
+# mmap threshold of 128 KiB, so a large block freed goes back to the system instead of raising the
+# threshold and leaving the next ones in the heap. On the cluster's nodes, with glibc's defaults,
+# a registry sync's heap stood about 100 MiB higher and a packing pass left about 120 MiB behind.
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=131072
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/sigillr"]

@@ -350,12 +350,9 @@ fn bench_image_holds_every_bench_of_the_set() {
     );
 }
 
-/// DEF-044 R-3. Every fixture folder a bench reads through `env!("CARGO_MANIFEST_DIR")` is copied
-/// into the arm64 bench image, at the path the bench was compiled to read
-/// (`/src/crates/<crate>/<relative path>`), so the login, sigstore and revocation benches run on
-/// the cluster.
-/// DEF-044 T9 (R-2, peak memory): the service image sets two malloc arenas, and the bench image
-/// carries the service image's environment, so the benches measure memory as the service runs.
+/// DEF-044 T9 (R-2, peak memory): the service image sets two malloc arenas and a fixed mmap
+/// threshold, and the bench image carries the service image's environment, so the benches
+/// measure memory as the service runs.
 #[test]
 fn bench_image_runs_with_the_service_images_environment() {
     let dockerfile = read("Dockerfile");
@@ -363,16 +360,21 @@ fn bench_image_runs_with_the_service_images_environment() {
         .split_once(" AS runtime")
         .map(|(_, r)| r)
         .expect("a runtime stage");
+    let env: String = runtime
+        .lines()
+        .skip_while(|l| !l.starts_with("ENV "))
+        .take_while(|l| !l.starts_with("USER "))
+        .collect();
     assert!(
-        runtime
-            .lines()
-            .any(|l| l.trim() == "ENV MALLOC_ARENA_MAX=2"),
-        "the runtime stage sets MALLOC_ARENA_MAX=2"
+        env.contains("MALLOC_ARENA_MAX=2") && env.contains("MALLOC_MMAP_THRESHOLD_=131072"),
+        "the runtime stage sets two arenas and a fixed mmap threshold: {env}"
     );
     let script = read("scripts/bench-arm64.sh");
     assert!(
-        script.contains("RUNTIME_ENV=\"$(sed -n '/ AS runtime$/,$ s/^ENV /ENV /p' Dockerfile)\""),
-        "the bench script reads the runtime stage's ENV lines"
+        script.contains(
+            r#"RUNTIME_ENV="$(sed -n '/ AS runtime$/,$ { /^ENV /,/[^\\]$/p }' Dockerfile)""#
+        ),
+        "the bench script reads the runtime stage's ENV instruction, continuation lines included"
     );
     assert!(
         script.contains("FROM $BASE\n$RUNTIME_ENV\n"),
@@ -380,6 +382,10 @@ fn bench_image_runs_with_the_service_images_environment() {
     );
 }
 
+/// DEF-044 R-3. Every fixture folder a bench reads through `env!("CARGO_MANIFEST_DIR")` is copied
+/// into the arm64 bench image, at the path the bench was compiled to read
+/// (`/src/crates/<crate>/<relative path>`), so the login, sigstore and revocation benches run on
+/// the cluster.
 #[test]
 fn bench_image_holds_the_fixtures_its_benches_read() {
     let script = read("scripts/bench-arm64.sh");
