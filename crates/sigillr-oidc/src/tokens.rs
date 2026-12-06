@@ -245,6 +245,7 @@ pub fn access_token_claims(
             json!({ "x5t#S256": URL_SAFE_NO_PAD.encode(x5t_s256) })
         }
         Binding::Dpop { jkt } => json!({ "jkt": jkt }),
+        Binding::None => Value::Null,
     };
     json!({
         "iss": issuer_text(iss),

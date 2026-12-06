@@ -102,6 +102,7 @@ fn issued(kind: &'static str, binding: &Binding) {
     let binding = match binding {
         Binding::Certificate { .. } => "mtls",
         Binding::Dpop { .. } => "dpop",
+        Binding::None => "dpop",
     };
     tracing::info!(target: "sigillr_oidc_tokens_issued_total", kind, binding, "token issued");
 }
@@ -464,5 +465,6 @@ pub(crate) fn token_type(binding: &Binding) -> &'static str {
     match binding {
         Binding::Dpop { .. } => "DPoP",
         Binding::Certificate { .. } => "Bearer",
+        Binding::None => "DPoP",
     }
 }
