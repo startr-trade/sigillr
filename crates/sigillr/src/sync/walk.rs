@@ -882,7 +882,9 @@ mod tests {
         let mut most = 0usize;
         // 2 000 roots, each linking 3 children
         let frontier: VecDeque<ObjectId> = (0..2_000u32)
-            .map(|i| ObjectId::from_bytes_or_panic(&[[0u8; 16].as_slice(), &i.to_be_bytes()].concat()))
+            .map(|i| {
+                ObjectId::from_bytes_or_panic(&[[0u8; 16].as_slice(), &i.to_be_bytes()].concat())
+            })
             .collect();
         let s = started.clone();
         walk_bounded(
@@ -898,7 +900,7 @@ mod tests {
                 most = most.max(started.load(Ordering::SeqCst) - handled + 1);
                 if id.as_bytes()[0] == 0 {
                     for k in 1..=3u8 {
-                        let mut b = *id.as_bytes();
+                        let mut b = id.as_bytes().to_vec();
                         b[0] = k;
                         frontier.push_back(ObjectId::from_bytes_or_panic(&b));
                     }
