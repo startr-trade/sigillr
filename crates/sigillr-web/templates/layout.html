@@ -30,7 +30,7 @@
 <footer class="ui-footer">
 <div class="mx-auto max-w-5xl px-4 py-6">
 {#- The footer slot: a page may replace this default (FEAT-037, FTR-020). -#}
-{% block footer %}<p>Sigillr holds no personal data. What is registered is public and permanent.</p><p class="mt-1"><a class="ui-link" href="https://sigillr.startr.trade">Guide</a> · <a class="ui-link" href="https://github.com/startr-trade/sigillr">Source</a> · <a class="ui-link" href="/help">Help</a></p>{% endblock %}
+{% block footer %}<p>Sigillr holds no personal data. What is registered is public and permanent.</p><p class="mt-1"><a class="ui-link" href="https://sigillr.startr.trade">Guide</a> · <a class="ui-link" href="https://github.com/startr-trade/sigillr">Source</a> · <a class="ui-link" href="/help">Help</a></p><p class="mt-1">{% include "partials/site_links.html" %}</p>{% endblock %}
 </div>
 </footer>
 {#- The scripts slot: same-origin scripts only (the CSP forbids inline ones); FTR-020. -#}

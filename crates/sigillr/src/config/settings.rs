@@ -248,6 +248,13 @@ pub static SETTINGS: &[Setting] = &[
     s("domain proof grace window", "SIGILLR_DOMAIN_PROOF_GRACE", Kind::Duration, Value("7d"), false, "FTR-030"),
     s("domain proof life", "SIGILLR_DOMAIN_PROOF_LIFE", Kind::Duration, Value("90d"), false, "FTR-030"),
     s("domain proof checks to private addresses", "SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES", Kind::Text, Value("false"), false, "FTR-030"),
+    s("operator name", "SIGILLR_OPERATOR_NAME", Kind::Text, Unset, false, "FTR-037"),
+    s("operator website", "SIGILLR_OPERATOR_URL", Kind::Url, Unset, false, "FTR-037"),
+    s("operator privacy page", "SIGILLR_OPERATOR_PRIVACY_URL", Kind::Url, Unset, false, "FTR-037"),
+    s("operator terms page", "SIGILLR_OPERATOR_TERMS_URL", Kind::Url, Unset, false, "FTR-037"),
+    s("operator security contact", "SIGILLR_OPERATOR_SECURITY_CONTACT", Kind::Text, Unset, false, "FTR-037"),
+    s("operator abuse contact", "SIGILLR_OPERATOR_ABUSE_CONTACT", Kind::Text, Unset, false, "FTR-037"),
+    s("security.txt validity", "SIGILLR_SECURITY_TXT_VALIDITY", Kind::Duration, Value("90d"), false, "FTR-037"),
 ];
 
 /// The settings that may only be shortened from their default (security lifetimes, pending Q-28).

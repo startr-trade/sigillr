@@ -29,6 +29,7 @@ pub mod csrf;
 pub mod host_guard;
 pub mod icons;
 pub mod identicon;
+pub mod operator;
 pub mod pages;
 pub mod public;
 pub mod tls;
@@ -62,6 +63,10 @@ pub struct AppState {
     /// How long a new identity stays out of the directory (`SIGILLR_DIRECTORY_PROBATION`,
     /// FTR-031), for the profile page's listing date.
     pub directory_probation: std::time::Duration,
+    /// What the operator says about themselves (FTR-037).
+    pub operator: Arc<operator::OperatorInfo>,
+    /// The retention figures the keeps page states (FTR-037).
+    pub keeps: Arc<pages::keeps::KeepsInfo>,
 }
 
 /// The origins of the two hosts, each without a trailing `/`. In single-host mode both are the
@@ -92,6 +97,8 @@ pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::home::index))
         .route("/certificates", get(pages::certificates::show))
+        .route("/.well-known/security.txt", get(pages::security_txt::show))
+        .route("/keeps", get(pages::keeps::show))
         .route(
             "/signup",
             get(pages::signup::show)
@@ -328,6 +335,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn_with_state(audit, audit_gate))
         .layer(axum::middleware::from_fn(csrf::security_headers))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state.operator),
+            pages::with_operator,
+        ))
         .with_state(state)
 }
 
@@ -798,6 +809,97 @@ pub(crate) mod tests {
             "/me/authorisations",
         ] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
+
+    /// FTR-037 R-2, B-031: the footer always links the keeps page, and shows the operator's name,
+    /// privacy, terms and abuse links only for the settings that are set, never a default.
+    #[test]
+    fn footer_shows_only_configured_values() {
+        use crate::operator::{Contact, OperatorInfo};
+        let footer = |op: &OperatorInfo| {
+            let html = crate::pages::signup::tests::rendered_with(op);
+            html[html.find("<footer").unwrap()..].to_owned()
+        };
+        let none = footer(&OperatorInfo::default());
+        assert!(none.contains(r#"href="/keeps">What this instance keeps</a>"#));
+        for absent in [">Privacy</a>", ">Terms</a>", ">Report abuse</a>", "mailto:"] {
+            assert!(!none.contains(absent), "{absent}");
+        }
+        assert!(crate::pages::signup::tests::rendered().contains(r#"href="/keeps""#));
+        let some = footer(&OperatorInfo {
+            privacy_url: url::Url::parse("https://provr.dev/privacy").ok(),
+            abuse: Contact::parse("https://provr.dev/abuse").ok(),
+            ..OperatorInfo::default()
+        });
+        assert!(some.contains(r#"href="https://provr.dev/privacy">Privacy</a>"#));
+        assert!(some.contains(r#"href="https://provr.dev/abuse">Report abuse</a>"#));
+        assert!(!some.contains(">Terms</a>"));
+        let named = footer(&OperatorInfo {
+            name: Some("<i>x</i>".into()),
+            ..OperatorInfo::default()
+        });
+        assert!(!named.contains("<i>x</i>"), "the name is escaped");
+        assert!(named.contains("&#60;i&#62;x"));
+    }
+
+    /// FTR-037 R-2: every page template extends the layout, whose footer includes the links
+    /// partial, and none replaces the footer, so every page carries the links.
+    #[test]
+    fn every_template_extends_the_linked_footer() {
+        let layout = include_str!("../templates/layout.html");
+        let footer = &layout[layout.find("{% block footer %}").unwrap()..];
+        let footer = &footer[..footer.find("{% endblock %}").unwrap()];
+        assert!(footer.contains(r#"{% include "partials/site_links.html" %}"#));
+        for (path, html) in templates() {
+            let name = path.display().to_string();
+            if name.contains("/partials/") || name.ends_with("layout.html") {
+                continue;
+            }
+            assert!(
+                html.starts_with(r#"{% extends "layout.html" %}"#),
+                "{name} does not extend the layout"
+            );
+            assert!(
+                !html.contains("{% block footer %}"),
+                "{name} replaces the footer"
+            );
+        }
+    }
+
+    /// FTR-037 R-8, B-056: nothing in the web crate sets a cookie, in code or in a script.
+    #[test]
+    fn no_page_sets_a_cookie() {
+        let needles = [
+            ["set", "-", "cookie"].concat(),
+            ["document", ".", "cookie"].concat(),
+            ["SET", "_", "COOKIE"].concat(),
+            [".", "cookie", "("].concat(),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![
+            root.join("src"),
+            root.join("assets"),
+            root.join("templates"),
+        ];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p
+                    .extension()
+                    .is_some_and(|x| ["rs", "js", "html"].iter().any(|y| x == *y))
+                {
+                    let text = std::fs::read_to_string(&p).unwrap().to_lowercase();
+                    // test modules name what they forbid
+                    let text = text.split("#[cfg(test)]").next().unwrap().to_owned();
+                    for n in &needles {
+                        let n = n.to_lowercase();
+                        assert!(!text.contains(&n), "{} mentions {n}", p.display());
+                    }
+                }
+            }
         }
     }
 

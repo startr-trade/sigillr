@@ -1,0 +1,10 @@
+{#- FTR-037: the operator's links. The keeps page is always linked; the rest only for the settings that are set, read from the runtime value "operator" and shown as nothing when it is not given. -#}
+<a class="ui-link" href="/keeps">What this instance keeps</a>
+{%- if let Ok(op) = askama::get_value::<crate::operator::OperatorInfo>("operator") -%}
+{%- if let Some(name) = op.name %} · {% if let Some(url) = op.url %}<a class="ui-link" href="{{ url }}">{{ name }}</a>{% else %}{{ name }}{% endif %}
+{%- else if let Some(url) = op.url %} · <a class="ui-link" href="{{ url }}">Operator</a>
+{%- endif -%}
+{%- if let Some(url) = op.privacy_url %} · <a class="ui-link" href="{{ url }}">Privacy</a>{% endif -%}
+{%- if let Some(url) = op.terms_url %} · <a class="ui-link" href="{{ url }}">Terms</a>{% endif -%}
+{%- if let Some(c) = op.abuse %} · <a class="ui-link" href="{{ c.href() }}">Report abuse</a>{% endif -%}
+{%- endif -%}

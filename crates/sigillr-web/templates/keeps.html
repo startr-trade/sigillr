@@ -1,0 +1,49 @@
+{% extends "layout.html" %}
+{% block title %}What this instance keeps{% endblock %}
+{% block nav %}
+<nav aria-label="On this page" class="ui-nav">
+<a class="ui-nav-link" href="#public">Public</a>
+<a class="ui-nav-link" href="#private">Private</a>
+<a class="ui-nav-link" href="#never">Never held</a>
+<a class="ui-nav-link" href="#kept">Kept</a>
+<a class="ui-nav-link" href="#addresses">Addresses</a>
+<a class="ui-nav-link" href="#cookies">Cookies</a>
+</nav>
+{% endblock %}
+{% block content %}
+<section class="ui-card sm:p-8">
+<h1 class="ui-h1">What this instance keeps</h1>
+<p class="ui-lede">These are facts about what this software holds, generated from how this instance is running. They are not legal text.{% if let Some(name) = operator_name %} This instance is run by {{ name }}.{% endif %}</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="public">
+<h2 class="ui-h2" id="public">Public and permanent</h2>
+<p>What you register is published in a git repository of YAML records and public keys that anyone can read. The history of that repository is never rewritten, so a value you publish stays in it permanently, even after you disable your identity. You are told this, and acknowledge it, before anything is published.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="private">
+<h2 class="ui-h2" id="private">Private, and deleted when an identity is irrevocably disabled</h2>
+<p>The private store holds your TOTP secret, your recovery-code hashes, and the authorisations and tokens given to sign-in clients. You can see and revoke authorisations on the site. When an identity is disabled and the cancellation window has passed, it becomes irrevocable: every key is revoked and all of this private data is deleted.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="never">
+<h2 class="ui-h2" id="never">Never held</h2>
+<p>Sigillr holds no names, no email addresses, no phone numbers and no photos. It never holds a private key and never stores a certificate. SSH key comments are not kept.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="kept">
+<h2 class="ui-h2" id="kept">Kept, and for how long</h2>
+<ul class="list-disc pl-6">
+<li>Audit events: {{ audit_days }} days ({{ audit_years }} years).</li>
+<li>Decided impersonation reports: {{ report_days }} days.</li>
+<li>Decided appeals: {{ appeal_days }} days.</li>
+<li>Unused name allowances: {{ allowance_days }} days.</li>
+<li>Ended authorisations: {{ ended_days }} days.</li>
+</ul>
+<p class="mt-2">Ordinary service logs are the operator's matter.{% if let Some(url) = privacy_url %} See the operator's <a class="ui-link" href="{{ url }}">privacy policy</a>.{% endif %}</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="addresses">
+<h2 class="ui-h2" id="addresses">Client addresses</h2>
+<p>Rate limiting counts client addresses in memory only. They are not written to the registry, the index or the private store.</p>
+</section>
+<section class="ui-card mt-6" aria-labelledby="cookies">
+<h2 class="ui-h2" id="cookies">Cookies</h2>
+<p>No cookie is set and no session is kept. Your colour theme choice stays in your browser.</p>
+</section>
+{% endblock %}

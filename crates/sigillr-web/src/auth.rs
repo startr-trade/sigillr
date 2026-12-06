@@ -246,7 +246,7 @@ pub fn refusal_response(r: &Refusal, accept_json: bool) -> Response {
             next,
             link,
         };
-        match page.render() {
+        match crate::pages::render_html(&page) {
             Ok(html) => (r.http_status(), Html(html)).into_response(),
             Err(_) => (r.http_status(), r.code()).into_response(),
         }

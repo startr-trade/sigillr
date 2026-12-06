@@ -157,6 +157,8 @@ impl Site {
             domain_checker: Some(fake.clone()),
         });
         let state = AppState {
+            operator: Default::default(),
+            keeps: Default::default(),
             login: Arc::new(login),
             account: account.clone(),
             csrf: Arc::new(CsrfKey::new([7; 32])),
