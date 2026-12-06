@@ -130,7 +130,8 @@ pub fn loose_blob(data: &[u8]) -> Vec<u8> {
     std::fs::read(loose_path(dir.path(), &id)).expect("read")
 }
 
-/// Every file under `dir`, relative and sorted.
+/// Every file under `dir`, relative, `/`-separated on every platform (DEF-044: the pack-kept
+/// copy's checks name `pack/…`), and sorted.
 pub fn files_under(dir: &Path) -> Vec<String> {
     fn walk(base: &Path, d: &Path, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(d) else {
@@ -145,7 +146,7 @@ pub fn files_under(dir: &Path) -> Vec<String> {
                     p.strip_prefix(base)
                         .expect("under")
                         .to_string_lossy()
-                        .into_owned(),
+                        .replace('\\', "/"),
                 );
             }
         }
