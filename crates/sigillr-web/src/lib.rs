@@ -29,6 +29,7 @@ pub mod csrf;
 pub mod host_guard;
 pub mod icons;
 pub mod identicon;
+pub mod operator;
 pub mod pages;
 pub mod public;
 pub mod tls;

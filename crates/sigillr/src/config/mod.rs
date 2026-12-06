@@ -325,6 +325,8 @@ pub struct Config {
     pub domain_proof: sigillr_account::domain_proof::DomainProofConfig,
     /// The domain checker's address rule (FTR-030).
     pub domain_check: crate::domain_check::DomainCheckSettings,
+    /// What the operator says about themselves (FTR-037), all unset by default.
+    pub operator: sigillr_web::operator::OperatorInfo,
     /// `SIGILLR_*` variables that name no setting (likely typos); logged as warnings at start.
     pub unknown: Vec<String>,
     sources: Vec<(&'static Setting, Source)>,
@@ -601,6 +603,57 @@ fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
         max_page_size: max_page_size?,
         probation: probation?,
         facet_scan_max: facet_scan_max?,
+    })
+}
+
+/// The operator's name, pages and contacts (FTR-037). Each is unset unless given; a bad value is
+/// refused naming its setting.
+fn operator(raw: &mut Raw) -> Option<sigillr_web::operator::OperatorInfo> {
+    use sigillr_web::operator::Contact;
+    fn opt<T>(raw: &mut Raw, env: &str, f: impl FnOnce(&str) -> Result<T, String>) -> Option<Option<T>> {
+        if raw.text(env).is_none() {
+            return Some(None);
+        }
+        raw.parse(env, f).map(Some)
+    }
+    fn https(text: &str) -> Result<url::Url, String> {
+        match parse::url(text) {
+            Ok(u) if u.scheme() == "https" && u.host_str().is_some() => Ok(u),
+            Ok(_) => Err("must be an https URL".into()),
+            Err(e) => Err(e),
+        }
+    }
+    fn contact(text: &str) -> Result<Contact, String> {
+        Contact::parse(text).map_err(|e| e.to_string())
+    }
+    let name = opt(raw, "SIGILLR_OPERATOR_NAME", |t| {
+        let t = t.trim();
+        if t.is_empty() || t.chars().count() > 100 || t.chars().any(char::is_control) {
+            Err("must be text of 1 to 100 characters".into())
+        } else {
+            Ok(t.to_owned())
+        }
+    });
+    let url = opt(raw, "SIGILLR_OPERATOR_URL", https);
+    let privacy_url = opt(raw, "SIGILLR_OPERATOR_PRIVACY_URL", https);
+    let terms_url = opt(raw, "SIGILLR_OPERATOR_TERMS_URL", https);
+    let security = opt(raw, "SIGILLR_OPERATOR_SECURITY_CONTACT", contact);
+    let abuse = opt(raw, "SIGILLR_OPERATOR_ABUSE_CONTACT", contact);
+    let validity = raw.parse("SIGILLR_SECURITY_TXT_VALIDITY", |t| {
+        let d = parse::duration(t)?;
+        if d < Duration::from_secs(86_400) || d > Duration::from_secs(365 * 86_400) {
+            return Err("must be from 1d to 365d".into());
+        }
+        Ok(d)
+    });
+    Some(sigillr_web::operator::OperatorInfo {
+        name: name?,
+        url: url?,
+        privacy_url: privacy_url?,
+        terms_url: terms_url?,
+        security: security?,
+        abuse: abuse?,
+        security_txt_validity: validity?,
     })
 }
 
@@ -1193,6 +1246,7 @@ impl Config {
         let directory = directory(raw);
         let lifecycle = lifecycle(raw);
         let domain_proof = domain_proof(raw);
+        let operator = operator(raw);
 
         let keep_ended = keep_ended.and_then(|d| match time::Duration::try_from(d) {
             Ok(d) => Some(d),
@@ -1342,6 +1396,7 @@ impl Config {
             lifecycle: lifecycle?,
             domain_proof: domain_proof.as_ref()?.0.clone(),
             domain_check: domain_proof?.1,
+            operator: operator?,
             public_origin,
             unknown,
             sources,
@@ -1373,4 +1428,95 @@ pub fn show(config: &Config) -> String {
         out.push_str(&format!("{} = {} ({source})\n", s.env, config.shown(s)));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn required() -> BTreeMap<String, String> {
+        [
+            ("SIGILLR_REGISTRY_PATH", "/var/lib/sigillr/registry.git"),
+            ("SIGILLR_REGISTRY_SIGNING_KEY_FILE", "/run/secrets/signing_key"),
+            ("SIGILLR_INDEX_DATABASE_URL", "postgres://s:i@db.internal/index"),
+            ("SIGILLR_PRIVATE_DATABASE_URL", "postgresql://s:p@db.internal/private"),
+            ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
+            ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
+            ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
+            ("SIGILLR_CSRF_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+            ("SIGILLR_SEAL_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+    }
+
+    const OPERATOR_ENVS: [&str; 6] = [
+        "SIGILLR_OPERATOR_NAME",
+        "SIGILLR_OPERATOR_URL",
+        "SIGILLR_OPERATOR_PRIVACY_URL",
+        "SIGILLR_OPERATOR_TERMS_URL",
+        "SIGILLR_OPERATOR_SECURITY_CONTACT",
+        "SIGILLR_OPERATOR_ABUSE_CONTACT",
+    ];
+
+    /// FTR-037 R-1: every operator setting is unset by default, with no default contact, and the
+    /// security.txt validity is 90 days.
+    #[test]
+    fn operator_settings_have_no_default() {
+        for env in OPERATOR_ENVS {
+            assert_eq!(setting(env).expect("in SETTINGS").default, Default::Unset, "{env}");
+        }
+        let c = Config::from_map(&required()).expect("required settings suffice");
+        let o = &c.operator;
+        assert!(o.name.is_none() && o.url.is_none() && o.privacy_url.is_none());
+        assert!(o.terms_url.is_none() && o.security.is_none() && o.abuse.is_none());
+        assert_eq!(o.security_txt_validity, Duration::from_secs(90 * 86_400));
+    }
+
+    /// FTR-037 R-1: a URL that is not https, or a contact that is not a mailto: address or an
+    /// https URL, stops the load and names its setting; good values are read.
+    #[test]
+    fn operator_urls_must_be_https_or_mailto() {
+        for (env, bad) in [
+            ("SIGILLR_OPERATOR_URL", "http://provr.dev"),
+            ("SIGILLR_OPERATOR_PRIVACY_URL", "ftp://provr.dev/privacy"),
+            ("SIGILLR_OPERATOR_TERMS_URL", "provr.dev/terms"),
+            ("SIGILLR_OPERATOR_SECURITY_CONTACT", "http://provr.dev/sec"),
+            ("SIGILLR_OPERATOR_SECURITY_CONTACT", "report@startr.trade"),
+            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "mailto:a@b.example,c@d.example"),
+            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "mailto:a@b.example?cc=x@y.example"),
+            ("SIGILLR_OPERATOR_NAME", ""),
+            ("SIGILLR_SECURITY_TXT_VALIDITY", "400d"),
+            ("SIGILLR_SECURITY_TXT_VALIDITY", "1h"),
+        ] {
+            let mut vars = required();
+            vars.insert(env.to_owned(), bad.to_owned());
+            let result = Config::from_map(&vars);
+            if bad.is_empty() {
+                // an empty value counts as unset
+                assert!(result.is_ok(), "{env}");
+                continue;
+            }
+            let err = result.err().unwrap_or_else(|| panic!("{env}={bad} accepted"));
+            assert!(err.invalid.iter().any(|(s, _)| s.env == env), "{env}={bad}");
+            assert!(err.to_string().contains(env));
+        }
+        let mut vars = required();
+        for (env, v) in [
+            ("SIGILLR_OPERATOR_NAME", "provr"),
+            ("SIGILLR_OPERATOR_URL", "https://provr.dev"),
+            ("SIGILLR_OPERATOR_PRIVACY_URL", "https://provr.dev/privacy"),
+            ("SIGILLR_OPERATOR_TERMS_URL", "https://provr.dev/terms"),
+            ("SIGILLR_OPERATOR_SECURITY_CONTACT", "mailto:report-security@startr.trade"),
+            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "https://provr.dev/abuse"),
+            ("SIGILLR_SECURITY_TXT_VALIDITY", "30d"),
+        ] {
+            vars.insert(env.to_owned(), v.to_owned());
+        }
+        let o = Config::from_map(&vars).expect("good values load").operator;
+        assert_eq!(o.name.as_deref(), Some("provr"));
+        assert_eq!(o.security.expect("set").href(), "mailto:report-security@startr.trade");
+        assert_eq!(o.security_txt_validity, Duration::from_secs(30 * 86_400));
+    }
 }
