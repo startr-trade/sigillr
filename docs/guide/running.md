@@ -221,6 +221,25 @@ message naming the missing features, rather than crashing at its first TLS hands
 Kubernetes, a pod in `CrashLoopBackOff` with that message in its log needs other nodes: choose them
 with a node selector.
 
+### Describing the operator
+
+An instance links to its operator's own pages and publishes two things about itself, all from
+[settings](configuration.md#the-operators-pages-and-contacts):
+
+- **The footer and the sign-up page.** Every page links to `/keeps`, and shows the operator's name,
+  privacy page, terms page and a Report abuse link for each of those that is set. Nothing is shown
+  for a setting that is unset.
+- **`/.well-known/security.txt`**, on both hosts, in the RFC 9116 form with `Contact`, `Expires`,
+  `Preferred-Languages` and `Canonical`. It is answered only when
+  `SIGILLR_OPERATOR_SECURITY_CONTACT` is set; otherwise the path is 404. `Expires` is the time of the
+  request plus `SIGILLR_SECURITY_TXT_VALIDITY`, so the file does not lapse while the service runs.
+- **`/keeps`**, "What this instance keeps", on both hosts: what is public and permanent, what is
+  private and deleted when an identity is irrevocably disabled, what is never held, what is kept and
+  for how long (the audit, report, appeal, allowance and ended-authorisation periods as this
+  instance's settings hold them), client addresses, and cookies (none are set). It states facts of
+  the software and is not legal text. Ordinary service logs are the operator's matter, which the
+  operator covers in their own privacy policy.
+
 ### The registry packs itself
 
 The service packs the registry repository in-process: the image has no `git`, and needs none. A

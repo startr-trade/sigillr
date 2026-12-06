@@ -179,9 +179,43 @@ or file). Secrets are printed as `(set)`, never their value.
 | domain proof grace window | `SIGILLR_DOMAIN_PROOF_GRACE` | `7d` | read |
 | domain proof life | `SIGILLR_DOMAIN_PROOF_LIFE` | `90d` | read |
 | domain proof checks to private addresses | `SIGILLR_DOMAIN_PROOF_ALLOW_PRIVATE_ADDRESSES` | `false` | read |
+| operator name | `SIGILLR_OPERATOR_NAME` | unset | read |
+| operator website | `SIGILLR_OPERATOR_URL` | unset | read |
+| operator privacy page | `SIGILLR_OPERATOR_PRIVACY_URL` | unset | read |
+| operator terms page | `SIGILLR_OPERATOR_TERMS_URL` | unset | read |
+| operator security contact | `SIGILLR_OPERATOR_SECURITY_CONTACT` | unset | read |
+| operator abuse contact | `SIGILLR_OPERATOR_ABUSE_CONTACT` | unset | read |
+| security.txt validity | `SIGILLR_SECURITY_TXT_VALIDITY` | `90d` | read |
 
 Status `read` means the binary reads and checks the setting; `reserved` means the name
 is documented and accepted, but nothing reads it. Every setting listed here is `read`.
+
+### The operator's pages and contacts
+
+Legal and operator pages belong to whoever runs an instance, so the software carries none of its
+own. These settings let an operator say who they are and where their privacy policy, terms and
+contacts are. All are unset by default, and the software has no default name, URL or contact.
+
+| Setting | Rule |
+|---|---|
+| `SIGILLR_OPERATOR_NAME` | text, at most 100 characters |
+| `SIGILLR_OPERATOR_URL`, `SIGILLR_OPERATOR_PRIVACY_URL`, `SIGILLR_OPERATOR_TERMS_URL` | an https URL |
+| `SIGILLR_OPERATOR_SECURITY_CONTACT`, `SIGILLR_OPERATOR_ABUSE_CONTACT` | a `mailto:` address or an https URL |
+| `SIGILLR_SECURITY_TXT_VALIDITY` | a duration from `1d` to `365d`; `Expires` in security.txt is the time of the request plus this |
+
+A value that breaks its rule stops the service at start, with a message naming the setting. The
+pages show only what is set; see [Describing the operator](running.md#describing-the-operator).
+An example, with the values the public instance sets in its deployment (not defaults of the
+software):
+
+```sh
+SIGILLR_OPERATOR_NAME=provr
+SIGILLR_OPERATOR_URL=https://provr.dev
+SIGILLR_OPERATOR_PRIVACY_URL=https://provr.dev/privacy
+SIGILLR_OPERATOR_TERMS_URL=https://provr.dev/terms
+SIGILLR_OPERATOR_SECURITY_CONTACT=mailto:report-security@startr.trade
+SIGILLR_OPERATOR_ABUSE_CONTACT=mailto:report-abuse@startr.trade
+```
 
 Audit events go to an object-locked S3-compatible bucket when `SIGILLR_AUDIT_S3_ENDPOINT` is set
 (`https://…`; `http://` only for a local test store). `SIGILLR_AUDIT_S3_BUCKET`,
