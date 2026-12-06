@@ -178,8 +178,13 @@ fn main() {
             .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
             .with_writer(std::io::stderr)
             .init();
-        // and the resident memory every 2 s, to place the peak within the steps
-        std::thread::spawn(|| {
+        // and the resident memory every 2 s (`SIGILLR_BENCH_SAMPLE_MS`), to place the peak
+        // within the steps
+        let every = std::env::var("SIGILLR_BENCH_SAMPLE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2000u64);
+        std::thread::spawn(move || {
             loop {
                 let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
                 let get = |k: &str| {
@@ -189,14 +194,14 @@ fn main() {
                         .unwrap_or_default()
                 };
                 eprintln!(
-                    "rss t={} VmRSS={} RssAnon={} Threads={} {}",
-                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                    "rss t={:.1} VmRSS={} RssAnon={} Threads={} {}",
+                    time::OffsetDateTime::now_utc().unix_timestamp_nanos() as f64 / 1e9,
                     get("VmRSS:"),
                     get("RssAnon:"),
                     get("Threads:"),
                     mapped()
                 );
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(every));
             }
         });
     }
