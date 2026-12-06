@@ -246,16 +246,10 @@ pub fn validate(params: &RawParams, client: &Client) -> Result<AuthorizeRequest,
         .split(' ')
         .filter(|s| !s.is_empty())
     {
-        match Scope::from_name(name) {
-            Some(s) => {
-                scopes.insert(s);
-            }
-            None => {
-                return Err(refuse(
-                    "invalid_scope",
-                    "only openid and offline_access are offered",
-                ));
-            }
+        // DEF-046: a scope value sigillr does not offer is ignored (OpenID Connect Core
+        // §3.1.2.1); it grants nothing and adds no claim.
+        if let Some(s) = Scope::from_name(name) {
+            scopes.insert(s);
         }
     }
     if !scopes.contains(&Scope::OpenId) {
@@ -1227,10 +1221,6 @@ mod tests {
         assert_eq!(
             redirect_error(validate(&params(&[("code_challenge_method", "plain")]), &c)),
             "invalid_request"
-        );
-        assert_eq!(
-            redirect_error(validate(&params(&[("scope", "openid profile email")]), &c)),
-            "invalid_scope"
         );
         assert_eq!(
             redirect_error(validate(&params(&[("scope", "offline_access")]), &c)),
