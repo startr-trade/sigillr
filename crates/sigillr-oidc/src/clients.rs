@@ -492,9 +492,7 @@ pub fn validate_with(
 
     // dpop_exempt: the operator's only (ADR-0047), on a public client without refresh_token.
     let dpop_exempt = source == ClientSource::Operator && meta.dpop_exempt == Some(true);
-    if dpop_exempt
-        && (client_type == ClientType::Confidential || auth_method != AuthMethod::None)
-    {
+    if dpop_exempt && (client_type == ClientType::Confidential || auth_method != AuthMethod::None) {
         return Err(MetadataError::meta(
             "dpop_exempt",
             format!("{client_id}: is allowed only on a public client"),
@@ -1208,5 +1206,4 @@ mod tests {
             other => panic!("expected an entry error, got {other:?}"),
         }
     }
-
 }

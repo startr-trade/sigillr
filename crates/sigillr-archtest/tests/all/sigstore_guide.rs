@@ -130,7 +130,10 @@ fn sigstore_guide_signs_with_a_signing_config() {
     let page = read("docs/guide/sigstore.md");
     let found = signing_problems(&page);
     assert!(found.is_empty(), "{found:#?}");
-    assert!(page.contains("dpop_exempt: true"), "the client entry is dpop_exempt");
+    assert!(
+        page.contains("dpop_exempt: true"),
+        "the client entry is dpop_exempt"
+    );
     assert!(
         page.contains("--oidc-redirect-url http://127.0.0.1:"),
         "a loopback redirect"
@@ -138,5 +141,10 @@ fn sigstore_guide_signs_with_a_signing_config() {
 
     // The fault, once: the cosign 2 command fails.
     let old = "cosign sign-blob --oidc-issuer https://sigillr.provr.dev --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n";
-    assert_eq!(signing_problems(old).len(), 3, "{:#?}", signing_problems(old));
+    assert_eq!(
+        signing_problems(old).len(),
+        3,
+        "{:#?}",
+        signing_problems(old)
+    );
 }

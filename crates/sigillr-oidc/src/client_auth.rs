@@ -136,8 +136,7 @@ pub async fn authenticate(
                 "a public client sends no assertion",
             ));
         }
-        let Some(header) = single_header(req.headers).map_err(ClientAuthError::InvalidDpop)?
-        else {
+        let Some(header) = single_header(req.headers).map_err(ClientAuthError::InvalidDpop)? else {
             let binding = without_proof(&client)?;
             return Ok(ClientAuth {
                 client,
@@ -492,5 +491,4 @@ mod tests {
         let exempt = public_client(Some(true), ClientSource::Operator);
         assert_eq!(without_proof(&exempt), Ok(Binding::None));
     }
-
 }

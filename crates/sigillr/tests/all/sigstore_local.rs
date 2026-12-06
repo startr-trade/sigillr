@@ -280,7 +280,10 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
     let browser_script = dir.join("browser.sh");
     std::fs::write(
         &browser_script,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >>'{}'\n", opened.display()),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >>'{}'\n",
+            opened.display()
+        ),
     )
     .expect("browser script");
     #[cfg(unix)]

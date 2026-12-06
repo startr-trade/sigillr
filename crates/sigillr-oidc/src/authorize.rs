@@ -1282,8 +1282,8 @@ mod tests {
         assert_eq!(req.scopes, BTreeSet::from([Scope::OpenId]));
         let mut c = client();
         c.grant_types.push(GrantType::RefreshToken);
-        let req = validate(&params(&[("scope", "openid email offline_access")]), &c)
-            .expect("valid");
+        let req =
+            validate(&params(&[("scope", "openid email offline_access")]), &c).expect("valid");
         assert_eq!(
             req.scopes,
             BTreeSet::from([Scope::OpenId, Scope::OfflineAccess])

@@ -403,7 +403,12 @@ impl OidcTestClient {
 
     /// Exchanges `code` with `verifier`, sending `proof` as the `DPoP` header when given
     /// (DEF-046: a `dpop_exempt` client may send none).
-    pub async fn exchange_with(&self, code: &str, verifier: &str, proof: Option<&str>) -> OidcAnswer {
+    pub async fn exchange_with(
+        &self,
+        code: &str,
+        verifier: &str,
+        proof: Option<&str>,
+    ) -> OidcAnswer {
         let ep = self.token_endpoint();
         let form = vec![
             ("grant_type", "authorization_code"),
