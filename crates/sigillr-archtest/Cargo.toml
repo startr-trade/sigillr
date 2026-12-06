@@ -33,6 +33,11 @@ path = "tests/all/audit_store.rs"
 test = false
 
 [[test]]
+name = "bench_set"
+path = "tests/all/bench_set.rs"
+test = false
+
+[[test]]
 name = "brand"
 path = "tests/all/brand.rs"
 test = false
