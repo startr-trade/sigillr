@@ -852,7 +852,7 @@ pub(crate) mod tests {
         let footer = &footer[..footer.find("{% endblock %}").unwrap()];
         assert!(footer.contains(r#"{% include "partials/site_links.html" %}"#));
         for (path, html) in templates() {
-            let name = path.display().to_string();
+            let name = path.display().to_string().replace('\\', "/");
             if name.contains("/partials/") || name.ends_with("layout.html") {
                 continue;
             }

@@ -24,6 +24,8 @@
 //!   `https`, or `http` on `127.0.0.1` only for a confidential client (RP-Initiated Logout
 //!   §3.1). They match only exactly ([`post_logout_matches`]).
 //! - `require_pushed_authorization_requests` (FTR-009, RFC 9126 §6) defaults to `false`.
+//! - `dpop_exempt` (DEF-046, ADR-0047) is read only from the operator file, and only on a public
+//!   client without the `refresh_token` grant; elsewhere the file is refused. It is never echoed.
 //! - Unknown members are dropped. `allowed_resources` (the access-token audiences) is read only
 //!   from the operator file.
 
@@ -154,6 +156,9 @@ pub struct Client {
     pub post_logout_redirect_uris: Vec<Url>,
     /// Whether this client's authorisation requests must be pushed (RFC 9126 §6, FTR-009).
     pub require_pushed_authorization_requests: bool,
+    /// Whether this public client may exchange a code without a DPoP proof and get an unbound
+    /// access token (ADR-0047); the operator file's only, default false.
+    pub dpop_exempt: bool,
 }
 
 impl Client {
@@ -239,6 +244,10 @@ pub struct ClientMetadata {
     /// Whether the client's authorisation requests must be pushed (RFC 9126 §6); default false.
     #[serde(default)]
     pub require_pushed_authorization_requests: Option<bool>,
+    /// Whether a public client may exchange a code without a DPoP proof (ADR-0047); the
+    /// operator file's only, refused on a confidential client or beside `refresh_token`.
+    #[serde(default)]
+    pub dpop_exempt: Option<bool>,
 }
 
 /// The RFC 7591 error code of a refusal.
@@ -481,6 +490,21 @@ pub fn validate_with(
     let require_pushed_authorization_requests =
         meta.require_pushed_authorization_requests.unwrap_or(false);
 
+    // dpop_exempt: the operator's only (ADR-0047), on a public client without refresh_token.
+    let dpop_exempt = source == ClientSource::Operator && meta.dpop_exempt == Some(true);
+    if dpop_exempt && (client_type == ClientType::Confidential || auth_method != AuthMethod::None) {
+        return Err(MetadataError::meta(
+            "dpop_exempt",
+            format!("{client_id}: is allowed only on a public client"),
+        ));
+    }
+    if dpop_exempt && grant_types.contains(&GrantType::RefreshToken) {
+        return Err(MetadataError::meta(
+            "dpop_exempt",
+            format!("{client_id}: is not allowed beside the refresh_token grant"),
+        ));
+    }
+
     Ok(Client {
         client_id,
         client_name,
@@ -496,6 +520,7 @@ pub fn validate_with(
         backchannel_logout_uri,
         post_logout_redirect_uris,
         require_pushed_authorization_requests,
+        dpop_exempt,
     })
 }
 
@@ -1114,5 +1139,71 @@ mod tests {
                 .expect("client a")
                 .require_pushed_authorization_requests
         );
+    }
+
+    fn exempt_yaml(extra: &str) -> String {
+        format!(
+            "clients:\n  - client_id: sigstore\n    client_name: Sigstore\n    redirect_uris: [http://127.0.0.1/auth/callback]\n    dpop_exempt: true\n{extra}"
+        )
+    }
+
+    /// DEF-046 R-4: `dpop_exempt` is the operator file's only; a DCR request carrying it is
+    /// registered without it, and it is never echoed. The operator file's public client keeps it.
+    #[test]
+    fn dcr_ignores_dpop_exempt() {
+        let m = ClientMetadata {
+            dpop_exempt: Some(true),
+            ..meta("none", "http://127.0.0.1/auth/callback")
+        };
+        let c = validate(m.clone(), ClientSource::Dcr).expect("registered");
+        assert!(!c.dpop_exempt);
+        assert!(c.metadata_json().get("dpop_exempt").is_none());
+        let op = validate(
+            ClientMetadata {
+                client_id: Some("sigstore".into()),
+                ..m
+            },
+            ClientSource::Operator,
+        )
+        .expect("operator client");
+        assert!(op.dpop_exempt);
+        assert!(op.metadata_json().get("dpop_exempt").is_none());
+        let reg = ClientRegistry::from_yaml(
+            exempt_yaml("    token_endpoint_auth_method: none\n    client_type: public\n    grant_types: [authorization_code]\n").as_bytes(),
+        )
+        .expect("an exempt public client loads");
+        assert!(reg.operator_clients().next().expect("sigstore").dpop_exempt);
+    }
+
+    /// DEF-046 R-6: `dpop_exempt` on a confidential client stops the file from loading, naming
+    /// the client and the member.
+    #[test]
+    fn clients_file_refuses_dpop_exempt_on_confidential_client() {
+        let yaml = exempt_yaml(
+            "    client_type: confidential\n    token_endpoint_auth_method: tls_client_auth\n    tls_client_auth_subject_dn: CN=sigstore\n",
+        );
+        match ClientRegistry::from_yaml(yaml.as_bytes()) {
+            Err(ClientFileError::Entry { index, field, why }) => {
+                assert_eq!((index, field), (0, "dpop_exempt"));
+                assert!(why.contains("sigstore"), "{why}");
+            }
+            other => panic!("expected an entry error, got {other:?}"),
+        }
+    }
+
+    /// DEF-046 R-6: `dpop_exempt` beside the refresh_token grant stops the file from loading,
+    /// naming the client and the member.
+    #[test]
+    fn clients_file_refuses_dpop_exempt_with_refresh_grant() {
+        let yaml = exempt_yaml(
+            "    client_type: public\n    token_endpoint_auth_method: none\n    grant_types: [authorization_code, refresh_token]\n",
+        );
+        match ClientRegistry::from_yaml(yaml.as_bytes()) {
+            Err(ClientFileError::Entry { index, field, why }) => {
+                assert_eq!((index, field), (0, "dpop_exempt"));
+                assert!(why.contains("sigstore"), "{why}");
+            }
+            other => panic!("expected an entry error, got {other:?}"),
+        }
     }
 }

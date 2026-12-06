@@ -80,3 +80,71 @@ fn sigstore_guide_sample_config_parses() {
         Some("sigillr.provr.dev")
     );
 }
+
+/// The shell commands of a page: its lines with `\` continuations joined.
+fn commands(page: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in page.lines() {
+        let t = line.trim();
+        if let Some(head) = t.strip_suffix('\\') {
+            cur.push_str(head);
+            cur.push(' ');
+        } else {
+            cur.push_str(t);
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    out
+}
+
+/// What is wrong with a page's cosign signing: it names `signing-config create --oidc-provider`
+/// and `sign-blob` with `--oidc-client-id`, and no `sign-blob` command carries `--oidc-issuer`.
+fn signing_problems(page: &str) -> Vec<String> {
+    let cmds = commands(page);
+    let mut out = Vec::new();
+    if !cmds
+        .iter()
+        .any(|c| c.contains("signing-config create") && c.contains("--oidc-provider"))
+    {
+        out.push("no `cosign signing-config create --oidc-provider`".to_owned());
+    }
+    let signs: Vec<&String> = cmds.iter().filter(|c| c.contains("sign-blob")).collect();
+    if !signs
+        .iter()
+        .any(|c| c.contains("--signing-config") && c.contains("--oidc-client-id"))
+    {
+        out.push("no `sign-blob --signing-config … --oidc-client-id`".to_owned());
+    }
+    for c in signs.iter().filter(|c| c.contains("--oidc-issuer")) {
+        out.push(format!("a sign-blob command with --oidc-issuer: {c}"));
+    }
+    out
+}
+
+/// DEF-046 R-8: the guide signs with cosign 3 through a signing config naming Sigillr as the OIDC
+/// provider, the client `sigstore` (marked `dpop_exempt`) and a loopback redirect, and never passes
+/// `--oidc-issuer` to `sign-blob`.
+#[test]
+fn sigstore_guide_signs_with_a_signing_config() {
+    let page = read("docs/guide/sigstore.md");
+    let found = signing_problems(&page);
+    assert!(found.is_empty(), "{found:#?}");
+    assert!(
+        page.contains("dpop_exempt: true"),
+        "the client entry is dpop_exempt"
+    );
+    assert!(
+        page.contains("--oidc-redirect-url http://127.0.0.1:"),
+        "a loopback redirect"
+    );
+
+    // The fault, once: the cosign 2 command fails.
+    let old = "cosign sign-blob --oidc-issuer https://sigillr.provr.dev --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n";
+    assert_eq!(
+        signing_problems(old).len(),
+        3,
+        "{:#?}",
+        signing_problems(old)
+    );
+}

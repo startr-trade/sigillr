@@ -172,6 +172,20 @@ if k -n sigillr get deploy sigillr >/dev/null 2>&1 &&
   k -n sigillr set env deploy/sigillr --list | grep -q '^SIGILLR_DCR_INITIAL_TOKEN_HASHES='; then
   run sigillr k -n sigillr set env deploy/sigillr SIGILLR_DCR_INITIAL_TOKEN_HASHES-
 fi
+# DEF-046: likewise the clients file's env entry, volume and mount (added below).
+if k -n sigillr get deploy sigillr >/dev/null 2>&1; then
+  if k -n sigillr set env deploy/sigillr --list | grep -q '^SIGILLR_CLIENTS_FILE='; then
+    run sigillr k -n sigillr set env deploy/sigillr SIGILLR_CLIENTS_FILE-
+  fi
+  unpatch="$(k -n sigillr get deploy sigillr -o json | jq -c '.spec.template.spec as $s | [
+    ($s.containers[0].volumeMounts // [] | to_entries | map(select(.value.name == "sigillr-clients")) | reverse[] |
+      {op: "remove", path: "/spec/template/spec/containers/0/volumeMounts/\(.key)"}),
+    ($s.volumes // [] | to_entries | map(select(.value.name == "sigillr-clients")) | reverse[] |
+      {op: "remove", path: "/spec/template/spec/volumes/\(.key)"})]')"
+  if [ "$unpatch" != "[]" ]; then
+    run sigillr k -n sigillr patch deploy sigillr --type json -p "$unpatch"
+  fi
+fi
 run sigillr tofu -chdir="$kind_env" apply -auto-approve -input=false -state="$state/tofu.tfstate" \
   -var image_tag=dev -var kubeconfig_path="$kc"
 run sigillr k -n sigillr wait --for=condition=Available deploy/sigillr --timeout=300s
@@ -181,11 +195,33 @@ if [ ! -s "$state/dcr-token" ]; then
 fi
 umask 022
 dcr_hash="$(tr -d '\n' <"$state/dcr-token" | sha256sum | cut -c1-64)"
-run sigillr k -n sigillr set env deploy/sigillr "SIGILLR_DCR_INITIAL_TOKEN_HASHES=$dcr_hash"
+# DEF-046: the operator's clients file, with cosign's public client `sigstore`: a loopback
+# redirect on any port, the code grant only, and exempt from DPoP (ADR-0047), since cosign's
+# sign-in sends no proof. Mounted read-only at /etc/sigillr/clients.yaml.
+cat >"$state/clients.yaml" <<'YAML'
+clients:
+  - client_id: sigstore
+    client_name: Sigstore
+    client_type: public
+    token_endpoint_auth_method: none
+    redirect_uris: [http://127.0.0.1/auth/callback]
+    grant_types: [authorization_code]
+    dpop_exempt: true
+YAML
+k -n sigillr create configmap sigillr-clients --from-file=clients.yaml="$state/clients.yaml" \
+  --dry-run=client -o yaml >"$state/clients-cm.yaml"
+run sigillr k apply -f "$state/clients-cm.yaml"
+run sigillr k -n sigillr patch deploy sigillr --type json -p '[
+  {"op": "add", "path": "/spec/template/spec/volumes/-",
+   "value": {"name": "sigillr-clients", "configMap": {"name": "sigillr-clients"}}},
+  {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-",
+   "value": {"name": "sigillr-clients", "mountPath": "/etc/sigillr", "readOnly": true}}]'
+run sigillr k -n sigillr set env deploy/sigillr "SIGILLR_DCR_INITIAL_TOKEN_HASHES=$dcr_hash" \
+  SIGILLR_CLIENTS_FILE=/etc/sigillr/clients.yaml
 run sigillr k -n sigillr rollout status deploy/sigillr --timeout=5m
 k -n sigillr get secret sigillr-tls -o jsonpath='{.data.client-ca\.crt}' | base64 -d >"$state/ca.pem"
 [ -s "$state/ca.pem" ] || fail "sigillr: no client-ca.crt in secret sigillr/sigillr-tls"
-ok "Sigillr at https://sigillr.localhost:8443 via $host_ip (client registration enabled)"
+ok "Sigillr at https://sigillr.localhost:8443 via $host_ip (client registration enabled, client sigstore)"
 
 # 12. Port-forwards on $host_ip, to the pods of the latest ready revisions.
 forward fulcio fulcio-system fulcio 5555 5555
@@ -198,10 +234,13 @@ answers 3001 / || fail "port-forward: the TSA does not answer on $host_ip:3001"
 answers 8081 /root.json || fail "port-forward: TUF does not answer on $host_ip:8081"
 ok "port-forwards: Fulcio 5555, Rekor 3000, TSA 3001, TUF 8081"
 
-# 13. cosign's own home, signing config and trusted root.
+# 13. Fulcio trusts Sigillr as an OIDC issuer for the client sigstore (DEF-046).
+"$here/configure-fulcio.sh" sigstore
+
+# 14. cosign's own home, signing config (naming Sigillr as the OIDC provider) and trusted root.
 "$here/cosign.sh"
 
-# 14. The test's environment. Keys avoid cosign's own variable names (TUF_ROOT, TUF_MIRROR).
+# 15. The test's environment. Keys avoid cosign's own variable names (TUF_ROOT, TUF_MIRROR).
 umask 077
 cat >"$state/env" <<EOF
 SIGILLR_ISSUER=https://sigillr.localhost:8443
@@ -215,6 +254,7 @@ LOCAL_TUF_ROOT_JSON=$state/root.json
 COSIGN_BIN=$COSIGN_BIN
 COSIGN_HOME=$state/home
 SIGNING_CONFIG=$state/signing_config.json
+OIDC_CLIENT_ID=sigstore
 CA_PEM=$state/ca.pem
 DCR_TOKEN_FILE=$state/dcr-token
 KUBECONFIG_FILE=$kc

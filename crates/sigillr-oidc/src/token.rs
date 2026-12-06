@@ -102,6 +102,7 @@ fn issued(kind: &'static str, binding: &Binding) {
     let binding = match binding {
         Binding::Certificate { .. } => "mtls",
         Binding::Dpop { .. } => "dpop",
+        Binding::None => "none",
     };
     tracing::info!(target: "sigillr_oidc_tokens_issued_total", kind, binding, "token issued");
 }
@@ -134,7 +135,8 @@ pub struct TokenRequest {
 pub struct TokenResponse {
     /// The access token (RFC 9068), bound by `cnf`.
     pub access_token: String,
-    /// `DPoP` for a DPoP binding, `Bearer` for a certificate binding.
+    /// `DPoP` for a DPoP binding, `Bearer` for a certificate binding or an unbound token
+    /// (a `dpop_exempt` client's, which no resource server accepts).
     pub token_type: String,
     /// Seconds until the access token expires.
     pub expires_in: i64,
@@ -459,10 +461,11 @@ async fn code_grant(p: &Provider, auth: &ClientAuth, form: &HashMap<String, Stri
     uncached(axum::Json(body).into_response())
 }
 
-/// `DPoP` for a DPoP binding, `Bearer` for a certificate binding.
+/// `DPoP` for a DPoP binding, `Bearer` for a certificate binding or none (DEF-046).
 pub(crate) fn token_type(binding: &Binding) -> &'static str {
     match binding {
         Binding::Dpop { .. } => "DPoP",
         Binding::Certificate { .. } => "Bearer",
+        Binding::None => "Bearer",
     }
 }

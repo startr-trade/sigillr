@@ -396,6 +396,19 @@ impl OidcTestClient {
 
     /// Exchanges `code` with `verifier`; a public client sends a DPoP proof made at `iat`.
     pub async fn exchange(&self, code: &str, verifier: &str, iat: i64) -> OidcAnswer {
+        let proof = matches!(self.kind, RpKind::Public)
+            .then(|| self.proof("POST", &self.token_endpoint(), None, None, iat));
+        self.exchange_with(code, verifier, proof.as_deref()).await
+    }
+
+    /// Exchanges `code` with `verifier`, sending `proof` as the `DPoP` header when given
+    /// (DEF-046: a `dpop_exempt` client may send none).
+    pub async fn exchange_with(
+        &self,
+        code: &str,
+        verifier: &str,
+        proof: Option<&str>,
+    ) -> OidcAnswer {
         let ep = self.token_endpoint();
         let form = vec![
             ("grant_type", "authorization_code"),
@@ -415,8 +428,8 @@ impl OidcTestClient {
             .post(self.reach(&ep))
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(body);
-        if matches!(self.kind, RpKind::Public) {
-            req = req.header("DPoP", self.proof("POST", &ep, None, None, iat));
+        if let Some(proof) = proof {
+            req = req.header("DPoP", proof);
         }
         Self::answer(req).await
     }

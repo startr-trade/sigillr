@@ -246,16 +246,10 @@ pub fn validate(params: &RawParams, client: &Client) -> Result<AuthorizeRequest,
         .split(' ')
         .filter(|s| !s.is_empty())
     {
-        match Scope::from_name(name) {
-            Some(s) => {
-                scopes.insert(s);
-            }
-            None => {
-                return Err(refuse(
-                    "invalid_scope",
-                    "only openid and offline_access are offered",
-                ));
-            }
+        // DEF-046: a scope value sigillr does not offer is ignored (OpenID Connect Core
+        // §3.1.2.1); it grants nothing and adds no claim.
+        if let Some(s) = Scope::from_name(name) {
+            scopes.insert(s);
         }
     }
     if !scopes.contains(&Scope::OpenId) {
@@ -1125,6 +1119,7 @@ mod tests {
             backchannel_logout_uri: None,
             post_logout_redirect_uris: vec![],
             require_pushed_authorization_requests: false,
+            dpop_exempt: false,
         }
     }
 
@@ -1228,10 +1223,6 @@ mod tests {
             "invalid_request"
         );
         assert_eq!(
-            redirect_error(validate(&params(&[("scope", "openid profile email")]), &c)),
-            "invalid_scope"
-        );
-        assert_eq!(
             redirect_error(validate(&params(&[("scope", "offline_access")]), &c)),
             "invalid_scope"
         );
@@ -1274,6 +1265,41 @@ mod tests {
         )
         .unwrap();
         assert!(otp.otp_requested);
+    }
+
+    /// DEF-046 R-1: scope values sigillr does not offer are ignored (OpenID Connect Core
+    /// §3.1.2.1); only openid and offline_access are granted and no claim is added.
+    #[test]
+    fn authorize_ignores_scopes_not_offered() {
+        let req = validate(&params(&[("scope", "openid email")]), &client()).expect("valid");
+        assert_eq!(req.scopes, BTreeSet::from([Scope::OpenId]));
+        assert_eq!(request_scope(&req), "openid");
+        let req = validate(
+            &params(&[("scope", "profile openid email address phone")]),
+            &client(),
+        )
+        .expect("valid");
+        assert_eq!(req.scopes, BTreeSet::from([Scope::OpenId]));
+        let mut c = client();
+        c.grant_types.push(GrantType::RefreshToken);
+        let req =
+            validate(&params(&[("scope", "openid email offline_access")]), &c).expect("valid");
+        assert_eq!(
+            req.scopes,
+            BTreeSet::from([Scope::OpenId, Scope::OfflineAccess])
+        );
+    }
+
+    /// DEF-046 R-1: openid stays required, whatever else is asked for.
+    #[test]
+    fn authorize_without_openid_is_invalid_scope() {
+        for scope in ["email", "profile email", "offline_access", ""] {
+            assert_eq!(
+                refusal(validate(&params(&[("scope", scope)]), &client())),
+                ("invalid_scope", "the openid scope is required"),
+                "{scope:?}"
+            );
+        }
     }
 
     #[test]

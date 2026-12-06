@@ -370,7 +370,8 @@ async fn server_with_both() -> (TestServer, tempfile::TempDir) {
 /// R-1: for a public (DPoP) and a confidential (mTLS on the alias) client, the ID token's claim
 /// names are exactly `{iss, sub, aud, exp, iat, auth_time, nonce, acr, amr}`, `sub` is the
 /// user_id, `acr` self-asserted, `amr` `["mtls"]`; the access token's claim names are within
-/// RFC 9068's; `scope=openid profile email` is `invalid_scope`.
+/// RFC 9068's; with `scope=openid profile email` the unoffered values are ignored (DEF-046) and
+/// the tokens are the same.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: make test-pg"]
 async fn conformance_client_login_gets_only_iss_and_sub() {
@@ -436,12 +437,21 @@ async fn conformance_client_login_gets_only_iss_and_sub() {
                 "({kind:?}) access token claim {name}"
             );
         }
-        let res = person
-            .get(&rp.authorize_path(&v, "n", &[("scope", "openid profile email")]))
+        // DEF-046: scope values not offered are ignored; nothing beyond openid is granted and
+        // the ID token's claims stay the same.
+        let v = verifier(6);
+        let code = rp
+            .authorize_with(&person, &v, "n-more", &[("scope", "openid profile email")])
             .await;
-        assert_eq!(res.status, 303, "{}", res.body);
-        let q = redirect_params(res.location.as_deref().expect("Location"));
-        assert_eq!(q["error"], "invalid_scope");
+        let tokens = rp.exchange(&code, &v, now_of(&s)).await;
+        assert_eq!(tokens.status, 200, "({kind:?}) {}", tokens.body);
+        let t = tokens.json();
+        assert_eq!(t["scope"], "openid", "({kind:?})");
+        let id = rp
+            .validate_id_token(t["id_token"].as_str().unwrap(), "n-more", now_of(&s))
+            .await;
+        let more: BTreeSet<&str> = id.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(more, names, "({kind:?})");
     }
 }
 

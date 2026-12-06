@@ -74,6 +74,10 @@ clients:
 `allowed_resources`, the audiences the client may ask access tokens for, is read only from this
 file.
 
+`dpop_exempt: true`, also file-only, lets a public client exchange its code without a DPoP proof
+([Sigstore](sigstore.md)); its access token is then unbound and refused everywhere. It is refused
+on a confidential client and beside `refresh_token`.
+
 ### By Dynamic Client Registration
 
 A client can register itself (RFC 7591) with an initial access token from the operator:
@@ -156,8 +160,8 @@ GET https://login.sigillr.provr.dev/oauth2/authorize
     &code_challenge_method=S256
 ```
 
-- `scope` is `openid`, optionally with `offline_access`. Asking for `profile`, `email`, `phone`
-  or `address` is refused with `invalid_scope`: sigillr holds no such data.
+- `scope` is `openid`, optionally with `offline_access`. Other values, such as `profile` or
+  `email`, are ignored: sigillr holds no such data.
 - The redirect URI must match a registered one exactly.
 - The person's browser logs in with their registered certificate. They see a screen naming your
   application and what it asks for, and approve or deny. A person who approved your application

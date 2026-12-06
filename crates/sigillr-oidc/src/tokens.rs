@@ -226,7 +226,8 @@ pub fn id_token_claims(
 }
 
 /// The access token's claims (RFC 9068), exactly: `iss`, `sub`, `aud`, `client_id`, `scope`,
-/// `jti`, `exp` (`now` + the access token lifetime), `iat` and `cnf` (`x5t#S256` or `jkt`).
+/// `jti`, `exp` (`now` + the access token lifetime), `iat` and `cnf` (`x5t#S256` or `jkt`; none
+/// for [`Binding::None`], DEF-046).
 #[allow(clippy::too_many_arguments)]
 pub fn access_token_claims(
     iss: &Url,
@@ -242,11 +243,12 @@ pub fn access_token_claims(
     let iat = now.unix_timestamp();
     let cnf = match binding {
         Binding::Certificate { x5t_s256 } => {
-            json!({ "x5t#S256": URL_SAFE_NO_PAD.encode(x5t_s256) })
+            Some(json!({ "x5t#S256": URL_SAFE_NO_PAD.encode(x5t_s256) }))
         }
-        Binding::Dpop { jkt } => json!({ "jkt": jkt }),
+        Binding::Dpop { jkt } => Some(json!({ "jkt": jkt })),
+        Binding::None => None,
     };
-    json!({
+    let mut claims = json!({
         "iss": issuer_text(iss),
         "sub": sub.as_str(),
         "aud": issuer_text(aud),
@@ -255,8 +257,11 @@ pub fn access_token_claims(
         "jti": jti,
         "exp": iat + life.access_token.whole_seconds(),
         "iat": iat,
-        "cnf": cnf,
-    })
+    });
+    if let (Some(cnf), Some(map)) = (cnf, claims.as_object_mut()) {
+        map.insert("cnf".into(), cnf);
+    }
+    claims
 }
 
 /// An origin with no trailing slash (as the issuer appears in discovery), else the URL as is.
