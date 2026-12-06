@@ -4,6 +4,7 @@
 //! | Method | Proof | Binding |
 //! |---|---|---|
 //! | `none` (public) | `client_id` names a public client | a valid DPoP proof: `cnf.jkt` |
+//! | `none`, `dpop_exempt` (ADR-0047) | as above, no `DPoP` header | none: no `cnf`, refused by every resource server |
 //! | `self_signed_tls_client_auth` | the TLS certificate's key is in the client's `jwks` | `cnf.x5t#S256` |
 //! | `tls_client_auth` | the TLS certificate chains to an accepted issuer, subject DN as registered | `cnf.x5t#S256` |
 //! | `private_key_jwt` | a single-use `client_assertion` signed with a key in `jwks`, plus a TLS certificate | `cnf.x5t#S256` |
@@ -135,8 +136,16 @@ pub async fn authenticate(
                 "a public client sends no assertion",
             ));
         }
-        let header = single_header(req.headers).map_err(ClientAuthError::InvalidDpop)?;
-        let proof = verify_proof(p, header, req.method, req.endpoint, None)
+        let Some(header) = single_header(req.headers).map_err(ClientAuthError::InvalidDpop)?
+        else {
+            let binding = without_proof(&client)?;
+            return Ok(ClientAuth {
+                client,
+                binding,
+                dpop: None,
+            });
+        };
+        let proof = verify_proof(p, Some(header), req.method, req.endpoint, None)
             .await
             .map_err(|e| match e {
                 DpopError::Unavailable => ClientAuthError::Unavailable,
@@ -161,8 +170,12 @@ pub async fn authenticate(
 
 /// The binding of a public client that sent no DPoP proof: none for a `dpop_exempt` client
 /// (ADR-0047), otherwise `invalid_dpop_proof`.
-fn without_proof(_client: &Client) -> Result<Binding, ClientAuthError> {
-    Err(ClientAuthError::InvalidDpop(DpopError::Missing))
+fn without_proof(client: &Client) -> Result<Binding, ClientAuthError> {
+    if client.dpop_exempt {
+        Ok(Binding::None)
+    } else {
+        Err(ClientAuthError::InvalidDpop(DpopError::Missing))
+    }
 }
 
 /// A pushed authorisation request's client (RFC 9126 §2) and the DPoP proof it sent, if any.

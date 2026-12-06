@@ -24,6 +24,8 @@
 //!   `https`, or `http` on `127.0.0.1` only for a confidential client (RP-Initiated Logout
 //!   §3.1). They match only exactly ([`post_logout_matches`]).
 //! - `require_pushed_authorization_requests` (FTR-009, RFC 9126 §6) defaults to `false`.
+//! - `dpop_exempt` (DEF-046, ADR-0047) is read only from the operator file, and only on a public
+//!   client without the `refresh_token` grant; elsewhere the file is refused. It is never echoed.
 //! - Unknown members are dropped. `allowed_resources` (the access-token audiences) is read only
 //!   from the operator file.
 
@@ -488,6 +490,23 @@ pub fn validate_with(
     let require_pushed_authorization_requests =
         meta.require_pushed_authorization_requests.unwrap_or(false);
 
+    // dpop_exempt: the operator's only (ADR-0047), on a public client without refresh_token.
+    let dpop_exempt = source == ClientSource::Operator && meta.dpop_exempt == Some(true);
+    if dpop_exempt
+        && (client_type == ClientType::Confidential || auth_method != AuthMethod::None)
+    {
+        return Err(MetadataError::meta(
+            "dpop_exempt",
+            format!("{client_id}: is allowed only on a public client"),
+        ));
+    }
+    if dpop_exempt && grant_types.contains(&GrantType::RefreshToken) {
+        return Err(MetadataError::meta(
+            "dpop_exempt",
+            format!("{client_id}: is not allowed beside the refresh_token grant"),
+        ));
+    }
+
     Ok(Client {
         client_id,
         client_name,
@@ -503,7 +522,7 @@ pub fn validate_with(
         backchannel_logout_uri,
         post_logout_redirect_uris,
         require_pushed_authorization_requests,
-        dpop_exempt: false,
+        dpop_exempt,
     })
 }
 
