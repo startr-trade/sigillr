@@ -41,7 +41,7 @@ pub(crate) enum Source<'a> {
     /// of six packs of 25 000 objects kept all of them (about 135 MiB) resident to its end.
     Own {
         path: PathBuf,
-        repo: RefCell<gix::Repository>,
+        repo: Box<RefCell<gix::Repository>>,
         reads: Cell<u32>,
         every: u32,
     },
@@ -67,7 +67,7 @@ impl Source<'_> {
     pub(crate) fn own_every(path: &Path, every: u32) -> Result<Self, StoreError> {
         Ok(Source::Own {
             path: path.to_path_buf(),
-            repo: RefCell::new(open_own(path)?),
+            repo: Box::new(RefCell::new(open_own(path)?)),
             reads: Cell::new(0),
             every: every.max(1),
         })

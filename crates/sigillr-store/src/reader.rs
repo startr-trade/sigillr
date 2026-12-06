@@ -344,7 +344,7 @@ impl Reader {
             }
             // a fresh handle now and then, so a long chain leaves only a window of the packs
             // resident (DEF-044 T9)
-            if count > 0 && count % CHAIN_READS_PER_HANDLE == 0 {
+            if count > 0 && count.is_multiple_of(CHAIN_READS_PER_HANDLE) {
                 drop(repo);
                 self.repo.renew();
                 repo = self.local();
