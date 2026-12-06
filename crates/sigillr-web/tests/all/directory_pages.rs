@@ -67,6 +67,9 @@ async fn icons_not_counted_by_directory_limit() {
     )
     .with_limiter(limiter(3));
     let app = public_page_routes(PublicState {
+        operator: Default::default(),
+        keeps: Default::default(),
+        clock: std::sync::Arc::new(sigillr_model::SystemClock),
         api,
         origins: Origins {
             public: "https://sigillr.test".to_owned(),
@@ -126,6 +129,9 @@ fn mirror_app(max: u32) -> (Router, Router, TempRegistry) {
     )
     .with_limiter(limiter(max));
     let public = public_page_routes(PublicState {
+        operator: Default::default(),
+        keeps: Default::default(),
+        clock: std::sync::Arc::new(sigillr_model::SystemClock),
         api: api.clone(),
         origins: origins(),
     });
@@ -252,6 +258,9 @@ async fn pg_app(page_size: u32) -> (Router, TempRegistry, TestDb) {
         ..sigillr_api::directory::DirectoryConfig::default()
     });
     let app = public_page_routes(PublicState {
+        operator: Default::default(),
+        keeps: Default::default(),
+        clock: std::sync::Arc::new(sigillr_model::SystemClock),
         api,
         origins: origins(),
     });

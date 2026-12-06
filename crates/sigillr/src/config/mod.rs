@@ -1404,6 +1404,27 @@ impl Config {
         })
     }
 
+    /// The figures the keeps page states (FTR-037). Without an audit sink the audit retention is
+    /// the setting's default, which is the figure the setting would have.
+    pub fn keeps(&self) -> sigillr_web::pages::keeps::KeepsInfo {
+        let audit_retention = self.audit.as_ref().map_or_else(
+            || match setting("SIGILLR_AUDIT_RETENTION").map(|s| s.default) {
+                Some(Default::Value(v)) => parse::duration(v).expect("SETTINGS defaults parse"),
+                _ => Duration::ZERO,
+            },
+            |a| a.retention,
+        );
+        sigillr_web::pages::keeps::KeepsInfo {
+            audit_retention,
+            report_days: self.moderation.report_retention_days,
+            appeal_days: self.moderation.appeal_retention_days,
+            allowance_days: self.moderation.allowance_days,
+            ended_grants: self.private.keep_ended_grants,
+            operator_name: self.operator.name.clone(),
+            privacy_url: self.operator.privacy_url.clone(),
+        }
+    }
+
     /// Each setting with where its effective value came from.
     pub fn sources(&self) -> Vec<(&'static Setting, Source)> {
         self.sources.clone()

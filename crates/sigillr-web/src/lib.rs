@@ -63,6 +63,10 @@ pub struct AppState {
     /// How long a new identity stays out of the directory (`SIGILLR_DIRECTORY_PROBATION`,
     /// FTR-031), for the profile page's listing date.
     pub directory_probation: std::time::Duration,
+    /// What the operator says about themselves (FTR-037).
+    pub operator: Arc<operator::OperatorInfo>,
+    /// The retention figures the keeps page states (FTR-037).
+    pub keeps: Arc<pages::keeps::KeepsInfo>,
 }
 
 /// The origins of the two hosts, each without a trailing `/`. In single-host mode both are the
@@ -93,6 +97,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::home::index))
         .route("/certificates", get(pages::certificates::show))
+        .route(
+            "/.well-known/security.txt",
+            get(pages::security_txt::show),
+        )
         .route(
             "/signup",
             get(pages::signup::show)

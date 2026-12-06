@@ -57,6 +57,9 @@ fn limiter(max: u32) -> Arc<RateLimiter> {
 
 fn app_of(api: ApiState) -> Router {
     public_page_routes(PublicState {
+        operator: Default::default(),
+        keeps: Default::default(),
+        clock: std::sync::Arc::new(sigillr_model::SystemClock),
         api,
         origins: Origins {
             public: "https://sigillr.test".to_owned(),

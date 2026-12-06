@@ -45,6 +45,12 @@ pub struct PublicState {
     pub api: ApiState,
     /// The two hosts' origins (the register link points at the certificate host).
     pub origins: Origins,
+    /// What the operator says about themselves (FTR-037).
+    pub operator: std::sync::Arc<crate::operator::OperatorInfo>,
+    /// The retention figures the keeps page states (FTR-037).
+    pub keeps: std::sync::Arc<crate::pages::keeps::KeepsInfo>,
+    /// The clock, for the security.txt `Expires`.
+    pub clock: std::sync::Arc<dyn sigillr_model::Clock>,
 }
 
 /// The public pages' routes, with the trace layer (route template only) and [`public_headers`].
@@ -70,6 +76,10 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/", get(home))
         .route("/lookup", get(lookup))
         .route("/help", get(help))
+        .route(
+            "/.well-known/security.txt",
+            get(crate::pages::security_txt::show_public),
+        )
         .route("/id/{user_id}", get(identity))
         .route("/key/{fingerprint}", get(key))
         .route("/assets/{name}", get(asset))

@@ -108,6 +108,8 @@ pub fn app_state(service: &Service, person: &Arc<TrustAnchors>) -> Result<AppSta
         limiter: Arc::clone(&service.limiter),
         origins: origins(&service.config),
         directory_probation: service.config.directory.probation,
+        operator: Arc::new(service.config.operator.clone()),
+        keeps: Arc::new(service.config.keeps()),
     })
 }
 
@@ -644,6 +646,9 @@ pub async fn run(
         .merge(sigillr_web::public_page_routes(PublicState {
             api: api_state(service, sigstore),
             origins: state.origins.clone(),
+            operator: Arc::clone(&state.operator),
+            keeps: Arc::clone(&state.keeps),
+            clock: Arc::clone(&state.clock),
         }))
         // FEAT-047: the generated icons, outside the pages' headers and the directory's limiter
         .merge(sigillr_web::icons::router());
