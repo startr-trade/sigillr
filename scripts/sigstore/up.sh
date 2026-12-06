@@ -172,15 +172,18 @@ if k -n sigillr get deploy sigillr >/dev/null 2>&1 &&
   k -n sigillr set env deploy/sigillr --list | grep -q '^SIGILLR_DCR_INITIAL_TOKEN_HASHES='; then
   run sigillr k -n sigillr set env deploy/sigillr SIGILLR_DCR_INITIAL_TOKEN_HASHES-
 fi
-# DEF-046: likewise the clients file's env entry, volume and mount (added below).
+# DEF-046 and DEF-048: likewise the clients file's and the Sigstore roots' env entries, volumes and
+# mounts (added below).
 if k -n sigillr get deploy sigillr >/dev/null 2>&1; then
-  if k -n sigillr set env deploy/sigillr --list | grep -q '^SIGILLR_CLIENTS_FILE='; then
-    run sigillr k -n sigillr set env deploy/sigillr SIGILLR_CLIENTS_FILE-
-  fi
+  for var in SIGILLR_CLIENTS_FILE SIGILLR_SIGSTORE_ROOTS; do
+    if k -n sigillr set env deploy/sigillr --list | grep -q "^$var="; then
+      run sigillr k -n sigillr set env deploy/sigillr "$var-"
+    fi
+  done
   unpatch="$(k -n sigillr get deploy sigillr -o json | jq -c '.spec.template.spec as $s | [
-    ($s.containers[0].volumeMounts // [] | to_entries | map(select(.value.name == "sigillr-clients")) | reverse[] |
+    ($s.containers[0].volumeMounts // [] | to_entries | map(select(.value.name | IN("sigillr-clients", "sigillr-sigstore-roots"))) | reverse[] |
       {op: "remove", path: "/spec/template/spec/containers/0/volumeMounts/\(.key)"}),
-    ($s.volumes // [] | to_entries | map(select(.value.name == "sigillr-clients")) | reverse[] |
+    ($s.volumes // [] | to_entries | map(select(.value.name | IN("sigillr-clients", "sigillr-sigstore-roots"))) | reverse[] |
       {op: "remove", path: "/spec/template/spec/volumes/\(.key)"})]')"
   if [ "$unpatch" != "[]" ]; then
     run sigillr k -n sigillr patch deploy sigillr --type json -p "$unpatch"
@@ -234,13 +237,30 @@ answers 3001 / || fail "port-forward: the TSA does not answer on $host_ip:3001"
 answers 8081 /root.json || fail "port-forward: TUF does not answer on $host_ip:8081"
 ok "port-forwards: Fulcio 5555, Rekor 3000, TSA 3001, TUF 8081"
 
-# 13. Fulcio trusts Sigillr as an OIDC issuer for the client sigstore (DEF-046).
+# 13. DEF-048: Sigillr trusts the local Fulcio's chain, so POST /v1/sigstore/resolve answers for the
+# certificates it issues.
+curl -fsS "http://$host_ip:5555/api/v2/trustBundle" | jq -r '.chains[].certificates[]' \
+  >"$state/fulcio-roots.pem" || fail "fulcio: no trust bundle on $host_ip:5555"
+grep -q 'BEGIN CERTIFICATE' "$state/fulcio-roots.pem" || fail "fulcio: the trust bundle holds no certificate"
+k -n sigillr create configmap sigillr-sigstore-roots --from-file=roots.pem="$state/fulcio-roots.pem" \
+  --dry-run=client -o yaml >"$state/sigstore-roots-cm.yaml"
+run sigillr k apply -f "$state/sigstore-roots-cm.yaml"
+run sigillr k -n sigillr patch deploy sigillr --type json -p '[
+  {"op": "add", "path": "/spec/template/spec/volumes/-",
+   "value": {"name": "sigillr-sigstore-roots", "configMap": {"name": "sigillr-sigstore-roots"}}},
+  {"op": "add", "path": "/spec/template/spec/containers/0/volumeMounts/-",
+   "value": {"name": "sigillr-sigstore-roots", "mountPath": "/etc/sigillr-sigstore", "readOnly": true}}]'
+run sigillr k -n sigillr set env deploy/sigillr SIGILLR_SIGSTORE_ROOTS=/etc/sigillr-sigstore/roots.pem
+run sigillr k -n sigillr rollout status deploy/sigillr --timeout=5m
+ok "Sigillr resolves certificates of the local Fulcio (.sigstore/fulcio-roots.pem)"
+
+# 14. Fulcio trusts Sigillr as an OIDC issuer for the client sigstore (DEF-046).
 "$here/configure-fulcio.sh" sigstore
 
-# 14. cosign's own home, signing config (naming Sigillr as the OIDC provider) and trusted root.
+# 15. cosign's own home, signing config (naming Sigillr as the OIDC provider) and trusted root.
 "$here/cosign.sh"
 
-# 15. The test's environment. Keys avoid cosign's own variable names (TUF_ROOT, TUF_MIRROR).
+# 16. The test's environment. Keys avoid cosign's own variable names (TUF_ROOT, TUF_MIRROR).
 umask 077
 cat >"$state/env" <<EOF
 SIGILLR_ISSUER=https://sigillr.localhost:8443

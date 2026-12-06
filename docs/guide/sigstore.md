@@ -77,14 +77,45 @@ cosign signing-config create \
 
 ```sh
 cosign sign-blob --signing-config signing_config.json --oidc-client-id sigstore \
-  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle artifact.sigstore.json artifact
+  --oidc-redirect-url http://127.0.0.1:18999/auth/callback --bundle artifact.sigstore.json artifact
 cosign verify-blob --bundle artifact.sigstore.json --use-signed-timestamps \
   --certificate-oidc-issuer https://sigillr.provr.dev \
   --certificate-identity 'alice!sigillr.provr.dev' artifact
 ```
 
-The signing step opens a browser for the login. Verification checks the signature, the log entry
-and the identity; it does not ask Sigillr anything.
+The signing step opens a browser for the login and waits on the callback port. Any free port
+works; port 0 does not, because cosign sends it as written and the browser cannot return to it.
+
+The certificate names the identity as `<user_id>!<host>`, where the host is the instance's
+public host name: `alice!sigillr.provr.dev` on the public instance, `alice!sigillr.example` on an
+instance at `https://sigillr.example`. Verification checks the signature, the log entry and that
+identity; it does not ask Sigillr anything.
+
+### Which browser opens
+
+cosign opens the system's default browser, and that browser must hold the certificate you
+registered. If another one holds it, choose that browser for the one command:
+
+- **Linux:** cosign runs the first `xdg-open` on your `PATH`. Chrome, Chromium and Edge share one
+  certificate store; Firefox keeps its own. To open Chromium, put a two-line `xdg-open` first on
+  the `PATH`:
+
+  ```sh
+  mkdir -p ~/.local/share/cosign-browser
+  printf '#!/bin/sh\nexec chromium "$@"\n' > ~/.local/share/cosign-browser/xdg-open
+  chmod +x ~/.local/share/cosign-browser/xdg-open
+  PATH=~/.local/share/cosign-browser:$PATH cosign sign-blob …
+  ```
+
+- **macOS:** cosign runs `open`. Safari and Chrome use the Keychain. For Firefox, the same
+  two-line script, named `open`, runs `/usr/bin/open -a Firefox "$@"`.
+- **Windows:** cosign opens the default browser. Edge and Chrome use the Windows certificate
+  store. For Firefox, make it the default browser, or let it use the Windows store
+  (`security.osclientcerts.autoload` set to `true`).
+
+If cosign prints `Go to the following link in a browser` and `Enter verification code`, no
+browser opened. Sigillr does not offer that copy-the-code login, so press Ctrl-C, choose the
+browser as above and run the command again.
 
 A bundle over a git commit object also gives a trusted time for membership: `sigillr
 verify-commit --org <org> --sigstore-bundle <file>`, with your Rekor key or TSA root (see
@@ -92,9 +123,12 @@ verify-commit --org <org> --sigstore-bundle <file>`, with your Rekor key or TSA 
 
 ## Resolve a certificate
 
-`POST /v1/sigstore/resolve` takes the signing certificate and answers the identity it names:
+`POST /v1/sigstore/resolve` takes the signing certificate and answers the identity it names.
+The certificate is in the bundle cosign wrote; take it out first:
 
 ```sh
+jq -r '.verificationMaterial.certificate.rawBytes' artifact.sigstore.json | base64 -d |
+  openssl x509 -inform DER -out signing-cert.pem
 curl -s https://sigillr.provr.dev/v1/sigstore/resolve -H 'Content-Type: application/json' \
   -d "{\"certificate\": $(jq -Rs . < signing-cert.pem)}"
 ```
@@ -126,3 +160,7 @@ names each root and its SHA-256, so compare them with the published ones.
   one: it must be on `127.0.0.1` with the registered path.
 - An `invalid_dpop_proof` from the token endpoint means the client entry lacks
   `dpop_exempt: true`.
+- A browser page `127.0.0.1:0` that cannot be reached means the callback port was 0: use a fixed
+  port such as 18999.
+- `Enter verification code` means cosign could not open a browser: see
+  [Which browser opens](#which-browser-opens).
