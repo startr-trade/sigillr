@@ -101,6 +101,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
             "/.well-known/security.txt",
             get(pages::security_txt::show),
         )
+        .route("/keeps", get(pages::keeps::show))
         .route(
             "/signup",
             get(pages::signup::show)
@@ -807,6 +808,38 @@ pub(crate) mod tests {
             "/me/authorisations",
         ] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
+
+    /// FTR-037 R-8, B-056: nothing in the web crate sets a cookie, in code or in a script.
+    #[test]
+    fn no_page_sets_a_cookie() {
+        let needles = [
+            ["set", "-", "cookie"].concat(),
+            ["document", ".", "cookie"].concat(),
+            ["SET", "_", "COOKIE"].concat(),
+            [".", "cookie", "("].concat(),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![root.join("src"), root.join("assets"), root.join("templates")];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p
+                    .extension()
+                    .is_some_and(|x| ["rs", "js", "html"].iter().any(|y| x == *y))
+                {
+                    let text = std::fs::read_to_string(&p).unwrap().to_lowercase();
+                    // test modules name what they forbid
+                    let text = text.split("#[cfg(test)]").next().unwrap().to_owned();
+                    for n in &needles {
+                        let n = n.to_lowercase();
+                        assert!(!text.contains(&n), "{} mentions {n}", p.display());
+                    }
+                }
+            }
         }
     }
 

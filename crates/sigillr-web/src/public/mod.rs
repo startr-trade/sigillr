@@ -76,6 +76,7 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/", get(home))
         .route("/lookup", get(lookup))
         .route("/help", get(help))
+        .route("/keeps", get(crate::pages::keeps::show_public))
         .route(
             "/.well-known/security.txt",
             get(crate::pages::security_txt::show_public),
