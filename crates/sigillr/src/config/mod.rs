@@ -1419,7 +1419,7 @@ impl Config {
             report_days: self.moderation.report_retention_days,
             appeal_days: self.moderation.appeal_retention_days,
             allowance_days: self.moderation.allowance_days,
-            ended_grants: self.private.keep_ended_grants,
+            ended_grants: self.private.keep_ended_grants.unsigned_abs(),
             operator_name: self.operator.name.clone(),
             privacy_url: self.operator.privacy_url.clone(),
         }
