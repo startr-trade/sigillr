@@ -188,33 +188,94 @@ impl Fetcher {
     }
 }
 
-/// Children before parents over the fetched objects reachable from `roots`.
-fn post_order(roots: &[ObjectId], known: &HashMap<ObjectId, VerifiedObject>) -> Vec<ObjectId> {
-    let mut out = Vec::with_capacity(known.len());
-    let mut done: HashSet<ObjectId> = HashSet::with_capacity(known.len());
-    for root in roots {
-        let mut stack = vec![(*root, false)];
-        while let Some((id, expanded)) = stack.pop() {
-            if done.contains(&id) {
-                continue;
+/// What the content walk met (DEF-044 T9): every id once, and the links of each object it
+/// fetched as four-byte indexes into `ids`. At 10^4 identities the walk fetches about 150 000
+/// trees and blobs holding about 6 million links; kept as [`VerifiedObject`]s (20 bytes a link,
+/// one vector each) until promotion they took about 160 MiB of the sync's memory.
+#[derive(Default)]
+struct Graph {
+    /// The index of every id met: fetched, waiting, or found in the copy.
+    index: HashMap<ObjectId, u32>,
+    /// The ids, by index.
+    ids: Vec<ObjectId>,
+    /// For each index, where its links start in `links` and how many; `NOT_FETCHED` for an
+    /// object the walk did not fetch (the copy holds it, or it is still waiting).
+    span: Vec<(u32, u32)>,
+    links: Vec<u32>,
+}
+
+const NOT_FETCHED: (u32, u32) = (u32::MAX, 0);
+
+impl Graph {
+    /// The index of `id`, and whether it is met here for the first time.
+    fn meet(&mut self, id: ObjectId) -> Result<(u32, bool), SyncError> {
+        if let Some(i) = self.index.get(&id) {
+            return Ok((*i, false));
+        }
+        let i = u32::try_from(self.ids.len())
+            .ok()
+            .filter(|i| *i < u32::MAX)
+            .ok_or_else(|| SyncError::Transfer("more objects than one sync can walk".into()))?;
+        self.index.insert(id, i);
+        self.ids.push(id);
+        self.span.push(NOT_FETCHED);
+        Ok((i, true))
+    }
+
+    /// Records the links of the fetched object `id` and calls `new` with each linked id met
+    /// here for the first time.
+    fn fetched(
+        &mut self,
+        id: ObjectId,
+        links: &[ObjectId],
+        mut new: impl FnMut(ObjectId),
+    ) -> Result<(), SyncError> {
+        let (at, _) = self.meet(id)?;
+        let start = u32::try_from(self.links.len())
+            .map_err(|_| SyncError::Transfer("more links than one sync can walk".into()))?;
+        for l in links {
+            let (i, first) = self.meet(*l)?;
+            if first {
+                new(*l);
             }
-            let Some(obj) = known.get(&id) else {
+            self.links.push(i);
+        }
+        // a tree holds far fewer than 2^32 entries: its size is capped (MAX_OBJECT_BYTES)
+        self.span[at as usize] = (start, links.len() as u32);
+        Ok(())
+    }
+
+    /// Children before parents over the fetched objects reachable from `roots`.
+    fn post_order(&self, roots: &[ObjectId]) -> Vec<ObjectId> {
+        let fetched = |i: u32| self.span[i as usize] != NOT_FETCHED;
+        let mut out = Vec::new();
+        let mut done = vec![false; self.ids.len()];
+        let mut stack: Vec<(u32, bool)> = Vec::new();
+        for root in roots {
+            let Some(r) = self.index.get(root) else {
                 continue;
             };
-            if expanded {
-                done.insert(id);
-                out.push(id);
-            } else {
-                stack.push((id, true));
-                for l in &obj.links {
-                    if !done.contains(l) && known.contains_key(l) {
-                        stack.push((*l, false));
+            stack.push((*r, false));
+            while let Some((i, expanded)) = stack.pop() {
+                if done[i as usize] || !fetched(i) {
+                    continue;
+                }
+                if expanded {
+                    done[i as usize] = true;
+                    out.push(self.ids[i as usize]);
+                } else {
+                    stack.push((i, true));
+                    let (start, n) = self.span[i as usize];
+                    for l in &self.links[start as usize..(start + n) as usize] {
+                        if !done[*l as usize] && fetched(*l) {
+                            stack.push((*l, false));
+                        }
                     }
                 }
             }
         }
+        out
     }
-    out
 }
 
 /// One sync, as in the Design's Algorithms. Never touches `refs/heads/main` or
@@ -568,16 +629,20 @@ async fn walk_and_verify(
     };
 
     clock.lap("4 chain");
-    // 5. the content walk, breadth first, `parallel` objects in flight
-    let mut known: HashMap<ObjectId, VerifiedObject> = HashMap::new();
-    let mut seen: HashSet<ObjectId> = HashSet::new();
-    let mut frontier: VecDeque<ObjectId> = trees.iter().copied().collect();
+    // 5. the content walk, breadth first, `parallel` objects in flight; each id is queued once
+    let mut graph = Graph::default();
+    let mut frontier: VecDeque<ObjectId> = VecDeque::new();
+    for t in &trees {
+        if graph.meet(*t)?.1 {
+            frontier.push_back(*t);
+        }
+    }
     let sem = Arc::new(Semaphore::new(opts.parallel.max(1) as usize));
     let mut set: JoinSet<Result<VerifiedObject, SyncError>> = JoinSet::new();
     let outcome: Result<(), SyncError> = async {
         loop {
             while let Some(id) = frontier.pop_front() {
-                if !seen.insert(id) || block_in_place(|| copy.has(&id)).map_err(local_err)? {
+                if block_in_place(|| copy.has(&id)).map_err(local_err)? {
                     continue;
                 }
                 let permit = sem
@@ -607,8 +672,7 @@ async fn walk_and_verify(
                     // DEF-044: only links not met yet: a registry's trees share most entries
                     // with the previous commit's, and queueing every entry of every tree held
                     // millions of repeated ids at once (about 300 MiB at 10^4 identities)
-                    frontier.extend(obj.links.iter().copied().filter(|l| !seen.contains(l)));
-                    known.insert(obj.id, obj);
+                    graph.fetched(obj.id, &obj.links, |l| frontier.push_back(l))?;
                 }
             }
         }
@@ -646,7 +710,8 @@ async fn walk_and_verify(
         })?),
     };
 
-    let mut order = post_order(&trees, &known);
+    let mut order = graph.post_order(&trees);
+    drop(graph);
     order.extend(commits.iter().rev().copied());
     clock.lap("6 origin");
     Ok((n, order, followed))
@@ -767,33 +832,38 @@ mod tests {
 
     #[test]
     fn post_order_puts_children_first() {
-        let mut known = HashMap::new();
-        let leaf = |i| VerifiedObject {
-            id: id(i),
-            kind: sigillr_store::clone::Kind::Blob,
-            links: vec![],
-        };
-        known.insert(id(3), leaf(3));
-        known.insert(id(4), leaf(4));
-        known.insert(
-            id(2),
-            VerifiedObject {
-                id: id(2),
-                kind: sigillr_store::clone::Kind::Tree,
-                links: vec![id(3), id(9)],
-            },
-        );
-        known.insert(
-            id(1),
-            VerifiedObject {
-                id: id(1),
-                kind: sigillr_store::clone::Kind::Tree,
-                links: vec![id(2), id(4), id(3)],
-            },
-        );
-        let order = post_order(&[id(1)], &known);
+        let mut g = Graph::default();
+        let none = |_| {};
+        g.meet(id(1)).unwrap();
+        g.fetched(id(1), &[id(2), id(4), id(3)], none).unwrap();
+        g.fetched(id(2), &[id(3), id(9)], none).unwrap();
+        g.fetched(id(3), &[], none).unwrap();
+        g.fetched(id(4), &[], none).unwrap();
+        // id(9) is met but never fetched (the copy holds it): it is not promoted
+        let order = g.post_order(&[id(1)]);
         let pos = |x| order.iter().position(|o| *o == id(x)).expect("listed");
         assert_eq!(order.len(), 4);
         assert!(pos(3) < pos(2) && pos(2) < pos(1) && pos(4) < pos(1));
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): the content walk keeps each id once and a link as a
+    /// four-byte index, and queues an id only the first time a tree links it.
+    #[test]
+    fn content_walk_keeps_each_id_once_and_links_as_indexes() {
+        let mut g = Graph::default();
+        let mut queued = Vec::new();
+        // two root trees sharing 100 of their 101 entries, as consecutive commits' trees do
+        let shared: Vec<ObjectId> = (10..110).map(id).collect();
+        let mut a = shared.clone();
+        a.push(id(200));
+        let mut b = shared.clone();
+        b.push(id(201));
+        g.fetched(id(1), &a, |l| queued.push(l)).unwrap();
+        g.fetched(id(2), &b, |l| queued.push(l)).unwrap();
+        assert_eq!(queued.len(), 102, "a shared entry is queued once");
+        assert_eq!(g.ids.len(), 104);
+        assert_eq!(g.index.len(), 104);
+        assert_eq!(g.links.len(), 202);
+        assert_eq!(std::mem::size_of_val(&g.links[0]), 4);
     }
 }

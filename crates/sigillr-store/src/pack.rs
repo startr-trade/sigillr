@@ -468,6 +468,8 @@ impl Packer {
         rep.full += counts.full;
         // 6. delete superseded packs past the grace
         rep.superseded_deleted = self.delete_superseded()?;
+        // the packs the merge read and moved aside are unmapped now, not at the next miss
+        self.reader.forget_removed_packs();
         // 7. count
         rep.loose = loose_ids(&objects)?.len() as u64;
         rep.packs = packs_in(&pack_dir)?.len() as u64;
@@ -1239,6 +1241,34 @@ mod tests {
         for p in packs_in(&cfg.path.join("objects/pack")).expect("packs") {
             assert!(p.index.num_objects() <= 1_000, "{}", p.idx.display());
         }
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): a pass that merges packs leaves none of the packs it
+    /// read and removed mapped in the process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn housekeeping_unmaps_the_packs_it_removed() {
+        let (_dir, cfg, reg) = fresh();
+        let policy = PackPolicy {
+            batch_objects: 100,
+            merge_min_age: Duration::ZERO,
+            ..no_grace()
+        };
+        let reg = reopen(&cfg, reg, policy);
+        for i in 0..350u64 {
+            unreferenced_blob(&cfg, i, 80);
+        }
+        let r = reg.housekeep().expect("pass");
+        assert!(r.merged >= 2 && r.superseded_deleted >= 2, "{r:?}");
+        let root = std::path::absolute(&cfg.path).expect("absolute");
+        let root = root.to_string_lossy();
+        let maps = std::fs::read_to_string("/proc/self/maps").expect("maps");
+        let stale: Vec<&str> = maps
+            .lines()
+            .filter(|l| l.contains(root.as_ref()))
+            .filter(|l| l.contains("(deleted)") || l.contains(SUPERSEDED_DIR))
+            .collect();
+        assert!(stale.is_empty(), "{stale:#?}");
     }
 
     /// FTR-025 R-6: a pass over 100 registrations writes deltas, its counts add up to what it

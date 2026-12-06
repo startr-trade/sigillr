@@ -179,6 +179,17 @@ impl Reader {
         self.local()
     }
 
+    /// Has the shared object store read `objects/pack` again, so that the packs a housekeeping
+    /// pass moved aside or deleted are unmapped at once (DEF-044 T9). The store notices a pack
+    /// gone only when a lookup misses; until then each stays mapped, and the pages a merge read
+    /// through it stay counted in the process's memory.
+    pub(crate) fn forget_removed_packs(&self) {
+        // no object has the null id, so the lookup misses and the store re-reads the directory
+        let _ = self
+            .local()
+            .has_object(gix::ObjectId::null(gix::hash::Kind::Sha1));
+    }
+
     /// A thread-local handle, for refs and for the checked reads.
     fn local(&self) -> gix::Repository {
         self.repo.to_thread_local()
