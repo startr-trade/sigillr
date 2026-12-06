@@ -304,6 +304,9 @@ async fn cosign_signs_and_verifies_with_local_sigillr_issuer() {
         .env("BROWSER", &browser_script)
         .args(["sign-blob", "--yes", "--signing-config"])
         .arg(&stack.signing_config)
+        // The browser flow a person at a terminal gets; without a terminal cosign would pick
+        // the device flow.
+        .args(["--fulcio-auth-flow", "normal"])
         .args(["--oidc-client-id", OIDC_CLIENT_ID, "--oidc-redirect-url"])
         .arg(&redirect)
         .args(["--bundle", "artifact.sigstore.json", "artifact"]);
