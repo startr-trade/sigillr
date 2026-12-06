@@ -123,6 +123,12 @@ fn mapped() -> String {
     let (mut anon, mut copy, mut incoming, mut upstream, mut other) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut kind = 0u8;
+    // the kernel's page size (64 KiB on some ARM kernels): resident memory is counted in pages
+    let page = smaps
+        .lines()
+        .find_map(|l| l.strip_prefix("KernelPageSize:"))
+        .map(|v| v.trim().trim_end_matches("kB").trim().to_owned())
+        .unwrap_or_default();
     for line in smaps.lines() {
         if let Some(kib) = line.strip_prefix("Rss:") {
             let k: u64 = kib
@@ -159,7 +165,7 @@ fn mapped() -> String {
         }
     }
     format!(
-        "map_anon={anon} map_incoming={incoming} map_copy={copy} map_upstream={upstream} map_other={other}"
+        "map_anon={anon} map_incoming={incoming} map_copy={copy} map_upstream={upstream} map_other={other} page_kib={page}"
     )
 }
 

@@ -29,7 +29,7 @@ use crate::error::{StoreError, git};
 use crate::layout;
 
 /// Reads a merge makes through one repository handle before it opens a fresh one.
-const REOPEN_READS: u32 = 512;
+const REOPEN_READS: u32 = 128;
 
 /// What the planner reads through (DEF-044 T9).
 pub(crate) enum Source<'a> {
@@ -54,7 +54,7 @@ impl<'a> From<&'a gix::Repository> for Source<'a> {
 }
 
 fn open_own(path: &Path) -> Result<gix::Repository, StoreError> {
-    gix::open_opts(path, gix::open::Options::isolated()).map_err(git)
+    crate::reader::open_for_reads(path)
 }
 
 impl Source<'_> {

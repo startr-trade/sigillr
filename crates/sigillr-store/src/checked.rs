@@ -316,6 +316,8 @@ fn links_checked(
 /// time spends a 10^4-identity copy's check waiting; reads in flight together overlap those
 /// waits.
 pub(crate) const REHASH_READERS: usize = 16;
+/// Objects one rehash reader reads through one opening of the repository (DEF-044 T9).
+const REHASH_READS_PER_STORE: u32 = 256;
 
 /// As `rehash_reachable`, with `readers` threads reading at once: every object reachable from
 /// `head`, each rehashed, the count of distinct objects returned. On a failure the walk stops and
@@ -344,8 +346,17 @@ pub(crate) fn rehash_reachable_parallel(
     std::thread::scope(|s| {
         for _ in 0..readers.max(1) {
             s.spawn(|| {
-                let mut local = repo.to_thread_local();
-                local.objects.refresh_never();
+                // each reader reads through a store of its own, opened afresh every
+                // `REHASH_READS_PER_STORE` objects, so the check leaves only a window of the
+                // packs resident, not the whole copy (DEF-044 T9)
+                let fresh = || {
+                    let mut local = crate::reader::open_for_reads(repo.git_dir())
+                        .unwrap_or_else(|_| repo.to_thread_local());
+                    local.objects.refresh_never();
+                    local
+                };
+                let mut local = fresh();
+                let mut reads = 0u32;
                 loop {
                     let id = {
                         let mut w = lock();
@@ -364,6 +375,11 @@ pub(crate) fn rehash_reachable_parallel(
                             w = turn.wait(w).unwrap_or_else(|p| p.into_inner());
                         }
                     };
+                    if reads == REHASH_READS_PER_STORE {
+                        local = fresh();
+                        reads = 0;
+                    }
+                    reads += 1;
                     let links = links_checked(&local, id, integrity);
                     let mut w = lock();
                     w.busy -= 1;
