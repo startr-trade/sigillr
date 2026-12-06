@@ -350,8 +350,8 @@ fn bench_image_holds_every_bench_of_the_set() {
     );
 }
 
-/// DEF-044 T9 (R-2, peak memory): the service image sets two malloc arenas and a fixed mmap
-/// threshold, and the bench image carries the service image's environment, so the benches
+/// DEF-044 T9 (R-2, peak memory): the service image fixes glibc's mmap threshold, and the bench
+/// image carries the service image's environment, so the benches
 /// measure memory as the service runs.
 #[test]
 fn bench_image_runs_with_the_service_images_environment() {
@@ -366,13 +366,13 @@ fn bench_image_runs_with_the_service_images_environment() {
         .take_while(|l| !l.starts_with("USER "))
         .collect();
     assert!(
-        env.contains("MALLOC_ARENA_MAX=2") && env.contains("MALLOC_MMAP_THRESHOLD_=131072"),
-        "the runtime stage sets two arenas and a fixed mmap threshold: {env}"
+        env.contains("MALLOC_MMAP_THRESHOLD_=131072") && !env.contains("MALLOC_ARENA_MAX"),
+        "the runtime stage fixes the mmap threshold and leaves the arenas to glibc: {env}"
     );
     let script = read("scripts/bench-arm64.sh");
     assert!(
         script.contains(
-            r#"RUNTIME_ENV="$(sed -n '/ AS runtime$/,$ { /^ENV /,/[^\\]$/p }' Dockerfile)""#
+            r#"RUNTIME_ENV="$(sed -n '/ AS runtime$/,$ { /^ENV /{ :a; /\\$/{ N; ba }; p } }' Dockerfile)""#
         ),
         "the bench script reads the runtime stage's ENV instruction, continuation lines included"
     );
