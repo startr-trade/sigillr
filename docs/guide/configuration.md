@@ -196,12 +196,12 @@ Legal and operator pages belong to whoever runs an instance, so the software car
 own. These settings let an operator say who they are and where their privacy policy, terms and
 contacts are. All are unset by default, and the software has no default name, URL or contact.
 
-| Setting | Rule |
-|---|---|
-| `SIGILLR_OPERATOR_NAME` | text, at most 100 characters |
-| `SIGILLR_OPERATOR_URL`, `SIGILLR_OPERATOR_PRIVACY_URL`, `SIGILLR_OPERATOR_TERMS_URL` | an https URL |
-| `SIGILLR_OPERATOR_SECURITY_CONTACT`, `SIGILLR_OPERATOR_ABUSE_CONTACT` | a `mailto:` address or an https URL |
-| `SIGILLR_SECURITY_TXT_VALIDITY` | a duration from `1d` to `365d`; `Expires` in security.txt is the time of the request plus this |
+- `SIGILLR_OPERATOR_NAME`: text, at most 100 characters.
+- `SIGILLR_OPERATOR_URL`, `SIGILLR_OPERATOR_PRIVACY_URL`, `SIGILLR_OPERATOR_TERMS_URL`: an https URL.
+- `SIGILLR_OPERATOR_SECURITY_CONTACT`, `SIGILLR_OPERATOR_ABUSE_CONTACT`: a `mailto:` address or an
+  https URL.
+- `SIGILLR_SECURITY_TXT_VALIDITY`: a duration from `1d` to `365d`; `Expires` in security.txt is the
+  time of the request plus this.
 
 A value that breaks its rule stops the service at start, with a message naming the setting. The
 pages show only what is set; see [Describing the operator](running.md#describing-the-operator).
