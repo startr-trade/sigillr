@@ -13,11 +13,7 @@ use crate::public::PublicState;
 /// The answer for `origin` at `now`: 200 `text/plain`, or 404 without a security contact.
 pub(crate) fn respond(operator: &OperatorInfo, origin: &str, now: OffsetDateTime) -> Response {
     match operator.security_txt(origin, now) {
-        Some(body) => (
-            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-            body,
-        )
-            .into_response(),
+        Some(body) => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

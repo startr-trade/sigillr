@@ -610,7 +610,11 @@ fn directory(raw: &mut Raw) -> Option<sigillr_api::directory::DirectoryConfig> {
 /// refused naming its setting.
 fn operator(raw: &mut Raw) -> Option<sigillr_web::operator::OperatorInfo> {
     use sigillr_web::operator::Contact;
-    fn opt<T>(raw: &mut Raw, env: &str, f: impl FnOnce(&str) -> Result<T, String>) -> Option<Option<T>> {
+    fn opt<T>(
+        raw: &mut Raw,
+        env: &str,
+        f: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Option<Option<T>> {
         if raw.text(env).is_none() {
             return Some(None);
         }
@@ -1458,14 +1462,29 @@ mod tests {
     fn required() -> BTreeMap<String, String> {
         [
             ("SIGILLR_REGISTRY_PATH", "/var/lib/sigillr/registry.git"),
-            ("SIGILLR_REGISTRY_SIGNING_KEY_FILE", "/run/secrets/signing_key"),
-            ("SIGILLR_INDEX_DATABASE_URL", "postgres://s:i@db.internal/index"),
-            ("SIGILLR_PRIVATE_DATABASE_URL", "postgresql://s:p@db.internal/private"),
+            (
+                "SIGILLR_REGISTRY_SIGNING_KEY_FILE",
+                "/run/secrets/signing_key",
+            ),
+            (
+                "SIGILLR_INDEX_DATABASE_URL",
+                "postgres://s:i@db.internal/index",
+            ),
+            (
+                "SIGILLR_PRIVATE_DATABASE_URL",
+                "postgresql://s:p@db.internal/private",
+            ),
             ("SIGILLR_PUBLIC_ORIGIN", "https://sigillr.example"),
             ("SIGILLR_TLS_CERT_FILE", "/run/secrets/tls/tls.crt"),
             ("SIGILLR_TLS_KEY_FILE", "/run/secrets/tls/tls.key"),
-            ("SIGILLR_CSRF_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
-            ("SIGILLR_SEAL_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+            (
+                "SIGILLR_CSRF_KEY",
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
+            (
+                "SIGILLR_SEAL_KEY",
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1486,7 +1505,11 @@ mod tests {
     #[test]
     fn operator_settings_have_no_default() {
         for env in OPERATOR_ENVS {
-            assert_eq!(setting(env).expect("in SETTINGS").default, Default::Unset, "{env}");
+            assert_eq!(
+                setting(env).expect("in SETTINGS").default,
+                Default::Unset,
+                "{env}"
+            );
         }
         let c = Config::from_map(&required()).expect("required settings suffice");
         let o = &c.operator;
@@ -1505,8 +1528,14 @@ mod tests {
             ("SIGILLR_OPERATOR_TERMS_URL", "provr.dev/terms"),
             ("SIGILLR_OPERATOR_SECURITY_CONTACT", "http://provr.dev/sec"),
             ("SIGILLR_OPERATOR_SECURITY_CONTACT", "report@startr.trade"),
-            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "mailto:a@b.example,c@d.example"),
-            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "mailto:a@b.example?cc=x@y.example"),
+            (
+                "SIGILLR_OPERATOR_ABUSE_CONTACT",
+                "mailto:a@b.example,c@d.example",
+            ),
+            (
+                "SIGILLR_OPERATOR_ABUSE_CONTACT",
+                "mailto:a@b.example?cc=x@y.example",
+            ),
             ("SIGILLR_OPERATOR_NAME", ""),
             ("SIGILLR_SECURITY_TXT_VALIDITY", "400d"),
             ("SIGILLR_SECURITY_TXT_VALIDITY", "1h"),
@@ -1519,7 +1548,9 @@ mod tests {
                 assert!(result.is_ok(), "{env}");
                 continue;
             }
-            let err = result.err().unwrap_or_else(|| panic!("{env}={bad} accepted"));
+            let err = result
+                .err()
+                .unwrap_or_else(|| panic!("{env}={bad} accepted"));
             assert!(err.invalid.iter().any(|(s, _)| s.env == env), "{env}={bad}");
             assert!(err.to_string().contains(env));
         }
@@ -1529,7 +1560,10 @@ mod tests {
             ("SIGILLR_OPERATOR_URL", "https://provr.dev"),
             ("SIGILLR_OPERATOR_PRIVACY_URL", "https://provr.dev/privacy"),
             ("SIGILLR_OPERATOR_TERMS_URL", "https://provr.dev/terms"),
-            ("SIGILLR_OPERATOR_SECURITY_CONTACT", "mailto:report-security@startr.trade"),
+            (
+                "SIGILLR_OPERATOR_SECURITY_CONTACT",
+                "mailto:report-security@startr.trade",
+            ),
             ("SIGILLR_OPERATOR_ABUSE_CONTACT", "https://provr.dev/abuse"),
             ("SIGILLR_SECURITY_TXT_VALIDITY", "30d"),
         ] {
@@ -1537,7 +1571,10 @@ mod tests {
         }
         let o = Config::from_map(&vars).expect("good values load").operator;
         assert_eq!(o.name.as_deref(), Some("provr"));
-        assert_eq!(o.security.expect("set").href(), "mailto:report-security@startr.trade");
+        assert_eq!(
+            o.security.expect("set").href(),
+            "mailto:report-security@startr.trade"
+        );
         assert_eq!(o.security_txt_validity, Duration::from_secs(30 * 86_400));
     }
 }

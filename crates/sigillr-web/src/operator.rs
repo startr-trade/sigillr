@@ -102,7 +102,10 @@ impl OperatorInfo {
     pub fn security_txt(&self, canonical_origin: &str, now: OffsetDateTime) -> Option<String> {
         let contact = self.security.as_ref()?;
         let expires = now + self.security_txt_validity;
-        let expires = expires.to_offset(time::UtcOffset::UTC).format(&Rfc3339).ok()?;
+        let expires = expires
+            .to_offset(time::UtcOffset::UTC)
+            .format(&Rfc3339)
+            .ok()?;
         Some(format!(
             "Contact: {}\nExpires: {expires}\nPreferred-Languages: en\nCanonical: {}/.well-known/security.txt\n",
             contact.href(),

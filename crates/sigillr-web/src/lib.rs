@@ -97,10 +97,7 @@ pub fn cert_host_routes(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::home::index))
         .route("/certificates", get(pages::certificates::show))
-        .route(
-            "/.well-known/security.txt",
-            get(pages::security_txt::show),
-        )
+        .route("/.well-known/security.txt", get(pages::security_txt::show))
         .route("/keeps", get(pages::keeps::show))
         .route(
             "/signup",
@@ -863,7 +860,10 @@ pub(crate) mod tests {
                 html.starts_with(r#"{% extends "layout.html" %}"#),
                 "{name} does not extend the layout"
             );
-            assert!(!html.contains("{% block footer %}"), "{name} replaces the footer");
+            assert!(
+                !html.contains("{% block footer %}"),
+                "{name} replaces the footer"
+            );
         }
     }
 
@@ -877,7 +877,11 @@ pub(crate) mod tests {
             [".", "cookie", "("].concat(),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut stack = vec![root.join("src"), root.join("assets"), root.join("templates")];
+        let mut stack = vec![
+            root.join("src"),
+            root.join("assets"),
+            root.join("templates"),
+        ];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).unwrap() {
                 let p = e.unwrap().path();

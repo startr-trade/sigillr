@@ -9,9 +9,9 @@ use axum::response::Response;
 use http::StatusCode;
 use url::Url;
 
+use crate::AppState;
 use crate::pages::page;
 use crate::public::PublicState;
-use crate::AppState;
 
 /// The figures the keeps page states, taken from the loaded configuration. Immutable, held in an
 /// `Arc` in both host states.
@@ -110,9 +110,7 @@ mod tests {
     #[tokio::test]
     async fn keeps_page_has_every_section() {
         let (_, page) = html(&KeepsInfo::default()).await;
-        for id in [
-            "public", "private", "never", "kept", "addresses", "cookies",
-        ] {
+        for id in ["public", "private", "never", "kept", "addresses", "cookies"] {
             assert!(page.contains(&format!("id=\"{id}\"")), "section {id}");
         }
         for want in [

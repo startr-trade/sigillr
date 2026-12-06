@@ -60,9 +60,9 @@ impl Env {
         )
         .with_cache_max_age(Duration::from_secs(MAX_AGE));
         let pages = public_page_routes(PublicState {
-        operator: Default::default(),
-        keeps: Default::default(),
-        clock: std::sync::Arc::new(sigillr_model::SystemClock),
+            operator: Default::default(),
+            keeps: Default::default(),
+            clock: std::sync::Arc::new(sigillr_model::SystemClock),
             api: state.clone(),
             origins: Origins {
                 public: sigillr_testkit::TEST_ORIGIN.to_owned(),
