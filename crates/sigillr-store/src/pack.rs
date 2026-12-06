@@ -25,7 +25,7 @@ use gix::ObjectId;
 use gix_pack::data::output;
 
 use crate::error::{StoreError, git};
-use crate::pack_plan::{Corrupt, Plan, PlanCounts, PlanOptions};
+use crate::pack_plan::{Corrupt, Plan, PlanCounts, PlanOptions, Source};
 use crate::reader::Reader;
 use crate::registry::{STOPPED, SharedSync, WriteState};
 
@@ -468,6 +468,8 @@ impl Packer {
         rep.full += counts.full;
         // 6. delete superseded packs past the grace
         rep.superseded_deleted = self.delete_superseded()?;
+        // the packs the merge read and moved aside are unmapped now, not at the next miss
+        self.reader.forget_removed_packs();
         // 7. count
         rep.loose = loose_ids(&objects)?.len() as u64;
         rep.packs = packs_in(&pack_dir)?.len() as u64;
@@ -752,9 +754,15 @@ impl Packer {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let repo = self.reader.write_repo();
+        // read through a handle of the plan's own, so the source packs are unmapped as the
+        // reads move on and gone before the new pack is indexed (DEF-044 T9)
         let integrity = self.reader.integrity();
-        let plan = Plan::new(&repo, integrity, &ids, self.plan_options())?;
+        let plan = Plan::new(
+            Source::own(&self.path)?,
+            integrity,
+            &ids,
+            self.plan_options(),
+        )?;
         if plan.skipped() > 0 {
             tracing::warn!(
                 skipped = plan.skipped(),
@@ -1239,6 +1247,95 @@ mod tests {
         for p in packs_in(&cfg.path.join("objects/pack")).expect("packs") {
             assert!(p.index.num_objects() <= 1_000, "{}", p.idx.display());
         }
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): a merge's reads keep at most a window of its source
+    /// packs resident: reading every object of a pack through its own source leaves far less
+    /// of the pack mapped than the pack's size.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn merge_source_keeps_a_window_of_its_packs_resident() {
+        let (_dir, cfg, reg) = fresh();
+        let reg = reopen(&cfg, reg, no_grace());
+        let ids: Vec<ObjectId> = (0..400u64)
+            .map(|i| unreferenced_blob(&cfg, i, 8 << 10))
+            .collect();
+        reg.housekeep().expect("pack");
+        let pack = packs_in(&cfg.path.join("objects/pack"))
+            .expect("packs")
+            .into_iter()
+            .find(|p| p.index.num_objects() >= 400)
+            .expect("the pack")
+            .pack();
+        let size = std::fs::metadata(&pack).expect("pack").len();
+        let name = pack
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        let resident = || -> u64 {
+            let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
+            let mut ours = false;
+            let mut kib = 0;
+            for line in smaps.lines() {
+                if let Some(v) = line.strip_prefix("Rss:") {
+                    if ours {
+                        kib += v
+                            .trim()
+                            .trim_end_matches("kB")
+                            .trim()
+                            .parse::<u64>()
+                            .unwrap_or(0);
+                    }
+                } else if line.split_whitespace().nth(1).is_some_and(|p| p.len() == 4)
+                    && line
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|a| a.contains('-'))
+                {
+                    ours = line.contains(&name);
+                }
+            }
+            kib << 10
+        };
+        let src = Source::own_every(&cfg.path, 8).expect("source");
+        for id in &ids {
+            src.find(*id, &crate::Integrity::default()).expect("read");
+        }
+        let held = resident();
+        assert!(
+            held * 2 < size,
+            "{held} of {size} bytes of the pack resident"
+        );
+        drop(src);
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): a pass that merges packs leaves none of the packs it
+    /// read and removed mapped in the process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn housekeeping_unmaps_the_packs_it_removed() {
+        let (_dir, cfg, reg) = fresh();
+        let policy = PackPolicy {
+            batch_objects: 100,
+            merge_min_age: Duration::ZERO,
+            ..no_grace()
+        };
+        let reg = reopen(&cfg, reg, policy);
+        for i in 0..350u64 {
+            unreferenced_blob(&cfg, i, 80);
+        }
+        let r = reg.housekeep().expect("pass");
+        assert!(r.merged >= 2 && r.superseded_deleted >= 2, "{r:?}");
+        let root = std::path::absolute(&cfg.path).expect("absolute");
+        let root = root.to_string_lossy();
+        let maps = std::fs::read_to_string("/proc/self/maps").expect("maps");
+        let stale: Vec<&str> = maps
+            .lines()
+            .filter(|l| l.contains(root.as_ref()))
+            .filter(|l| l.contains("(deleted)") || l.contains(SUPERSEDED_DIR))
+            .collect();
+        assert!(stale.is_empty(), "{stale:#?}");
     }
 
     /// FTR-025 R-6: a pass over 100 registrations writes deltas, its counts add up to what it

@@ -404,6 +404,20 @@ impl Index {
         sigillr_pg::status(&self.pool())
     }
 
+    /// The statements the server holds prepared on one of the pool's connections (DEF-044): with
+    /// `max_connections` 1, the connection every lookup used, so a test sees which lookups the
+    /// server plans once per connection rather than once per request.
+    #[doc(hidden)]
+    pub async fn prepared_statements(&self) -> Result<Vec<String>, IndexError> {
+        let c = self.pool().get().await?;
+        let rows = c
+            .query("SELECT statement FROM pg_prepared_statements", &[])
+            .await?;
+        rows.iter()
+            .map(|r| r.try_get::<_, String>(0).map_err(IndexError::from))
+            .collect()
+    }
+
     /// The pool in use now.
     pub(crate) fn pool(&self) -> Pool {
         self.inner

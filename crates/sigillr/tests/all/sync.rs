@@ -99,6 +99,8 @@ impl Fixture {
             max_bytes: 512 << 20,
             max_objects: 5_000_000,
             parallel: 8,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         }
     }
 
@@ -341,9 +343,15 @@ async fn sync_reads_packed_upstream() {
         "every object counts: {}",
         report.objects
     );
-    // the copy holds loose objects only
+    // DEF-044: the copy keeps the pack it received, and nothing loose
     let files = forge::files_under(&fx.clone_dir().join("objects"));
-    assert!(files.iter().all(|f| !f.starts_with("pack")), "{files:?}");
+    assert!(files.iter().any(|f| f.starts_with("pack/")), "{files:?}");
+    assert!(
+        files
+            .iter()
+            .all(|f| f.starts_with("pack") || f.starts_with("info")),
+        "{files:?}"
+    );
     LocalCopy::open_or_init(&fx.clone_dir())
         .expect("copy")
         .check(&fx.trusted, ORIGIN, fx.head())
@@ -378,6 +386,137 @@ async fn sync_copies_delta_packed_registry() {
     let head = reg.reader().head().expect("head");
     let report = sigillr::sync::sync(&fx.opts()).await.expect("second sync");
     assert_eq!(report.head, head);
+    LocalCopy::open_or_init(&fx.clone_dir())
+        .expect("copy")
+        .check(&fx.trusted, ORIGIN, head)
+        .expect("the copy checks");
+}
+
+/// The copy's loose objects and pack files.
+fn copy_files(copy: &Path) -> (usize, usize) {
+    let objects = copy.join("objects");
+    let mut loose = 0;
+    for e in std::fs::read_dir(&objects).expect("objects").flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            loose += std::fs::read_dir(e.path()).expect("fan-out").count();
+        }
+    }
+    let packs = std::fs::read_dir(objects.join("pack"))
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".pack"))
+                .count()
+        })
+        .unwrap_or(0);
+    (loose, packs)
+}
+
+/// DEF-044 R-2: a copy synced from a packed registry keeps the packs it receives, on the first
+/// clone and on an incremental sync, with no object exploded into a loose file; the copy then
+/// checks, and a corrupted pack fails its full check.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_keeps_received_packs_and_a_corrupt_pack_fails_the_check() {
+    let mut fx = Fixture::new(20).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    let r = reg.housekeep().expect("pass");
+    assert_eq!(r.loose, 0, "{r:?}");
+    sigillr::sync::sync(&fx.opts()).await.expect("first sync");
+    let (loose, packs) = copy_files(&fx.clone_dir());
+    assert_eq!(loose, 0, "the first clone keeps packs, nothing loose");
+    assert!(packs >= 1);
+    let now = OffsetDateTime::now_utc();
+    for i in 21..=30 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    reg.housekeep().expect("second pass");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts()).await.expect("incremental");
+    assert_eq!(report.head, head);
+    let (loose, packs2) = copy_files(&fx.clone_dir());
+    assert_eq!(loose, 0, "the incremental sync keeps packs too");
+    assert!(packs2 > packs, "{packs} then {packs2} packs");
+    assert!(
+        !fx.clone_dir()
+            .join(sigillr_store::clone::PROMOTING_FILE)
+            .exists()
+    );
+    LocalCopy::open_or_init(&fx.clone_dir())
+        .expect("copy")
+        .check(&fx.trusted, ORIGIN, head)
+        .expect("the copy checks");
+    // one byte of each pack's object data flipped
+    let dir = fx.clone_dir().join("objects").join("pack");
+    for e in std::fs::read_dir(&dir).expect("packs").flatten() {
+        if e.file_name().to_string_lossy().ends_with(".pack") {
+            let p = e.path();
+            let mut perms = std::fs::metadata(&p).expect("meta").permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            std::fs::set_permissions(&p, perms).expect("writable");
+            let mut bytes = std::fs::read(&p).expect("read");
+            let mid = bytes.len() / 2;
+            bytes[mid] ^= 0xff;
+            std::fs::write(&p, bytes).expect("write");
+        }
+    }
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("corrupt pack");
+    assert_eq!(err.exit_code(), 6, "{err}");
+}
+
+/// DEF-044: packs a crash left half moved (the promotion's marker still present) are removed
+/// before the next sync reads the copy, and that sync completes the copy again.
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_pack_move_is_undone_by_the_next_sync() {
+    let mut fx = Fixture::new(5).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    sigillr::sync::sync(&fx.opts()).await.expect("first sync");
+    let now = OffsetDateTime::now_utc();
+    for i in 6..=10 {
+        reg.register(register_request(i, now), now)
+            .expect("register");
+    }
+    reg.housekeep().expect("pass");
+    // a pack the crashed promotion had moved in, named in the marker
+    let stray = "0123456789abcdef0123456789abcdef01234567";
+    let dir = fx.clone_dir().join("objects").join("pack");
+    std::fs::create_dir_all(&dir).expect("pack dir");
+    std::fs::write(dir.join(format!("pack-{stray}.pack")), b"PACK half").expect("pack");
+    std::fs::write(dir.join(format!("pack-{stray}.idx")), b"idx half").expect("idx");
+    std::fs::write(
+        fx.clone_dir().join(sigillr_store::clone::PROMOTING_FILE),
+        format!("{stray}\n"),
+    )
+    .expect("marker");
+    let head = reg.reader().head().expect("head");
+    let report = sigillr::sync::sync(&fx.opts())
+        .await
+        .expect("sync after the crash");
+    assert_eq!(report.head, head);
+    assert!(!dir.join(format!("pack-{stray}.pack")).exists());
+    assert!(!dir.join(format!("pack-{stray}.idx")).exists());
+    assert!(
+        !fx.clone_dir()
+            .join(sigillr_store::clone::PROMOTING_FILE)
+            .exists()
+    );
     LocalCopy::open_or_init(&fx.clone_dir())
         .expect("copy")
         .check(&fx.trusted, ORIGIN, head)
@@ -598,9 +737,10 @@ async fn sync_refuses_copy_failing_check_exits_6() {
     .expect("overwrite");
     let before = snapshot(&fx.clone_dir());
     let seen = fx.served.requests();
-    let err = sigillr::sync::sync(&fx.opts())
-        .await
-        .expect_err("copy invalid");
+    // DEF-044: an altered old object is found by the full check (here asked for)
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("copy invalid");
     assert_eq!(err.exit_code(), 6, "{err}");
     assert_eq!(snapshot(&fx.clone_dir()), before);
     assert_eq!(
@@ -608,6 +748,50 @@ async fn sync_refuses_copy_failing_check_exits_6() {
         seen,
         "no request reaches the upstream"
     );
+}
+
+/// DEF-044 R-2: between full checks an incremental sync verifies only what it fetches, so a
+/// tampered old object of the copy is not read; the scheduled full check (when due) and
+/// `--full-check` find it before any request reaches the upstream.
+#[tokio::test(flavor = "multi_thread")]
+async fn incremental_sync_checks_new_objects_and_full_check_finds_old_tamper() {
+    let mut fx = Fixture::new(3).await;
+    let first = sigillr::sync::sync(&fx.opts()).await.expect("first");
+    // a blob of the first clone (identity 1's record), substituted in the copy by another blob
+    // of the copy
+    use sigillr_testkit::tamper;
+    let path = sigillr_store::layout::identity_file(&sigillr_testkit::fixtures::user_id(1));
+    let target = tamper::blob_at(&fx.clone_dir(), first.head, &path);
+    let spare = tamper::blob_at(&fx.clone_dir(), first.head, ".sigillr/format");
+    tamper::substitute(&fx.clone_dir(), &target, &spare);
+    let st = state::read(&fx.clone_dir())
+        .expect("state")
+        .expect("present");
+    assert!(
+        st.full_check.is_some(),
+        "a first clone counts as a full check"
+    );
+    // within the interval: the incremental sync does not read the old object
+    fx.add(1);
+    let inc = sigillr::sync::sync(&fx.opts()).await.expect("incremental");
+    assert_eq!(inc.new_commits, 1);
+    // asked for: the full check refuses the copy, before any request
+    fx.add(1);
+    let seen = fx.served.requests();
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("tampered");
+    assert_eq!(err.exit_code(), 6, "{err}");
+    assert_eq!(
+        fx.served.requests(),
+        seen,
+        "no request reaches the upstream"
+    );
+    // due (an interval of zero: every sync): refused the same way
+    let mut due = fx.opts();
+    due.full_check_every = Duration::ZERO;
+    let err = sigillr::sync::sync(&due).await.expect_err("tampered");
+    assert_eq!(err.exit_code(), 6, "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -649,7 +833,7 @@ async fn sync_full_clone_into_emptied_copy() {
 }
 
 /// As built (coordinator, 2026-11-28): a record in the copy altered on the volume (here an
-/// identity's record swapped for other bytes) fails the copy's check before anything is used.
+/// identity's record swapped for other bytes) fails the copy's full check before anything is used.
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_refuses_copy_with_altered_record_exits_6() {
     let fx = Fixture::new(2).await;
@@ -669,9 +853,10 @@ async fn sync_refuses_copy_with_altered_record_exits_6() {
     .expect("swap");
     let before = snapshot(&fx.clone_dir());
     let seen = fx.served.requests();
-    let err = sigillr::sync::sync(&fx.opts())
-        .await
-        .expect_err("copy invalid");
+    // DEF-044: found by the full check (asked for here; also when due)
+    let mut full = fx.opts();
+    full.full_check = true;
+    let err = sigillr::sync::sync(&full).await.expect_err("copy invalid");
     assert_eq!(err.exit_code(), 6, "{err}");
     assert!(
         err.to_string().contains(&blob.to_hex().to_string()),
@@ -920,6 +1105,8 @@ async fn sync_reads_registry_packed_during_walk() {
         max_bytes: 512 << 20,
         max_objects: 5_000_000,
         parallel: 8,
+        full_check: false,
+        full_check_every: Duration::from_secs(24 * 3600),
     };
     let report = sigillr::sync::sync(&opts).await.expect("sync");
     assert_eq!(report.head, head);

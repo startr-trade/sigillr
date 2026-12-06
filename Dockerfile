@@ -67,6 +67,11 @@ COPY --from=bin /out/lib/ /lib/
 COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 COPY crates/sigillr-account/data/PLACES-NOTICE.txt /usr/share/doc/sigillr/places/
+# DEF-044 T9: glibc's mmap threshold fixed at 128 KiB, so a large block freed goes back to the
+# system instead of raising the threshold and leaving the next ones in the heap (a packing pass
+# left about 120 MiB of heap behind on the cluster's nodes). The malloc arenas stay glibc's: two
+# arenas made a first clone's record check grow the heap by about 400 MiB there.
+ENV MALLOC_MMAP_THRESHOLD_=131072
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/sigillr"]

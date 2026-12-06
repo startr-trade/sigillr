@@ -42,6 +42,7 @@ or file). Secrets are printed as `(set)`, never their value.
 | registry clone connect timeout | `SIGILLR_SYNC_CONNECT_TIMEOUT` | `5s` | read |
 | registry clone size limit | `SIGILLR_SYNC_MAX_BYTES` | `512MiB` | read |
 | registry clone object limit | `SIGILLR_SYNC_MAX_OBJECTS` | `5000000` | read |
+| registry copy full check interval | `SIGILLR_SYNC_FULL_CHECK_EVERY` | `24h` | read |
 | serving mode | `SIGILLR_MODE` | `service` | read |
 | mirror sync interval | `SIGILLR_MIRROR_SYNC_INTERVAL` | `15m` | read |
 | mirror staleness limit | `SIGILLR_MIRROR_STALE_AFTER` | `24h` | read |

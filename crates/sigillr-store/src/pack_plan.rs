@@ -13,9 +13,10 @@
 //! Every object is read through [`checked::find_unrecorded`]; every delta is rebuilt with
 //! [`delta::apply`] and compared with its object before it is written.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gix::ObjectId;
@@ -26,6 +27,78 @@ use crate::checked::{self, Integrity};
 use crate::delta;
 use crate::error::{StoreError, git};
 use crate::layout;
+
+/// Reads a merge makes through one repository handle before it opens a fresh one.
+const REOPEN_READS: u32 = 128;
+
+/// What the planner reads through (DEF-044 T9).
+pub(crate) enum Source<'a> {
+    /// The registry's own handle: a batch of loose objects.
+    Shared(&'a gix::Repository),
+    /// A handle of the planner's own on the repository at `path`, opened again every
+    /// [`REOPEN_READS`] reads, and closed with the plan: a merge. gix maps each source pack
+    /// whole, and every page a read touches stays resident until the mapping goes, so a merge
+    /// of six packs of 25 000 objects kept all of them (about 135 MiB) resident to its end.
+    Own {
+        path: PathBuf,
+        repo: Box<RefCell<gix::Repository>>,
+        reads: Cell<u32>,
+        every: u32,
+    },
+}
+
+impl<'a> From<&'a gix::Repository> for Source<'a> {
+    fn from(repo: &'a gix::Repository) -> Self {
+        Source::Shared(repo)
+    }
+}
+
+fn open_own(path: &Path) -> Result<gix::Repository, StoreError> {
+    crate::reader::open_for_reads(path)
+}
+
+impl Source<'_> {
+    /// A handle of its own on the repository at `path`.
+    pub(crate) fn own(path: &Path) -> Result<Self, StoreError> {
+        Self::own_every(path, REOPEN_READS)
+    }
+
+    /// [`Source::own`], opened again every `every` reads.
+    pub(crate) fn own_every(path: &Path, every: u32) -> Result<Self, StoreError> {
+        Ok(Source::Own {
+            path: path.to_path_buf(),
+            repo: Box::new(RefCell::new(open_own(path)?)),
+            reads: Cell::new(0),
+            every: every.max(1),
+        })
+    }
+
+    /// [`checked::find_unrecorded`] through this source.
+    pub(crate) fn find(
+        &self,
+        id: ObjectId,
+        integrity: &Integrity,
+    ) -> Result<checked::CheckedObject, StoreError> {
+        match self {
+            Source::Shared(repo) => checked::find_unrecorded(repo, id, integrity),
+            Source::Own {
+                path,
+                repo,
+                reads,
+                every,
+            } => {
+                if reads.get() >= *every {
+                    // the old handle, and with it every pack it mapped, goes first
+                    let fresh = open_own(path)?;
+                    *repo.borrow_mut() = fresh;
+                    reads.set(0);
+                }
+                reads.set(reads.get() + 1);
+                checked::find_unrecorded(&repo.borrow(), id, integrity)
+            }
+        }
+    }
+}
 
 /// Entries handed to the pack writer at a time (a chunk may exceed it by one commit's objects).
 pub(crate) const CHUNK_ENTRIES: usize = 1_000;
@@ -72,7 +145,7 @@ struct CommitInfo {
 
 /// The entries of one new pack over `ids`, in pack order.
 pub(crate) struct Plan<'a> {
-    repo: &'a gix::Repository,
+    src: Source<'a>,
     integrity: &'a Integrity,
     opts: PlanOptions,
     /// The chosen ids, sorted.
@@ -106,11 +179,12 @@ impl<'a> Plan<'a> {
     /// Pass 1: reads every id through the checked read without recording a fault; an id that
     /// does not read or hash is left out and counted in `skipped`; `NotVerified` is an error.
     pub(crate) fn new(
-        repo: &'a gix::Repository,
+        src: impl Into<Source<'a>>,
         integrity: &'a Integrity,
         ids: &[ObjectId],
         opts: PlanOptions,
     ) -> Result<Plan<'a>, StoreError> {
+        let src = src.into();
         let mut sorted = ids.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -119,7 +193,7 @@ impl<'a> Plan<'a> {
         let mut commits = HashMap::new();
         let mut skipped = 0;
         for id in sorted {
-            match checked::find_unrecorded(repo, id, integrity) {
+            match src.find(id, integrity) {
                 Ok(obj) => {
                     if obj.kind == Kind::Commit {
                         match gix::objs::CommitRef::from_bytes(&obj.data, gix::hash::Kind::Sha1) {
@@ -151,7 +225,7 @@ impl<'a> Plan<'a> {
             }
         }
         Ok(Plan {
-            repo,
+            src,
             integrity,
             opts,
             ids: chosen,
@@ -187,7 +261,7 @@ impl<'a> Plan<'a> {
     fn emitter(self) -> Emitter<'a> {
         let order = commit_order(&self.commits);
         Emitter {
-            repo: self.repo,
+            src: self.src,
             integrity: self.integrity,
             opts: self.opts,
             ids: self.ids,
@@ -268,7 +342,7 @@ struct Written {
 
 /// Pass 2's state: bounded by the pending `succ` entries and the classes, not by the pack.
 struct Emitter<'a> {
-    repo: &'a gix::Repository,
+    src: Source<'a>,
     integrity: &'a Integrity,
     opts: PlanOptions,
     ids: Vec<ObjectId>,
@@ -382,7 +456,7 @@ impl Emitter<'_> {
         if let Some(info) = self.commits.get(&p) {
             return Ok(Some(info.tree));
         }
-        match checked::find_unrecorded(self.repo, p, self.integrity) {
+        match self.src.find(p, self.integrity) {
             Ok(obj) if obj.kind == Kind::Commit => Ok(gix::objs::CommitRef::from_bytes(
                 &obj.data,
                 gix::hash::Kind::Sha1,
@@ -446,7 +520,7 @@ impl Emitter<'_> {
     fn tree_entries(&mut self, id: ObjectId) -> Result<Option<Vec<TreeEntry>>, StoreError> {
         let data = match self.trees.get(&id).or_else(|| self.bases.get(&id)) {
             Some(d) => d,
-            None => match checked::find_unrecorded(self.repo, id, self.integrity) {
+            None => match self.src.find(id, self.integrity) {
                 Ok(obj) if obj.kind == Kind::Tree => {
                     let d: Rc<[u8]> = Rc::from(obj.data);
                     self.trees.insert(id, Rc::clone(&d));
@@ -482,7 +556,7 @@ impl Emitter<'_> {
         if let Some(d) = self.trees.get(&id).or_else(|| self.bases.get(&id)) {
             return Ok(d);
         }
-        let obj = checked::find_unrecorded(self.repo, id, self.integrity)?;
+        let obj = self.src.find(id, self.integrity)?;
         let d: Rc<[u8]> = Rc::from(obj.data);
         if cache_as_base {
             self.bases.insert(id, Rc::clone(&d));

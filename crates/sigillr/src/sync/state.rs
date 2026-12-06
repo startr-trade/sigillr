@@ -29,6 +29,42 @@ pub struct MirrorState {
     /// and while empty, so FTR-002's format is unchanged for a copy that never followed one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restores: Vec<FollowedRestore>,
+    /// The last full check of the copy (DEF-044): every object re-hashed and the whole chain
+    /// verified, or the first clone, which verifies everything it fetches. Absent in older state
+    /// files, which makes the next sync run one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_check: Option<FullCheck>,
+}
+
+/// When the copy was last fully checked, and against which pins (DEF-044).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FullCheck {
+    /// When, RFC 3339 UTC.
+    pub at: String,
+    /// The pinned instance and signers it was checked against, as text: other pins make the
+    /// next sync check the whole copy again.
+    pub pins: String,
+}
+
+/// Whether a full check is due: never done, done against other pins, unreadable, or at least
+/// `every` ago (zero: always).
+pub fn full_check_due(
+    last: Option<&FullCheck>,
+    pins: &str,
+    every: std::time::Duration,
+    now: time::OffsetDateTime,
+) -> bool {
+    let Some(last) = last else {
+        return true;
+    };
+    if last.pins != pins || every.is_zero() {
+        return true;
+    }
+    match time::OffsetDateTime::parse(&last.at, &time::format_description::well_known::Rfc3339) {
+        Ok(at) => now - at >= every,
+        Err(_) => true,
+    }
 }
 
 /// A deliberate restore of the upstream that this copy followed (DEF-008): its head did not
@@ -129,6 +165,41 @@ impl SyncLock {
 mod tests {
     use super::*;
 
+    /// DEF-044: a full check is due when none was made, the pins differ, the time is unreadable
+    /// or the interval has passed (zero: always); not otherwise.
+    #[test]
+    fn full_check_due_rule() {
+        let now = time::OffsetDateTime::now_utc();
+        let day = std::time::Duration::from_secs(24 * 3600);
+        let at = |t: time::OffsetDateTime| FullCheck {
+            at: t
+                .format(&time::format_description::well_known::Rfc3339)
+                .expect("format"),
+            pins: "p".into(),
+        };
+        let hour_ago = at(now - time::Duration::hours(1));
+        assert!(full_check_due(None, "p", day, now));
+        assert!(!full_check_due(Some(&hour_ago), "p", day, now));
+        assert!(full_check_due(Some(&hour_ago), "q", day, now));
+        assert!(full_check_due(
+            Some(&hour_ago),
+            "p",
+            std::time::Duration::ZERO,
+            now
+        ));
+        assert!(full_check_due(
+            Some(&at(now - time::Duration::hours(25))),
+            "p",
+            day,
+            now
+        ));
+        let bad = FullCheck {
+            at: "yesterday".into(),
+            pins: "p".into(),
+        };
+        assert!(full_check_due(Some(&bad), "p", day, now));
+    }
+
     #[test]
     fn state_file_round_trips_and_is_atomic() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -142,6 +213,7 @@ mod tests {
             synced_at: now_rfc3339(),
             verified_commits: 7,
             restores: Vec::new(),
+            full_check: None,
         };
         write(dir.path(), &state).expect("write");
         assert_eq!(read(dir.path()).expect("read"), Some(state.clone()));

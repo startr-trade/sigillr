@@ -4538,6 +4538,7 @@ dependencies = [
  "gix-pack",
  "opentelemetry",
  "opentelemetry_sdk",
+ "rustix",
  "sigillr-model",
  "sigillr-telemetry",
  "sigillr-testkit",

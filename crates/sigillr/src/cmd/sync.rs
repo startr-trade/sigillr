@@ -23,6 +23,10 @@ pub struct SyncArgs {
     /// The pinned instance origin (SIGILLR_SYNC_INSTANCE).
     #[arg(long)]
     pub instance: Option<String>,
+    /// Re-hash every object of the copy before this sync, whenever it was last done (DEF-044;
+    /// otherwise every SIGILLR_SYNC_FULL_CHECK_EVERY).
+    #[arg(long)]
+    pub full_check: bool,
 }
 
 /// The success line.
@@ -44,6 +48,7 @@ pub fn run(args: SyncArgs) -> ExitCode {
         clone: args.clone,
         trusted_signers: args.trusted_signers,
         instance: args.instance,
+        full_check: args.full_check,
     };
     let opts = match SyncOptions::resolve(flags) {
         Ok(o) => o,

@@ -64,9 +64,12 @@ pub(crate) async fn key_by_subkey(
          LEFT JOIN keys k ON k.fingerprint = a.primary_fingerprint \
          LEFT JOIN identities i ON i.user_id = k.user_id"
     );
+    // DEF-044: a lookup statement is prepared once per connection, so the server plans it once
+    // rather than on every request
     let c = pool.get().await?;
+    let st = c.prepare_cached(&sql).await?;
     let row = c
-        .query_opt(sql.as_str(), &[&fp.to_string()])
+        .query_opt(&st, &[&fp.to_string()])
         .await?
         .ok_or(IndexError::Empty)?;
     let commit = commit_id(row.try_get("commit")?)?;
@@ -113,11 +116,11 @@ pub(crate) async fn key_by_any(
          LEFT JOIN identities i ON i.user_id = k.user_id"
     );
     let fps: Vec<String> = candidates.iter().map(Fingerprint::to_string).collect();
+    // DEF-044: a lookup statement is prepared once per connection, so the server plans it once
+    // rather than on every request
     let c = pool.get().await?;
-    let row = c
-        .query_opt(sql.as_str(), &[&fps])
-        .await?
-        .ok_or(IndexError::Empty)?;
+    let st = c.prepare_cached(&sql).await?;
+    let row = c.query_opt(&st, &[&fps]).await?.ok_or(IndexError::Empty)?;
     let commit = commit_id(row.try_get("commit")?)?;
     let found: Option<String> = row.try_get("k_fingerprint")?;
     if found.is_none() {

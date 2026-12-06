@@ -98,6 +98,8 @@ impl Fixture {
             max_bytes: 512 << 20,
             max_objects: 5_000_000,
             parallel: 8,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         }
     }
 
@@ -310,6 +312,51 @@ async fn mirror_serves_lookups_offline() {
     assert_eq!(st, StatusCode::OK);
     let (st, _) = get(&app, "/readyz").await;
     assert_eq!(st, StatusCode::OK);
+    mirror.stop().await;
+}
+
+/// DEF-044 R-2: a mirror whose copy keeps the packs it received (a packed upstream) answers
+/// lookups from them, and picks up a head whose objects arrived in a new pack.
+#[tokio::test(flavor = "multi_thread")]
+async fn mirror_serves_from_a_pack_kept_copy() {
+    let mut fx = Fixture::new(3).await;
+    let mut cfg = fx.tr.config().clone();
+    cfg.pack = sigillr_store::PackPolicy {
+        grace: Duration::ZERO,
+        merge_min_age: Duration::ZERO,
+        ..sigillr_store::PackPolicy::default()
+    };
+    fx.tr.close();
+    let reg = sigillr_store::Registry::open(&cfg).expect("open");
+    assert_eq!(reg.housekeep().expect("pass").loose, 0);
+    let opts = fx.opts("copy.git");
+    sigillr::sync::sync(&opts.sync).await.expect("first sync");
+    let pack_dir = opts.sync.clone.join("objects").join("pack");
+    assert!(std::fs::read_dir(&pack_dir).expect("packs kept").count() >= 2);
+    let mirror = Mirror::start(&opts, Metrics::noop()).expect("mirror starts");
+    let app = mirror.router();
+    let (st, body) = get(&app, &format!("/v1/identities/{}", user_id(2))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let now = OffsetDateTime::now_utc();
+    reg.register(register_request(4, now), now)
+        .expect("register");
+    reg.housekeep().expect("second pass");
+    sigillr::sync::sync(&opts.sync).await.expect("second sync");
+    let head = reg.reader().head().expect("head");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (st, body) = get(&app, &format!("/v1/identities/{}", user_id(4))).await;
+        if st == StatusCode::OK {
+            assert_eq!(body["registry_commit"], head.to_string());
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the mirror did not serve the new pack's identity: {st} {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     mirror.stop().await;
 }
 

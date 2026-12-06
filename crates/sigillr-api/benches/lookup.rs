@@ -171,6 +171,19 @@ async fn paced(app: &Router, paths: &[String], rate: u64, secs: u64) -> (Duratio
         }
         times.push(d);
     }
+    // DEF-044: how long the last request took to finish, so a figure above the budget shows
+    // whether the route kept up with the rate (served per second) or queued
+    let drained = start.elapsed();
+    let mut sorted = times.clone();
+    sorted.sort_unstable();
+    eprintln!(
+        "paced {} requests at {rate}/s: done in {:.2} s ({:.0}/s served), p50 {:?}, max {:?}",
+        total,
+        drained.as_secs_f64(),
+        total as f64 / drained.as_secs_f64(),
+        sorted[sorted.len() / 2],
+        sorted[sorted.len() - 1],
+    );
     (p95(times), bad)
 }
 

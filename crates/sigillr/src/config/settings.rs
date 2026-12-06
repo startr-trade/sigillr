@@ -111,6 +111,7 @@ pub static SETTINGS: &[Setting] = &[
     s("registry clone connect timeout", "SIGILLR_SYNC_CONNECT_TIMEOUT", Kind::Duration, Value("5s"), false, "FTR-008"),
     s("registry clone size limit", "SIGILLR_SYNC_MAX_BYTES", Kind::Text, Value("512MiB"), false, "FTR-008"),
     s("registry clone object limit", "SIGILLR_SYNC_MAX_OBJECTS", Kind::Count, Value("5000000"), false, "FTR-008"),
+    s("registry copy full check interval", "SIGILLR_SYNC_FULL_CHECK_EVERY", Kind::Duration, Value("24h"), false, "DEF-044"),
     s("serving mode", "SIGILLR_MODE", Kind::Text, Value("service"), false, "FTR-002"),
     s("mirror sync interval", "SIGILLR_MIRROR_SYNC_INTERVAL", Kind::Duration, Value("15m"), false, "FTR-002"),
     s("mirror staleness limit", "SIGILLR_MIRROR_STALE_AFTER", Kind::Duration, Value("24h"), false, "FTR-002"),

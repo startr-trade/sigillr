@@ -11,8 +11,9 @@
 //! reader not verified, so a ref moved back on the volume is never served or built on.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use gix::ObjectId;
 use sigillr_model::{
@@ -40,10 +41,72 @@ pub const MAIN: &str = "refs/heads/main";
 /// `objects/pack` and take no slot.
 const OBJECT_STORE_SLOTS: gix::odb::store::init::Slots = gix::odb::store::init::Slots::Given(256);
 
+/// Handles a reader gives out from one opening of its repository (DEF-044 T9).
+const RENEW_HANDLES: u32 = 64;
+/// Commits [`Reader::verify_chain`] reads through one opening of the repository (DEF-044 T9).
+const CHAIN_READS_PER_HANDLE: u64 = 256;
+
+/// The repository at `path`, opened for reads with the reader's object store slots.
+pub(crate) fn open_for_reads(path: &Path) -> Result<gix::Repository, StoreError> {
+    gix::open_opts(
+        path,
+        gix::open::Options::isolated().object_store_slots(OBJECT_STORE_SLOTS),
+    )
+    .map_err(git)
+}
+
+/// A reader's repository, opened afresh every [`RENEW_HANDLES`] handles it gives out (DEF-044
+/// T9). gix maps each pack whole, and every page a read touches stays resident while the object
+/// store that mapped it lives; one store kept for the life of the process ends up holding its
+/// packs whole in memory (100 registrations against a packed registry of 10^4 identities left
+/// 37 MiB of its pack resident). A fresh store maps only what is read through it; the old one
+/// goes with the last handle taken from it.
+pub(crate) struct Renewing {
+    git_dir: PathBuf,
+    current: RwLock<gix::ThreadSafeRepository>,
+    taken: AtomicU32,
+    every: u32,
+}
+
+impl Renewing {
+    fn new(repo: gix::ThreadSafeRepository) -> Self {
+        Self::every(repo, RENEW_HANDLES)
+    }
+
+    /// Opened afresh every `every` handles.
+    pub(crate) fn every(repo: gix::ThreadSafeRepository, every: u32) -> Self {
+        Renewing {
+            git_dir: repo.git_dir().to_path_buf(),
+            current: RwLock::new(repo),
+            taken: AtomicU32::new(0),
+            every: every.max(1),
+        }
+    }
+
+    /// A thread-local handle, from a fresh opening every `every` handles.
+    pub(crate) fn local(&self) -> gix::Repository {
+        if self.taken.fetch_add(1, Ordering::Relaxed) + 1 >= self.every {
+            self.renew();
+        }
+        self.current
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .to_thread_local()
+    }
+
+    /// Opens the repository afresh; on failure the current opening stays.
+    pub(crate) fn renew(&self) {
+        self.taken.store(0, Ordering::Relaxed);
+        if let Ok(fresh) = open_for_reads(&self.git_dir) {
+            *self.current.write().unwrap_or_else(|p| p.into_inner()) = fresh.into_sync();
+        }
+    }
+}
+
 /// A read-only view of a registry repository (the service's, a clone or a mirror).
 #[derive(Clone)]
 pub struct Reader {
-    repo: gix::ThreadSafeRepository,
+    repo: Arc<Renewing>,
     trusted: Arc<AllowedSigners>,
     integrity: Integrity,
     /// The last head this process accepted (DEF-008); `None` on a bare reader.
@@ -55,7 +118,7 @@ pub struct Reader {
 impl std::fmt::Debug for Reader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Reader")
-            .field("path", &self.repo.git_dir())
+            .field("path", &self.repo.git_dir)
             .finish_non_exhaustive()
     }
 }
@@ -77,14 +140,9 @@ impl Reader {
         if !path.exists() {
             return Err(StoreError::NotInitialised);
         }
-        let repo = gix::open_opts(
-            path,
-            gix::open::Options::isolated().object_store_slots(OBJECT_STORE_SLOTS),
-        )
-        .map_err(|_| StoreError::NotInitialised)?
-        .into_sync();
+        let repo = open_for_reads(path).map_err(|_| StoreError::NotInitialised)?;
         Ok(Reader {
-            repo,
+            repo: Arc::new(Renewing::new(repo.into_sync())),
             trusted: Arc::new(trusted.clone()),
             integrity: Integrity::default(),
             floor: Arc::new(Mutex::new(None)),
@@ -179,9 +237,17 @@ impl Reader {
         self.local()
     }
 
+    /// Opens the repository afresh for every clone of this reader, so that the packs a
+    /// housekeeping pass moved aside or deleted are unmapped once the handles taken before are
+    /// gone (DEF-044 T9). A store notices a pack gone only when a lookup misses; until then each
+    /// stays mapped, and the pages a merge read through it stay counted in the process's memory.
+    pub(crate) fn forget_removed_packs(&self) {
+        self.repo.renew();
+    }
+
     /// A thread-local handle, for refs and for the checked reads.
     fn local(&self) -> gix::Repository {
-        self.repo.to_thread_local()
+        self.repo.local()
     }
 
     /// The checked bytes of the commit `id`.
@@ -196,7 +262,7 @@ impl Reader {
 
     /// The repository directory.
     pub fn path(&self) -> &Path {
-        self.repo.git_dir()
+        &self.repo.git_dir
     }
 
     /// `refs/heads/main`, checked against the floor (DEF-008):
@@ -269,12 +335,19 @@ impl Reader {
     /// meeting `from`, `from` is not an ancestor and the history was rewritten:
     /// [`StoreError::NotFastForward`].
     pub fn verify_chain(&self, from: Option<CommitId>, to: CommitId) -> Result<u64, StoreError> {
-        let repo = self.local();
+        let mut repo = self.local();
         let mut next = Some(to.object_id());
         let mut count = 0u64;
         while let Some(id) = next {
             if Some(id) == from.map(|c| c.object_id()) {
                 return Ok(count);
+            }
+            // a fresh handle now and then, so a long chain leaves only a window of the packs
+            // resident (DEF-044 T9)
+            if count > 0 && count.is_multiple_of(CHAIN_READS_PER_HANDLE) {
+                drop(repo);
+                self.repo.renew();
+                repo = self.local();
             }
             let cid = CommitId::new(id);
             let data = self.commit_bytes(&repo, id)?;
@@ -304,6 +377,17 @@ impl Reader {
 
     /// A snapshot of the tree at `at`.
     pub fn snapshot(&self, at: CommitId) -> Result<Snapshot, StoreError> {
+        self.snapshot_with_tree_cache(at, TREE_CACHE_BYTES)
+    }
+
+    /// [`Reader::snapshot`] whose tree cache holds at most `tree_cache_bytes` (DEF-044 T9): for
+    /// a reader of one of several threads, each with its own snapshot, so that together they
+    /// do not keep several full caches.
+    pub fn snapshot_with_tree_cache(
+        &self,
+        at: CommitId,
+        tree_cache_bytes: usize,
+    ) -> Result<Snapshot, StoreError> {
         let repo = self.local();
         let bytes = self.commit_bytes(&repo, at.object_id())?;
         let tree = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
@@ -314,7 +398,7 @@ impl Reader {
             tree,
             repo,
             integrity: self.integrity.clone(),
-            trees: Mutex::new(TreeCache::new(TREE_CACHE_BYTES)),
+            trees: Mutex::new(TreeCache::new(tree_cache_bytes)),
         })
     }
 
@@ -698,6 +782,60 @@ mod tests {
     use sigillr_testkit::tamper;
 
     use super::*;
+
+    /// DEF-044 T9 (R-2, peak memory): a reader and its clones open the repository afresh every
+    /// `RENEW_HANDLES` handles, and at once when told packs were removed, so no object store
+    /// (and none of the pack pages it read) lives for the whole process.
+    #[test]
+    fn reader_opens_its_repository_afresh_every_64_handles() {
+        let (_dir, cfg, reg) = fresh();
+        add(&reg, "alice-1").expect("alice");
+        let r = Reader::open(&cfg.path, reg.reader().trusted()).expect("reader");
+        let store = |repo: &gix::Repository| -> *const gix::odb::Store { repo.objects.store_ref() };
+        let first = r.local();
+        let clone = r.clone();
+        for _ in 1..RENEW_HANDLES - 1 {
+            assert_eq!(
+                store(&clone.local()),
+                store(&first),
+                "same opening within the window"
+            );
+        }
+        assert_ne!(
+            store(&r.local()),
+            store(&first),
+            "a fresh opening at the 64th handle"
+        );
+        let second = r.local();
+        r.forget_removed_packs();
+        assert_ne!(
+            store(&clone.local()),
+            store(&second),
+            "a fresh opening after a removal"
+        );
+        assert_eq!(r.head().expect("head"), reg.reader().head().expect("head"));
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): a snapshot made with a small tree cache keeps its cache
+    /// within that bound and still reads every record.
+    #[test]
+    fn snapshot_with_tree_cache_keeps_its_cache_within_the_bound() {
+        let (_dir, _cfg, reg) = fresh();
+        let mut head = None;
+        for i in 1..=20 {
+            head = Some(add(&reg, &format!("user-{i}")).expect("add").commit);
+        }
+        let snap = reg
+            .reader()
+            .snapshot_with_tree_cache(head.expect("head"), 1 << 10)
+            .expect("snapshot");
+        for i in 1..=20 {
+            let id = UserId::from_registry(&format!("user-{i}")).expect("id");
+            assert!(snap.identity(&id).expect("read").is_some());
+            let cached = snap.trees.lock().expect("cache").bytes;
+            assert!(cached <= 1 << 10, "{cached} bytes cached");
+        }
+    }
 
     /// FTR-025 R-4: from the slots, the young-pack bound, the rounds of one pass and the default
     /// merge cap, the packs of a registry of a million identities (about 18 million objects)

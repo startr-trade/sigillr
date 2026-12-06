@@ -11,6 +11,9 @@ mod agent_neutral;
 #[path = "all/audit_store.rs"]
 mod audit_store;
 
+#[path = "all/bench_set.rs"]
+mod bench_set;
+
 #[path = "all/brand.rs"]
 mod brand;
 

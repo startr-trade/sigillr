@@ -17,6 +17,15 @@ sigillr-api	ratelimit	quick	no		ratelimit_memory@resident growth	record	-	bytes	
 sigillr-api	sigstore	quick	no		sigstore_check_certificate	le	15	ms	FEAT-043	architecture/components/api.md
 sigillr-audit	spool	quick	no		append_fsync p95@appends:	le	2	ms	FTR-001	architecture/components/audit.md
 sigillr-client	cache	quick	no		client_cache_hit	le	5	us	FTR-004	architecture/components/client.md
+sigillr-client	delegation	quick	no		offline_ed25519	le	1	ms	FTR-028	architecture/components/client.md
+sigillr-client	delegation	quick	no		offline_p256	le	1	ms	FTR-028	architecture/components/client.md
+sigillr-client	delegation	quick	no		offline_rsa3072	record	-	ms	FTR-028	architecture/components/client.md
+sigillr-client	delegation	quick	no		full_cached_person	le	1.2	ms	FTR-028	architecture/components/client.md
+sigillr-client	delegation	quick	no		full_cached_admin	le	1.2	ms	FTR-028	architecture/components/client.md
+sigillr-client	trusted_time	quick	no		trusted_time_verify_bench/rfc3161	le	2	ms	FTR-036	architecture/components/client.md
+sigillr-client	trusted_time	quick	no		trusted_time_verify_bench/sigstore_bundle_rekor_v1	le	3	ms	FTR-036	architecture/components/client.md
+sigillr-client	trusted_time	quick	no		trusted_time_verify_bench/forge_statement_cached_key	le	1	ms	FTR-036	architecture/components/client.md
+sigillr-client	trusted_time	quick	no		trusted_time_verify_bench/member_at_spans_1000	le	50	us	FTR-036	architecture/components/client.md
 sigillr-account	passkey	quick	no		verify_assertion_es256	le	1	ms	FTR-010	architecture/components/account.md
 sigillr-account	passkey	quick	no		verify_assertion_ed25519	le	1	ms	FTR-010	architecture/components/account.md
 sigillr-account	passkey	quick	no		verify_registration_es256	le	2	ms	FTR-010	architecture/components/account.md
@@ -54,6 +63,8 @@ sigillr-account	login	pg	yes		trust_sets_build	le	50	ms	FTR-012	architecture/com
 sigillr-account	login	pg	yes		certificate_self_signed	record	-	us	FEAT-016	architecture/components/account.md
 sigillr-account	login	pg	yes		certificate_public_ca	record	-	us	FTR-012	architecture/components/pki.md
 sigillr-account	login	pg	yes		certificate_operator_ca_with_public_set	record	-	us	FTR-012	architecture/components/pki.md
+sigillr-account	domain_proof	pg	yes		domain_proof/probe_fake	le	6	s	FTR-030	architecture/components/account.md
+sigillr-account	domain_proof	pg	yes		domain_proof/tick_50_rows	le	60	s	FTR-030	architecture/components/account.md
 sigillr-account	second_factor	pg	yes		second_factor/begin_renewal	le	1500	ms	FEAT-034	architecture/components/account.md
 sigillr-account	second_factor	pg	yes		second_factor/complete_renewal	le	100	ms	FEAT-034	architecture/components/account.md
 sigillr-api	did	pg	yes		GET /u/{user_id}/did.json p95@keys:	le	30	ms	FEAT-042	architecture/components/api.md

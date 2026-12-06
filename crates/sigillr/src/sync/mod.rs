@@ -41,6 +41,8 @@ pub const DEFAULT_CONNECT_TIMEOUT: &str = "5s";
 pub const DEFAULT_MAX_BYTES: &str = "512MiB";
 /// Default new-object limit of one sync.
 pub const DEFAULT_MAX_OBJECTS: &str = "5000000";
+/// `SIGILLR_SYNC_FULL_CHECK_EVERY`'s default (DEF-044).
+pub const DEFAULT_FULL_CHECK_EVERY: &str = "24h";
 
 /// The command-line values; each overrides its `SIGILLR_SYNC_*` variable.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +55,8 @@ pub struct SyncFlags {
     pub trusted_signers: Option<PathBuf>,
     /// `--instance`.
     pub instance: Option<String>,
+    /// `--full-check`: re-hash every object of the copy before this sync (DEF-044).
+    pub full_check: bool,
 }
 
 /// Everything one sync needs.
@@ -80,6 +84,13 @@ pub struct SyncOptions {
     pub max_objects: u32,
     /// Object GETs in flight.
     pub parallel: u32,
+    /// Re-hash every object of an existing copy before this sync, whenever it was last done
+    /// (`--full-check`; DEF-044).
+    pub full_check: bool,
+    /// How old the last full check of an existing copy may be before a sync runs one again
+    /// (`SIGILLR_SYNC_FULL_CHECK_EVERY`; zero: before every sync). Between full checks a sync
+    /// verifies only the objects it fetches (DEF-044).
+    pub full_check_every: Duration,
 }
 
 /// What one sync did.
@@ -219,6 +230,11 @@ impl SyncOptions {
         };
         let timeout = dur("SIGILLR_SYNC_TIMEOUT", DEFAULT_TIMEOUT)?;
         let connect_timeout = dur("SIGILLR_SYNC_CONNECT_TIMEOUT", DEFAULT_CONNECT_TIMEOUT)?;
+        let full_check_every = parse::duration_or_zero(
+            &env("SIGILLR_SYNC_FULL_CHECK_EVERY")
+                .unwrap_or_else(|| DEFAULT_FULL_CHECK_EVERY.to_owned()),
+        )
+        .map_err(|e| bad("SIGILLR_SYNC_FULL_CHECK_EVERY", e))?;
         let max_bytes = parse::bytes(
             &env("SIGILLR_SYNC_MAX_BYTES").unwrap_or_else(|| DEFAULT_MAX_BYTES.to_owned()),
         )
@@ -239,6 +255,8 @@ impl SyncOptions {
             max_bytes,
             max_objects,
             parallel: SYNC_PARALLEL,
+            full_check: flags.full_check,
+            full_check_every,
         })
     }
 }

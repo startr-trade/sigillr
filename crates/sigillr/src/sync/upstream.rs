@@ -522,6 +522,8 @@ mod tests {
             max_bytes: 1 << 20,
             max_objects: 100,
             parallel: 2,
+            full_check: false,
+            full_check_every: Duration::from_secs(24 * 3600),
         }
     }
 

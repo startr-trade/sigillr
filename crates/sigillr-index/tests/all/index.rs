@@ -1006,3 +1006,52 @@ async fn proof_round_trips_through_the_index() {
             .any(|v| v.record.proof.as_ref() == Some(&proof))
     );
 }
+
+/// DEF-044 R-1: the lookup statements are prepared once per connection, so the server plans them
+/// once rather than on every request (on the ARM cluster, planning was about four fifths of a
+/// key lookup's database time). Each lookup runs twice on a pool of one connection; each
+/// statement is then held prepared exactly once.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn lookup_statements_are_prepared_once_per_connection() {
+    let tr = TempRegistry::new();
+    let reg = tr.registry();
+    let db = TestDb::new();
+    reg.register(register_request(1, now()), now())
+        .expect("register");
+    let head = reg.head();
+    let mut cfg = IndexConfig::new(SecretString::from(db.url()), db.tls());
+    cfg.max_connections = 1;
+    let ix = Index::connect(cfg).await.expect("connect");
+    ix.ensure(reg.reader(), head).await.expect("ensure");
+    let id = user_id(1);
+    let fp = first_key(reg, &id);
+    for _ in 0..2 {
+        assert!(ix.key(&fp).await.expect("key").0.is_some());
+        assert!(ix.key_by_any(&[fp]).await.expect("key_by_any").0.is_some());
+        ix.key_by_subkey(&fp).await.expect("key_by_subkey");
+        assert!(ix.identity(&id).await.expect("identity").0.is_some());
+        ix.memberships_of(&id).await.expect("memberships_of");
+        ix.parked_key(&fp).await.expect("parked_key");
+        ix.parked_identity(&id).await.expect("parked_identity");
+    }
+    let held = ix.prepared_statements().await.expect("prepared statements");
+    for (lookup, marker) in [
+        ("key", "LEFT JOIN keys k ON k.fingerprint = $1"),
+        ("key_by_any", "unnest($1::text[]) WITH ORDINALITY"),
+        (
+            "key_by_subkey",
+            "LEFT JOIN key_alias a ON a.fingerprint = $1",
+        ),
+        ("identity", "LEFT JOIN identities i ON i.user_id = $1"),
+        ("memberships_of", "x.org_user_id, x.org_pseudonym"),
+        (
+            "parked_key",
+            "LEFT JOIN parked_keys pk ON pk.fingerprint = $1",
+        ),
+        ("parked_identity", "LEFT JOIN parked p ON p.user_id = $1"),
+    ] {
+        let n = held.iter().filter(|s| s.contains(marker)).count();
+        assert_eq!(n, 1, "{lookup} is prepared once on the connection: {n}");
+    }
+}

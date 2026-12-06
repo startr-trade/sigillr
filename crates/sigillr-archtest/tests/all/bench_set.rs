@@ -349,3 +349,81 @@ fn bench_image_holds_every_bench_of_the_set() {
         "the image's crates are the crates with a bench"
     );
 }
+
+/// DEF-044 T9 (R-2, peak memory): the service image fixes glibc's mmap threshold, and the bench
+/// image carries the service image's environment, so the benches
+/// measure memory as the service runs.
+#[test]
+fn bench_image_runs_with_the_service_images_environment() {
+    let dockerfile = read("Dockerfile");
+    let runtime = dockerfile
+        .split_once(" AS runtime")
+        .map(|(_, r)| r)
+        .expect("a runtime stage");
+    let env: String = runtime
+        .lines()
+        .skip_while(|l| !l.starts_with("ENV "))
+        .take_while(|l| !l.starts_with("USER "))
+        .collect();
+    assert!(
+        env.contains("MALLOC_MMAP_THRESHOLD_=131072") && !env.contains("MALLOC_ARENA_MAX"),
+        "the runtime stage fixes the mmap threshold and leaves the arenas to glibc: {env}"
+    );
+    let script = read("scripts/bench-arm64.sh");
+    assert!(
+        script.contains(
+            r#"RUNTIME_ENV="$(sed -n '/ AS runtime$/,$ { /^ENV /{ :a; /\\$/{ N; ba }; p } }' Dockerfile)""#
+        ),
+        "the bench script reads the runtime stage's ENV instruction, continuation lines included"
+    );
+    assert!(
+        script.contains("FROM $BASE\n$RUNTIME_ENV\n"),
+        "the bench image sets them"
+    );
+}
+
+/// DEF-044 R-3. Every fixture folder a bench reads through `env!("CARGO_MANIFEST_DIR")` is copied
+/// into the arm64 bench image, at the path the bench was compiled to read
+/// (`/src/crates/<crate>/<relative path>`), so the login, sigstore and revocation benches run on
+/// the cluster.
+#[test]
+fn bench_image_holds_the_fixtures_its_benches_read() {
+    let script = read("scripts/bench-arm64.sh");
+    assert!(
+        script.contains("COPY --from=fixtures . /src/"),
+        "the image copies the fixture tree to /src"
+    );
+    let mut read_by_benches = BTreeSet::new();
+    for (crate_, bench) in bench_files() {
+        let text = read(&format!("crates/{crate_}/benches/{bench}.rs"));
+        if !text.contains("CARGO_MANIFEST_DIR") {
+            continue;
+        }
+        for part in text.split("\"../sigillr/tests/all/fixtures/").skip(1) {
+            let dir = part.split('"').next().unwrap_or_default().to_owned();
+            read_by_benches.insert(dir);
+        }
+    }
+    assert!(
+        ["pki", "sigstore"]
+            .iter()
+            .all(|d| read_by_benches.contains(*d)),
+        "the login, sigstore and revocation benches read pki and sigstore: {read_by_benches:?}"
+    );
+    for dir in &read_by_benches {
+        assert!(
+            repo_root()
+                .join("crates/sigillr/tests/all/fixtures")
+                .join(dir)
+                .is_dir(),
+            "fixtures/{dir} exists"
+        );
+        assert!(
+            script.contains("for dir in pki sigstore")
+                && ["pki", "sigstore"].contains(&dir.as_str()),
+            "bench-arm64.sh copies fixtures/{dir} into the image"
+        );
+    }
+    // the `..` of `<crate>/../sigillr` resolves only through an existing directory
+    assert!(script.contains("mkdir -p \"$FIXTURES/crates/$crate\""));
+}
