@@ -354,6 +354,32 @@ fn bench_image_holds_every_bench_of_the_set() {
 /// into the arm64 bench image, at the path the bench was compiled to read
 /// (`/src/crates/<crate>/<relative path>`), so the login, sigstore and revocation benches run on
 /// the cluster.
+/// DEF-044 T9 (R-2, peak memory): the service image sets two malloc arenas, and the bench image
+/// carries the service image's environment, so the benches measure memory as the service runs.
+#[test]
+fn bench_image_runs_with_the_service_images_environment() {
+    let dockerfile = read("Dockerfile");
+    let runtime = dockerfile
+        .split_once(" AS runtime")
+        .map(|(_, r)| r)
+        .expect("a runtime stage");
+    assert!(
+        runtime
+            .lines()
+            .any(|l| l.trim() == "ENV MALLOC_ARENA_MAX=2"),
+        "the runtime stage sets MALLOC_ARENA_MAX=2"
+    );
+    let script = read("scripts/bench-arm64.sh");
+    assert!(
+        script.contains("RUNTIME_ENV=\"$(sed -n '/ AS runtime$/,$ s/^ENV /ENV /p' Dockerfile)\""),
+        "the bench script reads the runtime stage's ENV lines"
+    );
+    assert!(
+        script.contains("FROM $BASE\n$RUNTIME_ENV\n"),
+        "the bench image sets them"
+    );
+}
+
 #[test]
 fn bench_image_holds_the_fixtures_its_benches_read() {
     let script = read("scripts/bench-arm64.sh");

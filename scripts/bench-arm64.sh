@@ -93,9 +93,12 @@ for dir in pki sigstore; do
 	cp -r "crates/sigillr/tests/all/fixtures/$dir" "$FIXTURES/crates/sigillr/tests/all/fixtures/"
 done
 
-# 3. The image: copies only, onto the service image's base.
+# 3. The image: copies only, onto the service image's base, with the service image's environment
+# (its `ENV` lines, such as the malloc arenas of DEF-044 T9), so the benches run as the service does.
+RUNTIME_ENV="$(sed -n '/ AS runtime$/,$ s/^ENV /ENV /p' Dockerfile)"
 docker buildx build --platform linux/arm64 --load -t "$TAG" --build-context fixtures="$FIXTURES" -f - "$OUT" <<EOF
 FROM $BASE
+$RUNTIME_ENV
 COPY --chmod=0755 . /bench/
 COPY libgcc_s.so.1 /lib/aarch64-linux-gnu/libgcc_s.so.1
 COPY libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1

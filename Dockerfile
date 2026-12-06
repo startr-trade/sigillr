@@ -67,6 +67,9 @@ COPY --from=bin /out/lib/ /lib/
 COPY --from=bin /out/libgcc-s1.status /var/lib/dpkg/status.d/libgcc-s1
 COPY crates/sigillr-pki/public-roots/SOURCE crates/sigillr-pki/public-roots/LICENSE-CDLA-Permissive-2.0 /usr/share/doc/sigillr/public-roots/
 COPY crates/sigillr-account/data/PLACES-NOTICE.txt /usr/share/doc/sigillr/places/
+# DEF-044 T9: two malloc arenas, not one for each thread that allocates: on the arm64 nodes the
+# heap of a registry sync stood about 100 MiB higher with glibc's default
+ENV MALLOC_ARENA_MAX=2
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/sigillr"]
