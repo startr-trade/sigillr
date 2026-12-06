@@ -9,7 +9,6 @@ mod delta;
 mod edit;
 mod error;
 pub mod layout;
-pub mod memory;
 pub mod notice;
 mod pack;
 mod pack_plan;

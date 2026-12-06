@@ -180,9 +180,6 @@ fn secs(d: Duration) -> String {
 }
 
 fn main() {
-    // as the service's binary does first (DEF-044 T9)
-    let thp_off = sigillr_store::memory::no_transparent_huge_pages();
-    eprintln!("transparent huge pages off: {thp_off}");
     let n: usize = std::env::var("SIGILLR_BENCH_IDENTITIES")
         .ok()
         .and_then(|v| v.parse().ok())
