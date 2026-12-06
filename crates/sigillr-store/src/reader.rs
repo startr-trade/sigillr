@@ -43,7 +43,7 @@ const OBJECT_STORE_SLOTS: gix::odb::store::init::Slots = gix::odb::store::init::
 
 /// Handles a reader gives out from one opening of its repository (DEF-044 T9).
 const RENEW_HANDLES: u32 = 64;
-/// Commits [`Reader::verify_chain`] reads through one handle (DEF-044 T9).
+/// Commits [`Reader::verify_chain`] reads through one opening of the repository (DEF-044 T9).
 const CHAIN_READS_PER_HANDLE: u64 = 256;
 
 /// The repository at `path`, opened for reads with the reader's object store slots.
@@ -65,20 +65,27 @@ pub(crate) struct Renewing {
     git_dir: PathBuf,
     current: RwLock<gix::ThreadSafeRepository>,
     taken: AtomicU32,
+    every: u32,
 }
 
 impl Renewing {
     fn new(repo: gix::ThreadSafeRepository) -> Self {
+        Self::every(repo, RENEW_HANDLES)
+    }
+
+    /// Opened afresh every `every` handles.
+    pub(crate) fn every(repo: gix::ThreadSafeRepository, every: u32) -> Self {
         Renewing {
             git_dir: repo.git_dir().to_path_buf(),
             current: RwLock::new(repo),
             taken: AtomicU32::new(0),
+            every: every.max(1),
         }
     }
 
-    /// A thread-local handle, from a fresh opening every [`RENEW_HANDLES`] handles.
-    fn local(&self) -> gix::Repository {
-        if self.taken.fetch_add(1, Ordering::Relaxed) + 1 >= RENEW_HANDLES {
+    /// A thread-local handle, from a fresh opening every `every` handles.
+    pub(crate) fn local(&self) -> gix::Repository {
+        if self.taken.fetch_add(1, Ordering::Relaxed) + 1 >= self.every {
             self.renew();
         }
         self.current
@@ -88,7 +95,7 @@ impl Renewing {
     }
 
     /// Opens the repository afresh; on failure the current opening stays.
-    fn renew(&self) {
+    pub(crate) fn renew(&self) {
         self.taken.store(0, Ordering::Relaxed);
         if let Ok(fresh) = open_for_reads(&self.git_dir) {
             *self.current.write().unwrap_or_else(|p| p.into_inner()) = fresh.into_sync();
@@ -338,6 +345,8 @@ impl Reader {
             // a fresh handle now and then, so a long chain leaves only a window of the packs
             // resident (DEF-044 T9)
             if count > 0 && count % CHAIN_READS_PER_HANDLE == 0 {
+                drop(repo);
+                self.repo.renew();
                 repo = self.local();
             }
             let cid = CommitId::new(id);

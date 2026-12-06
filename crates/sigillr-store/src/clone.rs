@@ -322,7 +322,7 @@ impl LocalCopy {
         let info = dir.join("objects").join("info");
         std::fs::create_dir_all(&info)?;
         std::fs::write(info.join("alternates"), format!("{line}\n"))?;
-        let repo = open_repo(&dir)?.into_sync();
+        let repo = crate::reader::Renewing::every(open_repo(&dir)?.into_sync(), INCOMING_HANDLES);
         Ok(Incoming {
             path: dir,
             repo,
@@ -353,7 +353,7 @@ impl LocalCopy {
         sync: &(dyn Fn(&[PathBuf]) -> io::Result<()> + Sync),
     ) -> Result<(), StoreError> {
         let repo = self.repo()?;
-        let src = incoming.repo.to_thread_local();
+        let src = incoming.repo.local();
         let objects = self.path.join("objects");
         let moved = self.promote_packs(incoming, &src, sync)?;
         let mut written = Vec::new();
@@ -532,11 +532,16 @@ impl LocalCopy {
     }
 }
 
+/// Objects the quarantine reads through one opening of its repository (DEF-044 T9).
+const INCOMING_HANDLES: u32 = 1024;
+
 /// The quarantine: fetched objects live here, visible to a reader through the alternates link,
 /// until they are verified and promoted. Removed (`remove_dir_all`) on drop.
 pub struct Incoming {
     path: PathBuf,
-    repo: gix::ThreadSafeRepository,
+    /// Opened afresh every [`INCOMING_HANDLES`] handles (one per object read), so the walk
+    /// leaves a window of the received packs resident, not all of them (DEF-044 T9).
+    repo: crate::reader::Renewing,
     /// The pack indices moved in so far, to tell what the quarantine itself holds.
     packs: Mutex<Vec<gix::odb::pack::index::File>>,
 }
@@ -645,7 +650,7 @@ impl Incoming {
         if !self.holds(id) {
             return Ok(None);
         }
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo.local();
         let Some(header) = repo.try_find_header(*id).map_err(git)? else {
             return Ok(None);
         };

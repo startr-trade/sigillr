@@ -316,8 +316,8 @@ fn links_checked(
 /// time spends a 10^4-identity copy's check waiting; reads in flight together overlap those
 /// waits.
 pub(crate) const REHASH_READERS: usize = 16;
-/// Objects one rehash reader reads through one opening of the repository (DEF-044 T9).
-const REHASH_READS_PER_STORE: u32 = 256;
+/// Objects one rehash reader reads through one handle (DEF-044 T9).
+const REHASH_READS_PER_HANDLE: u32 = 256;
 
 /// As `rehash_reachable`, with `readers` threads reading at once: every object reachable from
 /// `head`, each rehashed, the count of distinct objects returned. On a failure the walk stops and
@@ -342,16 +342,23 @@ pub(crate) fn rehash_reachable_parallel(
         failed: None,
     });
     let turn = std::sync::Condvar::new();
+    let shared = crate::reader::Renewing::every(
+        crate::reader::open_for_reads(repo.git_dir())
+            .map(gix::Repository::into_sync)
+            .unwrap_or_else(|_| repo.clone()),
+        u32::try_from(readers.max(1)).unwrap_or(u32::MAX),
+    );
     let lock = || walk.lock().unwrap_or_else(|p| p.into_inner());
     std::thread::scope(|s| {
         for _ in 0..readers.max(1) {
             s.spawn(|| {
-                // each reader reads through a store of its own, opened afresh every
-                // `REHASH_READS_PER_STORE` objects, so the check leaves only a window of the
-                // packs resident, not the whole copy (DEF-044 T9)
+                // each reader takes a new handle every `REHASH_READS_PER_HANDLE` objects, and the
+                // store is opened afresh once every reader has, so the check leaves a window of
+                // the packs resident, not the whole copy (DEF-044 T9). One store for all readers:
+                // each store maps the packs anew, and resident pages count once per mapping
+                // (16 stores of their own held the copy's pack sixteen times over).
                 let fresh = || {
-                    let mut local = crate::reader::open_for_reads(repo.git_dir())
-                        .unwrap_or_else(|_| repo.to_thread_local());
+                    let mut local = shared.local();
                     local.objects.refresh_never();
                     local
                 };
@@ -375,7 +382,7 @@ pub(crate) fn rehash_reachable_parallel(
                             w = turn.wait(w).unwrap_or_else(|p| p.into_inner());
                         }
                     };
-                    if reads == REHASH_READS_PER_STORE {
+                    if reads == REHASH_READS_PER_HANDLE {
                         local = fresh();
                         reads = 0;
                     }
