@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 
-use askama::Template;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
