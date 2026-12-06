@@ -129,6 +129,12 @@ fn mapped() -> String {
         .find_map(|l| l.strip_prefix("KernelPageSize:"))
         .map(|v| v.trim().trim_end_matches("kB").trim().to_owned())
         .unwrap_or_default();
+    // anonymous memory backed by transparent huge pages
+    let huge: u64 = smaps
+        .lines()
+        .filter_map(|l| l.strip_prefix("AnonHugePages:"))
+        .filter_map(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        .sum();
     for line in smaps.lines() {
         if let Some(kib) = line.strip_prefix("Rss:") {
             let k: u64 = kib
@@ -165,7 +171,7 @@ fn mapped() -> String {
         }
     }
     format!(
-        "map_anon={anon} map_incoming={incoming} map_copy={copy} map_upstream={upstream} map_other={other} page_kib={page}"
+        "map_anon={anon} map_incoming={incoming} map_copy={copy} map_upstream={upstream} map_other={other} page_kib={page} anon_huge_kib={huge}"
     )
 }
 
@@ -174,6 +180,9 @@ fn secs(d: Duration) -> String {
 }
 
 fn main() {
+    // as the service's binary does first (DEF-044 T9)
+    let thp_off = sigillr_store::memory::no_transparent_huge_pages();
+    eprintln!("transparent huge pages off: {thp_off}");
     let n: usize = std::env::var("SIGILLR_BENCH_IDENTITIES")
         .ok()
         .and_then(|v| v.parse().ok())
