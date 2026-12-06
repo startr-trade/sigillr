@@ -148,3 +148,100 @@ fn sigstore_guide_signs_with_a_signing_config() {
         signing_problems(old)
     );
 }
+
+/// The callback ports of a page's `--oidc-redirect-url` loopback addresses that are not usable:
+/// every address must be `http://127.0.0.1:<port>/auth/callback` with a port from 1 to 65535.
+fn bad_callbacks(page: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for cmd in commands(page) {
+        let mut rest = cmd.as_str();
+        while let Some(i) = rest.find("--oidc-redirect-url ") {
+            rest = &rest[i + "--oidc-redirect-url ".len()..];
+            let url = rest.split_whitespace().next().unwrap_or("");
+            let port = url
+                .strip_prefix("http://127.0.0.1:")
+                .and_then(|r| r.strip_suffix("/auth/callback"))
+                .and_then(|p| p.parse::<u16>().ok());
+            if !matches!(port, Some(p) if p > 0) {
+                out.push(url.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// DEF-048 R-1: the guide's cosign commands call back to a fixed, non-zero loopback port; cosign
+/// sends port 0 as written, so the browser could never return to it.
+#[test]
+fn sigstore_guide_uses_a_fixed_loopback_port() {
+    let page = read("docs/guide/sigstore.md");
+    assert!(
+        page.contains("--oidc-redirect-url"),
+        "the guide names the callback"
+    );
+    let bad = bad_callbacks(&page);
+    assert!(bad.is_empty(), "unusable callbacks: {bad:?}");
+
+    // The fault, once: port 0 fails the check.
+    let old = "cosign sign-blob --signing-config s.json --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n";
+    assert_eq!(bad_callbacks(old).len(), 1);
+}
+
+/// The text of the section under `heading` (a `##` or `###` line), up to the next heading of
+/// the same or a higher level.
+fn section<'a>(page: &'a str, heading: &str) -> Option<&'a str> {
+    let start = page.find(heading)?;
+    let level = heading.chars().take_while(|c| *c == '#').count();
+    let body = &page[start + heading.len()..];
+    let end = body
+        .match_indices("\n#")
+        .find(|(i, _)| {
+            let h = body[i + 1..].chars().take_while(|c| *c == '#').count();
+            h >= 1 && h <= level
+        })
+        .map_or(body.len(), |(i, _)| i);
+    Some(&body[..end])
+}
+
+/// DEF-048 R-2: the guide says which browser cosign opens on Linux, macOS and Windows, how to
+/// choose the one holding the certificate, and what a request for a verification code means.
+#[test]
+fn sigstore_guide_says_which_browser_opens() {
+    let page = read("docs/guide/sigstore.md");
+    let text = section(&page, "### Which browser opens").expect("a section on the browser");
+    for needle in [
+        "xdg-open",
+        "macOS",
+        "open -a",
+        "Windows",
+        "default browser",
+        "Enter verification code",
+        "Ctrl-C",
+    ] {
+        assert!(text.contains(needle), "the browser section names {needle}");
+    }
+}
+
+/// DEF-048 R-3: the guide states the identity a certificate names, `<user_id>!<host>`.
+#[test]
+fn sigstore_guide_states_the_identity_form() {
+    let page = read("docs/guide/sigstore.md");
+    assert!(page.contains("`<user_id>!<host>`"), "the identity form");
+}
+
+/// DEF-048 R-5: the resolve section takes the signing certificate out of the cosign bundle
+/// before it posts it.
+#[test]
+fn sigstore_guide_says_where_the_signing_certificate_comes_from() {
+    let page = read("docs/guide/sigstore.md");
+    let text = section(&page, "## Resolve a certificate").expect("the resolve section");
+    let take = text
+        .find("verificationMaterial.certificate.rawBytes")
+        .expect("the certificate is taken from the bundle");
+    let post = text.find("/v1/sigstore/resolve -H").expect("the curl");
+    assert!(take < post, "the certificate is taken before it is posted");
+    assert!(
+        text[take..post].contains("signing-cert.pem"),
+        "into signing-cert.pem"
+    );
+}
