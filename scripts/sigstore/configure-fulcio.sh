@@ -3,8 +3,9 @@
 # ConfigMap (type username, subject domain sigillr.localhost, the kind CA inline), and a hostAlias
 # so Fulcio reaches https://sigillr.localhost:8443 at the ClusterIP of sigillr/sigillr-nodeport.
 # Fulcio reads its config only at start, so this rolls a new revision and waits for it.
-#   configure-fulcio.sh <client_id>    the id Sigillr issued to the test's OIDC client
-# Runs after the test has registered its client: Fulcio checks aud against client-id.
+#   configure-fulcio.sh <client_id>    the OIDC client cosign signs in as
+# up.sh runs it with `sigstore`, the client of the stack's clients file (DEF-046): Fulcio checks
+# aud against client-id.
 set -euo pipefail
 
 # shellcheck source=lib.sh
