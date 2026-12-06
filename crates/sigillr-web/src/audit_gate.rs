@@ -55,7 +55,7 @@ fn refusal(json: bool) -> Response {
             next: "Try again in a few minutes. Signing in and looking up keys still work.",
             link: None,
         };
-        match page.render() {
+        match crate::pages::render_html(&page) {
             Ok(html) => (status, Html(html)).into_response(),
             Err(_) => (status, AUDIT_UNAVAILABLE).into_response(),
         }

@@ -86,6 +86,10 @@ pub fn public_page_routes(state: PublicState) -> Router {
         .route("/assets/{name}", get(asset))
         .merge(directory_pages)
         .layer(middleware::from_fn(public_headers))
+        .layer(middleware::from_fn_with_state(
+            std::sync::Arc::clone(&state.operator),
+            crate::pages::with_operator,
+        ))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
                 // the route template only: never the user_id or fingerprint asked about

@@ -13,6 +13,7 @@ use http::{StatusCode, header};
 use sigillr_pki::PresentedChain;
 
 use crate::conn::ConnInfo;
+use crate::operator::OperatorInfo;
 
 pub mod authorisations;
 pub mod authorize;
@@ -54,9 +55,40 @@ pub(crate) fn sends_json(parts: &Parts) -> bool {
         .is_some_and(|v| v.starts_with("application/json"))
 }
 
+tokio::task_local! {
+    /// The operator's values for the request being served (FTR-037): set by [`with_operator`] around
+    /// every request of both hosts, read when a page renders, so the shared footer can show them
+    /// without a field on each page.
+    static OPERATOR: Arc<OperatorInfo>;
+}
+
+/// The middleware that makes the operator's values available to the page the request renders.
+pub(crate) async fn with_operator(
+    axum::extract::State(operator): axum::extract::State<Arc<OperatorInfo>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    OPERATOR.scope(operator, next.run(req)).await
+}
+
+/// Renders `t` with `operator` as the runtime value `"operator"`, which the layout's footer reads.
+pub(crate) fn render_with(t: &impl Template, operator: &OperatorInfo) -> askama::Result<String> {
+    let values: [(&str, &dyn std::any::Any); 1] = [("operator", operator)];
+    t.render_with_values(&values)
+}
+
+/// Renders `t` with the operator's values of the request being served, or without any when it is
+/// rendered outside a request.
+pub(crate) fn render_html(t: &impl Template) -> askama::Result<String> {
+    match OPERATOR.try_with(Arc::clone) {
+        Ok(operator) => render_with(t, &operator),
+        Err(_) => t.render(),
+    }
+}
+
 /// A rendered page with `status`.
 pub(crate) fn page(status: StatusCode, t: &impl Template) -> Response {
-    match t.render() {
+    match render_html(t) {
         Ok(html) => (status, Html(html)).into_response(),
         Err(e) => {
             tracing::error!(error = %e, "template failed");

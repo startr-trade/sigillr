@@ -338,6 +338,10 @@ pub fn cert_host_routes(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(csrf::same_origin_guard))
         .layer(axum::middleware::from_fn_with_state(audit, audit_gate))
         .layer(axum::middleware::from_fn(csrf::security_headers))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state.operator),
+            pages::with_operator,
+        ))
         .with_state(state)
 }
 
@@ -808,6 +812,58 @@ pub(crate) mod tests {
             "/me/authorisations",
         ] {
             assert!(partial.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+    }
+
+    /// FTR-037 R-2, B-031: the footer always links the keeps page, and shows the operator's name,
+    /// privacy, terms and abuse links only for the settings that are set, never a default.
+    #[test]
+    fn footer_shows_only_configured_values() {
+        use crate::operator::{Contact, OperatorInfo};
+        let footer = |op: &OperatorInfo| {
+            let html = crate::pages::signup::tests::rendered_with(op);
+            html[html.find("<footer").unwrap()..].to_owned()
+        };
+        let none = footer(&OperatorInfo::default());
+        assert!(none.contains(r#"href="/keeps">What this instance keeps</a>"#));
+        for absent in [">Privacy</a>", ">Terms</a>", ">Report abuse</a>", "mailto:"] {
+            assert!(!none.contains(absent), "{absent}");
+        }
+        assert!(crate::pages::signup::tests::rendered().contains(r#"href="/keeps""#));
+        let some = footer(&OperatorInfo {
+            privacy_url: url::Url::parse("https://provr.dev/privacy").ok(),
+            abuse: Contact::parse("https://provr.dev/abuse").ok(),
+            ..OperatorInfo::default()
+        });
+        assert!(some.contains(r#"href="https://provr.dev/privacy">Privacy</a>"#));
+        assert!(some.contains(r#"href="https://provr.dev/abuse">Report abuse</a>"#));
+        assert!(!some.contains(">Terms</a>"));
+        let named = footer(&OperatorInfo {
+            name: Some("<i>x</i>".into()),
+            ..OperatorInfo::default()
+        });
+        assert!(!named.contains("<i>x</i>"), "the name is escaped");
+        assert!(named.contains("&lt;i&gt;x"));
+    }
+
+    /// FTR-037 R-2: every page template extends the layout, whose footer includes the links
+    /// partial, and none replaces the footer, so every page carries the links.
+    #[test]
+    fn every_template_extends_the_linked_footer() {
+        let layout = include_str!("../templates/layout.html");
+        let footer = &layout[layout.find("{% block footer %}").unwrap()..];
+        let footer = &footer[..footer.find("{% endblock %}").unwrap()];
+        assert!(footer.contains(r#"{% include "partials/site_links.html" %}"#));
+        for (path, html) in templates() {
+            let name = path.display().to_string();
+            if name.contains("/partials/") || name.ends_with("layout.html") {
+                continue;
+            }
+            assert!(
+                html.starts_with(r#"{% extends "layout.html" %}"#),
+                "{name} does not extend the layout"
+            );
+            assert!(!html.contains("{% block footer %}"), "{name} replaces the footer");
         }
     }
 

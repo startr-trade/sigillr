@@ -586,7 +586,7 @@ fn refused(
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn rendered() -> String {
+    fn page() -> SignupPage {
         SignupPage {
             fingerprint: "ab12".to_owned(),
             csrf: "t".to_owned(),
@@ -600,8 +600,51 @@ pub(crate) mod tests {
             org_code: String::new(),
             tags: String::new(),
         }
-        .render()
-        .unwrap()
+    }
+
+    /// The page rendered outside a request: no operator values.
+    pub(crate) fn rendered() -> String {
+        page().render().unwrap()
+    }
+
+    /// The page rendered as a request of an instance run by `operator` renders it.
+    pub(crate) fn rendered_with(operator: &crate::operator::OperatorInfo) -> String {
+        crate::pages::render_with(&page(), operator).unwrap()
+    }
+
+    /// FTR-037 R-3: the configured operator links are beside the register button, and only
+    /// those that are set.
+    #[test]
+    fn signup_shows_configured_operator_links() {
+        use crate::operator::{Contact, OperatorInfo};
+        let none = rendered_with(&OperatorInfo::default());
+        let beside = |html: &str| {
+            let at = html.find("Register</button>").expect("the button");
+            let end = html.find("</form>").expect("the form end");
+            html[at..end].to_owned()
+        };
+        let none = beside(&none);
+        assert!(none.contains(r#"href="/keeps">What this instance keeps</a>"#));
+        for absent in [">Privacy</a>", ">Terms</a>", ">Report abuse</a>"] {
+            assert!(!none.contains(absent), "{absent}");
+        }
+        let op = OperatorInfo {
+            name: Some("provr".into()),
+            url: url::Url::parse("https://provr.dev").ok(),
+            privacy_url: url::Url::parse("https://provr.dev/privacy").ok(),
+            terms_url: url::Url::parse("https://provr.dev/terms").ok(),
+            abuse: Contact::parse("mailto:report-abuse@startr.trade").ok(),
+            ..OperatorInfo::default()
+        };
+        let set = beside(&rendered_with(&op));
+        for want in [
+            r#"href="https://provr.dev/">provr</a>"#,
+            r#"href="https://provr.dev/privacy">Privacy</a>"#,
+            r#"href="https://provr.dev/terms">Terms</a>"#,
+            r#"href="mailto:report-abuse@startr.trade">Report abuse</a>"#,
+        ] {
+            assert!(set.contains(want), "{want}");
+        }
     }
 
     /// FTR-020 R-1: the notice is its paragraphs, shown once (no short line), below the fields
