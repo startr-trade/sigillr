@@ -675,20 +675,20 @@ fn public_host_is_named_only_on_listed_pages() {
 
 fn oidc_problems(page: &str) -> Vec<String> {
     let mut out = Vec::new();
-    if !page.contains("sigillr-login.provr.dev") {
-        out.push("the page does not name sigillr-login.provr.dev".to_owned());
+    if !page.contains("login.sigillr.provr.dev") {
+        out.push("the page does not name login.sigillr.provr.dev".to_owned());
     }
-    if page.contains("login.sigillr.provr.dev") {
-        out.push("the page names login.sigillr.provr.dev".to_owned());
+    if page.contains("sigillr-login.provr.dev") {
+        out.push("the page names sigillr-login.provr.dev".to_owned());
     }
     out
 }
 
 /// DOC-007 R-8: the OpenID Connect page names the public instance's certificate host,
-/// `sigillr-login.provr.dev`, and not the old `login.sigillr.provr.dev`.
+/// `login.sigillr.provr.dev`, and not the old `sigillr-login.provr.dev` (DOC-014, decided 2026-12-06).
 #[test]
 fn oidc_page_names_the_certificate_host_of_the_public_instance() {
-    let fault = "Log in at https://login.sigillr.provr.dev/authorize.\n";
+    let fault = "Log in at https://sigillr-login.provr.dev/authorize.\n";
     assert_eq!(oidc_problems(fault).len(), 2, "the old host passes");
     let found = oidc_problems(&read("docs/guide/oidc.md"));
     assert!(found.is_empty(), "{found:#?}");

@@ -145,7 +145,7 @@ the person's browser presents its certificate. Confidential clients use the endp
 ### 2. Send the person to the authorisation endpoint
 
 ```text
-GET https://sigillr-login.provr.dev/oauth2/authorize
+GET https://login.sigillr.provr.dev/oauth2/authorize
     ?response_type=code
     &client_id=<your client id>
     &redirect_uri=<exactly one of your registered redirect URIs>
@@ -293,7 +293,7 @@ client_id=…&response_type=code&redirect_uri=…&scope=openid&state=…&nonce=�
 Then send the browser to the authorisation endpoint with only `client_id` and `request_uri`:
 
 ```text
-GET https://sigillr-login.provr.dev/oauth2/authorize?client_id=…&request_uri=urn:ietf:params:oauth:request_uri:…
+GET https://login.sigillr.provr.dev/oauth2/authorize?client_id=…&request_uri=urn:ietf:params:oauth:request_uri:…
 ```
 
 - **Hosts.** Public clients push to `pushed_authorization_request_endpoint` on the public host.
@@ -329,7 +329,7 @@ tokens). To end it from your application, send the browser to `end_session_endpo
 certificate host (RP-Initiated Logout 1.0):
 
 ```text
-GET https://sigillr-login.provr.dev/oauth2/logout
+GET https://login.sigillr.provr.dev/oauth2/logout
     ?id_token_hint=<an ID token sigillr issued to you for this person>
     &post_logout_redirect_uri=<exactly one of your registered post_logout_redirect_uris>
     &state=<random>
@@ -380,7 +380,7 @@ public client gets `401 invalid_client`). A client may introspect its own tokens
 tokens whose audience is its client id (a resource server registered as a client):
 
 ```text
-POST https://sigillr-login.provr.dev/oauth2/introspect
+POST https://login.sigillr.provr.dev/oauth2/introspect
 Content-Type: application/x-www-form-urlencoded
 
 token=eyJ...&client_id=server
