@@ -377,6 +377,17 @@ impl Reader {
 
     /// A snapshot of the tree at `at`.
     pub fn snapshot(&self, at: CommitId) -> Result<Snapshot, StoreError> {
+        self.snapshot_with_tree_cache(at, TREE_CACHE_BYTES)
+    }
+
+    /// [`Reader::snapshot`] whose tree cache holds at most `tree_cache_bytes` (DEF-044 T9): for
+    /// a reader of one of several threads, each with its own snapshot, so that together they
+    /// do not keep several full caches.
+    pub fn snapshot_with_tree_cache(
+        &self,
+        at: CommitId,
+        tree_cache_bytes: usize,
+    ) -> Result<Snapshot, StoreError> {
         let repo = self.local();
         let bytes = self.commit_bytes(&repo, at.object_id())?;
         let tree = gix::objs::CommitRef::from_bytes(&bytes, gix::hash::Kind::Sha1)
@@ -387,7 +398,7 @@ impl Reader {
             tree,
             repo,
             integrity: self.integrity.clone(),
-            trees: Mutex::new(TreeCache::new(TREE_CACHE_BYTES)),
+            trees: Mutex::new(TreeCache::new(tree_cache_bytes)),
         })
     }
 
@@ -803,6 +814,27 @@ mod tests {
             "a fresh opening after a removal"
         );
         assert_eq!(r.head().expect("head"), reg.reader().head().expect("head"));
+    }
+
+    /// DEF-044 T9 (R-2, peak memory): a snapshot made with a small tree cache keeps its cache
+    /// within that bound and still reads every record.
+    #[test]
+    fn snapshot_with_tree_cache_keeps_its_cache_within_the_bound() {
+        let (_dir, _cfg, reg) = fresh();
+        let mut head = None;
+        for i in 1..=20 {
+            head = Some(add(&reg, &format!("user-{i}")).expect("add").commit);
+        }
+        let snap = reg
+            .reader()
+            .snapshot_with_tree_cache(head.expect("head"), 1 << 10)
+            .expect("snapshot");
+        for i in 1..=20 {
+            let id = UserId::from_registry(&format!("user-{i}")).expect("id");
+            assert!(snap.identity(&id).expect("read").is_some());
+            let cached = snap.trees.lock().expect("cache").bytes;
+            assert!(cached <= 1 << 10, "{cached} bytes cached");
+        }
     }
 
     /// FTR-025 R-4: from the slots, the young-pack bound, the rounds of one pass and the default

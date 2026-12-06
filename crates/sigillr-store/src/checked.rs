@@ -317,7 +317,7 @@ fn links_checked(
 /// waits.
 pub(crate) const REHASH_READERS: usize = 16;
 /// Objects one rehash reader reads through one handle (DEF-044 T9).
-const REHASH_READS_PER_HANDLE: u32 = 64;
+const REHASH_READS_PER_HANDLE: u32 = 16;
 
 /// As `rehash_reachable`, with `readers` threads reading at once: every object reachable from
 /// `head`, each rehashed, the count of distinct objects returned. On a failure the walk stops and

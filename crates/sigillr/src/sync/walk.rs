@@ -568,7 +568,9 @@ fn warn_over_cap(opts: &SyncOptions, local: Option<CommitId>, remote: CommitId) 
         for chunk in ids.chunks(per) {
             let reader = &reader;
             s.spawn(move || {
-                let Ok(snap) = reader.snapshot(remote) else {
+                // a small tree cache each: eight full ones (16 MiB each) took about 60 MiB
+                // at a first clone of 10^4 identities (DEF-044 T9)
+                let Ok(snap) = reader.snapshot_with_tree_cache(remote, CAP_TREE_CACHE_BYTES) else {
                     return;
                 };
                 for id in chunk {
@@ -603,6 +605,8 @@ fn pins_digest(opts: &SyncOptions) -> String {
 
 /// How many threads read the records `warn_over_cap` checks (DEF-044).
 const CAP_READERS: usize = 8;
+/// The tree cache of each of those threads' snapshots (DEF-044 T9).
+const CAP_TREE_CACHE_BYTES: usize = 1 << 20;
 
 /// Steps 3 to 6b: the commit walk, the chain check, the content walk, the origin check, and
 /// (only for a head that does not descend from the copy's) the restore notice. Returns the number
