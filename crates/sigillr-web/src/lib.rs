@@ -843,7 +843,7 @@ pub(crate) mod tests {
             ..OperatorInfo::default()
         });
         assert!(!named.contains("<i>x</i>"), "the name is escaped");
-        assert!(named.contains("&lt;i&gt;x"));
+        assert!(named.contains("&#60;i&#62;x"));
     }
 
     /// FTR-037 R-2: every page template extends the layout, whose footer includes the links
