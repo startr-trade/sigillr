@@ -235,11 +235,27 @@ async fn resolve_inner(
         .identity(&claim.user_id)
         .await
         .map_err(unavailable)?;
+    let now = time::OffsetDateTime::now_utc();
     let Some(answer) = answer else {
-        let e = ResolveError::IdentityNotFound;
-        return Err((outcome(e), problem(e, Some(commit.to_string()))));
+        // DEF-049: a parked identity, then a provisional registration, as the identity lookup.
+        let found = crate::lookup::parked_or_provisional_identity(s, &claim.user_id, commit, now)
+            .await
+            .map_err(unavailable)?;
+        let Some((found, _)) = found else {
+            let e = ResolveError::IdentityNotFound;
+            return Err((outcome(e), problem(e, Some(commit.to_string()))));
+        };
+        return Ok(Resolved {
+            user_id: claim.user_id.as_str().to_owned(),
+            status: found.identity.status,
+            proofing: found.identity.proofing,
+            issuer,
+            not_before: claim.not_before,
+            not_after: claim.not_after,
+            registry_commit: found.registry_commit,
+        });
     };
-    let identity = Identity::from_view(&answer.identity, time::OffsetDateTime::now_utc());
+    let identity = Identity::from_view(&answer.identity, now);
     Ok(Resolved {
         user_id: claim.user_id.as_str().to_owned(),
         status: identity.status,
@@ -275,7 +291,7 @@ async fn read_request(body: Body, cfg: &SigstoreCfg) -> Result<String, ResolveEr
     operation_id = "resolve_sigstore",
     request_body(content = ResolveRequest, content_type = "application/json"),
     responses(
-        (status = 200, description = "The identity the certificate names", body = Resolved,
+        (status = 200, description = "The identity the certificate names, at any status: a provisional registration and a parked identity included", body = Resolved,
          headers(
              ("Cache-Control" = String, description = "`no-store`"),
              ("Sigillr-Registry-Commit" = String, description = "The registry commit read at")
