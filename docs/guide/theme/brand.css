@@ -78,3 +78,6 @@ html.coal, html.navy, html.ayu {
 .d-arrowhead { fill: var(--d-arrow); }
 .d-text, .d-label { fill: var(--d-text); font: 16px system-ui, sans-serif; }
 .d-label { font-weight: 600; }
+
+/* DOC-005: the quickstart recording stays inside the page column, under the navigation arrows. */
+.content video { display: block; max-width: 100%; height: auto; }
