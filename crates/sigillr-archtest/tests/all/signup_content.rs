@@ -209,3 +209,21 @@ fn certificates_page_says_which_key_is_used() {
         "the guide page does not include which-key.md"
     );
 }
+
+/// DEF-047 R-1: the Linux Chrome, Chromium and Edge import creates the NSS store in
+/// `~/.pki/nssdb` when it is missing, before `pk12util` imports into it, and leaves an
+/// existing store as it is.
+#[test]
+fn import_creates_the_linux_chrome_store_when_missing() {
+    const CREATE: &str = "[ -d ~/.pki/nssdb ] || { mkdir -p ~/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password; }\n";
+    const IMPORT: &str = "pk12util -d sql:$HOME/.pki/nssdb -i sigillr.p12\n";
+    let text = file("import.md");
+    assert!(
+        text.contains(&format!("{CREATE}{IMPORT}")),
+        "import.md: the Chrome store is not created before the import"
+    );
+
+    // The fault, once: the import alone, as before, fails the check.
+    let faulty = text.replace(CREATE, "");
+    assert!(!faulty.contains(&format!("{CREATE}{IMPORT}")), "the import alone passes");
+}
