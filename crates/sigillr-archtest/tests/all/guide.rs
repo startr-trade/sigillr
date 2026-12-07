@@ -388,3 +388,113 @@ fn guide_lists_directory_page() {
         assert!(page.contains(must), "directory.md does not mention {must}");
     }
 }
+
+/// The HTML and SVG elements the guide may write as tags.
+const GUIDE_ELEMENTS: &[&str] = &[
+    "a", "abbr", "b", "blockquote", "br", "circle", "code", "dd", "defs", "desc", "details", "div",
+    "dl", "dt", "ellipse", "em", "figcaption", "figure", "g", "h1", "h2", "h3", "h4", "h5", "h6",
+    "hr", "i", "img", "kbd", "li", "line", "lineargradient", "marker", "ol", "p", "path",
+    "picture", "polygon", "polyline", "pre", "rect", "s", "small", "source", "span", "stop",
+    "strong", "style", "sub", "summary", "sup", "svg", "symbol", "table", "tbody", "td", "text",
+    "th", "thead", "title", "tr", "tspan", "u", "ul", "use",
+];
+
+/// `text` with fenced blocks and code spans removed. A code span opens with a run of backticks
+/// and closes at the next run of the same length, on the same line or a later one (CommonMark).
+fn outside_code(text: &str) -> String {
+    let mut prose = String::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fenced = !fenced;
+            prose.push('\n');
+            continue;
+        }
+        if !fenced {
+            prose.push_str(line);
+        }
+        prose.push('\n');
+    }
+    let b = prose.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'`' {
+            let start = i;
+            while i < b.len() && b[i] != b'`' {
+                i += 1;
+            }
+            out.push_str(&prose[start..i]);
+            continue;
+        }
+        let run = b[i..].iter().take_while(|c| **c == b'`').count();
+        let mut j = i + run;
+        let mut close = None;
+        while j < b.len() {
+            if b[j] == b'`' {
+                let r = b[j..].iter().take_while(|c| **c == b'`').count();
+                if r == run {
+                    close = Some(j + r);
+                    break;
+                }
+                j += r;
+            } else {
+                j += 1;
+            }
+        }
+        match close {
+            Some(end) => i = end,
+            None => {
+                out.push_str(&prose[i..i + run]);
+                i += run;
+            }
+        }
+    }
+    out
+}
+
+/// The `<name` tags of `text` outside code whose name is not one of [`GUIDE_ELEMENTS`].
+fn placeholders_outside_code(text: &str) -> Vec<String> {
+    let prose = outside_code(text);
+    let mut out = Vec::new();
+    let mut rest = prose.as_str();
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        let rest_no_slash = rest.strip_prefix('/').unwrap_or(rest);
+        let name: String = rest_no_slash
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .collect();
+        let next = rest_no_slash[name.len()..].chars().next();
+        let is_tag = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && matches!(next, Some(c) if c.is_whitespace() || c == '>' || c == '/');
+        if is_tag && !GUIDE_ELEMENTS.contains(&name.to_ascii_lowercase().as_str()) {
+            out.push(format!("<{name}>"));
+        }
+    }
+    out
+}
+
+/// DOC-015 R-1: no guide page, release notes included, has a `<placeholder>` outside a fenced
+/// block or a code span, where mdBook would take it for an HTML tag and drop it.
+#[test]
+fn guide_has_no_placeholder_outside_code() {
+    let mut files = Vec::new();
+    markdown_files(&repo_root().join("docs/guide"), &mut files);
+    files.retain(|p| !p.components().any(|c| c.as_os_str() == "book"));
+    let mut found = Vec::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path).expect("read page");
+        for p in placeholders_outside_code(&text) {
+            found.push(format!("{}: {p}", path.display()));
+        }
+    }
+    assert!(found.is_empty(), "placeholders outside code: {found:#?}");
+
+    // The fault, once: the old line fails; the same text in a code span over two lines passes.
+    let old = "- each identity under identities/<h0h1>/<h2h3>/<user_id>/ and so on\n";
+    assert_eq!(placeholders_outside_code(old).len(), 3);
+    let spanned = "the head `<h> does not\ndescend from <r>` here, and <details> is allowed\n";
+    assert!(placeholders_outside_code(spanned).is_empty());
+}
