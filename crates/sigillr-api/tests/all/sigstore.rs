@@ -546,3 +546,174 @@ async fn fixture_matches_real_fulcio_certificate() {
         sigillr_api::sigstore::TrustRoots::load(&real.join("chain.pem")).expect("real/chain.pem");
     assert_eq!(verify_chain(&leaf, &r, leaf.not_before, 4), Ok(()));
 }
+
+// ---- DEF-049: provisional and parked identities resolve ----
+
+/// A lookup source with no identity in the index: the parked tombstone it answers, if any, and
+/// the head commit of the temporary registry.
+struct NotIndexed {
+    parked: Option<sigillr_index::ParkedIdentityAnswer>,
+    head: CommitId,
+}
+
+#[tonic::async_trait]
+impl LookupSource for NotIndexed {
+    async fn fresh(&self) -> Result<(), Problem> {
+        Ok(())
+    }
+    async fn key_by_any(
+        &self,
+        _: &[Fingerprint],
+    ) -> Result<(Option<(KeyAnswer, KeyMatch)>, CommitId), Problem> {
+        Ok((None, self.head))
+    }
+    async fn identity(&self, _: &UserId) -> Result<(Option<IdentityAnswer>, CommitId), Problem> {
+        Ok((None, self.head))
+    }
+    fn mirror(&self) -> Option<sigillr_api::answer::MirrorFreshness> {
+        None
+    }
+    async fn memberships_of(
+        &self,
+        _: &UserId,
+    ) -> Result<(Vec<sigillr_index::MemberRef>, CommitId), Problem> {
+        Ok((Vec::new(), self.head))
+    }
+    async fn parked_key(
+        &self,
+        _: &Fingerprint,
+    ) -> Result<(Option<sigillr_index::ParkedKeyAnswer>, CommitId), Problem> {
+        Ok((None, self.head))
+    }
+    async fn parked_identity(
+        &self,
+        _: &UserId,
+    ) -> Result<(Option<sigillr_index::ParkedIdentityAnswer>, CommitId), Problem> {
+        Ok((self.parked.clone(), self.head))
+    }
+    async fn membership_spans(
+        &self,
+        _: &UserId,
+        _: &UserId,
+    ) -> Result<Option<sigillr_index::MembershipSpans>, Problem> {
+        Ok(None)
+    }
+}
+
+/// A provisional store holding one registration, for `user_id`.
+struct Holding(UserId);
+
+#[tonic::async_trait]
+impl sigillr_api::ProvisionalSource for Holding {
+    async fn by_fingerprint(
+        &self,
+        _: &Fingerprint,
+    ) -> Result<Option<sigillr_api::ProvisionalHit>, ()> {
+        Ok(None)
+    }
+    async fn by_user_id(&self, id: &UserId) -> Result<Option<sigillr_api::ProvisionalHit>, ()> {
+        if *id != self.0 {
+            return Ok(None);
+        }
+        let key = new_key(Alg::P256, now());
+        Ok(Some(sigillr_api::ProvisionalHit {
+            user_id: id.clone(),
+            kind: Kind::Person,
+            key: sigillr_model::KeyRecord {
+                fingerprint: key.fingerprint,
+                key_type: key.key_type,
+                usage: key.usage,
+                algorithm: key.algorithm,
+                public_key: key.public_key,
+                not_before: key.not_before,
+                not_after: key.not_after,
+                issuer: key.issuer,
+                status: sigillr_model::KeyStatus::Active,
+                bound: sigillr_model::Bound {
+                    at: now(),
+                    op: sigillr_model::OpSeq::FIRST,
+                },
+                binding_until: None,
+                revoked: None,
+                subkeys: Vec::new(),
+            },
+            expires_at: now() + time::Duration::days(7),
+        }))
+    }
+}
+
+/// The router over `source` and the temporary registry, resolving against the fixture roots.
+fn not_indexed(
+    tr: &TempRegistry,
+    source: NotIndexed,
+    provisional: Option<Arc<dyn sigillr_api::ProvisionalSource>>,
+) -> Router {
+    let reg = tr.registry();
+    let mut state = ApiState::new(
+        Arc::new(source),
+        reg.reader().clone(),
+        Arc::new(sigillr_api::health::AlwaysReady),
+    )
+    .with_sigstore(cfg("roots"));
+    if let Some(p) = provisional {
+        state = state.with_provisional(p);
+    }
+    router(state)
+}
+
+/// DEF-049 R-1: a certificate naming a provisional registration (held, not yet published)
+/// resolves to it with `status: provisional`; with nothing held it is still 404.
+#[tokio::test]
+async fn sigstore_cert_of_provisional_identity_resolves() {
+    let tr = TempRegistry::new();
+    let head = tr.registry().head();
+    let app = not_indexed(
+        &tr,
+        NotIndexed { parked: None, head },
+        Some(Arc::new(Holding(uid("nobody")))),
+    );
+    let (st, _, b) = post(&app, body(&pem("nobody"))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["user_id"], "nobody");
+    assert_eq!(b["status"], "provisional");
+    assert_eq!(b["issuer"], ISSUER);
+
+    // The fault, once: nothing held answers 404 as before.
+    let app = not_indexed(&tr, NotIndexed { parked: None, head }, None);
+    let (st, _, b) = post(&app, body(&pem("nobody"))).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{b}");
+    assert_eq!(b["code"], "identity_not_found");
+}
+
+/// DEF-049 R-2: a certificate naming a parked identity resolves to it with `status: parked`.
+#[tokio::test]
+async fn sigstore_cert_of_parked_identity_resolves() {
+    let tr = TempRegistry::new();
+    let head = tr.registry().head();
+    let parked = sigillr_index::ParkedIdentityAnswer {
+        record: sigillr_model::ParkedRecord {
+            user_id: uid("nobody"),
+            kind: Kind::Person,
+            proofing: sigillr_model::Proofing::SelfAsserted,
+            parked_at: now(),
+            no_valid_key_since: now(),
+            parked_from: head,
+            last_op: sigillr_model::OpSeq::FIRST,
+            keys: Vec::new(),
+        },
+        pending_recovery: None,
+        commit: head,
+    };
+    let app = not_indexed(
+        &tr,
+        NotIndexed {
+            parked: Some(parked),
+            head,
+        },
+        None,
+    );
+    let (st, _, b) = post(&app, body(&pem("nobody"))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["user_id"], "nobody");
+    assert_eq!(b["status"], "parked");
+}
