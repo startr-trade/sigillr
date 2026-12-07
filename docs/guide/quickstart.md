@@ -30,7 +30,11 @@ The quickstart is a bash script, `scripts/quickstart.sh`, for macOS and Linux. O
 git clone https://github.com/startr-trade/sigillr && cd sigillr && scripts/quickstart.sh
 ```
 
-<!-- recording goes here: see docs/media/README.md -->
+<video controls preload="none" poster="media/quickstart-poster.png" width="960">
+  <source src="media/quickstart.webm" type="video/webm">
+  <track kind="captions" src="media/quickstart.vtt" srclang="en" label="English" default>
+  Your browser cannot play the recording. The commands are on this page.
+</video>
 
 The script runs the image `ghcr.io/startr-trade/sigillr:<version>`, the workspace version in `Cargo.toml`. When that image is not available, build it yourself and point the script at it:
 

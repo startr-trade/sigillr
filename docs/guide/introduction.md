@@ -14,7 +14,11 @@ Sigillr is a public registry that says which key belongs to which user_id.
 <figcaption>You register a key. Anyone can ask whose key it is and get an answer.</figcaption>
 </figure>
 
-<!-- recording goes here: see docs/media/README.md -->
+<video controls preload="none" poster="media/quickstart-poster.png" width="960">
+  <source src="media/quickstart.webm" type="video/webm">
+  <track kind="captions" src="media/quickstart.vtt" srclang="en" label="English" default>
+  Your browser cannot play the recording. The commands are on this page.
+</video>
 
 **At a glance.**
 
