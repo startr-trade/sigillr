@@ -846,6 +846,18 @@ make sigstore-test   # starts the stack (make sigstore-up) if needed, then runs 
 make sigstore-down   # deletes the cluster
 ```
 
+To sign by hand with your own certificate while the stack is up, run `make sigstore-sign`. It
+opens the sign-in in your browser, signs the file, verifies the signature and resolves the
+signing certificate through `POST /v1/sigstore/resolve`, with one `OK:` line for each step. The
+certificate must be registered on `https://login.sigillr.localhost:8443`, a registry of its own,
+apart from the quickstart's. The browser is the first of Chromium, Chrome, Edge and Firefox found,
+unless `SIGSTORE_BROWSER` names another; the sign-in returns to cosign on port 18999, unless
+`SIGSTORE_CALLBACK_PORT` names another. The bundle is written beside the file.
+
+```sh
+make sigstore-sign FILE=artifact.txt SIGSTORE_BROWSER=chromium
+```
+
 Each step prints one `OK:` or `FAIL:` line; the long output and the port-forward logs are in
 `.sigstore/*.log`. A failed run leaves the cluster up so you can look at it (the test prints the
 relevant log tails and the Fulcio and Sigillr pod logs). Rerunning `make sigstore-test` against a

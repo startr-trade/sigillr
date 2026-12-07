@@ -35,8 +35,8 @@ endif
 IMAGE_DEV := ghcr.io/startr-trade/sigillr:dev
 QUICKSTART_IMAGE ?= sigillr:dev
 
-.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test quickstart-test-ps sigstore-up sigstore-test sigstore-down clients
-.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test screenshots screenshots-down screenshots-check screenshots-deny sigstore-up sigstore-test sigstore-down quickstart-test-ps
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test quickstart-test-ps sigstore-up sigstore-test sigstore-sign sigstore-down clients
+.PHONY: help ci fmt lint deny cross test-archive test test-pg obs-check obs-check-remote actionlint docs no-c css public-roots image kind-up kind-test kind-down quickstart quickstart-down quickstart-test screenshots screenshots-down screenshots-check screenshots-deny sigstore-up sigstore-test sigstore-sign sigstore-down quickstart-test-ps
 
 # The Tailwind standalone CLI, for `make css` only; never needed by cargo or `make ci`.
 # Pinned: tailwindcss v4.3.5 (linux-x64 standalone), sha256 e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc.
@@ -262,6 +262,9 @@ sigstore-up: ## Start the local Sigstore stack and Sigillr on kind (scripts/sigs
 
 sigstore-test: sigstore-up ## Run the local Sigstore test against the stack sigstore-up starts.
 	$(HEAVY) cargo test -p sigillr --locked --test all -- sigstore_local:: --ignored --nocapture
+
+sigstore-sign: ## Sign FILE with your own certificate on the running stack, then verify and resolve (scripts/sigstore/sign.sh).
+	scripts/sigstore/sign.sh "$(FILE)"
 
 sigstore-down: ## Stop the port-forwards and delete the local Sigstore kind cluster.
 	scripts/sigstore/down.sh

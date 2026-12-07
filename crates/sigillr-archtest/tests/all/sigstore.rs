@@ -203,3 +203,55 @@ fn triggers_are_read() {
     assert!(on.iter().any(|l| l.trim() == "push:"), "{on:?}");
     assert!(!on.iter().any(|l| l.contains("jobs")), "{on:?}");
 }
+
+/// A file under the repository root, as text.
+fn text(rel: &str) -> String {
+    fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// DEF-048 R-4: `make sigstore-sign` runs `scripts/sigstore/sign.sh`, which opens the chosen
+/// browser through an `xdg-open` placed first on `PATH`, passes the desktop's variables through
+/// `env -i`, calls back to a non-zero port, then verifies; `running.md` names the target.
+#[test]
+fn local_sigstore_sign_opens_the_chosen_browser() {
+    let sign = text("scripts/sigstore/sign.sh");
+    for needle in [
+        "SIGSTORE_BROWSER",
+        "shim/xdg-open",
+        "PATH=\"$shim:",
+        "DISPLAY=",
+        "WAYLAND_DISPLAY=",
+        "XDG_RUNTIME_DIR=",
+        "DBUS_SESSION_BUS_ADDRESS=",
+        "SIGSTORE_CALLBACK_PORT:-18999",
+        "verify-blob",
+    ] {
+        assert!(sign.contains(needle), "sign.sh: {needle}");
+    }
+    assert!(!sign.contains("127.0.0.1:0/"), "sign.sh: port 0");
+    let make = text("Makefile");
+    assert!(
+        make.contains("sigstore-sign:") && make.contains("scripts/sigstore/sign.sh"),
+        "the Makefile target"
+    );
+    assert!(
+        text("docs/guide/running.md").contains("make sigstore-sign"),
+        "running.md names the target"
+    );
+}
+
+/// DEF-048 R-6: `up.sh` loads the local Fulcio's chain into Sigillr's `SIGILLR_SIGSTORE_ROOTS`,
+/// and `sign.sh` resolves the signing certificate it gets.
+#[test]
+fn sigstore_up_trusts_the_local_fulcio_root() {
+    let up = text("scripts/sigstore/up.sh");
+    assert!(up.contains("/api/v2/trustBundle"), "up.sh fetches Fulcio's chain");
+    assert!(
+        up.contains("SIGILLR_SIGSTORE_ROOTS="),
+        "up.sh sets the roots"
+    );
+    assert!(
+        text("scripts/sigstore/sign.sh").contains("/v1/sigstore/resolve"),
+        "sign.sh resolves"
+    );
+}
