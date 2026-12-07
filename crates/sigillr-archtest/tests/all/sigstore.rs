@@ -245,7 +245,10 @@ fn local_sigstore_sign_opens_the_chosen_browser() {
 #[test]
 fn sigstore_up_trusts_the_local_fulcio_root() {
     let up = text("scripts/sigstore/up.sh");
-    assert!(up.contains("/api/v2/trustBundle"), "up.sh fetches Fulcio's chain");
+    assert!(
+        up.contains("/api/v2/trustBundle"),
+        "up.sh fetches Fulcio's chain"
+    );
     assert!(
         up.contains("SIGILLR_SIGSTORE_ROOTS="),
         "up.sh sets the roots"

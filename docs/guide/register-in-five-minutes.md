@@ -101,6 +101,8 @@ curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state
   https://sigillr.localhost:8443/v1/keys/sha256-<the 64 hex digits above>
 ```
 
+The quickstart listens on port 8443 unless you chose another with `SIGILLR_QUICKSTART_PORT`; then put your port in both places of this command, and in the address of step 3.
+
 You get JSON: `status` is `active` and `user_id` is yours. Against a public instance it is just `curl https://<instance>/v1/keys/sha256-<digits>`. See [Looking up keys](looking-up-keys.md).
 
 **Takes:** under 1 minute.

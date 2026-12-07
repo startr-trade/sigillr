@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00.000 --> 00:04.000
+After cloning the repository, run scripts/quickstart.sh. It needs Docker and a few common tools.
+
+00:04.000 --> 00:09.000
+The script checks the tools, makes a state folder, a local certificate authority and a client certificate, and picks the port.
+
+00:09.000 --> 00:15.000
+It starts PostgreSQL and OpenBao in containers and prepares the database.
+
+00:15.000 --> 00:19.000
+It starts Sigillr and waits until the service is healthy.
+
+00:19.000 --> 00:22.000
+Before anything is published, the script shows the permanence notice and asks you to acknowledge it.
+
+00:22.000 --> 00:27.000
+It registers a pseudonymous user_id with the client certificate, then looks the key up: its status is active.
+
+00:27.000 --> 00:40.000
+The script prints the addresses, your user_id and the lookup commands. Here the key lookup is copied and run.
+
+00:40.000 --> 00:54.400
+Then the identity lookup: anyone can ask which keys a user_id has, and their status.

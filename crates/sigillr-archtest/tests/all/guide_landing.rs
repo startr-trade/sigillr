@@ -199,9 +199,29 @@ fn landing() -> String {
     read("docs/guide/introduction.md")
 }
 
+/// `text` without its `<video>` element: the embedded quickstart recording (DOC-005 R-3), whose
+/// markup, poster file name and fallback line are neither prose nor a photo.
+fn without_video(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_video = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("<video") {
+            in_video = true;
+        }
+        if !in_video {
+            out.push_str(line);
+            out.push('\n');
+        }
+        if in_video && line.trim() == "</video>" {
+            in_video = false;
+        }
+    }
+    out
+}
+
 /// The landing page's text without the title, the brand block, the figure and code fences.
 fn landing_words() -> usize {
-    let text = without_fences(&landing());
+    let text = without_video(&without_fences(&landing()));
     let mut in_brand = false;
     let mut count = 0;
     for line in text.lines() {
@@ -359,7 +379,10 @@ fn comparison_has_a_sigillr_row_with_released_facts_only() {
 /// and carry no personal data.
 #[test]
 fn landing_and_diagrams_name_no_unreleased_feature_and_no_personal_data() {
-    let mut texts = vec![("introduction.md".to_owned(), without_fences(&landing()))];
+    let mut texts = vec![(
+        "introduction.md".to_owned(),
+        without_video(&without_fences(&landing())),
+    )];
     for (name, text) in diagram_files() {
         texts.push((name, text));
     }

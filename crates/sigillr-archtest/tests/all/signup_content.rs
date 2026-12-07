@@ -225,5 +225,8 @@ fn import_creates_the_linux_chrome_store_when_missing() {
 
     // The fault, once: the import alone, as before, fails the check.
     let faulty = text.replace(CREATE, "");
-    assert!(!faulty.contains(&format!("{CREATE}{IMPORT}")), "the import alone passes");
+    assert!(
+        !faulty.contains(&format!("{CREATE}{IMPORT}")),
+        "the import alone passes"
+    );
 }
