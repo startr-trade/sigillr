@@ -321,7 +321,7 @@ async fn parked_or_provisional_key(
 
 /// An identity the index does not hold (FTR-022): a parked identity with its keys from the
 /// tombstone, or a provisional registration. `None` when neither.
-async fn parked_or_provisional_identity(
+pub(crate) async fn parked_or_provisional_identity(
     s: &ApiState,
     id: &UserId,
     commit: CommitId,

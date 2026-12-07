@@ -1618,7 +1618,7 @@
         },
         "responses": {
           "200": {
-            "description": "The identity the certificate names",
+            "description": "The identity the certificate names, at any status: a provisional registration and a parked identity included",
             "headers": {
               "Cache-Control": {
                 "schema": {
