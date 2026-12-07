@@ -42,6 +42,11 @@ main h1:first-child:has(+ .brand-lockup) {
 .content main > h2,
 .content main > h3,
 .content main > h4 { max-width: 100ch; }
+/* mdBook draws its previous and next arrows, 90px wide, over the page edges from 1081px up,
+   expecting a 750px column; the wider column needs room beside them, or they cover its edges. */
+@media only screen and (min-width: 1081px) {
+  .content { padding-inline: 110px; }
+}
 .content .table-wrapper { overflow-x: auto; max-width: 100%; }
 .content table { font-size: 0.9em; margin: 1em 0; }
 .content table th,
