@@ -449,6 +449,41 @@ mod archtest {
         assert!(!ps_curl_problems("Invoke-WebRequest https://example.org\n").is_empty());
     }
 
+    /// Every `-o` in the PowerShell script's curl calls that names no path: followed by `$null`,
+    /// which PowerShell drops before a native command sees it, or by nothing (DEF-050 R-4).
+    fn ps_output_problems(ps: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        for command in commands_with(ps, "& $curl ", '`') {
+            let words: Vec<&str> = command.split_whitespace().collect();
+            for (i, w) in words.iter().enumerate() {
+                if *w != "-o" {
+                    continue;
+                }
+                match words.get(i + 1) {
+                    None => problems.push(format!(
+                        "scripts/quickstart.ps1: -o with no path: {command}"
+                    )),
+                    Some(next) if next.eq_ignore_ascii_case("$null") => problems.push(format!(
+                        "scripts/quickstart.ps1: -o $null, which PowerShell drops: {command}"
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+        problems
+    }
+
+    #[test]
+    fn quickstart_ps1_gives_every_curl_output_a_path() {
+        let good = "& $curl -sS -o \"$dir/client/x.json\" \"https://${login}:${port}/x\"\n";
+        assert!(ps_output_problems(good).is_empty());
+        assert!(!ps_output_problems(&good.replace("\"$dir/client/x.json\"", "$null")).is_empty());
+        assert!(!ps_output_problems("& $curl -sS -o\n").is_empty());
+        let ps = read("scripts/quickstart.ps1");
+        let problems = ps_output_problems(&ps);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
     #[test]
     fn quickstart_curls_stay_local_catches_an_outside_request() {
         let good = "curl -sS --noproxy '*' --resolve \"$public:$port:127.0.0.1\" \\\n  \
