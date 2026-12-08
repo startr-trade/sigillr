@@ -142,7 +142,7 @@ pub struct Registry {
 }
 
 /// The sync the writer uses for each path it makes durable (DEF-014).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) type SyncFn = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 /// The same sync, shared between the writer and the packer.
 pub(crate) type SharedSync = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
@@ -243,17 +243,21 @@ pub(crate) fn move_main(
     Ok(())
 }
 
-fn write_marker(path: &Path, head: CommitId) -> Result<(), StoreError> {
+fn write_marker(
+    sync: &dyn Fn(&Path) -> io::Result<()>,
+    path: &Path,
+    head: CommitId,
+) -> Result<(), StoreError> {
     let tmp = path.join(format!("{VERIFIED_MARKER}.tmp"));
     {
         let mut f = File::create(&tmp)?;
         io::Write::write_all(&mut f, format!("{head}\n").as_bytes())?;
-        f.sync_all()?;
     }
+    sync(&tmp)?;
     std::fs::rename(&tmp, path.join(VERIFIED_MARKER))?;
     // best effort: the commit is durable by now, and a stale marker only lengthens the next
     // `open`'s verification (DEF-014)
-    sync_dir_best_effort(path);
+    let _ = sync(path);
     Ok(())
 }
 
@@ -263,15 +267,6 @@ fn read_marker(path: &Path) -> Option<CommitId> {
         .trim()
         .parse()
         .ok()
-}
-
-/// fsync a directory, on Unix only (elsewhere it is not supported), ignoring a failure: used
-/// only for the verified marker's directory.
-fn sync_dir_best_effort(_dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(d) = File::open(_dir) {
-        let _ = d.sync_all();
-    }
 }
 
 /// `sync(path)`, its error naming the path.
@@ -394,7 +389,7 @@ impl Registry {
         move_main(&repo, &who, None, id, "sigillr: init")?;
         sync_ref(&sync, &cfg.path)?;
         let root = CommitId::new(id);
-        write_marker(&cfg.path, root)?;
+        write_marker(&crate::clone::fsync_path, &cfg.path, root)?;
         Ok(root)
     }
 
@@ -468,7 +463,7 @@ impl Registry {
             }
         };
         tracing::info!(path = %cfg.path.display(), %head, verified = n, "registry opened");
-        write_marker(&cfg.path, head)?;
+        write_marker(&crate::clone::fsync_path, &cfg.path, head)?;
         let write = Arc::new(Mutex::new(WriteState { head }));
         let sync: SharedSync = Arc::new(crate::clone::fsync_path);
         let stopped = Arc::new(AtomicBool::new(false));
@@ -496,7 +491,7 @@ impl Registry {
     }
 
     /// Replaces the sync the writer uses (the test seam of DEF-014).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn with_sync(mut self, f: SyncFn) -> Self {
         self.sync = Arc::from(f);
         self.packer.wait();
@@ -504,6 +499,14 @@ impl Registry {
             .expect("no packing pass holds the packer")
             .sync = Arc::clone(&self.sync);
         self
+    }
+
+    /// The same registry with every sync a no-op (DEF-050): for tests that fill a registry and
+    /// do not test durability. Only with the `test-hooks` feature, never in a release build.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn without_fsync(self) -> Self {
+        self.with_sync(Box::new(|_| Ok(())))
     }
 
     /// The packer, for its test-only records.
@@ -1020,7 +1023,7 @@ impl Registry {
         // 9. the verified marker (still written for the previous release; only `open` reads it)
         state.head = new;
         *self.head.write().unwrap_or_else(|p| p.into_inner()) = new;
-        write_marker(&self.cfg.path, new)?;
+        write_marker(&*self.sync, &self.cfg.path, new)?;
         // the time spent syncing (DEF-026); the whole commit's time is recorded by the caller
         self.metrics.registry_commit_sync(sync_time.get());
         tracing::debug!(
@@ -1351,7 +1354,7 @@ pub(crate) mod tests {
         drop(reg);
         // the marker back at c1, so c2 and c3 are verified again on open; c2's file replaced
         // with c3's (validly signed, and its parent is c2: unchecked, the walk would loop)
-        write_marker(&cfg.path, c1).expect("marker");
+        write_marker(&crate::clone::fsync_path, &cfg.path, c1).expect("marker");
         tamper::substitute(&cfg.path, &c2.object_id(), &c3.object_id());
         match Registry::open(&cfg) {
             Err(StoreError::ObjectMismatch { id }) => assert_eq!(id, c2.to_string()),
@@ -1434,10 +1437,16 @@ pub(crate) mod tests {
             cfg.path.join(MAIN),
             cfg.path.join("logs").join(MAIN),
             cfg.path.join("refs/heads"),
+            // then the verified marker and its directory (DEF-050: through the same sync)
+            cfg.path.join(format!("{VERIFIED_MARKER}.tmp")),
+            cfg.path.clone(),
         ];
         assert!(log.len() > refs.len(), "objects were synced: {log:?}");
         let (objs, tail) = log.split_at(log.len() - refs.len());
-        assert_eq!(tail, refs, "ref, reflog and refs/heads come last");
+        assert_eq!(
+            tail, refs,
+            "ref, reflog, refs/heads, then the marker come last"
+        );
         assert!(objs.iter().all(|p| p.starts_with(&objects)), "{objs:?}");
         // every loose file is followed by its fan-out directory
         for pair in objs.chunks(2) {

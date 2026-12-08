@@ -4573,6 +4573,13 @@
               "null"
             ]
           },
+          "dpop_exempt": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a public client may exchange a code without a DPoP proof (ADR-0047); the\noperator file's only, refused on a confidential client or beside `refresh_token`."
+          },
           "grant_types": {
             "type": [
               "array",
@@ -7935,7 +7942,7 @@
           },
           "token_type": {
             "type": "string",
-            "description": "`DPoP` for a DPoP binding, `Bearer` for a certificate binding."
+            "description": "`DPoP` for a DPoP binding, `Bearer` for a certificate binding or an unbound token\n(a `dpop_exempt` client's, which no resource server accepts)."
           }
         }
       },
