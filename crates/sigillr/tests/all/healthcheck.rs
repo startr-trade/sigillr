@@ -223,6 +223,8 @@ fn live_check(tmp: &std::path::Path, extra: &[&str]) -> std::process::Output {
     .env_remove("SIGILLR_HEALTHCHECK_ADDR")
     .env_remove("SIGILLR_PUBLIC_ORIGIN")
     .env("TMPDIR", tmp)
+    .env("TMP", tmp)
+    .env("TEMP", tmp)
     .output()
     .expect("sigillr binary runs")
 }
