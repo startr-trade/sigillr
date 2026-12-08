@@ -19,7 +19,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sigillr-pki.workspace = true
 sigillr-model.workspace = true
-sigillr-store.workspace = true
+sigillr-store = { workspace = true, features = ["test-hooks"] }
 ssh-key.workspace = true
 secrecy.workspace = true
 sigillr-pg.workspace = true

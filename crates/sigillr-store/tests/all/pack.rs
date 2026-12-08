@@ -400,9 +400,16 @@ fn filled_pack_bytes(n: usize, deltas: bool) -> u64 {
             ..no_grace()
         },
     );
+    let reg = reg.without_fsync();
     register_n(&reg, n, NOW);
+    // a pass the fill started in the background may still run: a busy report did nothing
+    reg.wait_for_housekeeping();
     for _ in 0..10 {
         let r = reg.housekeep().expect("pass");
+        if r.busy {
+            reg.wait_for_housekeeping();
+            continue;
+        }
         if r.merged == 0 && r.loose == 0 {
             break;
         }

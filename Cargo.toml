@@ -116,3 +116,16 @@ percent-encoding = "2"
 # Held to the minor it was built on: pinning uses ureq::unversioned, which ureq may change in a minor release.
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls-pki-types = "1"
+
+# DEF-050: the hot crates of a registration (commit and op signing, loose-object zlib,
+# SHA-1 with collision detection) optimised in dev and test builds; release builds are optimised already.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha1dc]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
