@@ -1443,7 +1443,10 @@ pub(crate) mod tests {
         ];
         assert!(log.len() > refs.len(), "objects were synced: {log:?}");
         let (objs, tail) = log.split_at(log.len() - refs.len());
-        assert_eq!(tail, refs, "ref, reflog, refs/heads, then the marker come last");
+        assert_eq!(
+            tail, refs,
+            "ref, reflog, refs/heads, then the marker come last"
+        );
         assert!(objs.iter().all(|p| p.starts_with(&objects)), "{objs:?}");
         // every loose file is followed by its fan-out directory
         for pair in objs.chunks(2) {
