@@ -315,3 +315,69 @@ fn generated_clients_build_for_go_typescript_python() {
         String::from_utf8_lossy(&diff.stdout)
     );
 }
+
+/// Every place in `v` where a keyword OpenAPI 3.0.3 lacks remains: `propertyNames`, `const`, a
+/// `type` array, or `info.license.identifier`.
+fn keywords_3_1(v: &serde_json::Value, at: &str, found: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, child) in m {
+                let here = format!("{at}/{k}");
+                if k == "propertyNames" || k == "const" || (k == "type" && child.is_array()) {
+                    found.push(here.clone());
+                }
+                keywords_3_1(child, &here, found);
+            }
+        }
+        serde_json::Value::Array(a) => {
+            for (i, child) in a.iter().enumerate() {
+                keywords_3_1(child, &format!("{at}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// DEF-054 R-1: the 3.0.3 rewrite the client generators read leaves no keyword 3.0.3 lacks.
+/// It needs jq and is skipped where jq is missing; the release's clients job always runs it.
+#[test]
+fn spec30_leaves_no_3_1_keyword() {
+    let out = match sigillr_testkit::tool::run_tool(
+        Command::new("bash")
+            .arg("scripts/clients/spec30.sh")
+            .arg("crates/sigillr-api/openapi-verifier.json")
+            .current_dir(repo_root()),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    ) {
+        Ok(out) if out.status.success() => out,
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("jq") && err.contains("not found") {
+                eprintln!("skipped: no jq");
+                return;
+            }
+            panic!("spec30.sh failed: {err}");
+        }
+        Err(e) => {
+            eprintln!("skipped: no bash: {e}");
+            return;
+        }
+    };
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("spec30.sh prints JSON");
+    assert_eq!(v["openapi"], "3.0.3");
+    let mut found = Vec::new();
+    keywords_3_1(&v, "", &mut found);
+    if v.pointer("/info/license/identifier").is_some() {
+        found.push("/info/license/identifier".into());
+    }
+    assert!(found.is_empty(), "3.1-only keywords left: {found:?}");
+    // The check itself sees the keyword in the 3.1 contract.
+    let raw: serde_json::Value =
+        serde_json::from_str(&read("crates/sigillr-api/openapi-verifier.json")).expect("the contract");
+    let mut before = Vec::new();
+    keywords_3_1(&raw, "", &mut before);
+    assert!(
+        before.iter().any(|p| p.ends_with("/propertyNames")),
+        "the contract no longer has propertyNames: update this test's guard"
+    );
+}

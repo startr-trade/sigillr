@@ -484,6 +484,40 @@ mod archtest {
         assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
+    /// DEF-054 R-2: every default user_id a script draws maps its hex digits to the letters g to
+    /// p, so no draw holds the run of digits the user_id rules refuse as a phone number.
+    #[test]
+    fn default_user_ids_hold_no_digit() {
+        for path in ["scripts/quickstart.sh", "scripts/kind-smoke.sh"] {
+            let text = read(path);
+            let draws: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains("user_id=") && l.contains("rand -hex"))
+                .collect();
+            assert!(!draws.is_empty(), "{path}: no default user_id draw found");
+            for l in draws {
+                assert!(
+                    l.contains("rand -hex 4 | tr 0-9 g-p)"),
+                    "{path}: a default user_id keeps its digits: {l}"
+                );
+            }
+        }
+        let ps = read("scripts/quickstart.ps1");
+        let hex = ps
+            .lines()
+            .position(|l| l.contains("$qsHex = ") && l.contains("rand -hex 4"))
+            .expect("quickstart.ps1: no default user_id draw found");
+        let next = ps.lines().nth(hex + 1).unwrap_or_default();
+        assert!(
+            next.contains("$qsUser = 'qs-'") && next.contains("[char](103 + [int][string]$_)"),
+            "quickstart.ps1: the default user_id keeps its digits: {next}"
+        );
+        assert!(
+            !ps.lines().any(|l| l.contains("$qsUser = 'qs-'") && l.contains("rand -hex")),
+            "quickstart.ps1: a default user_id takes the hex draw as it is"
+        );
+    }
+
     #[test]
     fn quickstart_curls_stay_local_catches_an_outside_request() {
         let good = "curl -sS --noproxy '*' --resolve \"$public:$port:127.0.0.1\" \\\n  \
