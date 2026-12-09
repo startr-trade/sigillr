@@ -10,8 +10,9 @@
 #
 # Only `build` compiles (through sbuild, which takes the build lock itself). `run` calls no sbuild,
 # heavy-holding command, cargo or docker: it runs one built bench executable under
-# `nice -n 19 timeout`, and only when no other job holds the compile slot (exit 75 otherwise, or
-# it waits up to BENCH_WAIT_SECS). Figures are parsed by scripts/bench-figures.sh.
+# `nice -n 19` within a time limit (timeout(1), or a stand-in where coreutils is missing), and
+# only when no other job holds the compile slot (exit 75 otherwise, or it waits up to
+# BENCH_WAIT_SECS). Figures are parsed by scripts/bench-figures.sh.
 #
 # BENCH_OUT        the run's folder (default ~/.local/state/sigillr-bench/<rev8>-x86_64; `current`
 #                  names the last build's)
@@ -102,7 +103,60 @@ wait_for_compile_slot() {
 }
 
 cpu_model() {
-	sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1
+	if [ -r /proc/cpuinfo ]; then
+		sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1
+	else
+		sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+	fi
+}
+
+# ncpu: the online processors; nproc is GNU only (macOS has getconf and sysctl).
+ncpu() {
+	nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1
+}
+
+# loadavg1: the one-minute load average; /proc is Linux only, uptime prints it everywhere
+# ("load average: 0.50, ..." on Linux, "load averages: 0.50 ..." on macOS).
+loadavg1() {
+	if [ -r /proc/loadavg ]; then
+		cut -d' ' -f1 /proc/loadavg
+	else
+		uptime | sed -e 's/.*load average[s]*: *//' -e 's/[, ].*//'
+	fi
+}
+
+# to_secs DURATION: a timeout(1) duration (N, Ns, Nm, Nh) in seconds.
+to_secs() {
+	case "$1" in
+	*s) echo "${1%s}" ;;
+	*m) echo $((${1%m} * 60)) ;;
+	*h) echo $((${1%h} * 3600)) ;;
+	*) echo "$1" ;;
+	esac
+}
+
+# with_timeout DURATION CMD...: CMD, stopped after DURATION with exit 124 as timeout(1) does.
+# timeout(1) is GNU coreutils; macOS has none, so a one-second watch loop stands in for it.
+with_timeout() {
+	local limit="$1" pid n=0 max
+	shift
+	if command -v timeout >/dev/null 2>&1; then
+		timeout "$limit" "$@"
+		return
+	fi
+	max="$(to_secs "$limit")"
+	"$@" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ "$n" -ge "$max" ]; then
+			kill -TERM "$pid" 2>/dev/null
+			wait "$pid" 2>/dev/null
+			return 124
+		fi
+		sleep 1
+		n=$((n + 1))
+	done
+	wait "$pid"
 }
 
 step_build() {
@@ -177,13 +231,13 @@ run_one() {
 		pg_label="${BENCH_PG_LABEL:-shared memory-backed server}"
 	fi
 	n="$(env_size "$env")"
-	nproc="$(nproc)"
-	load0="$(cut -d' ' -f1 /proc/loadavg)"
+	nproc="$(ncpu)"
+	load0="$(loadavg1)"
 	status "HB MNT-012 run $name | $(cut -c1-8 "$out/rev") | doing: $name (limit $limit) | next: figures | waiting: -"
 	t0="$(date +%s)"
-	(cd "$tree/crates/$crate" && env "${set_env[@]}" nice -n 19 timeout "$limit" "$exe" --bench >"$log" 2>&1) || rc=$?
+	(cd "$tree/crates/$crate" && with_timeout "$limit" env ${set_env[@]+"${set_env[@]}"} nice -n 19 "$exe" --bench >"$log" 2>&1) || rc=$?
 	secs=$(($(date +%s) - t0))
-	load1="$(cut -d' ' -f1 /proc/loadavg)"
+	load1="$(loadavg1)"
 	noisy=no
 	awk -v l="$load1" -v n="$nproc" 'BEGIN { exit !(l > n / 2) }' && noisy=yes
 	arch="$(uname -m)"
@@ -234,7 +288,7 @@ step_fill() {
 	[ -x "$out/bin/fill_registry" ] || die "no fill_registry in $out/bin (run build)"
 	wait_for_compile_slot
 	status "HB MNT-012 fill $n | $(cut -c1-8 "$out/rev") | doing: fill_registry $n | next: large runs | waiting: -"
-	TMPDIR="$out/tmp" nice -n 19 timeout 21600 "$out/bin/fill_registry" "$out/tmp/registry-$n" "$n" --merge-cap 100000 \
+	TMPDIR="$out/tmp" with_timeout 21600 nice -n 19 "$out/bin/fill_registry" "$out/tmp/registry-$n" "$n" --merge-cap 100000 \
 		>"$out/raw/fill-$n.log" 2>&1 || { status "FAILED: fill $n"; die "fill failed: tail -n 30 $out/raw/fill-$n.log"; }
 	status "HB MNT-012 fill $n | $(cut -c1-8 "$out/rev") | doing: filled | next: large runs | waiting: -"
 }
@@ -249,7 +303,7 @@ step_table() {
 		printf '%s\n' "$COLUMNS"
 		cat "$out"/figures/*.tsv 2>/dev/null || true
 	} >"$out/results.tsv"
-	awk -F '\t' -v cpu="$(cpu_model)" -v nproc="$(nproc)" '
+	awk -F '\t' -v cpu="$(cpu_model)" -v nproc="$(ncpu)" '
 	NR == 1 { next }
 	{ arch = $1; rev = $2; date = $3; n++; v[$10]++; row[n] = $0 }
 	END {

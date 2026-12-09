@@ -494,7 +494,11 @@ impl Packer {
         pack_dir: &Path,
         ids: &[ObjectId],
     ) -> Result<(u64, u64, PlanCounts), StoreError> {
-        let repo = self.reader.write_repo();
+        let mut repo = self.reader.write_repo();
+        // every id is loose and in no pack, so each lookup misses every index; a handle that
+        // refreshes on a miss rescans objects/pack once per object (DEF-051: 6 ms an object on
+        // Windows). The pass reads only these loose objects, which need no refresh.
+        repo.objects.refresh_never();
         let integrity = self.reader.integrity();
         let plan = Plan::new(&repo, integrity, ids, self.plan_options())?;
         let skipped = plan.skipped();

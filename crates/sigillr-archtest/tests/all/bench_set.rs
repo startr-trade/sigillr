@@ -283,9 +283,10 @@ fn bench_x86_script_runs_outside_the_lock() {
     for bad in ["sbuild", "heavy ", "cargo", "docker"] {
         assert!(!run.contains(bad), "run_one has `{bad}`");
     }
+    // with_timeout: timeout(1), or a stand-in where coreutils is missing (macOS, DEF-051)
     assert!(
-        run.contains("nice -n 19 timeout"),
-        "run_one measures without `nice -n 19 timeout`"
+        run.contains("with_timeout \"$limit\"") && run.contains("nice -n 19 \"$exe\""),
+        "run_one measures without a time limit and `nice -n 19`"
     );
     // The step before it only reads the lock's status.
     let wait = code(&shell_function(&script, "wait_for_compile_slot"));

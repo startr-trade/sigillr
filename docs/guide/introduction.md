@@ -39,6 +39,6 @@ Sigillr is a public registry that says which key belongs to which user_id.
 
 Also: the [roadmap](roadmap.md) and [getting help](getting-help.md).
 
-Released version: 0.2.1
+Released version: 0.2.2
 
 {{#include snippets/public-instance.txt:2:}}

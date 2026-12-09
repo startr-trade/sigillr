@@ -874,6 +874,15 @@ mod tests {
             }
         }
 
+        /// [`History::new`] with its new objects kept in memory (DEF-051): the planner reads
+        /// them through the same handle. For tests that never touch the objects on disk; 80,000
+        /// loose files cost minutes to write and read on Windows.
+        fn in_memory() -> History {
+            let mut h = History::new();
+            h.repo = h.repo.with_object_memory();
+            h
+        }
+
         /// One commit writing `files`; returns the blob ids in order.
         fn step(&mut self, files: &[(String, Vec<u8>)]) -> Vec<ObjectId> {
             let mut blobs = Vec::new();
@@ -1068,7 +1077,7 @@ mod tests {
     /// the pending `succ` entries plus the classes.
     #[test]
     fn planner_state_is_bounded() {
-        let mut h = History::new();
+        let mut h = History::in_memory();
         for i in 0..5_000 {
             let uid = UserId::from_registry(&format!("user-{i:05}")).expect("uid");
             let fp = Fingerprint::of_spki(format!("key {i}").as_bytes());
