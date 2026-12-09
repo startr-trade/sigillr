@@ -316,6 +316,7 @@ fn generated_clients_build_for_go_typescript_python() {
     );
 }
 
+#[cfg(unix)]
 /// Every place in `v` where a keyword OpenAPI 3.0.3 lacks remains: `propertyNames`, `const`, a
 /// `type` array, or `info.license.identifier`.
 fn keywords_3_1(v: &serde_json::Value, at: &str, found: &mut Vec<String>) {
@@ -339,7 +340,10 @@ fn keywords_3_1(v: &serde_json::Value, at: &str, found: &mut Vec<String>) {
 }
 
 /// DEF-054 R-1: the 3.0.3 rewrite the client generators read leaves no keyword 3.0.3 lacks.
-/// It needs jq and is skipped where jq is missing; the release's clients job always runs it.
+/// It needs bash and jq and is skipped where jq is missing. Like the release's clients job,
+/// which runs the script on Linux only, it runs on Unix only: on Windows `bash` may resolve to
+/// WSL's launcher, which has no distribution on the CI runner.
+#[cfg(unix)]
 #[test]
 fn spec30_leaves_no_3_1_keyword() {
     let out = match sigillr_testkit::tool::run_tool(
