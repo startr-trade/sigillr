@@ -724,7 +724,7 @@ render_bench_container() {
 
 # bench_set_doc CLASS: the Job document with one container per bench of the class.
 bench_set_doc() {
-	local class="$1" rows b env pg registry="no" containers="" seen=" " row
+	local class="$1" rows b env pg reg registry="no" containers="" seen=" " row
 	rows="$(set_rows "$class")"
 	[ -n "$rows" ] || die "no rows of class $class in the set"
 	while IFS= read -r row; do
@@ -733,8 +733,10 @@ bench_set_doc() {
 		seen="$seen$b "
 		env="$(cut -f5 <<<"$row")"
 		pg="$(cut -f4 <<<"$row")"
-		case "$env" in *'{REG:'*) registry=yes ;; esac
-		containers+="$(render_bench_container "$b" "$env" "$pg" "$(case "$env" in *'{REG:'*) echo yes ;; *) echo no ;; esac)")"$'\n'
+		# bash 3.2 (macOS) cannot parse a case pattern's ')' inside $( ): the flag is set here.
+		reg=no
+		case "$env" in *'{REG:'*) registry=yes reg=yes ;; esac
+		containers+="$(render_bench_container "$b" "$env" "$pg" "$reg")"$'\n'
 	done <<<"$rows"
 	job_doc sigillr-measure-bench-set | awk -v c="$containers" -v reg="$registry" '
 		$0 == "BENCH_CONTAINERS" { printf "%s", c; next }
