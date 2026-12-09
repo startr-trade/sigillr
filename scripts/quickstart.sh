@@ -32,7 +32,7 @@ usage: scripts/quickstart.sh [--user-id ID] [--yes] [--down] [--help]
 Starts a local Sigillr (a development aid, not for production), registers an identity with a
 newly made self-signed certificate and looks its key up. A rerun reuses everything.
 
-  --user-id ID   the user_id to register on the first run (default qs-<8 random hex digits)
+  --user-id ID   the user_id to register on the first run (default qs-<8 random letters>)
   --yes          acknowledge the permanence notice without a prompt (needed without a terminal)
   --down         remove the quickstart's containers, networks, volume and state folder
   --help         this text
@@ -182,7 +182,7 @@ else
   if [ -n "$user_id_arg" ]; then
     user_id="$user_id_arg"
   else
-    user_id="qs-$(openssl rand -hex 4)"
+    user_id="qs-$(openssl rand -hex 4 | tr 0-9 g-p)"
   fi
   if ! printf '%s' "$user_id" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' || [ "${#user_id}" -lt 3 ] || [ "${#user_id}" -gt 32 ]; then
     fail 2 "the user_id $user_id is refused: 3 to 32 lower-case letters, digits and single hyphens"

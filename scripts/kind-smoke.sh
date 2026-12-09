@@ -137,7 +137,7 @@ EOF_CNF
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/audit.key" 2>/dev/null
   openssl req -config "$tmp/client.cnf" -new -x509 -key "$tmp/audit.key" -subj "/CN=kind-smoke audit" \
     -extensions client -days 1 -sha256 -out "$tmp/audit.crt"
-  user_id="kind-audit-$(openssl rand -hex 4)"
+  user_id="kind-audit-$(openssl rand -hex 4 | tr 0-9 g-p)"
   login() { # <curl args…>
     curl -sS --max-time 20 --resolve "$login_host:8443:127.0.0.1" --cacert "$tmp/ca.crt" \
       --cert "$tmp/audit.crt" --key "$tmp/audit.key" -H 'Accept: application/json' "$@"

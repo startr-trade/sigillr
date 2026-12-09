@@ -54,7 +54,7 @@ function Show-Usage {
   Out-Line 'Starts a local Sigillr (a development aid, not for production), registers an identity with a'
   Out-Line 'newly made self-signed certificate and looks its key up. A rerun reuses everything.'
   Out-Line ''
-  Out-Line '  -UserId ID     the user_id to register on the first run (default qs-<8 random hex digits)'
+  Out-Line '  -UserId ID     the user_id to register on the first run (default qs-<8 random letters>)'
   Out-Line '  -Yes           acknowledge the permanence notice without a prompt (needed without a terminal)'
   Out-Line '  -Down          remove the quickstart''s containers, networks, volume and state folder'
   Out-Line '  -Help          this text'
@@ -279,7 +279,11 @@ if (Test-Path -LiteralPath "$dir/client/user-id") {
     Fail 2 "this quickstart registered $qsUser; use that user_id or run ``scripts/quickstart.sh --down``"
   }
 } else {
-  if ($UserId) { $qsUser = $UserId } else { $qsUser = 'qs-' + "$(& $openssl rand -hex 4)".Trim() }
+  if ($UserId) { $qsUser = $UserId } else {
+    # Digits 0 to 9 become the letters g to p: a run of digits could read as a phone number.
+    $qsHex = "$(& $openssl rand -hex 4)".Trim()
+    $qsUser = 'qs-' + (-join ($qsHex.ToCharArray() | ForEach-Object { if ($_ -match '[0-9]') { [char](103 + [int][string]$_) } else { $_ } }))
+  }
   if (-not ($qsUser -cmatch '^[a-z0-9]+(-[a-z0-9]+)*$') -or $qsUser.Length -lt 3 -or $qsUser.Length -gt 32) {
     Fail 2 "the user_id $qsUser is refused: 3 to 32 lower-case letters, digits and single hyphens"
   }
