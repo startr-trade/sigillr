@@ -4173,7 +4173,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigillr"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4269,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-api"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4313,7 +4313,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-archtest"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-index"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4531,7 +4531,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-store"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "criterion",
  "gix",
@@ -4595,7 +4595,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-web"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "askama",
  "axum",

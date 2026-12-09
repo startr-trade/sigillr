@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
 ### Added
 
 - The bench set: `deploy/measure/bench-set.txt` names every benchmark of the workspace with its budget (kept whole by tests in `sigillr-archtest`), `scripts/bench-x86.sh` runs it on a developer machine, and `scripts/measure-cluster.sh bench-set <class>` runs it on the arm64 cluster node; the figures measured on 2026-12-03 replace the placeholder budgets' figures in the architecture pages and the sizing page (MNT-012).
