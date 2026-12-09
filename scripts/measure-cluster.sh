@@ -738,8 +738,9 @@ bench_set_doc() {
 		case "$env" in *'{REG:'*) registry=yes reg=yes ;; esac
 		containers+="$(render_bench_container "$b" "$env" "$pg" "$reg")"$'\n'
 	done <<<"$rows"
-	job_doc sigillr-measure-bench-set | awk -v c="$containers" -v reg="$registry" '
-		$0 == "BENCH_CONTAINERS" { printf "%s", c; next }
+	# The list spans lines: BSD awk (macOS) refuses a newline in a -v value, so it goes by the environment.
+	job_doc sigillr-measure-bench-set | BENCH_C="$containers" awk -v reg="$registry" '
+		$0 == "BENCH_CONTAINERS" { printf "%s", ENVIRON["BENCH_C"]; next }
 		$0 == "BENCH_VOLUMES" {
 			if (reg == "yes") {
 				print "        - name: registry"
