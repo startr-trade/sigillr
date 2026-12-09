@@ -513,7 +513,8 @@ mod archtest {
             "quickstart.ps1: the default user_id keeps its digits: {next}"
         );
         assert!(
-            !ps.lines().any(|l| l.contains("$qsUser = 'qs-'") && l.contains("rand -hex")),
+            !ps.lines()
+                .any(|l| l.contains("$qsUser = 'qs-'") && l.contains("rand -hex")),
             "quickstart.ps1: a default user_id takes the hex draw as it is"
         );
     }
