@@ -66,7 +66,7 @@ State: planned
 
 #### For a person
 
-- Use the public instance at sigillr.provr.dev (MNT-009).
+- Use the public instance (MNT-009).
 - Watch a live lookup on the register-in-five-minutes page (DOC-013).
 
 #### For a maintainer
