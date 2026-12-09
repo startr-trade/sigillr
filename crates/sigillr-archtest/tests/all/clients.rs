@@ -373,7 +373,8 @@ fn spec30_leaves_no_3_1_keyword() {
     assert!(found.is_empty(), "3.1-only keywords left: {found:?}");
     // The check itself sees the keyword in the 3.1 contract.
     let raw: serde_json::Value =
-        serde_json::from_str(&read("crates/sigillr-api/openapi-verifier.json")).expect("the contract");
+        serde_json::from_str(&read("crates/sigillr-api/openapi-verifier.json"))
+            .expect("the contract");
     let mut before = Vec::new();
     keywords_3_1(&raw, "", &mut before);
     assert!(
