@@ -118,6 +118,12 @@ jobs:
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
           # pwd -W gives Windows a D:/… path it can put on PATH; elsewhere it fails and pwd is used.
           { pwd -W 2>/dev/null || pwd; } >> "$GITHUB_PATH"
+      # DEF-055: Defender scans every file the tests write under the temp folders, which made the
+      # store's pack tests take minutes; the runner is discarded after the job.
+      - name: exclude the temp folders and the workspace from Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:RUNNER_TEMP, $env:TEMP, $env:GITHUB_WORKSPACE
       - name: make test
         run: make test
 

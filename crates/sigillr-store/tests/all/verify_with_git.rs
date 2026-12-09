@@ -204,7 +204,8 @@ fn delta_pack_passes_git_fsck() {
         merge_min_age: Duration::ZERO,
         ..PackPolicy::default()
     };
-    let reg = Registry::open(&cfg).unwrap();
+    // syncs off (DEF-055): git checks the pack, not durability
+    let reg = Registry::open(&cfg).unwrap().without_fsync();
     for i in 1..=150 {
         reg.register(register_request(i, now), now).unwrap();
     }
