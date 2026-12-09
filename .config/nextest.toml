@@ -1,0 +1,5 @@
+# DEF-055: the delta test fills two registries of 2,000 identities and is the slowest test on
+# Windows; it runs with every test thread to itself, so no other test competes with it.
+[[profile.default.overrides]]
+filter = 'test(=pack::delta_pack_is_a_fifth_of_plain)'
+threads-required = "num-test-threads"

@@ -337,7 +337,8 @@ fn store_only_fast_forwards_head() {
     tr.close();
     let mut cfg = tr.config().clone();
     cfg.gc_every = 7;
-    let reg = Arc::new(Registry::open(&cfg).unwrap());
+    // syncs off (DEF-055): the test checks how the head moves, not durability
+    let reg = Arc::new(Registry::open(&cfg).unwrap().without_fsync());
     let root = tr.root();
     let threads: Vec<_> = (0..8)
         .map(|t| {

@@ -15,12 +15,13 @@ use time::macros::datetime;
 
 const NOW: OffsetDateTime = datetime!(2026-11-30 10:00:00 UTC);
 
-/// The registry of `tr` opened again with `policy`.
+/// The registry of `tr` opened again with `policy`, with syncs off (DEF-055): these tests check
+/// packing, not durability, and a sync per object made them take minutes, most of all on Windows.
 fn open_with(tr: &mut TempRegistry, policy: PackPolicy) -> Registry {
     tr.close();
     let mut cfg = tr.config().clone();
     cfg.pack = policy;
-    Registry::open(&cfg).expect("open")
+    Registry::open(&cfg).expect("open").without_fsync()
 }
 
 fn no_grace() -> PackPolicy {
