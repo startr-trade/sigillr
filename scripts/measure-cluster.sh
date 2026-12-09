@@ -958,7 +958,8 @@ step_selftest() {
 		for c in quick pg sized large; do
 			d="$(bench_set_doc "$c" | manifest /dev/stdin)" ||
 				die "selftest: bench set doc of class $c"
-			want="$(set_rows "$c" | cut -f2 | sort -u | wc -l)"
+			# BSD wc (macOS) pads its count with spaces: arithmetic reads it as a number.
+			want="$(($(set_rows "$c" | cut -f2 | sort -u | wc -l)))"
 			have="$(grep -c '^          command: \["/bench/[a-z_0-9]*", "--bench"\]' <<<"$d" || true)"
 			[ "$want" = "$have" ] || die "selftest: class $c renders $have containers for $want benches"
 			names="$(sed -n 's/^        - name: //p' <<<"$d" | grep -v '^done$' || true)"
