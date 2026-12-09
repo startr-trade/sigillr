@@ -876,11 +876,15 @@ mod tests {
     use crate::registry::tests::{add, failing, fresh};
     use crate::{Registry, RegistryConfig};
 
+    /// Opens the registry again with `policy` and syncs off (DEF-055): a test of a sync failure
+    /// sets its own sync afterwards.
     fn reopen(cfg: &RegistryConfig, reg: Registry, policy: PackPolicy) -> Registry {
         drop(reg);
         let mut cfg = cfg.clone();
         cfg.pack = policy;
-        Registry::open(&cfg).expect("reopen")
+        Registry::open(&cfg)
+            .expect("reopen")
+            .with_sync(Box::new(|_| Ok(())))
     }
 
     fn loose_files(cfg: &RegistryConfig) -> usize {
