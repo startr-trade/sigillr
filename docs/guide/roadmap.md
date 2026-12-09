@@ -53,7 +53,7 @@ State: released
 #### For a maintainer
 
 - Interoperability: check signed git commits with plain git, resolve a Sigstore signature, read a did:web document, use a mirror.
-- Accept work signed by an agent or a member on someone's behalf.
+- Accept work signed on someone's behalf.
 
 #### For an operator
 
@@ -67,7 +67,7 @@ State: planned
 #### For a person
 
 - Use the public instance (MNT-009).
-- Watch a live lookup on the register-in-five-minutes page (DOC-013).
+- A live lookup on the five-minute page (DOC-013).
 
 #### For a maintainer
 
@@ -76,7 +76,7 @@ State: planned
 
 #### For an operator
 
-- Take screenshots without Selenium or ChromeDriver (MNT-016).
+- Screenshots without Selenium (MNT-016).
 
 ### v0.4.0
 
@@ -92,7 +92,7 @@ State: planned
 
 #### For an operator
 
-- Use the stable releases of the signing and SSH key libraries in place of their release candidates (DEF-017, MNT-011).
+- Stable signing and SSH key libraries (DEF-017, MNT-011).
 
 ## Not planned
 
