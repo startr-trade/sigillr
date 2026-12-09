@@ -70,7 +70,7 @@ Sigillr quickstart is running on this machine only (local development aid, not f
 
   Lookup API       https://sigillr.localhost:8443/v1/keys/{fingerprint}   API docs: https://sigillr.localhost:8443/docs
   Sign-in host     https://login.sigillr.localhost:8443   (asks for your certificate)
-  user_id          qs-3f9a1c2e
+  user_id          qs-jfpahcie
   Certificate      deploy/quickstart/state/client/client.crt   key: deploy/quickstart/state/client/client.key
   Fingerprint      sha256-<64 hex>
 
@@ -81,14 +81,14 @@ Look it up yourself:
   curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state/tls/public.crt \
     https://sigillr.localhost:8443/v1/keys/sha256-<64 hex>
   curl --resolve sigillr.localhost:8443:127.0.0.1 --cacert deploy/quickstart/state/tls/public.crt \
-    https://sigillr.localhost:8443/v1/identities/qs-3f9a1c2e
+    https://sigillr.localhost:8443/v1/identities/qs-jfpahcie
 
 Stop and remove everything: scripts/quickstart.sh --down
 ```
 
 - **Lookup API** is the public host. Anyone can ask it which identity a key is bound to, without a certificate.
 - **Sign-in host** is the certificate host: it asks your browser or client for a certificate.
-- **user_id** is the pseudonymous identity you registered: `qs-` and eight random hex digits, unless you chose one with `--user-id`.
+- **user_id** is the pseudonymous identity you registered: `qs-` and eight random letters, unless you chose one with `--user-id`.
 - **Certificate** is the self-signed client certificate the script made, and its private key. Both stay on your machine.
 - **Fingerprint** is the SHA-256 of the certificate's public key (its SubjectPublicKeyInfo), the name the lookup uses.
 - **The lookup answer** is the JSON the public host serves for your key: its status (`active`), its validity, the `user_id` and the registry commit that bound it.
