@@ -424,8 +424,16 @@ fn filled_pack_bytes(n: usize, deltas: bool) -> u64 {
 /// take without.
 #[test]
 fn delta_pack_is_a_fifth_of_plain() {
-    let with = filled_pack_bytes(2_000, true);
-    let without = filled_pack_bytes(2_000, false);
+    // two registries of their own, filled side by side (DEF-051): the fill waits on the file
+    // system more than on the processor, most of all on Windows
+    let (with, without) = std::thread::scope(|s| {
+        let with = s.spawn(|| filled_pack_bytes(2_000, true));
+        let without = s.spawn(|| filled_pack_bytes(2_000, false));
+        (
+            with.join().expect("the fill with deltas"),
+            without.join().expect("the fill without deltas"),
+        )
+    });
     println!(
         "objects/pack at 2,000 identities: {with} bytes with deltas, {without} without ({:.1} %)",
         with as f64 * 100.0 / without as f64

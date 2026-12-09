@@ -929,16 +929,49 @@ fn remove_from(
         .expect("remove");
 }
 
-/// Runs openssl with `args` in `dir`; `false` when it is missing or fails.
-fn openssl(dir: &Path, args: &[&str]) -> bool {
+/// Runs openssl with `args` in `dir`. `Err(None)` when openssl is not installed (the caller
+/// skips); `Err(Some(why))` when it ran and failed, `why` naming the step and its stderr.
+fn openssl(dir: &Path, args: &[&str]) -> Result<(), Option<String>> {
     let mut c = std::process::Command::new("openssl");
     c.current_dir(dir).args(args);
-    sigillr_testkit::tool::run_tool(&mut c, sigillr_testkit::tool::TOOL_TIMEOUT)
-        .is_ok_and(|o| o.status.success())
+    match sigillr_testkit::tool::run_tool(&mut c, sigillr_testkit::tool::TOOL_TIMEOUT) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(None),
+        Err(e) => Err(Some(format!("openssl {}: {e}", args.join(" ")))),
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(Some(format!(
+            "openssl {} exited {}: {}",
+            args.join(" "),
+            o.status,
+            String::from_utf8_lossy(&o.stderr)
+        ))),
+    }
 }
+
+/// The `req` config of the test TSA, so no system `openssl.cnf` adds its own extensions (the
+/// macOS one adds a second basicConstraints, which a verifier refuses).
+const TSA_REQ_CNF: &str = "[ req ]\ndistinguished_name = dn\n[ dn ]\n\
+[ root_ext ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n\
+subjectKeyIdentifier = hash\n";
+
+/// The `ts -reply` config of the test TSA. Paths are relative to the TSA directory, where
+/// openssl runs: OpenSSL's config syntax reads a backslash as an escape, so Windows paths break.
+const TSA_CNF: &str = "[ tsa ]\ndefault_tsa = c\n[ c ]\nserial = ./serial\ncrypto_device = builtin\n\
+signer_cert = ./tsa.pem\nsigner_key = ./tsa.key\nsigner_digest = sha256\n\
+default_policy = 1.2.3.4.1\ndigests = sha256\ness_cert_id_alg = sha256\n";
 
 /// A test TSA in `f.home()/tsa`: its root (PEM) path, or `None` without openssl.
 fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
+    let mut v = std::process::Command::new("openssl");
+    v.arg("version");
+    let v = sigillr_testkit::tool::run_tool(&mut v, sigillr_testkit::tool::TOOL_TIMEOUT).ok()?;
+    let v = String::from_utf8_lossy(&v.stdout).trim().to_owned();
+    eprintln!("openssl: {v}");
+    // LibreSSL's `ts -reply` ignores signer_digest and ess_cert_id_alg: it signs with SHA-1,
+    // which the verifier rightly refuses.
+    if v.starts_with("LibreSSL") {
+        eprintln!("skipped: LibreSSL cannot make a SHA-256 time-stamp");
+        return None;
+    }
     let d = f.home().join("tsa");
     std::fs::create_dir_all(&d).ok()?;
     std::fs::write(
@@ -946,6 +979,7 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
         "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n",
     )
     .ok()?;
+    std::fs::write(d.join("req.cnf"), TSA_REQ_CNF).ok()?;
     let steps: &[&[&str]] = &[
         &[
             "genpkey",
@@ -953,11 +987,15 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
             "EC",
             "-pkeyopt",
             "ec_paramgen_curve:P-256",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
             "-out",
             "root.key",
         ],
         &[
             "req",
+            "-config",
+            "req.cnf",
             "-x509",
             "-new",
             "-key",
@@ -967,10 +1005,8 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
             "3650",
             "-subj",
             "/CN=test TSA root",
-            "-addext",
-            "basicConstraints=critical,CA:TRUE",
-            "-addext",
-            "keyUsage=critical,keyCertSign",
+            "-extensions",
+            "root_ext",
             "-out",
             "root.pem",
         ],
@@ -980,11 +1016,15 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
             "EC",
             "-pkeyopt",
             "ec_paramgen_curve:P-256",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
             "-out",
             "tsa.key",
         ],
         &[
             "req",
+            "-config",
+            "req.cnf",
             "-new",
             "-key",
             "tsa.key",
@@ -1013,17 +1053,13 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
         ],
     ];
     for s in steps {
-        if !openssl(&d, s) {
-            return None;
+        match openssl(&d, s) {
+            Ok(()) => {}
+            Err(None) => return None,
+            Err(Some(why)) => panic!("{why}"),
         }
     }
-    let conf = format!(
-        "[ tsa ]\ndefault_tsa = c\n[ c ]\ndir = {0}\nserial = {0}/serial\ncrypto_device = builtin\n\
-         signer_cert = {0}/tsa.pem\nsigner_key = {0}/tsa.key\nsigner_digest = sha256\n\
-         default_policy = 1.2.3.4.1\ndigests = sha256\ness_cert_id_alg = sha256\n",
-        d.display()
-    );
-    std::fs::write(d.join("tsa.cnf"), conf).ok()?;
+    std::fs::write(d.join("tsa.cnf"), TSA_CNF).ok()?;
     std::fs::write(d.join("serial"), "01\n").ok()?;
     Some(d.join("root.pem"))
 }
@@ -1032,13 +1068,13 @@ fn test_tsa(f: &GitFixture) -> Option<std::path::PathBuf> {
 fn stamp(f: &GitFixture, data: &Path, name: &str) -> std::path::PathBuf {
     let d = f.home().join("tsa");
     let data = data.display().to_string();
-    assert!(openssl(
-        &d,
-        &[
-            "ts", "-query", "-data", &data, "-sha256", "-cert", "-out", "q.tsq"
-        ]
-    ));
-    assert!(openssl(
+    let query = [
+        "ts", "-query", "-data", &data, "-sha256", "-cert", "-out", "q.tsq",
+    ];
+    if let Err(why) = openssl(&d, &query) {
+        panic!("{}", why.unwrap_or_else(|| "openssl went missing".into()));
+    }
+    if let Err(why) = openssl(
         &d,
         &[
             "ts",
@@ -1048,9 +1084,11 @@ fn stamp(f: &GitFixture, data: &Path, name: &str) -> std::path::PathBuf {
             "-queryfile",
             "q.tsq",
             "-out",
-            name
-        ]
-    ));
+            name,
+        ],
+    ) {
+        panic!("{}", why.unwrap_or_else(|| "openssl went missing".into()));
+    }
     d.join(name)
 }
 
