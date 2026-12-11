@@ -143,6 +143,7 @@ fn sigstore_guide_signs_with_a_signing_config() {
         "a loopback redirect"
     );
 
+    let host = instance::public_instance().0;
     // The fault, once: the cosign 2 command fails.
     let old = format!(
         "cosign sign-blob --oidc-issuer https://{host} --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n"
