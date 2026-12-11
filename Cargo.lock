@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-account"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-audit"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "criterion",
  "reqwest",
@@ -4405,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-model"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "criterion",
  "gix-hash",
@@ -4425,7 +4425,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-oidc"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-pg"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "deadpool-postgres",
  "rustls",
@@ -4475,7 +4475,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-pki"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4505,7 +4505,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-private"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4552,7 +4552,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-telemetry"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "criterion",
  "opentelemetry",
@@ -4571,7 +4571,7 @@ dependencies = [
 
 [[package]]
 name = "sigillr-testkit"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ciborium",
  "data-encoding",
