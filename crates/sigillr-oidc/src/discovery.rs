@@ -158,8 +158,8 @@ mod tests {
 
     fn cfg() -> OidcConfig {
         OidcConfig {
-            issuer: "https://sigillr.provr.dev".parse().unwrap(),
-            cert_origin: "https://login.sigillr.provr.dev".parse().unwrap(),
+            issuer: "https://sigillr.example.org".parse().unwrap(),
+            cert_origin: "https://login.sigillr.example.org".parse().unwrap(),
             dcr_initial_token_hashes: Vec::new(),
             flow: crate::FlowConfig::default(),
         }
@@ -168,28 +168,28 @@ mod tests {
     #[test]
     fn urls_follow_both_origins() {
         let d = Discovery::new(&cfg());
-        assert_eq!(d.issuer, "https://sigillr.provr.dev");
+        assert_eq!(d.issuer, "https://sigillr.example.org");
         assert_eq!(
             d.authorization_endpoint,
-            "https://login.sigillr.provr.dev/oauth2/authorize"
+            "https://login.sigillr.example.org/oauth2/authorize"
         );
-        assert_eq!(d.jwks_uri, "https://sigillr.provr.dev/oauth2/jwks.json");
+        assert_eq!(d.jwks_uri, "https://sigillr.example.org/oauth2/jwks.json");
         assert_eq!(
             d.mtls_endpoint_aliases.token_endpoint,
-            "https://login.sigillr.provr.dev/oauth2/token"
+            "https://login.sigillr.example.org/oauth2/token"
         );
         assert_eq!(
             d.pushed_authorization_request_endpoint,
-            "https://sigillr.provr.dev/oauth2/par"
+            "https://sigillr.example.org/oauth2/par"
         );
         assert_eq!(
             d.mtls_endpoint_aliases
                 .pushed_authorization_request_endpoint,
-            "https://login.sigillr.provr.dev/oauth2/par"
+            "https://login.sigillr.example.org/oauth2/par"
         );
         assert_eq!(
             d.end_session_endpoint,
-            "https://login.sigillr.provr.dev/oauth2/logout"
+            "https://login.sigillr.example.org/oauth2/logout"
         );
         assert!(!d.require_pushed_authorization_requests);
         let mut c = cfg();
@@ -213,19 +213,19 @@ mod tests {
         let v = serde_json::to_value(Discovery::new(&cfg())).unwrap();
         assert_eq!(
             v["revocation_endpoint"],
-            "https://sigillr.provr.dev/oauth2/revoke"
+            "https://sigillr.example.org/oauth2/revoke"
         );
         assert_eq!(
             v["introspection_endpoint"],
-            "https://sigillr.provr.dev/oauth2/introspect"
+            "https://sigillr.example.org/oauth2/introspect"
         );
         assert_eq!(
             v["mtls_endpoint_aliases"]["revocation_endpoint"],
-            "https://login.sigillr.provr.dev/oauth2/revoke"
+            "https://login.sigillr.example.org/oauth2/revoke"
         );
         assert_eq!(
             v["mtls_endpoint_aliases"]["introspection_endpoint"],
-            "https://login.sigillr.provr.dev/oauth2/introspect"
+            "https://login.sigillr.example.org/oauth2/introspect"
         );
         let methods = |m: &str| -> Vec<String> {
             serde_json::from_value(v[m].clone()).expect("a list of methods")

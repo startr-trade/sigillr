@@ -77,6 +77,7 @@ impl Env {
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
             domain_checker: None,
+            reserved_user_ids: Vec::new(),
         };
         let login = LoginCheck::new(
             index,

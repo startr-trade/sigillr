@@ -331,8 +331,15 @@ fn guide_audit_store_says_what_it_protects() {
         bucket.contains("init-bucket"),
         "The bucket names init-bucket"
     );
+    let (_, op) = sigillr_archtest::public_instance();
+    let mut op = op.chars();
+    let op: String = op
+        .next()
+        .map(|c| c.to_uppercase().chain(op).collect())
+        .unwrap_or_default();
+    let sentence = format!("{op}'s platform provisions the bucket.");
     assert!(
-        !bucket.contains("Provr's platform provisions the bucket."),
+        !bucket.contains(&sentence),
         "The bucket no longer says the platform provisions it alone"
     );
 }

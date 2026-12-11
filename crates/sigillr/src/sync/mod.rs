@@ -62,7 +62,7 @@ pub struct SyncFlags {
 /// Everything one sync needs.
 #[derive(Debug, Clone)]
 pub struct SyncOptions {
-    /// The clone address, e.g. `https://sigillr.provr.dev/registry.git` (no trailing slash).
+    /// The clone address, e.g. `https://sigillr.example.org/registry.git` (no trailing slash).
     pub upstream: Url,
     /// The local copy's directory.
     pub clone: PathBuf,

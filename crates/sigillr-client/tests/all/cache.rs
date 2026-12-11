@@ -6,7 +6,7 @@ use std::time::Duration;
 use sigillr_client::testing::{FakeClock, FakeTransport};
 use sigillr_client::{Client, ConfigError, HttpResponse, TransportError, TransportErrorKind};
 
-const INSTANCE: &str = "https://sigillr.provr.dev";
+const INSTANCE: &str = "https://sigillr.example.org";
 
 #[test]
 fn client_rejects_plain_http_except_loopback() {
@@ -33,7 +33,7 @@ fn client_rejects_plain_http_except_loopback() {
         assert!(build(ok, None, None).is_ok(), "{ok} as instance");
     }
     for insecure in [
-        "http://sigillr.provr.dev",
+        "http://sigillr.example.org",
         "http://10.0.0.1",
         "http://localhost.example.com",
         "ftp://127.0.0.1",
@@ -54,10 +54,16 @@ fn client_rejects_plain_http_except_loopback() {
         );
     }
     assert!(matches!(
-        build("http://sigillr.provr.dev", None, None),
+        build("http://sigillr.example.org", None, None),
         Err(ConfigError::InsecureUrl { .. })
     ));
-    for bad in ["", "not a url", "/v1/keys", "sigillr.provr.dev", "https://"] {
+    for bad in [
+        "",
+        "not a url",
+        "/v1/keys",
+        "sigillr.example.org",
+        "https://",
+    ] {
         assert!(
             matches!(
                 build(INSTANCE, Some(bad), None),

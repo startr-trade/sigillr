@@ -3,7 +3,6 @@ abuse
 admin
 api
 koshr
-provr
 registry
 root
 security

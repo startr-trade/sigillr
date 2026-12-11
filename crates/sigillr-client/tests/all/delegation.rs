@@ -20,7 +20,7 @@ use ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey}
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-const INSTANCE: &str = "https://sigillr.provr.dev";
+const INSTANCE: &str = "https://sigillr.example.org";
 const AUDIENCE: &str = "verifier:test";
 const COMMIT: &str = "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a";
 const WORK: &[u8] = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\nthe delegate's work\n";

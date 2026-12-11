@@ -115,7 +115,7 @@ fn rfc3161_gen_time_fraction_is_compared_at_full_precision() {
                        "reason": "removed", "vouched_until": rfc(to)}],
             "truncated": false, "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
             "checked_at": "2026-12-01T00:00:00Z", "cache_max_age": 60,
-            "instance": "https://sigillr.provr.dev"
+            "instance": "https://sigillr.example.org"
         }))
         .expect("spans")
     };
@@ -305,7 +305,7 @@ mod forge {
 
     use super::{SUBJECT, sha256};
 
-    const INSTANCE: &str = "https://sigillr.provr.dev";
+    const INSTANCE: &str = "https://sigillr.example.org";
     const COMMIT: &str = "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a";
 
     fn key(seed: u8) -> PrivateKey {

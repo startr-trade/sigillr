@@ -194,9 +194,9 @@ is documented and accepted, but nothing reads it. Every setting listed here is `
 
 Legal and operator pages belong to whoever runs an instance, so the software carries none of its
 own. These settings let an operator say who they are and where their privacy policy, terms and
-contacts are. All are unset by default, and the software has no default name, URL or contact.
+contacts are. All are unset by default: the software names no operator.
 
-- `SIGILLR_OPERATOR_NAME`: text, at most 100 characters.
+- `SIGILLR_OPERATOR_NAME`: text, at most 100 characters, and, lowercased, a reserved user_id.
 - `SIGILLR_OPERATOR_URL`, `SIGILLR_OPERATOR_PRIVACY_URL`, `SIGILLR_OPERATOR_TERMS_URL`: an https URL.
 - `SIGILLR_OPERATOR_SECURITY_CONTACT`, `SIGILLR_OPERATOR_ABUSE_CONTACT`: a `mailto:` address or an
   https URL.

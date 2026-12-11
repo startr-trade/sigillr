@@ -629,18 +629,18 @@ pub(crate) mod tests {
             assert!(!none.contains(absent), "{absent}");
         }
         let op = OperatorInfo {
-            name: Some("provr".into()),
-            url: url::Url::parse("https://provr.dev").ok(),
-            privacy_url: url::Url::parse("https://provr.dev/privacy").ok(),
-            terms_url: url::Url::parse("https://provr.dev/terms").ok(),
+            name: Some("Example Operator".into()),
+            url: url::Url::parse("https://operator.example.org").ok(),
+            privacy_url: url::Url::parse("https://operator.example.org/privacy").ok(),
+            terms_url: url::Url::parse("https://operator.example.org/terms").ok(),
             abuse: Contact::parse("mailto:report-abuse@startr.trade").ok(),
             ..OperatorInfo::default()
         };
         let set = beside(&rendered_with(&op));
         for want in [
-            r#"href="https://provr.dev/">provr</a>"#,
-            r#"href="https://provr.dev/privacy">Privacy</a>"#,
-            r#"href="https://provr.dev/terms">Terms</a>"#,
+            r#"href="https://operator.example.org/">Example Operator</a>"#,
+            r#"href="https://operator.example.org/privacy">Privacy</a>"#,
+            r#"href="https://operator.example.org/terms">Terms</a>"#,
             r#"href="mailto:report-abuse@startr.trade">Report abuse</a>"#,
         ] {
             assert!(set.contains(want), "{want}");

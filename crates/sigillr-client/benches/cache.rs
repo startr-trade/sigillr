@@ -12,7 +12,7 @@ use sigillr_client::testing::{FakeClock, FakeTransport};
 use sigillr_client::{Client, HttpResponse};
 
 const KEY: &str = include_str!("../tests/all/fixtures/key.json");
-const INSTANCE: &str = "https://sigillr.provr.dev";
+const INSTANCE: &str = "https://sigillr.example.org";
 
 fn fingerprint(i: usize) -> String {
     format!("sha256:{i:064x}")

@@ -151,6 +151,9 @@ pub struct AccountDeps {
     /// The domain checker of organisations' domain proofs (FTR-030); `None`: the feature
     /// answers `Unavailable`.
     pub domain_checker: Option<Arc<dyn domain_proof::DomainChecker>>,
+    /// The user_ids this instance reserves beyond the built-in list (lowercase); the operator's
+    /// name, when it is a valid user_id.
+    pub reserved_user_ids: Vec<String>,
 }
 
 impl std::fmt::Debug for AccountDeps {

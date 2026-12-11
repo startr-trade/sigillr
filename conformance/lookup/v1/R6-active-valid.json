@@ -4,7 +4,7 @@
   "rule": "R6-validity",
   "title": "An active key of an active identity is valid",
   "client": {
-    "instance": "https://sigillr.provr.dev",
+    "instance": "https://sigillr.example.org",
     "max_lifetime_s": 60
   },
   "start": "2026-12-01T10:00:00Z",
@@ -42,7 +42,7 @@
             "status": "active",
             "pending_recovery": null
           },
-          "instance": "https://sigillr.provr.dev",
+          "instance": "https://sigillr.example.org",
           "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
           "checked_at": "2026-12-01T09:59:58Z",
           "cache_max_age": 60

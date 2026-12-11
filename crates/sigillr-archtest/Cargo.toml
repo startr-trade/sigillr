@@ -133,6 +133,11 @@ path = "tests/all/install_scripts.rs"
 test = false
 
 [[test]]
+name = "instance"
+path = "tests/all/instance.rs"
+test = false
+
+[[test]]
 name = "issue_forms"
 path = "tests/all/issue_forms.rs"
 test = false

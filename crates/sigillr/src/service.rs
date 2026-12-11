@@ -514,6 +514,15 @@ impl Service {
                     None
                 }
             };
+        // The operator's name is also a reserved user_id when it passes the user_id rules.
+        let reserved_user_ids: Vec<String> = config
+            .operator
+            .name
+            .as_deref()
+            .map(str::to_lowercase)
+            .filter(|n| sigillr_model::names::check_user_id(n).is_ok())
+            .into_iter()
+            .collect();
         let account = Arc::new(AccountDeps {
             reader: registry.reader().clone(),
             registry: Arc::clone(&registry),
@@ -558,6 +567,7 @@ impl Service {
             slow_hash,
             ca_checks: Some(ca_checks),
             domain_checker,
+            reserved_user_ids,
         });
 
         metrics.registry_verified(true);

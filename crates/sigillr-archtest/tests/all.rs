@@ -71,6 +71,9 @@ mod image_published;
 #[path = "all/install_scripts.rs"]
 mod install_scripts;
 
+#[path = "all/instance.rs"]
+mod instance;
+
 #[path = "all/issue_forms.rs"]
 mod issue_forms;
 

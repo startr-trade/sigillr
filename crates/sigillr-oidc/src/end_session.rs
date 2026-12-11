@@ -374,7 +374,7 @@ mod tests {
     use crate::jwks::Jwk;
     use crate::jws::sign_compact;
 
-    const ISS: &str = "https://sigillr.provr.dev";
+    const ISS: &str = "https://sigillr.example.org";
 
     fn key() -> (PrivateKey, Jwk) {
         let k = PrivateKey::generate_p256().expect("a key");

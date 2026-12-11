@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sigillr_client::testing::{FakeClock, FakeTransport};
 use sigillr_client::{Client, HttpResponse, Lookup, RemovalReason};
 
-const INSTANCE: &str = "https://sigillr.provr.dev";
+const INSTANCE: &str = "https://sigillr.example.org";
 
 fn client(t: &Arc<FakeTransport>) -> Client {
     Client::builder(INSTANCE)

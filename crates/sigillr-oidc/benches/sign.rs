@@ -11,7 +11,7 @@ use sigillr_pki::crypto::PrivateKey;
 
 fn claims() -> serde_json::Value {
     json!({
-        "iss": "https://sigillr.provr.dev",
+        "iss": "https://sigillr.example.org",
         "sub": "alice",
         "aud": "koshr",
         "exp": 1_800_000_300,

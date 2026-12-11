@@ -11,7 +11,7 @@ use crate::sync::{SyncFlags, SyncOptions, SyncReport};
 /// The flags of `sigillr sync`; each defaults to its `SIGILLR_SYNC_*` variable.
 #[derive(Debug, clap::Args)]
 pub struct SyncArgs {
-    /// The clone address, e.g. https://sigillr.provr.dev/registry.git (SIGILLR_SYNC_UPSTREAM).
+    /// The clone address, e.g. https://sigillr.example.org/registry.git (SIGILLR_SYNC_UPSTREAM).
     #[arg(long)]
     pub upstream: Option<String>,
     /// The local copy's directory (SIGILLR_SYNC_CLONE).

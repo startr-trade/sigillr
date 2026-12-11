@@ -4,7 +4,7 @@
   "rule": "R8-query-precheck",
   "title": "A malformed query is refused before any request",
   "client": {
-    "instance": "https://sigillr.provr.dev",
+    "instance": "https://sigillr.example.org",
     "max_lifetime_s": 60
   },
   "start": "2026-12-01T10:00:00Z",

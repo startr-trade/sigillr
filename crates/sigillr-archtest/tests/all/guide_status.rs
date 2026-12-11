@@ -14,16 +14,26 @@ use sigillr_archtest::{read, repo_root};
 const SNIPPET: &str = "docs/guide/snippets/public-instance.txt";
 
 /// The sentence of state `pending`, word for word.
-const PENDING: &str = "The public instance, sigillr.provr.dev, is run by provr and is being deployed; the addresses in this guide's examples answer once it runs.";
+fn pending() -> String {
+    let (host, op) = sigillr_archtest::public_instance();
+    format!(
+        "The public instance, {host}, is run by {op} and is being deployed; the addresses in this guide's examples answer once it runs."
+    )
+}
 
 /// The sentence of state `live`, word for word (the README tests required it before DOC-007).
-const LIVE: &str = "The public instance is run by provr at sigillr.provr.dev.";
+fn live() -> String {
+    let (host, op) = sigillr_archtest::public_instance();
+    format!("The public instance is run by {op} at {host}.")
+}
 
 /// The include the landing page uses to show line 2 of the snippet.
 const INCLUDE: &str = "{{#include snippets/public-instance.txt:2:}}";
 
 /// The public instance's host.
-const HOST: &str = "sigillr.provr.dev";
+fn host() -> String {
+    sigillr_archtest::public_instance().0
+}
 
 /// The pages that may name the host (paths under `docs/guide`, and the README). The landing page
 /// names it only through the snippet's include.
@@ -494,8 +504,8 @@ fn guide_has_no_time_relative_words() {
             bad.push(format!("{name}:{hit}"));
         }
     }
-    for sentence in [PENDING, LIVE] {
-        for hit in time_word_hits(SNIPPET, sentence, &list) {
+    for sentence in [pending(), live()] {
+        for hit in time_word_hits(SNIPPET, &sentence, &list) {
             bad.push(format!("{SNIPPET}:{hit}"));
         }
     }
@@ -574,15 +584,15 @@ fn snippet_problems(snippet: &str) -> Vec<String> {
     }
     match lines[0] {
         "state: pending" => {
-            if sentence != PENDING || !sentence.contains("being deployed") {
+            if sentence != pending() || !sentence.contains("being deployed") {
                 out.push(format!(
                     "state pending needs the pending sentence: {sentence}"
                 ));
             }
         }
         "state: live" => {
-            if sentence != LIVE {
-                out.push(format!("state live needs `{LIVE}`: {sentence}"));
+            if sentence != live() {
+                out.push(format!("state live needs `{}`: {sentence}", live()));
             }
             for word in ["live", "available", "up", "online"] {
                 if has_word(sentence, word) {
@@ -619,15 +629,15 @@ fn copies_problems(snippet: &str, readme: &str, landing: &str) -> Vec<String> {
 /// it.
 #[test]
 fn public_instance_sentence_follows_its_state() {
-    let fault = format!("state: live\n{PENDING}\n");
+    let fault = format!("state: live\n{}\n", pending());
     assert!(
         !snippet_problems(&fault).is_empty(),
         "state live with the pending sentence passes"
     );
-    let good_readme = format!("# S\n\n## Status\n\n{PENDING}\n\n## Install\n");
+    let good_readme = format!("# S\n\n## Status\n\n{}\n\n## Install\n", pending());
     assert!(
         copies_problems(
-            &format!("state: pending\n{PENDING}\n"),
+            &format!("state: pending\n{}\n", pending()),
             &good_readme,
             INCLUDE
         )
@@ -646,10 +656,11 @@ fn public_instance_sentence_follows_its_state() {
 
 /// The pages of `pages` that name the host but are not on the list.
 fn host_problems(pages: &[(String, String)]) -> Vec<String> {
+    let host = host();
     pages
         .iter()
-        .filter(|(name, text)| text.contains(HOST) && !HOST_PAGES.contains(&name.as_str()))
-        .map(|(name, _)| format!("{name} names {HOST}"))
+        .filter(|(name, text)| text.contains(&host) && !HOST_PAGES.contains(&name.as_str()))
+        .map(|(name, _)| format!("{name} names {host}"))
         .collect()
 }
 
@@ -659,7 +670,7 @@ fn host_problems(pages: &[(String, String)]) -> Vec<String> {
 fn public_host_is_named_only_on_listed_pages() {
     let fault = vec![(
         "registering.md".to_owned(),
-        format!("Log in at https://{HOST}/login.\n"),
+        format!("Log in at https://{}/login.\n", host()),
     )];
     assert!(
         !host_problems(&fault).is_empty(),
@@ -675,21 +686,27 @@ fn public_host_is_named_only_on_listed_pages() {
 
 fn oidc_problems(page: &str) -> Vec<String> {
     let mut out = Vec::new();
-    if !page.contains("login.sigillr.provr.dev") {
-        out.push("the page does not name login.sigillr.provr.dev".to_owned());
+    let host = host();
+    let login = format!("login.{host}");
+    let old = format!("sigillr-login.{}", sigillr_archtest::registrable(&host));
+    if !page.contains(&login) {
+        out.push(format!("the page does not name {login}"));
     }
-    if page.contains("sigillr-login.provr.dev") {
-        out.push("the page names sigillr-login.provr.dev".to_owned());
+    if page.contains(&old) {
+        out.push(format!("the page names {old}"));
     }
     out
 }
 
 /// DOC-007 R-8: the OpenID Connect page names the public instance's certificate host,
-/// `login.sigillr.provr.dev`, and not the old `sigillr-login.provr.dev` (DOC-014, decided 2026-12-06).
+/// `login.{host}`, and not the old `sigillr-login.{rest}` (DOC-014, decided 2026-12-06).
 #[test]
 fn oidc_page_names_the_certificate_host_of_the_public_instance() {
-    let fault = "Log in at https://sigillr-login.provr.dev/authorize.\n";
-    assert_eq!(oidc_problems(fault).len(), 2, "the old host passes");
+    let fault = format!(
+        "Log in at https://sigillr-login.{}/authorize.\n",
+        sigillr_archtest::registrable(&host())
+    );
+    assert_eq!(oidc_problems(&fault).len(), 2, "the old host passes");
     let found = oidc_problems(&read("docs/guide/oidc.md"));
     assert!(found.is_empty(), "{found:#?}");
 }

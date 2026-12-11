@@ -17,6 +17,40 @@ pub fn read(rel: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
+/// The public instance's state snippet (MNT-017): the one tracked place outside the guide's
+/// pages that names the instance's host and operator.
+pub const INSTANCE_SNIPPET: &str = "docs/guide/snippets/public-instance.txt";
+
+/// The host (the first token of letters, digits, dots and hyphens that holds a dot, trailing
+/// punctuation removed) and the operator (the word after "run by ") of the snippet's sentence.
+/// Panics with the file's name when either is missing.
+pub fn public_instance() -> (String, String) {
+    instance_of(&read(INSTANCE_SNIPPET))
+}
+
+/// The host and operator of a snippet text, as `public_instance` reads them.
+pub fn instance_of(text: &str) -> (String, String) {
+    let host = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+        .map(|t| t.trim_matches(|c| c == '.' || c == '-'))
+        .find(|t| t.contains('.'))
+        .unwrap_or_else(|| panic!("{INSTANCE_SNIPPET} names no host"));
+    let op: String = text
+        .split_once("run by ")
+        .unwrap_or_else(|| panic!("{INSTANCE_SNIPPET} names no operator after \"run by \""))
+        .1
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '-')
+        .collect();
+    assert!(!op.is_empty(), "{INSTANCE_SNIPPET} names no operator");
+    (host.to_owned(), op)
+}
+
+/// The host without its first label: the domain the instance sits in.
+pub fn registrable(host: &str) -> &str {
+    host.split_once('.').map_or(host, |(_, rest)| rest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::repo_root;

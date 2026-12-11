@@ -178,11 +178,11 @@ mod tests {
         assert!(!none.contains("privacy policy"));
         let info = KeepsInfo {
             operator_name: Some("<b>x</b>".into()),
-            privacy_url: Some(Url::parse("https://provr.dev/privacy").unwrap()),
+            privacy_url: Some(Url::parse("https://operator.example.org/privacy").unwrap()),
             ..KeepsInfo::default()
         };
         let (_, page) = html(&info).await;
-        assert!(page.contains("href=\"https://provr.dev/privacy\""));
+        assert!(page.contains("href=\"https://operator.example.org/privacy\""));
         assert!(!page.contains("<b>x</b>"));
     }
 

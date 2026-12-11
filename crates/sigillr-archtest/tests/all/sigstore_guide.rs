@@ -27,7 +27,7 @@ fn members(yaml: &str) -> Result<Vec<(usize, String, String)>, String> {
 }
 
 /// R-2 (supporting): the sample parses as one issuer entry under `oidc-issuers`, keyed by and
-/// pointing at `https://sigillr.provr.dev`, for client `sigstore`, of type `username`, with the
+/// pointing at the public instance's origin, for client `sigstore`, of type `username`, with the
 /// issuer's host as `subject-domain`; and the guide links the sample.
 #[test]
 fn sigstore_guide_sample_config_parses() {
@@ -41,17 +41,18 @@ fn sigstore_guide_sample_config_parses() {
     assert_eq!(get(0, "oidc-issuers"), Some(""), "a top-level oidc-issuers");
     let entries: Vec<_> = m.iter().filter(|(i, _, _)| *i == 2).collect();
     assert_eq!(entries.len(), 1, "one issuer entry: {entries:?}");
-    let origin = "https://sigillr.provr.dev";
-    // `https://sigillr.provr.dev:` splits at the scheme's colon; rebuild the key.
+    let host = sigillr_archtest::public_instance().0;
+    let origin = format!("https://{host}");
+    // `https://<host>:` splits at the scheme's colon; rebuild the key.
     assert_eq!(
         format!("{}:{}", entries[0].1, entries[0].2.trim_end_matches(':')),
         origin,
         "the entry is keyed by the origin"
     );
-    assert_eq!(get(4, "issuer-url"), Some(origin));
+    assert_eq!(get(4, "issuer-url"), Some(origin.as_str()));
     assert_eq!(get(4, "client-id"), Some("sigstore"));
     assert_eq!(get(4, "type"), Some("username"));
-    assert_eq!(get(4, "subject-domain"), Some("sigillr.provr.dev"));
+    assert_eq!(get(4, "subject-domain"), Some(host.as_str()));
     assert!(
         m.iter().all(|(i, _, _)| [0, 2, 4].contains(i)),
         "nothing else is nested: {m:?}"
@@ -69,15 +70,15 @@ fn sigstore_guide_sample_config_parses() {
 
     // The fault, once: a sample with the wrong subject domain fails.
     let wrong = sample.replace(
-        "subject-domain: sigillr.provr.dev",
-        "subject-domain: sigillr.provr.dev:443",
+        &format!("subject-domain: {host}"),
+        &format!("subject-domain: {host}:443"),
     );
     let m = members(&wrong).expect("parses");
     assert_ne!(
         m.iter()
             .find(|(_, k, _)| k == "subject-domain")
             .map(|(_, _, v)| v.as_str()),
-        Some("sigillr.provr.dev")
+        Some(host.as_str())
     );
 }
 
@@ -139,13 +140,16 @@ fn sigstore_guide_signs_with_a_signing_config() {
         "a loopback redirect"
     );
 
+    let host = sigillr_archtest::public_instance().0;
     // The fault, once: the cosign 2 command fails.
-    let old = "cosign sign-blob --oidc-issuer https://sigillr.provr.dev --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n";
+    let old = format!(
+        "cosign sign-blob --oidc-issuer https://{host} --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n"
+    );
     assert_eq!(
-        signing_problems(old).len(),
+        signing_problems(&old).len(),
         3,
         "{:#?}",
-        signing_problems(old)
+        signing_problems(&old)
     );
 }
 

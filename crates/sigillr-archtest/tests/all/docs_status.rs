@@ -191,9 +191,9 @@ fn readme_status_matches_version() {
             .find(|l| *l == sentence)
             .expect("Status holds the snippet's sentence as a line");
         match state.as_str() {
-            "pending" => assert_eq!(line, PENDING_SENTENCE, "the pending sentence"),
+            "pending" => assert_eq!(line, pending_sentence(), "the pending sentence"),
             "live" => {
-                assert_eq!(line, LIVE_SENTENCE, "the live sentence");
+                assert_eq!(line, live_sentence(), "the live sentence");
                 for word in ["live", "available", "up", "online"] {
                     assert!(
                         !has_word(line, word),
@@ -207,10 +207,18 @@ fn readme_status_matches_version() {
 }
 
 /// The public instance's sentence while it is being deployed (DOC-007).
-const PENDING_SENTENCE: &str = "The public instance, sigillr.provr.dev, is run by provr and is being deployed; the addresses in this guide's examples answer once it runs.";
+fn pending_sentence() -> String {
+    let (host, op) = sigillr_archtest::public_instance();
+    format!(
+        "The public instance, {host}, is run by {op} and is being deployed; the addresses in this guide's examples answer once it runs."
+    )
+}
 
 /// The public instance's sentence once it runs.
-const LIVE_SENTENCE: &str = "The public instance is run by provr at sigillr.provr.dev.";
+fn live_sentence() -> String {
+    let (host, op) = sigillr_archtest::public_instance();
+    format!("The public instance is run by {op} at {host}.")
+}
 
 /// The snippet `docs/guide/snippets/public-instance.txt`: its state (line 1, `state: <state>`)
 /// and its sentence (line 2).

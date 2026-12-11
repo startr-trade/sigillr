@@ -4,7 +4,7 @@
   "rule": "R7-errors",
   "title": "A 404 without a not-found problem is a protocol error",
   "client": {
-    "instance": "https://sigillr.provr.dev",
+    "instance": "https://sigillr.example.org",
     "max_lifetime_s": 60
   },
   "start": "2026-12-01T10:00:00Z",

@@ -455,7 +455,7 @@ jobs:
 
   # FEAT-024 R-1: the two dashboards are validated and attached to the release as
   # sigillr-<version>-service-health.json and sigillr-<version>-release-view.json. Applying them
-  # to Grafana happens only when both GRAFANA_URL and GRAFANA_TOKEN are set (else Provr applies them).
+  # to Grafana happens only when both GRAFANA_URL and GRAFANA_TOKEN are set (else the hosting platform applies them).
   dashboards:
     needs: [ci-green, publish]
     runs-on: ubuntu-24.04

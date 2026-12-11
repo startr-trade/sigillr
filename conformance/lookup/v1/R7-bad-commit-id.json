@@ -4,7 +4,7 @@
   "rule": "R7-errors",
   "title": "A registry_commit that is not lower-case hex is a protocol error",
   "client": {
-    "instance": "https://sigillr.provr.dev",
+    "instance": "https://sigillr.example.org",
     "max_lifetime_s": 60
   },
   "start": "2026-12-01T10:00:00Z",
@@ -42,7 +42,7 @@
             "status": "active",
             "pending_recovery": null
           },
-          "instance": "https://sigillr.provr.dev",
+          "instance": "https://sigillr.example.org",
           "registry_commit": "3F2A9C1E5B7D4F6A8C0E2B4D6F8A1C3E5B7D9F0A",
           "checked_at": "2026-12-01T09:59:58Z",
           "cache_max_age": 60

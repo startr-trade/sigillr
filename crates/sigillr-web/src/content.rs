@@ -241,7 +241,7 @@ pub fn safekeeping_short() -> &'static str {
 }
 
 /// The host a page names in its commands: `origin` without its scheme and trailing `/`, such as
-/// `login.sigillr.provr.dev` or `login.sigillr.localhost:8443`.
+/// `login.sigillr.example.org` or `login.sigillr.localhost:8443`.
 #[must_use]
 pub fn host_of(origin: &str) -> &str {
     let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
@@ -317,8 +317,8 @@ mod tests {
     #[test]
     fn host_of_strips_scheme_and_slash() {
         assert_eq!(
-            host_of("https://login.sigillr.provr.dev"),
-            "login.sigillr.provr.dev"
+            host_of("https://login.sigillr.example.org"),
+            "login.sigillr.example.org"
         );
         assert_eq!(
             host_of("https://login.sigillr.localhost:8443/"),

@@ -75,7 +75,7 @@ mod tests {
     /// protocol claims the spec requires; no nonce, no sid, nothing else.
     #[test]
     fn logout_token_has_only_protocol_claims() {
-        let issuer: Url = "https://sigillr.provr.dev".parse().unwrap();
+        let issuer: Url = "https://sigillr.example.org".parse().unwrap();
         let user = UserId::from_registry("alice").unwrap();
         let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
         let c = claims(
@@ -90,7 +90,7 @@ mod tests {
         let mut names: Vec<&str> = obj.keys().map(String::as_str).collect();
         names.sort_unstable();
         assert_eq!(names, ["aud", "events", "exp", "iat", "iss", "jti", "sub"]);
-        assert_eq!(c["iss"], "https://sigillr.provr.dev");
+        assert_eq!(c["iss"], "https://sigillr.example.org");
         assert_eq!(c["sub"], "alice");
         assert_eq!(c["aud"], "dcr_ABC");
         assert_eq!(c["iat"], 1_800_000_000);
