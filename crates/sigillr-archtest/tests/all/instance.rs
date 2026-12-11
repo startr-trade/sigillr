@@ -73,11 +73,13 @@ fn no_tracked_source_names_the_public_instance() {
     let needles = [host.to_lowercase(), op.to_lowercase()];
     let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
     let root = repo_root();
-    let out = Command::new("git")
-        .args(["ls-files", "-z"])
-        .current_dir(&root)
-        .output()
-        .expect("git ls-files");
+    let out = sigillr_testkit::tool::run_tool(
+        Command::new("git")
+            .args(["ls-files", "-z"])
+            .current_dir(&root),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .expect("git ls-files");
     assert!(out.status.success(), "git ls-files failed");
     let mut found = Vec::new();
     for name in out.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()) {
