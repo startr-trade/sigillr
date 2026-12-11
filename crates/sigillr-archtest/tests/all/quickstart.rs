@@ -610,10 +610,10 @@ mod archtest {
         let d1 = "a".repeat(64);
         let d2 = "b".repeat(64);
         let release = format!(
-            "jobs:\n  image-smoke:\n    services:\n      postgres:\n        image: postgres:17@sha256:{d1}\n  publish-image:\n    x: 1\n"
+            "jobs:\n  image-smoke:\n    services:\n      postgres:\n        image: docker.io/library/postgres:17@sha256:{d1}\n  publish-image:\n    x: 1\n"
         );
         let good = format!(
-            "services:\n  postgres:\n    image: postgres:17@sha256:{d1}\n  sigillr:\n    image: ${{QS_IMAGE:?x}}\n"
+            "services:\n  postgres:\n    image: docker.io/library/postgres:17@sha256:{d1}\n  sigillr:\n    image: ${{QS_IMAGE:?x}}\n"
         );
         assert!(
             pinned_problems(&good, &release).is_empty(),
