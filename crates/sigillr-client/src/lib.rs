@@ -46,7 +46,7 @@
 //!     vec![],
 //!     include_bytes!("../tests/all/fixtures/mirror_key.json").to_vec(),
 //! )));
-//! let client = Client::builder("https://sigillr.provr.dev")
+//! let client = Client::builder("https://sigillr.example.org")
 //!     .mirror("https://sigillr-mirror.example.org")
 //!     .accept_stale_mirror(false)
 //!     .transport(mirror.clone())
@@ -132,7 +132,7 @@ struct Inner {
 
 impl Client {
     /// `instance` is the origin of the instance the caller trusts, e.g.
-    /// `"https://sigillr.provr.dev"`. There is no default: a verifier pins its instance.
+    /// `"https://sigillr.example.org"`. There is no default: a verifier pins its instance.
     pub fn builder(instance: &str) -> ClientBuilder {
         ClientBuilder::new(instance)
     }

@@ -20,7 +20,7 @@ use sigillr_client::{
 use ssh_key::private::Ed25519Keypair;
 use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey};
 
-const INSTANCE: &str = "https://sigillr.provr.dev";
+const INSTANCE: &str = "https://sigillr.example.org";
 const SUBJECT: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/subject.bin");
 const ROOT: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/tsa-root.pem");
 const TOKEN: &[u8] = include_bytes!("../tests/all/fixtures/trusted-time/good.tsr");

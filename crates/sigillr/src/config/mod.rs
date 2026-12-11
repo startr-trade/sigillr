@@ -1523,10 +1523,16 @@ mod tests {
     #[test]
     fn operator_urls_must_be_https_or_mailto() {
         for (env, bad) in [
-            ("SIGILLR_OPERATOR_URL", "http://provr.dev"),
-            ("SIGILLR_OPERATOR_PRIVACY_URL", "ftp://provr.dev/privacy"),
-            ("SIGILLR_OPERATOR_TERMS_URL", "provr.dev/terms"),
-            ("SIGILLR_OPERATOR_SECURITY_CONTACT", "http://provr.dev/sec"),
+            ("SIGILLR_OPERATOR_URL", "http://operator.example.org"),
+            (
+                "SIGILLR_OPERATOR_PRIVACY_URL",
+                "ftp://operator.example.org/privacy",
+            ),
+            ("SIGILLR_OPERATOR_TERMS_URL", "operator.example.org/terms"),
+            (
+                "SIGILLR_OPERATOR_SECURITY_CONTACT",
+                "http://operator.example.org/sec",
+            ),
             ("SIGILLR_OPERATOR_SECURITY_CONTACT", "report@startr.trade"),
             (
                 "SIGILLR_OPERATOR_ABUSE_CONTACT",
@@ -1556,21 +1562,30 @@ mod tests {
         }
         let mut vars = required();
         for (env, v) in [
-            ("SIGILLR_OPERATOR_NAME", "provr"),
-            ("SIGILLR_OPERATOR_URL", "https://provr.dev"),
-            ("SIGILLR_OPERATOR_PRIVACY_URL", "https://provr.dev/privacy"),
-            ("SIGILLR_OPERATOR_TERMS_URL", "https://provr.dev/terms"),
+            ("SIGILLR_OPERATOR_NAME", "Example Operator"),
+            ("SIGILLR_OPERATOR_URL", "https://operator.example.org"),
+            (
+                "SIGILLR_OPERATOR_PRIVACY_URL",
+                "https://operator.example.org/privacy",
+            ),
+            (
+                "SIGILLR_OPERATOR_TERMS_URL",
+                "https://operator.example.org/terms",
+            ),
             (
                 "SIGILLR_OPERATOR_SECURITY_CONTACT",
                 "mailto:report-security@startr.trade",
             ),
-            ("SIGILLR_OPERATOR_ABUSE_CONTACT", "https://provr.dev/abuse"),
+            (
+                "SIGILLR_OPERATOR_ABUSE_CONTACT",
+                "https://operator.example.org/abuse",
+            ),
             ("SIGILLR_SECURITY_TXT_VALIDITY", "30d"),
         ] {
             vars.insert(env.to_owned(), v.to_owned());
         }
         let o = Config::from_map(&vars).expect("good values load").operator;
-        assert_eq!(o.name.as_deref(), Some("provr"));
+        assert_eq!(o.name.as_deref(), Some("Example Operator"));
         assert_eq!(
             o.security.expect("set").href(),
             "mailto:report-security@startr.trade"

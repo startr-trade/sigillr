@@ -22,7 +22,7 @@ use sigillr_pki::crypto::PrivateKey;
 use sigillr_private::RefreshToken;
 use time::{Duration, OffsetDateTime};
 
-const ISS: &str = "https://sigillr.provr.dev";
+const ISS: &str = "https://sigillr.example.org";
 
 fn introspection(c: &mut Criterion) {
     let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("time");

@@ -11,7 +11,7 @@ use crate::cli::EXIT_CONFIG;
 /// Which instance to trust and where to read it from.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct RegistryArgs {
-    /// The instance whose answers are trusted, as an origin (`https://sigillr.provr.dev`). Else
+    /// The instance whose answers are trusted, as an origin (`https://sigillr.example.org`). Else
     /// SIGILLR_CLIENT_INSTANCE, else git config sigillr.instance.
     #[arg(long, value_name = "ORIGIN")]
     pub instance: Option<String>,
@@ -244,8 +244,8 @@ mod tests {
     #[test]
     fn instance_host_keeps_the_port() {
         assert_eq!(
-            host_of("https://sigillr.provr.dev").unwrap(),
-            "sigillr.provr.dev"
+            host_of("https://sigillr.example.org").unwrap(),
+            "sigillr.example.org"
         );
         assert_eq!(host_of("http://127.0.0.1:8443/").unwrap(), "127.0.0.1:8443");
         assert!(host_of("not a url").is_err());

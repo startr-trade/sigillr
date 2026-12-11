@@ -2,7 +2,7 @@
 //!
 //! - `append_fsync`: one `Spool::append` (one write and `fdatasync`), p95 <= 2 ms.
 //!
-//! `upload_batch` (a 1 MiB segment, p95 <= 500 ms on Provr's network) needs the real store and is
+//! `upload_batch` (a 1 MiB segment, p95 <= 500 ms on the operator's network) needs the real store and is
 //! not measured here: no network in benches. Besides criterion's estimate it prints the p95 over
 //! `SIGILLR_BENCH_SAMPLES` (default 2000) timed appends, on the file system of `TMPDIR`, which
 //! should be the same kind of volume as the spool's. Compile under `heavy compile`; run outside

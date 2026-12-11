@@ -1,5 +1,5 @@
 //! A versitygw S3 gateway (posix backend, versioning on) in a docker container, set up as the
-//! deployment sets up Provr's bucket: object lock on, a compliance-mode default retention as
+//! deployment sets up the operator's bucket: object lock on, a compliance-mode default retention as
 //! the second guard, and a bucket policy that grants a writer user only the writer policy and
 //! an audit user only the auditor policy (`crates/sigillr-audit/policy/`). The person chose
 //! versitygw on 2026-11-23 (design/questions-2026-11-22.md, "Decisions taken during build").

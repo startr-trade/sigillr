@@ -53,7 +53,7 @@ mod tests {
         RestoreNotice {
             seq: 1,
             at: time::macros::datetime!(2026-11-28 12:00:00 UTC),
-            origin: "https://sigillr.provr.dev".into(),
+            origin: "https://sigillr.example.org".into(),
             from: "1111111111111111111111111111111111111111"
                 .parse()
                 .expect("from"),
@@ -79,7 +79,7 @@ mod tests {
             "format: sigillr.restore/v1\n\
              seq: 1\n\
              at: \"2026-11-28T12:00:00Z\"\n\
-             origin: https://sigillr.provr.dev\n\
+             origin: https://sigillr.example.org\n\
              from: \"1111111111111111111111111111111111111111\"\n\
              to: \"2222222222222222222222222222222222222222\"\n"
         );

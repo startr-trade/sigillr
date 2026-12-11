@@ -393,7 +393,7 @@ mod tests {
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILrLvntqmHRJzuBjrPitKtbBxhSJLUZyRIHAayPRXLQg",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIID4mRe+yPcvzjsHJ0R62WxbNcfKZdt5+31bsHD/y5s9",
     ];
-    const HOST: &str = "sigillr.provr.dev";
+    const HOST: &str = "sigillr.example.org";
 
     /// The registry's derivation, independent of the code under test.
     fn fp_of(text: &str) -> String {
@@ -422,7 +422,7 @@ mod tests {
         serde_json::from_value(json!({
             "identity": {"user_id": user, "kind": "person", "proofing": "self-asserted", "status": status},
             "keys": keys, "registry_commit": "3f2a", "checked_at": "2026-11-27T10:00:00Z",
-            "cache_max_age": 60, "instance": "https://sigillr.provr.dev"
+            "cache_max_age": 60, "instance": "https://sigillr.example.org"
         }))
         .unwrap()
     }
@@ -535,7 +535,7 @@ mod tests {
         .collect();
         rows.sort();
         let mut want = String::from(
-            "# sigillr allowed-signers for https://sigillr.provr.dev\n\
+            "# sigillr allowed-signers for https://sigillr.example.org\n\
              # registry commit 3f2a; re-run to refresh, do not edit\n\
              # revocations in the paired .revoked file; set gpg.ssh.revocationFile to it\n\
              # alice (active, self-asserted)\n",
@@ -557,7 +557,7 @@ mod tests {
             want.push('\n');
         }
         let text = render_signers(
-            "https://sigillr.provr.dev",
+            "https://sigillr.example.org",
             &commits(),
             std::slice::from_ref(&s),
         );

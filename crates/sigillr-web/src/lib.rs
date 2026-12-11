@@ -828,12 +828,12 @@ pub(crate) mod tests {
         }
         assert!(crate::pages::signup::tests::rendered().contains(r#"href="/keeps""#));
         let some = footer(&OperatorInfo {
-            privacy_url: url::Url::parse("https://provr.dev/privacy").ok(),
-            abuse: Contact::parse("https://provr.dev/abuse").ok(),
+            privacy_url: url::Url::parse("https://operator.example.org/privacy").ok(),
+            abuse: Contact::parse("https://operator.example.org/abuse").ok(),
             ..OperatorInfo::default()
         });
-        assert!(some.contains(r#"href="https://provr.dev/privacy">Privacy</a>"#));
-        assert!(some.contains(r#"href="https://provr.dev/abuse">Report abuse</a>"#));
+        assert!(some.contains(r#"href="https://operator.example.org/privacy">Privacy</a>"#));
+        assert!(some.contains(r#"href="https://operator.example.org/abuse">Report abuse</a>"#));
         assert!(!some.contains(">Terms</a>"));
         let named = footer(&OperatorInfo {
             name: Some("<i>x</i>".into()),

@@ -228,7 +228,10 @@ mod tests {
 
     #[test]
     fn host_of_keeps_the_port_and_drops_the_scheme() {
-        assert_eq!(host_of("https://sigillr.provr.dev"), "sigillr.provr.dev");
+        assert_eq!(
+            host_of("https://sigillr.example.org"),
+            "sigillr.example.org"
+        );
         assert_eq!(host_of("https://h:8443"), "h:8443");
         assert_eq!(host_of("http://localhost:8080/"), "localhost:8080");
     }

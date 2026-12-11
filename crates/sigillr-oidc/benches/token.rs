@@ -50,9 +50,9 @@ fn proof(key: &PrivateKey, method: &str, htu: &str, at: Option<&str>, iat: i64) 
 
 fn token(c: &mut Criterion) {
     let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("time");
-    let iss = Url::parse("https://sigillr.provr.dev").expect("url");
-    let token_ep = Url::parse("https://sigillr.provr.dev/oauth2/token").expect("url");
-    let userinfo_ep = Url::parse("https://sigillr.provr.dev/oauth2/userinfo").expect("url");
+    let iss = Url::parse("https://sigillr.example.org").expect("url");
+    let token_ep = Url::parse("https://sigillr.example.org/oauth2/token").expect("url");
+    let userinfo_ep = Url::parse("https://sigillr.example.org/oauth2/userinfo").expect("url");
     let sub = UserId::from_registry("alice").expect("user id");
     let client = ClientId("koshr".to_owned());
     let life = TokenLifetimes::default();

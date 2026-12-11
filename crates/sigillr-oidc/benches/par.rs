@@ -36,7 +36,7 @@ use time::{Duration, OffsetDateTime};
 use url::Url;
 
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const ISS: &str = "https://sigillr.provr.dev";
+const ISS: &str = "https://sigillr.example.org";
 
 /// A DPoP proof for `POST htu` made with `key`, as a client would send it.
 fn proof(key: &PrivateKey, htu: &str, iat: i64) -> String {
@@ -64,7 +64,9 @@ fn par_push_cpu(c: &mut Criterion) {
     .expect("a client");
     let key = PrivateKey::generate_p256().expect("key");
     let now = OffsetDateTime::now_utc();
-    let ep: Url = "https://sigillr.provr.dev/oauth2/par".parse().expect("url");
+    let ep: Url = "https://sigillr.example.org/oauth2/par"
+        .parse()
+        .expect("url");
     let header =
         HeaderValue::from_str(&proof(&key, ep.as_str(), now.unix_timestamp())).expect("header");
     let challenge = pkce::challenge_of(VERIFIER);

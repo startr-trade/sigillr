@@ -421,8 +421,8 @@ mod tests {
 
     fn cfg() -> crate::OidcConfig {
         crate::OidcConfig {
-            issuer: "https://sigillr.provr.dev".parse().unwrap(),
-            cert_origin: "https://login.sigillr.provr.dev".parse().unwrap(),
+            issuer: "https://sigillr.example.org".parse().unwrap(),
+            cert_origin: "https://login.sigillr.example.org".parse().unwrap(),
             dcr_initial_token_hashes: vec![],
             flow: crate::FlowConfig::default(),
         }
@@ -434,23 +434,23 @@ mod tests {
     fn assertion_audience_accepts_par_urls() {
         let auds = assertion_audiences(&cfg());
         for ok in [
-            "https://sigillr.provr.dev",
-            "https://sigillr.provr.dev/oauth2/token",
-            "https://login.sigillr.provr.dev/oauth2/token",
-            "https://sigillr.provr.dev/oauth2/par",
-            "https://login.sigillr.provr.dev/oauth2/par",
+            "https://sigillr.example.org",
+            "https://sigillr.example.org/oauth2/token",
+            "https://login.sigillr.example.org/oauth2/token",
+            "https://sigillr.example.org/oauth2/par",
+            "https://login.sigillr.example.org/oauth2/par",
         ] {
             assert!(audience_ok(Some(&json!(ok)), &auds), "{ok}");
         }
         assert!(audience_ok(
             Some(&json!([
                 "https://x.example",
-                "https://login.sigillr.provr.dev/oauth2/par"
+                "https://login.sigillr.example.org/oauth2/par"
             ])),
             &auds
         ));
         assert!(!audience_ok(
-            Some(&json!("https://sigillr.provr.dev/oauth2/authorize")),
+            Some(&json!("https://sigillr.example.org/oauth2/authorize")),
             &auds
         ));
         assert!(!audience_ok(Some(&json!(1)), &auds));

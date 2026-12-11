@@ -62,9 +62,9 @@
 //!                  "status": "active"},
 //!     "registry_commit": "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
 //!     "checked_at": "1970-01-01T00:16:00Z", "cache_max_age": 60,
-//!     "instance": "https://sigillr.provr.dev",
+//!     "instance": "https://sigillr.example.org",
 //! })).unwrap())));
-//! let client = Client::builder("https://sigillr.provr.dev")
+//! let client = Client::builder("https://sigillr.example.org")
 //!     .transport(registry.clone())
 //!     .clock(FakeClock::new())
 //!     .build()

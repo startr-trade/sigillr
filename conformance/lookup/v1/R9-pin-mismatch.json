@@ -4,7 +4,7 @@
   "rule": "R9-pin",
   "title": "A server key that is not pinned fails with no fallback",
   "client": {
-    "instance": "https://sigillr.provr.dev",
+    "instance": "https://sigillr.example.org",
     "max_lifetime_s": 60
   },
   "start": "2026-12-01T10:00:00Z",

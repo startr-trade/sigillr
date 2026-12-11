@@ -129,7 +129,7 @@ pub fn origin(text: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// The origin's text with no trailing slash, e.g. `https://sigillr.provr.dev`.
+/// The origin's text with no trailing slash, e.g. `https://sigillr.example.org`.
 pub fn origin_text(url: &Url) -> String {
     url.origin().ascii_serialization()
 }

@@ -36,7 +36,7 @@ pub const JWS_2020_CONTEXT: &str = "https://w3id.org/security/suites/jws-2020/v1
 /// The media type of the document (DID Core, JSON-LD representation).
 pub const DID_MEDIA_TYPE: &str = "application/did+ld+json";
 
-/// The host part of a did:web, from the registry's origin: `sigillr.provr.dev`, or
+/// The host part of a did:web, from the registry's origin: `sigillr.example.org`, or
 /// `localhost%3A8443` with a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DidHost(String);
@@ -388,8 +388,8 @@ mod tests {
     fn did_for_encodes_port_and_refuses_unsafe_origin() {
         assert_eq!(host("https://h").unwrap(), "h");
         assert_eq!(
-            host("https://sigillr.provr.dev").unwrap(),
-            "sigillr.provr.dev"
+            host("https://sigillr.example.org").unwrap(),
+            "sigillr.example.org"
         );
         assert_eq!(host("https://h:8443").unwrap(), "h%3A8443");
         assert_eq!(host("http://localhost:8080").unwrap(), "localhost%3A8080");
@@ -418,8 +418,8 @@ mod tests {
         let user = UserId::from_registry("alice").unwrap();
         let h = DidHost::from_origin("https://sigillr.test:8443").unwrap();
         assert_eq!(did_for(&h, &user), "did:web:sigillr.test%3A8443:u:alice");
-        let h = DidHost::from_origin("https://sigillr.provr.dev").unwrap();
-        assert_eq!(did_for(&h, &user), "did:web:sigillr.provr.dev:u:alice");
+        let h = DidHost::from_origin("https://sigillr.example.org").unwrap();
+        assert_eq!(did_for(&h, &user), "did:web:sigillr.example.org:u:alice");
     }
 
     const SSH_P256: &str = include_str!("../../tests/all/data/did/ssh-p256.pub");
