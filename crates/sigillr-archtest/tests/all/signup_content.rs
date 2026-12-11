@@ -4,9 +4,6 @@
 
 use sigillr_archtest::read;
 
-#[path = "instance.rs"]
-mod instance;
-
 const DIR: &str = "crates/sigillr-web/content/signup";
 const FILES: [&str; 8] = [
     "intro.md",
@@ -91,8 +88,9 @@ fn file_problems(name: &str, text: &str) -> Vec<String> {
             rest = &target[end..];
         }
     }
-    if text.contains(instance::registrable(&instance::public_instance().0))
-        || text.contains("localhost")
+    if text.contains(sigillr_archtest::registrable(
+        &sigillr_archtest::public_instance().0,
+    )) || text.contains("localhost")
     {
         out.push(format!("{name}: names a host; write {{{{host}}}}"));
     }
@@ -137,7 +135,7 @@ fn signup_content_files_exist_and_are_included_in_guide() {
             "x.md",
             &format!(
                 "## A {{#a}}\n\nOpen login.{}.\n",
-                instance::public_instance().0
+                sigillr_archtest::public_instance().0
             )
         )
         .is_empty()

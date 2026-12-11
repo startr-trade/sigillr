@@ -3,9 +3,6 @@
 use sigillr_archtest::read;
 use std::collections::BTreeMap;
 
-#[path = "instance.rs"]
-mod instance;
-
 struct Job {
     needs: Vec<String>,
     body: String,
@@ -1131,7 +1128,7 @@ fn tofu_module_takes_both_origins() {
             "variable {name} must have no default"
         );
     }
-    let op = instance::public_instance().1;
+    let op = sigillr_archtest::public_instance().1;
     for l in vars
         .lines()
         .filter(|l| l.trim_start().starts_with("default"))
@@ -1184,7 +1181,7 @@ fn tofu_module_takes_both_origins() {
         assert!(config.contains(key), "the ConfigMap lacks `{key}`");
     }
 
-    let op = instance::public_instance().1;
+    let op = sigillr_archtest::public_instance().1;
     for file in [
         "deploy/tofu/envs/example/main.tf",
         "deploy/tofu/envs/example/variables.tf",

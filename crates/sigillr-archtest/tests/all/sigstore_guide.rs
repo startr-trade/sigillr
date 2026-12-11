@@ -3,9 +3,6 @@
 
 use sigillr_archtest::read;
 
-#[path = "instance.rs"]
-mod instance;
-
 /// The `key: value` members of a block-style YAML mapping, with their indentation, comments and
 /// blank lines left out. Refuses what this sample must not hold: tabs, flow collections, anchors,
 /// a member without a colon.
@@ -44,7 +41,7 @@ fn sigstore_guide_sample_config_parses() {
     assert_eq!(get(0, "oidc-issuers"), Some(""), "a top-level oidc-issuers");
     let entries: Vec<_> = m.iter().filter(|(i, _, _)| *i == 2).collect();
     assert_eq!(entries.len(), 1, "one issuer entry: {entries:?}");
-    let host = instance::public_instance().0;
+    let host = sigillr_archtest::public_instance().0;
     let origin = format!("https://{host}");
     // `https://<host>:` splits at the scheme's colon; rebuild the key.
     assert_eq!(
@@ -143,7 +140,7 @@ fn sigstore_guide_signs_with_a_signing_config() {
         "a loopback redirect"
     );
 
-    let host = instance::public_instance().0;
+    let host = sigillr_archtest::public_instance().0;
     // The fault, once: the cosign 2 command fails.
     let old = format!(
         "cosign sign-blob --oidc-issuer https://{host} --oidc-client-id sigstore \\\n  --oidc-redirect-url http://127.0.0.1:0/auth/callback --bundle a.json a\n"

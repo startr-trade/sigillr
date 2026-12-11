@@ -5,9 +5,6 @@ use std::process::Command;
 
 use sigillr_archtest::{read, repo_root};
 
-#[path = "instance.rs"]
-mod instance;
-
 type Version = (u64, u64, u64);
 
 fn parse_version(s: &str) -> Option<Version> {
@@ -211,7 +208,7 @@ fn readme_status_matches_version() {
 
 /// The public instance's sentence while it is being deployed (DOC-007).
 fn pending_sentence() -> String {
-    let (host, op) = instance::public_instance();
+    let (host, op) = sigillr_archtest::public_instance();
     format!(
         "The public instance, {host}, is run by {op} and is being deployed; the addresses in this guide's examples answer once it runs."
     )
@@ -219,7 +216,7 @@ fn pending_sentence() -> String {
 
 /// The public instance's sentence once it runs.
 fn live_sentence() -> String {
-    let (host, op) = instance::public_instance();
+    let (host, op) = sigillr_archtest::public_instance();
     format!("The public instance is run by {op} at {host}.")
 }
 

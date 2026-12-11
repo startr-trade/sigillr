@@ -11,14 +11,11 @@ use std::process::Command;
 
 use sigillr_archtest::{read, repo_root};
 
-#[path = "instance.rs"]
-mod instance;
-
 const SNIPPET: &str = "docs/guide/snippets/public-instance.txt";
 
 /// The sentence of state `pending`, word for word.
 fn pending() -> String {
-    let (host, op) = instance::public_instance();
+    let (host, op) = sigillr_archtest::public_instance();
     format!(
         "The public instance, {host}, is run by {op} and is being deployed; the addresses in this guide's examples answer once it runs."
     )
@@ -26,7 +23,7 @@ fn pending() -> String {
 
 /// The sentence of state `live`, word for word (the README tests required it before DOC-007).
 fn live() -> String {
-    let (host, op) = instance::public_instance();
+    let (host, op) = sigillr_archtest::public_instance();
     format!("The public instance is run by {op} at {host}.")
 }
 
@@ -35,7 +32,7 @@ const INCLUDE: &str = "{{#include snippets/public-instance.txt:2:}}";
 
 /// The public instance's host.
 fn host() -> String {
-    instance::public_instance().0
+    sigillr_archtest::public_instance().0
 }
 
 /// The pages that may name the host (paths under `docs/guide`, and the README). The landing page
@@ -691,7 +688,7 @@ fn oidc_problems(page: &str) -> Vec<String> {
     let mut out = Vec::new();
     let host = host();
     let login = format!("login.{host}");
-    let old = format!("sigillr-login.{}", instance::registrable(&host));
+    let old = format!("sigillr-login.{}", sigillr_archtest::registrable(&host));
     if !page.contains(&login) {
         out.push(format!("the page does not name {login}"));
     }
@@ -707,7 +704,7 @@ fn oidc_problems(page: &str) -> Vec<String> {
 fn oidc_page_names_the_certificate_host_of_the_public_instance() {
     let fault = format!(
         "Log in at https://sigillr-login.{}/authorize.\n",
-        instance::registrable(&host())
+        sigillr_archtest::registrable(&host())
     );
     assert_eq!(oidc_problems(&fault).len(), 2, "the old host passes");
     let found = oidc_problems(&read("docs/guide/oidc.md"));

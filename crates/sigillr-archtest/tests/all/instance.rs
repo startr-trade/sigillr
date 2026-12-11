@@ -3,42 +3,9 @@
 //! from it, and no other tracked source file outside `docs/`, `README.md` and `CLAUDE.md` may name
 //! either.
 
-#![allow(dead_code)]
-
 use std::process::Command;
 
-use sigillr_archtest::{read, repo_root};
-
-const SNIPPET: &str = "docs/guide/snippets/public-instance.txt";
-
-/// The host (the first token of letters, digits, dots and hyphens that holds a dot, trailing
-/// punctuation removed) and the operator (the word after "run by ") of the snippet's sentence.
-/// Panics with the file's name when either is missing.
-pub fn public_instance() -> (String, String) {
-    instance_of(&read(SNIPPET))
-}
-
-fn instance_of(text: &str) -> (String, String) {
-    let host = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
-        .map(|t| t.trim_matches(|c| c == '.' || c == '-'))
-        .find(|t| t.contains('.'))
-        .unwrap_or_else(|| panic!("{SNIPPET} names no host"));
-    let op: String = text
-        .split_once("run by ")
-        .unwrap_or_else(|| panic!("{SNIPPET} names no operator after \"run by \""))
-        .1
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '-')
-        .collect();
-    assert!(!op.is_empty(), "{SNIPPET} names no operator");
-    (host.to_owned(), op)
-}
-
-/// The host without its first label: the domain the instance sits in.
-pub fn registrable(host: &str) -> &str {
-    host.split_once('.').map_or(host, |(_, rest)| rest)
-}
+use sigillr_archtest::{instance_of, public_instance, registrable, repo_root};
 
 /// The lines of `text` that hold `needles` (already lowercase), as `line number`.
 fn hits(text: &str, needles: &[&str]) -> Vec<usize> {

@@ -4,9 +4,6 @@ use sigillr_archtest::{read, repo_root};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "instance.rs"]
-mod instance;
-
 fn markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read guide dir") {
         let path = entry.expect("dir entry").path();
@@ -334,7 +331,7 @@ fn guide_audit_store_says_what_it_protects() {
         bucket.contains("init-bucket"),
         "The bucket names init-bucket"
     );
-    let (_, op) = instance::public_instance();
+    let (_, op) = sigillr_archtest::public_instance();
     let mut op = op.chars();
     let op: String = op
         .next()
