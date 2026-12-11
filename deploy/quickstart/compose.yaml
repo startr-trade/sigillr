@@ -1,7 +1,7 @@
 # local development aid for scripts/quickstart.sh (FTR-003); not a deployment; binds 127.0.0.1 only
 services:
   postgres:
-    image: postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
+    image: docker.io/library/postgres:17-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b
     environment:
       POSTGRES_USER: sigillr
       POSTGRES_DB: sigillr
@@ -14,7 +14,7 @@ services:
   # secrets sealed before it cannot be opened). It makes its own TLS CA and certificate, the Transit
   # key Sigillr needs, and a token, and hands the CA and the token to Sigillr in volume transit.
   openbao:
-    image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     hostname: openbao
     read_only: true
     cap_drop: [ ALL ]
