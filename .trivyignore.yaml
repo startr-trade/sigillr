@@ -1,3 +1,6 @@
 # Image-scan exceptions (FEAT-023). The only place one lives. Each entry: id (CVE), statement
 # (why it does not apply or is accepted) and expired_at (a date, at most 90 days out; Q-40).
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-136270
+    statement: "glibc's flaw needs a setuid or setgid (AT_SECURE) program; the distroless nonroot runtime image contains none, has no shell, and sigillr runs as an unprivileged user without added capabilities; no base image with libc6 2.36-9+deb12u15 is published yet (DEF-064, re-pin in DEF-065)"
+    expired_at: 2027-01-11
