@@ -31,7 +31,17 @@ fn image_value(line: &str) -> Option<String> {
     let v = rest.trim();
     let v = v.split(" #").next().unwrap_or(v).trim();
     let v = v.trim_matches(|c| c == '"' || c == '\'');
-    (!v.is_empty() && !v.starts_with("${")).then(|| v.to_owned())
+    (!v.is_empty() && !v.starts_with("${") && !placeholder(v)).then(|| v.to_owned())
+}
+
+/// Whether `image`'s name (before any `@` or `:`) is a placeholder in capitals that a script
+/// replaces before applying, such as `BENCH_IMAGE`.
+fn placeholder(image: &str) -> bool {
+    let name = image.split(['@', ':']).next().unwrap_or(image);
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Each image reference in the deployment files git tracks under `deploy/`, as
@@ -106,5 +116,9 @@ fn qualified_tells_registry_hosts_from_short_names() {
         Some("ghcr.io/o/p:v1".to_owned())
     );
     assert_eq!(image_value("    image: ${QS_IMAGE:-x}"), None);
+    assert_eq!(
+        image_value("    image: BENCH_IMAGE@sha256:BENCH_DIGEST"),
+        None
+    );
     assert_eq!(image_value("  imagePullPolicy: IfNotPresent"), None);
 }
