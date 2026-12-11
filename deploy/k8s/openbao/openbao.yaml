@@ -87,7 +87,7 @@ spec:
       containers:
         - name: openbao
           # openbao/openbao 2.7.3 (MPL-2.0), the multi-platform index.
-          image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
           command: ["bao", "server", "-config=/etc/openbao/server.hcl"]
           env:
             - { name: HOME, value: /tmp }

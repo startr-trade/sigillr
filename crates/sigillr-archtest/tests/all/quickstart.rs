@@ -544,7 +544,7 @@ mod archtest {
             .map(str::trim)
             .filter_map(|l| l.strip_prefix("image:"))
             .map(str::trim)
-            .find(|r| r.starts_with("postgres:"))
+            .find(|r| r.starts_with("docker.io/library/postgres:"))
             .map(str::to_owned)
     }
 
