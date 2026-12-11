@@ -191,6 +191,48 @@ fn archtest_actions_pinned_to_sha() {
     assert!(seen > 0, "no `uses:` found in the workflows");
 }
 
+/// DEF-066 R-1. Every `taiki-e/install-action` pin is at v2.90.19 or later, the first version
+/// that unpacks with 7z on a runner without unzip (the windows-2025 runner since 2026-12).
+#[test]
+fn install_action_unpacks_without_unzip() {
+    const MIN: (u32, u32, u32) = (2, 90, 19);
+    let dir = repo_root().join(".github/workflows");
+    let mut seen = 0;
+    let mut bad = vec![];
+    for e in std::fs::read_dir(&dir).expect("workflows dir") {
+        let p = e.expect("entry").path();
+        if p.extension().is_none_or(|x| x != "yml") {
+            continue;
+        }
+        let name = p.file_name().expect("name").to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&p).expect("workflow");
+        for (i, l) in text.lines().enumerate() {
+            let t = l.trim().trim_start_matches("- ");
+            let Some(v) = t.strip_prefix("uses:") else {
+                continue;
+            };
+            let v = v.trim();
+            if !v.starts_with("taiki-e/install-action@") {
+                continue;
+            }
+            seen += 1;
+            let version = v.split_once(" # v").and_then(|(_, c)| {
+                let mut n = c.trim().splitn(3, '.').map(|x| x.parse::<u32>().ok());
+                Some((n.next()??, n.next()??, n.next()??))
+            });
+            if version.is_none_or(|ver| ver < MIN) {
+                bad.push(format!("{name}:{} {v}", i + 1));
+            }
+        }
+    }
+    assert!(seen > 0, "no taiki-e/install-action pin found in the workflows");
+    assert!(
+        bad.is_empty(),
+        "install-action pins below v2.90.19 fail on runners without unzip:\n{}",
+        bad.join("\n")
+    );
+}
+
 /// R-3. actionlint passes over the workflows. Install: download the linux_amd64 tarball of the
 /// latest release from github.com/rhysd/actionlint, verify it against the release's checksums
 /// file, and put `actionlint` on PATH (or set `$ACTIONLINT`).
