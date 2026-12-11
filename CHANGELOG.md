@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-11
+
+### Fixed
+
+- The lock file resolves ecdsa 0.17.1 under p521 0.14.1, free of the versions RUSTSEC-2026-0662 names, so the supply-chain check passes again (DEF-060).
+- Every image in the deployment manifests, the OpenTofu module's manifests and the quickstart's Compose file names its registry host (`docker.io/...`), so the reference deployment starts on a container runtime that refuses short names; an architecture test refuses any short name under `deploy/` (DEF-063).
+- The README, the guide's landing page and the roadmap name v0.2.3 as the released version (DOC-016).
+
 ## [0.2.2] - 2026-12-09
 
 ### Added
