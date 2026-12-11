@@ -209,7 +209,7 @@ pub async fn register_published_with(
 pub(crate) fn check_user_id_here(deps: &AccountDeps, s: &str) -> Result<UserId, names::Refusal> {
     let user_id = names::check_user_id(s)?;
     let folded = names::fold(user_id.as_str());
-    if deps.reserved_user_ids.iter().any(|r| *r == folded) {
+    if deps.reserved_user_ids.contains(&folded) {
         return Err(names::Refusal {
             field: names::Field::UserId,
             reason: names::Reason::Reserved,
