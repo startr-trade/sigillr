@@ -295,7 +295,7 @@ fn register_of(
 async fn allowances(d: &AccountDeps, reg: &Register) -> Allow {
     let m = ModerationDeps::from(d);
     let mut allow = Allow::default();
-    if let Err(r) = names::check_user_id(reg.user_id.as_str())
+    if let Err(r) = crate::register::check_user_id_here(d, reg.user_id.as_str())
         && let Ok(true) =
             moderation::allowed_name(&m, r.field, reg.user_id.as_str(), &r.reason).await
     {

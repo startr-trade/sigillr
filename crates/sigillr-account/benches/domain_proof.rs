@@ -118,6 +118,7 @@ fn bench_domain_proof(c: &mut Criterion) {
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
             domain_checker: Some(Arc::new(FakeChecker)),
+            reserved_user_ids: Vec::new(),
         }
     });
 

@@ -204,6 +204,20 @@ pub async fn register_published_with(
         })
 }
 
+/// [`names::check_user_id`], then a refusal of the user_ids this instance reserves
+/// (`AccountDeps::reserved_user_ids`, compared folded).
+pub(crate) fn check_user_id_here(deps: &AccountDeps, s: &str) -> Result<UserId, names::Refusal> {
+    let user_id = names::check_user_id(s)?;
+    let folded = names::fold(user_id.as_str());
+    if deps.reserved_user_ids.iter().any(|r| *r == folded) {
+        return Err(names::Refusal {
+            field: names::Field::UserId,
+            reason: names::Reason::Reserved,
+        });
+    }
+    Ok(user_id)
+}
+
 /// [`register`] for the kind `profile` names. An organisation needs an invite code issued by an
 /// active identity (FEAT-046): it is taken after the names, the key and the notice are checked
 /// and before anything is stored, and released again if the registration then fails.
@@ -214,7 +228,7 @@ pub async fn register_with(
     profile: SignUpProfile,
 ) -> Result<RegisteredIdentity, SignUpError> {
     let mut allow = Allow::default();
-    let user_id = match names::check_user_id(&form.user_id) {
+    let user_id = match check_user_id_here(deps, &form.user_id) {
         Ok(u) => u,
         Err(r) => {
             let reason = allowance(deps, &form.user_id, r).await?;

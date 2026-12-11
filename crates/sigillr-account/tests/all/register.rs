@@ -167,3 +167,65 @@ async fn register_refuses_email_like_user_id() {
     assert!(matches!(err, SignUpError::Name(_)), "{err:?}");
     assert_eq!(env.deps.registry.head(), head);
 }
+
+/// An instance reserves the user_ids its deps name (the operator's name): sign-up refuses one as
+/// `Reserved` and publishes a neighbour.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn operator_name_is_reserved_at_signup() {
+    let mut env = Env::new().await;
+    env.deps.reserved_user_ids = vec!["acme-ops".to_owned()];
+    let head = env.deps.registry.head();
+    let err = register(&env.deps, env.checked("s1").await, form("Acme-Ops"))
+        .await
+        .expect_err("refused");
+    match err {
+        SignUpError::Name(r) => assert_eq!(r.reason, sigillr_model::names::Reason::Reserved),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(env.deps.registry.head(), head);
+    register(&env.deps, env.checked("s1").await, form("acme-ops-fan"))
+        .await
+        .expect("a different name registers");
+}
+
+/// At confirm, the reservation is read the same way as at sign-up: an upheld appeal that allows
+/// `Reserved` for the name is spent when the held registration publishes. Without the instance's
+/// reservation in the check the allowance would stay unspent.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: make test-pg"]
+async fn operator_name_is_reserved_at_provisional_confirm() {
+    use sigillr_model::names::{self, Field};
+    use sigillr_private::{AppealStatus, NewAppeal};
+    let mut env = Env::new().await;
+    // Held before the instance reserved the name.
+    register(&env.deps, env.checked("s1").await, form("acme-ops"))
+        .await
+        .expect("held");
+    env.deps.reserved_user_ids = vec!["acme-ops".to_owned()];
+    let day = env.deps.clock.now().to_offset(time::UtcOffset::UTC).date();
+    let m = env.deps.private.moderation();
+    let id = m
+        .insert_appeal(&NewAppeal {
+            kind: Field::UserId,
+            value: "acme-ops".into(),
+            refusal_code: names::Reason::Reserved.code().into(),
+            note: None,
+            token_hash: [7; 32],
+            day,
+        })
+        .await
+        .expect("appeal");
+    m.decide_appeal(id, AppealStatus::Upheld, None, day)
+        .await
+        .expect("upheld");
+    let fp = env.checked("s1").await.cert.fingerprint;
+    sigillr_account::provisional::publish_with(&env.deps, &fp, false, || Ok(()))
+        .await
+        .expect("published");
+    let left = m
+        .allowance(Field::UserId, &names::fold("acme-ops"))
+        .await
+        .expect("allowance");
+    assert_eq!(left, None, "the allowance was spent by the publication");
+}

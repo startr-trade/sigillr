@@ -155,6 +155,7 @@ impl Site {
             slow_hash: Arc::new(tokio::sync::Semaphore::new(1)),
             ca_checks: None,
             domain_checker: Some(fake.clone()),
+            reserved_user_ids: Vec::new(),
         });
         let state = AppState {
             operator: Default::default(),
