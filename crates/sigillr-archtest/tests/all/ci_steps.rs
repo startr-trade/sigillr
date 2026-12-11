@@ -225,7 +225,10 @@ fn install_action_unpacks_without_unzip() {
             }
         }
     }
-    assert!(seen > 0, "no taiki-e/install-action pin found in the workflows");
+    assert!(
+        seen > 0,
+        "no taiki-e/install-action pin found in the workflows"
+    );
     assert!(
         bad.is_empty(),
         "install-action pins below v2.90.19 fail on runners without unzip:\n{}",
