@@ -3,6 +3,9 @@
 use sigillr_archtest::read;
 use std::collections::BTreeMap;
 
+#[path = "instance.rs"]
+mod instance;
+
 struct Job {
     needs: Vec<String>,
     body: String,
@@ -1128,15 +1131,13 @@ fn tofu_module_takes_both_origins() {
             "variable {name} must have no default"
         );
     }
+    let op = instance::public_instance().1;
     for l in vars
         .lines()
         .filter(|l| l.trim_start().starts_with("default"))
     {
         assert!(
-            !l.contains("://")
-                && !l.contains("provr")
-                && !l.contains(".dev")
-                && !l.contains(".org"),
+            !l.contains("://") && !l.contains(&op) && !l.contains(".dev") && !l.contains(".org"),
             "a module default names an instance, domain or upstream: {l}"
         );
     }
@@ -1183,6 +1184,7 @@ fn tofu_module_takes_both_origins() {
         assert!(config.contains(key), "the ConfigMap lacks `{key}`");
     }
 
+    let op = instance::public_instance().1;
     for file in [
         "deploy/tofu/envs/example/main.tf",
         "deploy/tofu/envs/example/variables.tf",
@@ -1202,7 +1204,7 @@ fn tofu_module_takes_both_origins() {
                     && text[i..].starts_with("://github.com/startr-trade/sigillr");
             assert!(allowed, "{file} names a host outside example.org: {host}");
         }
-        assert!(!text.contains("provr"), "{file} names an instance");
+        assert!(!text.contains(&op), "{file} names an instance");
     }
     let example_vars = read("deploy/tofu/envs/example/variables.tf");
     for name in [

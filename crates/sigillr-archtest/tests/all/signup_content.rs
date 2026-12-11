@@ -4,6 +4,9 @@
 
 use sigillr_archtest::read;
 
+#[path = "instance.rs"]
+mod instance;
+
 const DIR: &str = "crates/sigillr-web/content/signup";
 const FILES: [&str; 8] = [
     "intro.md",
@@ -88,7 +91,9 @@ fn file_problems(name: &str, text: &str) -> Vec<String> {
             rest = &target[end..];
         }
     }
-    if text.contains("provr.dev") || text.contains("localhost") {
+    if text.contains(instance::registrable(&instance::public_instance().0))
+        || text.contains("localhost")
+    {
         out.push(format!("{name}: names a host; write {{{{host}}}}"));
     }
     out
@@ -127,7 +132,16 @@ fn signup_content_files_exist_and_are_included_in_guide() {
     );
     assert!(!file_problems("x.md", "## A {#a}\n\nSee [g](docs/guide/x.md).\n").is_empty());
     assert!(!file_problems("x.md", "## A {#a}\n\n<script>x</script>\n").is_empty());
-    assert!(!file_problems("x.md", "## A {#a}\n\nOpen login.sigillr.provr.dev.\n").is_empty());
+    assert!(
+        !file_problems(
+            "x.md",
+            &format!(
+                "## A {{#a}}\n\nOpen login.{}.\n",
+                instance::public_instance().0
+            )
+        )
+        .is_empty()
+    );
     assert!(!file_problems("x.md", "No heading.\n").is_empty());
 
     let mut found = Vec::new();
