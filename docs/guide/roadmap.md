@@ -9,6 +9,7 @@ This page lists releases and milestones, not dates or promises. The board is the
 
 ## Released
 
+- [v0.2.3](releases/v0.2.3.md)
 - [v0.2.2](releases/v0.2.2.md)
 - [v0.2.1](releases/v0.2.1.md)
 - [v0.2.0](releases/v0.2.0.md)

@@ -4,8 +4,7 @@
 use sigillr_archtest::read;
 
 /// openbao/openbao 2.7.3, the multi-platform index (MPL-2.0).
-const OPENBAO_IMAGE: &str =
-    "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9";
+const OPENBAO_IMAGE: &str = "docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9";
 /// The kms-oci v0.1.1 plugin's OCI artifact (openbao-plugins, MPL-2.0), the multi-platform index.
 const PLUGIN_IMAGE: &str = "ghcr.io/openbao/openbao-plugin-kms-oci:v0.1.1@sha256:dd666ab68d9ce404e0405a7c4456adb96599c7e53aeb653a089eff6fc535ce67";
 /// The plugin binary's SHA-256 per platform, from the release's archives.

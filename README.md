@@ -17,7 +17,7 @@ Documentation: <https://sigillr.startr.trade> (the user guide sources are in [do
 
 ## Status
 
-Released version: 0.2.2
+Released version: 0.2.3
 
 For a person:
 

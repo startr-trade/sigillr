@@ -38,7 +38,7 @@ spec:
         # The writer and the audit role, through the store's admin API with its root credential:
         # create each, or set its secret when it exists. versitygw's messages never hold a secret.
         - name: users
-          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          image: docker.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
           command: ["/bin/sh", "-ec"]
           args:
             - |

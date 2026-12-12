@@ -65,7 +65,7 @@ fn admitted(rule: &str) -> Vec<String> {
 /// never reads the store's Secret.
 #[test]
 fn audit_store_manifests_are_pinned_and_isolated() {
-    let pin = format!("versity/versitygw:v1.11.0@{}", harness_digest());
+    let pin = format!("docker.io/versity/versitygw:v1.11.0@{}", harness_digest());
     let mut vgw_images = 0;
     for f in FILES {
         let text = manifest(f);

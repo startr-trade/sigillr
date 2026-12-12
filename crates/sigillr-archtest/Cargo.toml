@@ -68,6 +68,11 @@ path = "tests/all/deploy_arch.rs"
 test = false
 
 [[test]]
+name = "deploy_images"
+path = "tests/all/deploy_images.rs"
+test = false
+
+[[test]]
 name = "docs_status"
 path = "tests/all/docs_status.rs"
 test = false

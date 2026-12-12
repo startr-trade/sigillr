@@ -32,6 +32,9 @@ mod cpu_features;
 #[path = "all/deploy_arch.rs"]
 mod deploy_arch;
 
+#[path = "all/deploy_images.rs"]
+mod deploy_images;
+
 #[path = "all/docs_status.rs"]
 mod docs_status;
 

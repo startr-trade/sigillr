@@ -38,7 +38,7 @@ spec:
       initContainers:
         # The three folders versitygw expects, made as 65532 on the claim.
         - name: dirs
-          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          image: docker.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
           command: ["/bin/mkdir", "-p", "/vgw/data", "/vgw/versions", "/vgw/iam"]
           securityContext:
             runAsNonRoot: true
@@ -59,7 +59,7 @@ spec:
             - { name: store, mountPath: /vgw }
       containers:
         - name: versitygw
-          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          image: docker.io/versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
           command: ["/usr/local/bin/versitygw"]
           args: ["--port", ":7070", "--admin-port", ":7080", "--iam-dir", "/vgw/iam", "--health", "/health", "--quiet", "posix", "--versioning-dir", "/vgw/versions", "/vgw/data"]
           # versitygw reads its root credential only from flags or the environment.
