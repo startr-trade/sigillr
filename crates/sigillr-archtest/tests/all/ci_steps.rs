@@ -236,6 +236,34 @@ fn install_action_unpacks_without_unzip() {
     );
 }
 
+/// DEF-067 R-1. The test-other job's `install actionlint` step defines an `unzip` that extracts
+/// with Windows' own tar before it runs actionlint's download script, which calls unzip on
+/// Windows; the windows-2025 runner has no unzip.
+#[test]
+fn windows_actionlint_installs_without_unzip() {
+    let ci = read(".github/workflows/ci.yml");
+    let job = ci
+        .split_once("\n  test-other:")
+        .map(|(_, rest)| rest.split("\n  test-arm64:").next().unwrap_or(rest))
+        .expect("ci.yml has a test-other job");
+    let step = job
+        .split_once("- name: install actionlint")
+        .map(|(_, rest)| rest.split("\n      - ").next().unwrap_or(rest))
+        .expect("test-other has an install actionlint step");
+    let script = step
+        .find("download-actionlint.bash")
+        .expect("the step runs actionlint's download script");
+    for needle in ["export -f unzip", "System32/tar.exe"] {
+        let at = step
+            .find(needle)
+            .unwrap_or_else(|| panic!("test-other's install actionlint step lacks `{needle}`"));
+        assert!(
+            at < script,
+            "`{needle}` must come before the download script"
+        );
+    }
+}
+
 /// R-3. actionlint passes over the workflows. Install: download the linux_amd64 tarball of the
 /// latest release from github.com/rhysd/actionlint, verify it against the release's checksums
 /// file, and put `actionlint` on PATH (or set `$ACTIONLINT`).
