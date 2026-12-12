@@ -257,7 +257,10 @@ fn windows_actionlint_installs_without_unzip() {
         let at = step
             .find(needle)
             .unwrap_or_else(|| panic!("test-other's install actionlint step lacks `{needle}`"));
-        assert!(at < script, "`{needle}` must come before the download script");
+        assert!(
+            at < script,
+            "`{needle}` must come before the download script"
+        );
     }
 }
 
