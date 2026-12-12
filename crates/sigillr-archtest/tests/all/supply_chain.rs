@@ -92,11 +92,10 @@ fn cargo_deny_check_passes() {
     }
     let config = repo_root().join("deny.toml");
     let out = Command::new("cargo")
-        .args(["deny", "--locked"])
-        .args(&excluded)
-        .args(["check", "--config"])
+        .args(["deny", "--locked", "--config"])
         .arg(&config)
-        .args(["advisories", "licenses", "bans", "sources"])
+        .args(&excluded)
+        .args(["check", "advisories", "licenses", "bans", "sources"])
         .current_dir(cargo_root())
         .output()
         .expect("cannot run `cargo deny`: install cargo-deny (cargo install cargo-deny --locked)");
