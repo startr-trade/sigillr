@@ -1,12 +1,12 @@
 //! The start-up CPU check follows the graviola it was read from (FTR-023 R-7).
 
-use sigillr_archtest::read;
+use sigillr_archtest::{lock_file, read, read_path};
 
 /// R-7: the `graviola` version in `Cargo.lock` equals `GRAVIOLA_CHECKED` in the pki crate's `cpu`
 /// module, so a graviola upgrade fails here until the feature lists are read again.
 #[test]
 fn cpu_feature_list_follows_graviola_version() {
-    let lock = read("Cargo.lock");
+    let lock = read_path(&lock_file());
     let mut versions = Vec::new();
     let mut lines = lock.lines();
     while let Some(line) = lines.next() {

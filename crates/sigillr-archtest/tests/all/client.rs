@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use sigillr_archtest::repo_root;
+use sigillr_archtest::cargo_root;
 
 /// The normal tree's crate count measured at FTR-004 T6, `sigillr-client` itself not counted.
 /// Raising it is a design change.
@@ -47,7 +47,7 @@ fn normal_tree(features: &[&str]) -> Vec<String> {
             "none",
             "--no-dedupe",
         ])
-        .current_dir(repo_root())
+        .current_dir(cargo_root())
         .output()
         .expect("cannot run cargo tree");
     assert!(
@@ -112,7 +112,7 @@ fn client_delegation_tree_stays_small() {
 fn client_default_features_unchanged() {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
-        .current_dir(repo_root())
+        .current_dir(cargo_root())
         .output()
         .expect("cannot run cargo metadata");
     assert!(

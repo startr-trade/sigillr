@@ -6,7 +6,7 @@ mod archtest {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
-    use sigillr_archtest::{read, repo_root};
+    use sigillr_archtest::{lock_file, read, read_path, repo_root, workspace_manifest};
 
     /// Every regular file under `rel` (relative to the repository), recursively, with `ext`.
     fn files(rel: &str, ext: Option<&str>) -> Vec<PathBuf> {
@@ -106,7 +106,7 @@ mod archtest {
             "PostgreSQL tests no longer present: {gone:?}"
         );
 
-        let lock = read("Cargo.lock");
+        let lock = read_path(&lock_file());
         for pkg in [
             "sqlx",
             "sqlx-core",
@@ -138,7 +138,7 @@ mod archtest {
     /// R-3: no manifest of the workspace names sqlx, in any dependency table.
     #[test]
     fn no_crate_depends_on_sqlx() {
-        let mut manifests = vec![repo_root().join("Cargo.toml")];
+        let mut manifests = vec![workspace_manifest()];
         manifests.extend(
             files("crates", Some("toml"))
                 .into_iter()

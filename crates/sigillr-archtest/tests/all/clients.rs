@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{read, repo_root, workspace_manifest};
 
 /// The line generate.sh puts at the top of each client's README.
 const TRANSPORT_ONLY: &str = "Transport only: this client makes the two lookups and fetches the instance document, and decodes the answers.";
@@ -201,7 +201,7 @@ fn release_publishes_vectors_and_clients() {
 #[test]
 fn client_generation_adds_nothing_to_the_product_build() {
     let root = repo_root();
-    let mut manifests = vec![root.join("Cargo.toml")];
+    let mut manifests = vec![workspace_manifest()];
     for entry in std::fs::read_dir(root.join("crates")).expect("crates/") {
         let m = entry.expect("an entry").path().join("Cargo.toml");
         if m.is_file() {

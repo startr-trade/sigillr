@@ -197,8 +197,18 @@ fn archtest_actions_pinned_to_sha() {
 #[test]
 fn actionlint_passes() {
     let bin = std::env::var("ACTIONLINT").unwrap_or_else(|_| "actionlint".into());
+    // The workflow files are named, so the check does not depend on where the git repository's
+    // root is (the tool's folder, or a folder above it).
+    let mut workflows: Vec<std::path::PathBuf> =
+        std::fs::read_dir(repo_root().join(".github/workflows"))
+            .expect("workflows dir")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
+            .collect();
+    workflows.sort();
+    assert!(!workflows.is_empty(), "no workflow files found");
     let out = sigillr_testkit::tool::run_tool(
-        Command::new(&bin).current_dir(repo_root()),
+        Command::new(&bin).current_dir(repo_root()).args(&workflows),
         sigillr_testkit::tool::TOOL_TIMEOUT,
     )
     .unwrap_or_else(|e| {

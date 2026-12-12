@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sigillr_archtest::repo_root;
+use sigillr_archtest::{cargo_root, repo_root, under_tool_root};
 
 /// The stems of the `.rs` files directly under `dir`, sorted; none when `dir` is missing.
 fn rs_stems(dir: &Path) -> Vec<String> {
@@ -187,7 +187,7 @@ fn all_tests_run_from_one_program() {
 fn single_test_program_builds_on_demand() {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
-        .current_dir(repo_root())
+        .current_dir(cargo_root())
         .output()
         .expect("cannot run cargo metadata");
     assert!(
@@ -200,6 +200,9 @@ fn single_test_program_builds_on_demand() {
     let mut checked = 0;
     for p in v["packages"].as_array().expect("packages") {
         let manifest = PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
+        if !under_tool_root(&manifest) {
+            continue;
+        }
         let dir = manifest.parent().expect("crate dir");
         let files = rs_stems(&dir.join("tests/all"));
         if files.is_empty() {

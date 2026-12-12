@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{read, read_path, repo_root, workspace_manifest};
 
 type Version = (u64, u64, u64);
 
@@ -168,7 +168,7 @@ fn readme_status_matches_version() {
     }
 
     // The workspace is at or past the released version.
-    let manifest = read("Cargo.toml");
+    let manifest = read_path(&workspace_manifest());
     let workspace = manifest
         .lines()
         .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
@@ -997,7 +997,7 @@ fn release_files_agree_once_notes_exist() {
     );
     assert!(release_files_problems((0, 2, 1), false, readme_fault, "", "", "").is_empty());
 
-    let manifest = read("Cargo.toml");
+    let manifest = read_path(&workspace_manifest());
     let workspace = manifest
         .lines()
         .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))

@@ -1,6 +1,6 @@
 //! The pinned toolchain (FEAT-001 R-1, R-2; FEAT-006 R-2).
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{read, read_path, repo_root, toolchain_file, workspace_manifest};
 
 fn is_exact_version(s: &str) -> bool {
     let parts: Vec<&str> = s.split('.').collect();
@@ -13,7 +13,7 @@ fn is_exact_version(s: &str) -> bool {
 /// R-1: the toolchain is pinned exactly, rustc matches it, and every crate dir is a workspace member.
 #[test]
 fn workspace_builds_and_tests_on_pinned_toolchain() {
-    let toml: toml::Table = read("rust-toolchain.toml").parse().expect("valid TOML");
+    let toml: toml::Table = read_path(&toolchain_file()).parse().expect("valid TOML");
     let channel = toml["toolchain"]["channel"]
         .as_str()
         .expect("toolchain.channel is a string");
@@ -35,6 +35,9 @@ fn workspace_builds_and_tests_on_pinned_toolchain() {
         version.trim()
     );
 
+    let ws: toml::Table = read_path(&workspace_manifest())
+        .parse()
+        .expect("valid workspace manifest");
     let crates = repo_root().join("crates");
     for entry in std::fs::read_dir(&crates).expect("read crates/") {
         let dir = entry.expect("dir entry").path();
@@ -46,12 +49,22 @@ fn workspace_builds_and_tests_on_pinned_toolchain() {
         let t: toml::Table = manifest.parse().expect("valid crate manifest");
         // Inheriting from the workspace is the membership proof. A crate with its own version
         // line (sigillr-client, FTR-004 Decisions) proves it through rust-version instead.
+        // Inside a larger workspace the inherited lines are written out as the workspace's
+        // literal values, which prove the same.
         let inherits = |key: &str| {
-            t.get("package")
-                .and_then(|p| p.get(key))
+            let value = t.get("package").and_then(|p| p.get(key));
+            value
                 .and_then(|v| v.get("workspace"))
                 .and_then(|w| w.as_bool())
                 == Some(true)
+                || value.is_some_and(|v| {
+                    v.as_str().is_some()
+                        && ws
+                            .get("workspace")
+                            .and_then(|w| w.get("package"))
+                            .and_then(|p| p.get(key))
+                            == Some(v)
+                })
         };
         assert!(
             inherits("version") || inherits("rust-version"),
@@ -73,7 +86,7 @@ fn gitattributes_forces_lf() {
 }
 
 fn pinned_channel() -> String {
-    read("rust-toolchain.toml")
+    read_path(&toolchain_file())
         .lines()
         .find_map(|l| {
             let (k, v) = l.split_once('=')?;

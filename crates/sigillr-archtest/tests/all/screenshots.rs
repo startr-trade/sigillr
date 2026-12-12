@@ -1,12 +1,12 @@
 //! The screenshot tool and its images (FTR-021): the tool stays outside the product workspace with
 //! its grid image pinned (R-2), the browser policy names only the local login hosts (R-3).
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{read, read_path, repo_root, workspace_manifest};
 
 #[test]
 fn screenshots_tool_is_outside_the_workspace_and_pinned() {
     // Not a member of the product workspace, and its own workspace.
-    let root = read("Cargo.toml");
+    let root = read_path(&workspace_manifest());
     assert!(
         root.contains("members = [\"crates/*\"]"),
         "the root workspace lists crates/* only"

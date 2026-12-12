@@ -1,6 +1,6 @@
 //! The supply-chain gate: deny.toml and supply-chain.yml (FEAT-006, baseline B-023 to B-026).
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{cargo_root, read, repo_root, tool_lock_packages, under_tool_root};
 use std::process::Command;
 
 fn compact(text: &str) -> String {
@@ -67,17 +67,37 @@ fn deny_config_covers_advisories_licences_and_sources() {
 /// advisory database, so it fails offline.
 #[test]
 fn cargo_deny_check_passes() {
+    // Inside a larger workspace cargo runs from that workspace's root; the other tools' members
+    // are left out, so only the tool's own crates and their dependencies are checked.
+    let mut excluded = vec![];
+    if cargo_root() != repo_root() {
+        let meta = Command::new("cargo")
+            .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+            .current_dir(cargo_root())
+            .output()
+            .expect("cannot run cargo metadata");
+        assert!(
+            meta.status.success(),
+            "cargo metadata failed:\n{}",
+            String::from_utf8_lossy(&meta.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&meta.stdout).expect("metadata JSON");
+        for p in v["packages"].as_array().expect("packages") {
+            let manifest = p["manifest_path"].as_str().expect("manifest_path");
+            if !under_tool_root(std::path::Path::new(manifest)) {
+                excluded.push("--exclude".to_owned());
+                excluded.push(p["name"].as_str().expect("name").to_owned());
+            }
+        }
+    }
+    let config = repo_root().join("deny.toml");
     let out = Command::new("cargo")
-        .args([
-            "deny",
-            "--locked",
-            "check",
-            "advisories",
-            "licenses",
-            "bans",
-            "sources",
-        ])
-        .current_dir(repo_root())
+        .args(["deny", "--locked"])
+        .args(&excluded)
+        .args(["check", "--config"])
+        .arg(&config)
+        .args(["advisories", "licenses", "bans", "sources"])
+        .current_dir(cargo_root())
         .output()
         .expect("cannot run `cargo deny`: install cargo-deny (cargo install cargo-deny --locked)");
     assert!(
@@ -91,9 +111,8 @@ fn cargo_deny_check_passes() {
 /// names 4.1.3, and the fix is in 5.1.0.
 #[test]
 fn lock_holds_no_curve25519_dalek_below_5_1() {
-    let lock: toml::Table = read("Cargo.lock").parse().expect("Cargo.lock is TOML");
-    let packages = lock["package"].as_array().expect("[[package]] entries");
-    for p in packages {
+    // Inside a larger workspace, the entries reachable from the tool's own crates.
+    for p in tool_lock_packages() {
         if p["name"].as_str() != Some("curve25519-dalek") {
             continue;
         }

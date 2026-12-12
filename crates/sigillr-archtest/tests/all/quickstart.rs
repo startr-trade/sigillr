@@ -5,7 +5,7 @@
 
 mod archtest {
 
-    use sigillr_archtest::read;
+    use sigillr_archtest::{read, read_path, workspace_manifest};
 
     /// The marker above each command the guide must show.
     const MARKER: &str = "# doc: ";
@@ -649,7 +649,7 @@ mod archtest {
         let problems = version_problems(&read("scripts/quickstart.sh"));
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         // The line the bash script runs reads the workspace version.
-        let cargo = read("Cargo.toml");
+        let cargo = read_path(&workspace_manifest());
         let first = cargo.lines().find_map(|l| {
             l.strip_prefix("version = \"")
                 .and_then(|r| r.strip_suffix('"'))

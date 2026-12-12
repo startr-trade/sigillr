@@ -304,7 +304,7 @@ struct Package {
 fn workspace_packages() -> BTreeMap<String, Package> {
     let out = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
-        .current_dir(sigillr_archtest::repo_root())
+        .current_dir(sigillr_archtest::cargo_root())
         .output()
         .expect("cannot run cargo metadata");
     assert!(
@@ -313,7 +313,16 @@ fn workspace_packages() -> BTreeMap<String, Package> {
         String::from_utf8_lossy(&out.stderr)
     );
     let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata JSON");
-    let list = meta["packages"].as_array().expect("packages");
+    let list: Vec<&serde_json::Value> = meta["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .filter(|p| {
+            sigillr_archtest::under_tool_root(std::path::Path::new(
+                p["manifest_path"].as_str().expect("manifest_path"),
+            ))
+        })
+        .collect();
     let names: Vec<&str> = list
         .iter()
         .map(|p| p["name"].as_str().expect("name"))
@@ -380,7 +389,9 @@ fn release_publishes_every_crate_sigillr_needs() {
     }
     set.sort();
 
-    let root: toml::Table = read("Cargo.toml").parse().expect("root Cargo.toml");
+    let root: toml::Table = sigillr_archtest::read_path(&sigillr_archtest::workspace_manifest())
+        .parse()
+        .expect("root Cargo.toml");
     let ws_version = root["workspace"]["package"]["version"]
         .as_str()
         .expect("workspace version");
@@ -1059,7 +1070,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 fn time_macros_declared_where_used() {
     let out = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
-        .current_dir(sigillr_archtest::repo_root())
+        .current_dir(sigillr_archtest::cargo_root())
         .output()
         .expect("cannot run cargo metadata");
     assert!(out.status.success(), "cargo metadata failed");
@@ -1069,6 +1080,9 @@ fn time_macros_declared_where_used() {
         let name = p["name"].as_str().expect("name");
         let manifest =
             std::path::PathBuf::from(p["manifest_path"].as_str().expect("manifest_path"));
+        if !sigillr_archtest::under_tool_root(&manifest) {
+            continue;
+        }
         let mut files = vec![];
         rust_files(
             &manifest.parent().expect("crate dir").join("src"),

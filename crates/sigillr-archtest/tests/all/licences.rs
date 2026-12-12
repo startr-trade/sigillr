@@ -1,6 +1,6 @@
 //! FEAT-002: the dual licence and the community files.
 
-use sigillr_archtest::{read, repo_root};
+use sigillr_archtest::{read, read_path, repo_root, workspace_manifest};
 
 fn non_empty(rel: &str) {
     assert!(!read(rel).trim().is_empty(), "{rel} is empty");
@@ -29,7 +29,8 @@ fn looks_like_email(line: &str) -> bool {
 fn every_crate_declares_dual_licence() {
     non_empty("LICENSE-MIT");
     non_empty("LICENSE-APACHE");
-    let root: toml::Table = toml::from_str(&read("Cargo.toml")).expect("root manifest parses");
+    let root: toml::Table =
+        toml::from_str(&read_path(&workspace_manifest())).expect("root manifest parses");
     let ws = root["workspace"]["package"]["license"]
         .as_str()
         .expect("workspace.package.license is set");
