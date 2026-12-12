@@ -115,6 +115,12 @@ jobs:
       # install-action cannot install actionlint; use the lint job's pinned script (bash on all three systems).
       - name: install actionlint
         run: |
+          # DEF-067: the windows-2025 runner has no unzip, which the script calls as
+          # `unzip <zip> <member> -d <dir>`; Windows' own tar (bsdtar) reads zip files.
+          if ! command -v unzip >/dev/null 2>&1; then
+            unzip() { [ "$3" = -d ] || return 2; "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$1" -C "$4" "$2"; }
+            export -f unzip
+          fi
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
           # pwd -W gives Windows a D:/… path it can put on PATH; elsewhere it fails and pwd is used.
           { pwd -W 2>/dev/null || pwd; } >> "$GITHUB_PATH"
