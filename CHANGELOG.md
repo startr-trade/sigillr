@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every image in the deployment manifests, the OpenTofu module's manifests and the quickstart's Compose file names its registry host (`docker.io/...`), so the reference deployment starts on a container runtime that refuses short names; an architecture test refuses any short name under `deploy/` (DEF-063).
 - The README, the guide's landing page and the roadmap name v0.2.3 as the released version (DOC-016).
 - CI installs its tools with `taiki-e/install-action` v2.91.0, which unpacks with 7z on Windows runners that lack unzip; an architecture test refuses older pins (DEF-066).
+- The Windows CI job installs actionlint without unzip, by extracting its zip with Windows' own tar; an architecture test keeps the fallback (DEF-067).
 
 ### Security
 
