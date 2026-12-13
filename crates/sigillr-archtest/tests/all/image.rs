@@ -2317,3 +2317,149 @@ fn runtime_copies_the_binary_executable() {
         binary[0]
     );
 }
+
+/// DEF-062. Runs `tofu test -filter=tests/<file>` in a copy of `deploy/tofu/modules/sigillr`
+/// (after `init -backend=false`), under the cache lock; false when `tofu` is not on PATH.
+fn module_tofu_test(file: &str) -> bool {
+    let tofu = std::env::var("TOFU").unwrap_or_else(|_| "tofu".to_string());
+    if sigillr_testkit::tool::run_tool(
+        std::process::Command::new(&tofu).arg("version"),
+        sigillr_testkit::tool::TOOL_TIMEOUT,
+    )
+    .is_err()
+    {
+        println!("{file}: skipped, `{tofu}` is not on PATH");
+        return false;
+    }
+    let stem = file.trim_end_matches(".tftest.hcl");
+    let work = std::env::temp_dir().join(format!("sigillr-tofu-test-{stem}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
+    let cache = tofu_cache::plugin_cache();
+    let lock = tofu_cache::lock_cache(&cache);
+    let dir = work.join("tofu/modules/sigillr");
+    let filter = format!("-filter=tests/{file}");
+    for args in [
+        &["init", "-backend=false", "-input=false", "-no-color"][..],
+        &["test", "-no-color", filter.as_str()][..],
+    ] {
+        let out = tofu_cache::run_tofu(&tofu, &cache, &dir, args, &lock);
+        assert!(
+            out.status.success(),
+            "tofu {} failed for {file}:\n{}{}",
+            args[0],
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    true
+}
+
+/// DEF-062 R-1. The module takes `operator_name` (empty by default, validated), renders it as
+/// `SIGILLR_OPERATOR_NAME`, and the example environment passes and shows it; the module's
+/// OpenTofu test passes.
+#[test]
+fn module_sets_the_operator_name() {
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let body = tf_variable(&vars, "operator_name").expect("the module lacks variable operator_name");
+    assert!(
+        body.contains("default     = \"\""),
+        "operator_name defaults to empty"
+    );
+    assert!(body.contains("validation {"), "operator_name is validated");
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    assert!(
+        main.contains("operator_rows = var.operator_name == \"\" ? {} :"),
+        "main.tf lacks the operator_rows local"
+    );
+    let configmap = &main[main.find("  configmap = merge(").expect("the configmap local")..];
+    let configmap = &configmap[..configmap.find("\n  })\n").expect("end of the configmap local")];
+    assert!(
+        configmap.contains("local.operator_rows"),
+        "the configmap local does not use operator_rows"
+    );
+    assert!(
+        read("deploy/tofu/envs/example/main.tf").contains("= var.operator_name"),
+        "the example environment does not pass operator_name"
+    );
+    assert!(
+        read("deploy/tofu/envs/example/terraform.tfvars.example").contains("# operator_name"),
+        "terraform.tfvars.example does not show operator_name"
+    );
+    module_tofu_test("operator_name.tftest.hcl");
+}
+
+/// DEF-062 R-2. The module's list of refused secret names is the server's secret settings; every
+/// name the module writes is in `module_rows_any_switch`; the precondition and the example are
+/// in place; the module's OpenTofu test passes.
+#[test]
+fn module_extra_settings_are_rendered_and_checked() {
+    use std::collections::BTreeSet;
+    let quoted = |line: &str| -> Vec<String> {
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
+    let settings = read("crates/sigillr/src/config/settings.rs");
+    let secrets: BTreeSet<String> = settings
+        .lines()
+        .filter(|l| l.trim_start().starts_with("s(\"") && l.contains(", true, \""))
+        .map(|l| quoted(l).swap_remove(1))
+        .collect();
+    assert!(!secrets.is_empty(), "no secret setting found in settings.rs");
+    let vars = read("deploy/tofu/modules/sigillr/variables.tf");
+    let body = tf_variable(&vars, "extra_settings").expect("the module lacks extra_settings");
+    let listed: BTreeSet<String> = body
+        .lines()
+        .find(|l| l.contains("setintersection("))
+        .map(|l| {
+            let list = &l[l.find('[').expect("the list")..];
+            quoted(list).into_iter().collect()
+        })
+        .expect("the secret-name validation");
+    assert_eq!(listed, secrets, "extra_settings' secret list differs from settings.rs");
+
+    let main = read("deploy/tofu/modules/sigillr/main.tf");
+    let any_switch = &main[main.find("module_rows_any_switch = [").expect("the list")..];
+    let any_switch = &any_switch[..any_switch.find(']').expect("end of the list")];
+    for file in ["main.tf", "secrets.tf", "observability.tf", "openbao.tf"] {
+        let text = read(&format!("deploy/tofu/modules/sigillr/{file}"));
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            for (at, _) in line.match_indices("SIGILLR_") {
+                let rest = &line[at..];
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+                    .unwrap_or(rest.len());
+                let name = &rest[..end];
+                if !rest[end..].trim_start().starts_with('=')
+                    || rest[end..].trim_start().starts_with("==")
+                {
+                    continue;
+                }
+                if secrets.contains(name) || name.starts_with("SIGILLR_SYNC_") {
+                    continue;
+                }
+                assert!(
+                    any_switch.contains(&format!("\"{name}\"")),
+                    "{file} writes {name}, which module_rows_any_switch does not list"
+                );
+            }
+        }
+    }
+    assert!(
+        main.contains("condition     = length(local.extra_settings_taken) == 0"),
+        "the extra_settings_taken precondition is missing"
+    );
+    assert!(
+        read("deploy/tofu/envs/example/main.tf").contains("extra_settings = var.extra_settings"),
+        "the example environment does not pass extra_settings"
+    );
+    assert!(
+        read("deploy/tofu/envs/example/terraform.tfvars.example").contains("# extra_settings"),
+        "terraform.tfvars.example does not show extra_settings"
+    );
+    module_tofu_test("extra_settings.tftest.hcl");
+}
