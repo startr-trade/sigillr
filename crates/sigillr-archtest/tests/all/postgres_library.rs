@@ -344,8 +344,8 @@ mod archtest {
         }
         assert_eq!(
             main.matches("precondition{").count(),
-            2,
-            "the two cross-variable rules are preconditions"
+            3,
+            "the two cross-variable rules and DEF-062's extra_settings rule are preconditions"
         );
 
         for manifest in ["deploy/k8s/deployment.yaml", "deploy/k8s/migrate-job.yaml"] {
