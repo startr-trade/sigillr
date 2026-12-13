@@ -2332,7 +2332,8 @@ fn module_tofu_test(file: &str) -> bool {
         return false;
     }
     let stem = file.trim_end_matches(".tftest.hcl");
-    let work = std::env::temp_dir().join(format!("sigillr-tofu-test-{stem}-{}", std::process::id()));
+    let work =
+        std::env::temp_dir().join(format!("sigillr-tofu-test-{stem}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(&sigillr_archtest::repo_root().join("deploy"), &work);
     let cache = tofu_cache::plugin_cache();
@@ -2362,7 +2363,8 @@ fn module_tofu_test(file: &str) -> bool {
 #[test]
 fn module_sets_the_operator_name() {
     let vars = read("deploy/tofu/modules/sigillr/variables.tf");
-    let body = tf_variable(&vars, "operator_name").expect("the module lacks variable operator_name");
+    let body =
+        tf_variable(&vars, "operator_name").expect("the module lacks variable operator_name");
     assert!(
         body.contains("default     = \"\""),
         "operator_name defaults to empty"
@@ -2373,8 +2375,12 @@ fn module_sets_the_operator_name() {
         main.contains("operator_rows = var.operator_name == \"\" ? {} :"),
         "main.tf lacks the operator_rows local"
     );
-    let configmap = &main[main.find("  configmap = merge(").expect("the configmap local")..];
-    let configmap = &configmap[..configmap.find("\n  })\n").expect("end of the configmap local")];
+    let configmap = &main[main
+        .find("  configmap = merge(")
+        .expect("the configmap local")..];
+    let configmap = &configmap[..configmap
+        .find("\n  })\n")
+        .expect("end of the configmap local")];
     assert!(
         configmap.contains("local.operator_rows"),
         "the configmap local does not use operator_rows"
@@ -2409,7 +2415,10 @@ fn module_extra_settings_are_rendered_and_checked() {
         .filter(|l| l.trim_start().starts_with("s(\"") && l.contains(", true, \""))
         .map(|l| quoted(l).swap_remove(1))
         .collect();
-    assert!(!secrets.is_empty(), "no secret setting found in settings.rs");
+    assert!(
+        !secrets.is_empty(),
+        "no secret setting found in settings.rs"
+    );
     let vars = read("deploy/tofu/modules/sigillr/variables.tf");
     let body = tf_variable(&vars, "extra_settings").expect("the module lacks extra_settings");
     let listed: BTreeSet<String> = body
@@ -2420,7 +2429,10 @@ fn module_extra_settings_are_rendered_and_checked() {
             quoted(list).into_iter().collect()
         })
         .expect("the secret-name validation");
-    assert_eq!(listed, secrets, "extra_settings' secret list differs from settings.rs");
+    assert_eq!(
+        listed, secrets,
+        "extra_settings' secret list differs from settings.rs"
+    );
 
     let main = read("deploy/tofu/modules/sigillr/main.tf");
     let any_switch = &main[main.find("module_rows_any_switch = [").expect("the list")..];
