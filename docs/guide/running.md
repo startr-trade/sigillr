@@ -319,6 +319,10 @@ Jobs and, with `openbao`, OpenBao; with the plain manifests, add a `nodeSelector
 and the Jobs. With `openbao`, set `openbao_platform` to the platform of the nodes `node_selector`
 picks: it chooses which build of OpenBao's key-service plugin is pinned.
 
+The module writes `SIGILLR_OPERATOR_NAME` from `operator_name`, and any other plain setting from
+`extra_settings`, a map of setting names to values. At plan it refuses a name without the
+`SIGILLR_` prefix, a secret (which belongs in Secret `sigillr`), and a name it writes itself.
+
 ### What the cluster must provide
 
 | What | Needed for | Where it goes |
@@ -500,7 +504,8 @@ Put that token in Secret `sigillr-transit` and renew it before its period ends
 ### Applying the manifests by hand
 
 The module writes rows of ConfigMap `sigillr` from its inputs: the two origins
-(`SIGILLR_PUBLIC_ORIGIN` and `SIGILLR_CERT_ORIGIN`, `https://host[:port]`) and the Transit rows.
+(`SIGILLR_PUBLIC_ORIGIN` and `SIGILLR_CERT_ORIGIN`, `https://host[:port]`), the Transit rows, the
+operator's name and the extra settings.
 Applying `deploy/k8s` without it, add those rows yourself (the ConfigMap's comments name them).
 Without the public origin the development registry-init Job starts and exits naming the setting.
 

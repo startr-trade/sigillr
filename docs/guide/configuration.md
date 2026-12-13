@@ -205,6 +205,7 @@ contacts are. All are unset by default: the software names no operator.
 
 A value that breaks its rule stops the service at start, with a message naming the setting. The
 pages show only what is set; see [Describing the operator](running.md#describing-the-operator).
+With the OpenTofu module, the name is `operator_name` and the other settings go in `extra_settings` (see [Deploy to Kubernetes](running.md#deploy-to-kubernetes)).
 An example, with the values the public instance sets in its deployment (not defaults of the
 software):
 
