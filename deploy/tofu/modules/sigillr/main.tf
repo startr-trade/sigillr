@@ -60,6 +60,23 @@ locals {
     SIGILLR_PRIVATE_DATABASE_TLS = "off"
   }
 
+  # DEF-062: the operator's name, and the names the module writes itself under any switch.
+  operator_rows = var.operator_name == "" ? {} : { SIGILLR_OPERATOR_NAME = var.operator_name }
+  module_rows_any_switch = [
+    "SIGILLR_PUBLIC_ORIGIN", "SIGILLR_CERT_ORIGIN", "SIGILLR_OPERATOR_NAME",
+    "SIGILLR_INDEX_DATABASE_TLS", "SIGILLR_INDEX_DATABASE_CA_FILE",
+    "SIGILLR_PRIVATE_DATABASE_TLS", "SIGILLR_PRIVATE_DATABASE_CA_FILE",
+    "SIGILLR_TRANSIT_ADDR", "SIGILLR_TRANSIT_TOKEN_FILE", "SIGILLR_TRANSIT_CA_FILE",
+    "SIGILLR_AUDIT_BATCH_MAX_AGE",
+    "SIGILLR_CSRF_KEY_FILE", "SIGILLR_SEAL_KEY_FILE", "SIGILLR_REGISTRY_SIGNING_KEY_FILE",
+  ]
+  module_settings = distinct(concat(
+    keys(local.doc["configmap"].data),
+    local.module_rows_any_switch,
+    flatten([for c in local.doc["deployment"].spec.template.spec.containers : [for e in try(c.env, []) : e.name]]),
+  ))
+  extra_settings_taken = sort(setintersection(keys(var.extra_settings), local.module_settings))
+
   # FTR-016: text edits that move each generated key from Secret secret_name to Secret
   # generated_secret_name. Each applies only when its key is generated; each anchor is an exact
   # line of the manifest (the archtest generated_secret_wiring_anchors_exist fails when one is
@@ -125,10 +142,10 @@ locals {
   configmap = merge(local.doc["configmap"], {
     # DEF-027: the Transit rows on top.
     # FTR-026: and the batch age with the audit store.
-    data = merge(merge(merge(local.doc["configmap"].data, {
+    data = merge(merge(merge(merge(local.doc["configmap"].data, {
       SIGILLR_PUBLIC_ORIGIN = var.public_origin
       SIGILLR_CERT_ORIGIN   = var.login_origin
-    }, local.database_tls_rows), local.transit_rows), local.audit_store_rows)
+    }, local.database_tls_rows), local.transit_rows), local.audit_store_rows), local.operator_rows, var.extra_settings)
   })
 
   # FTR-016: the ConfigMap with the file paths of the generated keys pointed into the generated
@@ -195,6 +212,10 @@ resource "kubernetes_manifest" "configmap" {
     precondition {
       condition     = !(var.database_tls == "verify-full" && var.dev_postgres)
       error_message = "database_tls = \"verify-full\" cannot be used with dev_postgres: the development PostgreSQL has no TLS."
+    }
+    precondition {
+      condition     = length(local.extra_settings_taken) == 0
+      error_message = "extra_settings cannot set ${join(", ", local.extra_settings_taken)}: the module sets it (its own input, deploy/k8s/configmap.yaml or the Deployment's env)."
     }
   }
 }

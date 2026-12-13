@@ -65,6 +65,30 @@ variable "login_origin" {
   }
 }
 
+variable "operator_name" {
+  description = "DEF-062: the operator's name (SIGILLR_OPERATOR_NAME, docs/guide/configuration.md): 1 to 100 characters, no control character, no leading or trailing space. Empty (default): the row is not written. From the release that carries MNT-017 on, the name is reserved for sign-up only when it is set."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.operator_name == "" || (trimspace(var.operator_name) == var.operator_name && length(var.operator_name) <= 100 && !can(regex("\\p{Cc}", var.operator_name)))
+    error_message = "operator_name must be 1 to 100 characters with no control character and no leading or trailing space, or empty."
+  }
+}
+
+variable "extra_settings" {
+  description = "DEF-062: further plain (non-secret) settings for the server, written as rows of ConfigMap sigillr, for example { SIGILLR_OPERATOR_URL = \"https://example.org\" }. Names are SIGILLR_ settings (docs/guide/configuration.md). Refused: a secret (it belongs in Secret secret_name) and a name the module sets itself (its own inputs, deploy/k8s/configmap.yaml, the Deployment's env); a name the server does not know stops it at start."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = alltrue([for k in keys(var.extra_settings) : can(regex("^SIGILLR_[A-Z0-9_]+$", k))])
+    error_message = "extra_settings names must be SIGILLR_ followed by capitals, digits and _."
+  }
+  validation {
+    condition     = length(setintersection(keys(var.extra_settings), ["SIGILLR_INDEX_DATABASE_URL", "SIGILLR_PRIVATE_DATABASE_URL", "SIGILLR_CSRF_KEY", "SIGILLR_DCR_INITIAL_TOKEN_HASHES", "SIGILLR_SEAL_KEY", "SIGILLR_AUDIT_S3_SECRET_ACCESS_KEY"])) == 0
+    error_message = "extra_settings cannot hold a secret setting: put it in Secret secret_name (shape: deploy/k8s/secrets.example.yaml)."
+  }
+}
+
 variable "secret_name" {
   description = "Existing Secret holding SIGILLR_INDEX_DATABASE_URL, SIGILLR_PRIVATE_DATABASE_URL, SIGILLR_CSRF_KEY and registry-signing-key (shape: deploy/k8s/secrets.example.yaml)."
   type        = string

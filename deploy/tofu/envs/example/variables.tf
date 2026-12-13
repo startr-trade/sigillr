@@ -135,6 +135,18 @@ variable "transit_ca_configmap" {
   default     = ""
 }
 
+variable "operator_name" {
+  description = "The operator's name (the module's operator_name, SIGILLR_OPERATOR_NAME); empty writes no row."
+  type        = string
+  default     = ""
+}
+
+variable "extra_settings" {
+  description = "Further plain settings for the server (the module's extra_settings); secrets are refused."
+  type        = map(string)
+  default     = {}
+}
+
 # MNT-008: sizing, passed to the module (defaults: the shipped manifests' values).
 variable "server_resources" {
   description = "The server container's requests and memory limit (the guide's sizing page)."

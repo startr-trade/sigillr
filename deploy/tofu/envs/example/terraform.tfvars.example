@@ -8,6 +8,9 @@ login_tls_secret_name = "sigillr-login-tls"
 kubeconfig_path       = "~/.kube/config"
 # DEF-027: the Transit engine (README, "What you provide"); empty, two-factor is unavailable.
 transit_addr = "https://openbao.example.org:8200"
+# DEF-062: the operator's name and further plain settings; secrets stay in their Secret.
+# operator_name  = "Example Operator"
+# extra_settings = { SIGILLR_OPERATOR_URL = "https://example.org" }
 # The registry signing key's public line (placeholder key, not a real one).
 registry_allowed_signers = "sigillr namespaces=\"git,sigillr-op\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPLACEHOLDERPLACEHOLDERPLACEHOLDERPLACEHOLDER"
 

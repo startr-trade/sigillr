@@ -92,6 +92,10 @@ module "sigillr" {
   transit_secret_name  = var.transit_secret_name
   transit_ca_configmap = var.transit_ca_configmap
 
+  # DEF-062: the operator's name and further plain settings (the guide's configuration page).
+  operator_name  = var.operator_name
+  extra_settings = var.extra_settings
+
   # MNT-008: sizing (the guide's sizing page; terraform.tfvars.example has the measured values).
   server_resources       = var.server_resources
   migrate_resources      = var.migrate_resources
