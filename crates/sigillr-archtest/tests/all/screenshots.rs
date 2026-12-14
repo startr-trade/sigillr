@@ -460,3 +460,77 @@ fn readme_shows_a_screenshot_from_the_manifest() {
     let problem = readme_problem(manifest.as_deref(), &read("README.md"));
     assert!(problem.is_none(), "{problem:?}");
 }
+
+/// Runs `bash <script> <arg>` in the tool folder with one extra environment variable; the exit
+/// code and the standard output lines.
+#[cfg(unix)]
+fn run_print(script: &str, arg: &str, env: Option<(&str, &str)>) -> (i32, Vec<String>) {
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(sigillr_archtest::repo_root().join(script))
+        .arg(arg)
+        .current_dir(sigillr_archtest::repo_root());
+    if let Some((k, v)) = env {
+        cmd.env(k, v);
+    }
+    let out = sigillr_testkit::tool::run_tool(&mut cmd, sigillr_testkit::tool::TOOL_TIMEOUT)
+        .expect("the script runs");
+    (
+        out.status.code().expect("an exit code"),
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// The `image:` values of a compose file, trimmed, without those starting `${`.
+#[cfg(unix)]
+fn compose_images(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim_start().strip_prefix("image:"))
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.starts_with("${"))
+        .collect()
+}
+
+/// DEF-068 R-2. The capture script reads the grid image of its compose file as written, with or
+/// without a registry host.
+#[cfg(unix)]
+#[test]
+fn screenshot_capture_reads_the_compose_image() {
+    assert!(
+        read("tools/screenshots/capture.sh").contains("--print-image)"),
+        "the script has no --print-image mode"
+    );
+    let (code, lines) = run_print("tools/screenshots/capture.sh", "--print-image", None);
+    assert_eq!(code, 0, "the real compose file");
+    assert_eq!(
+        lines,
+        compose_images(&read("tools/screenshots/docker-compose.yml")),
+        "the printed image is the compose file's"
+    );
+
+    let dir = std::env::temp_dir().join(format!("sigillr-shots-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    let image = format!(
+        "docker.io/selenium/standalone-chromium@sha256:{}",
+        "c".repeat(64)
+    );
+    let qualified = dir.join("qualified.yml");
+    std::fs::write(&qualified, format!("    image: {image}\n")).expect("fixture");
+    let env = ("SHOTS_COMPOSE", qualified.to_str().expect("utf-8"));
+    let (code, lines) = run_print("tools/screenshots/capture.sh", "--print-image", Some(env));
+    assert_eq!(code, 0, "a qualified reference");
+    assert_eq!(lines, vec![image], "as written");
+
+    let unpinned = dir.join("unpinned.yml");
+    std::fs::write(
+        &unpinned,
+        "    image: selenium/standalone-chromium:latest\n",
+    )
+    .expect("fixture");
+    let env = ("SHOTS_COMPOSE", unpinned.to_str().expect("utf-8"));
+    let (code, _) = run_print("tools/screenshots/capture.sh", "--print-image", Some(env));
+    assert_eq!(code, 1, "an unpinned image");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -6,6 +6,7 @@
 #
 #   scripts/quickstart-test.sh <image>          e.g. scripts/quickstart-test.sh sigillr:ci
 #   SIGILLR_QUICKSTART_TEST_SHELL=pwsh scripts/quickstart-test.sh <image>
+#   scripts/quickstart-test.sh --print-images   print the compose file's pinned images and exit (the archtest's check)
 #
 # The second form runs the same checks against scripts/quickstart.ps1 under PowerShell 7
 # (FTR-014) and reports them as powershell_quickstart_registers_and_looks_up and
@@ -15,7 +16,17 @@
 set -euo pipefail
 image="${1:?usage: quickstart-test.sh <image>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-compose="$root/deploy/quickstart/compose.yaml"
+compose="${SIGILLR_QUICKSTART_TEST_COMPOSE:-$root/deploy/quickstart/compose.yaml}"
+
+# The compose file's pinned images, as written there, with or without a registry host (DEF-068).
+postgres="$(sed -n -E 's#^ *image: *(([^ /]+/)*postgres:[^@ ]+@sha256:[0-9a-f]{64}) *$#\1#p' "$compose" | head -n1)"
+[ -n "$postgres" ] || { echo "quickstart-test: no pinned postgres image in $compose" >&2; exit 1; }
+openbao="$(sed -n -E 's#^ *image: *(([^ /]+/)*openbao/openbao:[^@ ]+@sha256:[0-9a-f]{64}) *$#\1#p' "$compose" | head -n1)"
+[ -n "$openbao" ] || { echo "quickstart-test: no pinned openbao image in $compose" >&2; exit 1; }
+if [ "$image" = --print-images ]; then
+  printf '%s\n' "$postgres" "$openbao"
+  exit 0
+fi
 cd "$root"
 
 shell="${SIGILLR_QUICKSTART_TEST_SHELL:-sh}"
@@ -29,11 +40,6 @@ for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || { echo "quickstart-test: $tool is required" >&2; exit 69; }
 done
 docker compose version >/dev/null 2>&1 || { echo "quickstart-test: docker compose is required" >&2; exit 69; }
-
-postgres="$(sed -n 's/^ *image: \(postgres:.*@sha256:[0-9a-f]*\)$/\1/p' "$compose" | head -n1)"
-[ -n "$postgres" ] || { echo "quickstart-test: no pinned postgres image in $compose" >&2; exit 1; }
-openbao="$(sed -n 's/^ *image: \(openbao\/openbao:.*@sha256:[0-9a-f]*\)$/\1/p' "$compose" | head -n1)"
-[ -n "$openbao" ] || { echo "quickstart-test: no pinned openbao image in $compose" >&2; exit 1; }
 
 tmp_dirs=()
 down_cmds=()

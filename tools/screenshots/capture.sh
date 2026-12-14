@@ -13,6 +13,7 @@
 #   tools/screenshots/capture.sh --down
 #
 # Usage: tools/screenshots/capture.sh        (or: make screenshots)
+#        tools/screenshots/capture.sh --print-image   (the archtest's check)
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -25,7 +26,8 @@ IMAGE="${SIGILLR_SHOTS_IMAGE:-sigillr:dev}"
 STATE="$HERE/state"
 PROJECT="sigillr-screenshots"
 # The one place the grid image is named is the compose file.
-GRID_IMAGE="$(sed -n 's/^ *image: \(selenium\/standalone-chromium@sha256:[0-9a-f]*\)$/\1/p' docker-compose.yml)"
+GRID_COMPOSE="${SHOTS_COMPOSE:-docker-compose.yml}"
+GRID_IMAGE="$(sed -n -E 's#^ *image: *(([^ /]+/)*selenium/standalone-chromium@sha256:[0-9a-f]{64}) *$#\1#p' "$GRID_COMPOSE" | head -n1)"
 
 quickstart() {
   SIGILLR_QUICKSTART_DIR="$STATE" SIGILLR_QUICKSTART_PORT="$PORT" \
@@ -34,6 +36,10 @@ quickstart() {
 }
 
 case "${1:-}" in
+  --print-image)
+    [ -n "$GRID_IMAGE" ] || { echo "capture: no pinned grid image in $GRID_COMPOSE" >&2; exit 1; }
+    printf '%s\n' "$GRID_IMAGE"
+    exit 0 ;;
   --down|down|stop)
     docker rm -f "$CONTAINER" >/dev/null 2>&1 && echo "stopped $CONTAINER" || echo "$CONTAINER not running"
     quickstart --down || true

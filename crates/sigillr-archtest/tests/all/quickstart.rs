@@ -718,4 +718,81 @@ mod archtest {
             "the preflight's last statement is `{last}`, not `exit 0`"
         );
     }
+
+    /// Runs `bash <script> <arg>` in the tool folder with one extra environment variable; the exit
+    /// code and the standard output lines.
+    #[cfg(unix)]
+    fn run_print(script: &str, arg: &str, env: Option<(&str, &str)>) -> (i32, Vec<String>) {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(sigillr_archtest::repo_root().join(script))
+            .arg(arg)
+            .current_dir(sigillr_archtest::repo_root());
+        if let Some((k, v)) = env {
+            cmd.env(k, v);
+        }
+        let out = sigillr_testkit::tool::run_tool(&mut cmd, sigillr_testkit::tool::TOOL_TIMEOUT)
+            .expect("the script runs");
+        (
+            out.status.code().expect("an exit code"),
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// The `image:` values of a compose file, trimmed, without those starting `${`.
+    #[cfg(unix)]
+    fn compose_images(text: &str) -> Vec<String> {
+        text.lines()
+            .filter_map(|l| l.trim_start().strip_prefix("image:"))
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.starts_with("${"))
+            .collect()
+    }
+
+    /// DEF-068 R-1. The script reads the compose file's digest-pinned images as written, with or
+    /// without a registry host.
+    #[cfg(unix)]
+    #[test]
+    fn quickstart_test_reads_the_compose_images() {
+        assert!(
+            read("scripts/quickstart-test.sh").contains("--print-images"),
+            "the script has no --print-images mode"
+        );
+        let (code, mut lines) = run_print("scripts/quickstart-test.sh", "--print-images", None);
+        assert_eq!(code, 0, "the real compose file");
+        let mut want = compose_images(&read("deploy/quickstart/compose.yaml"));
+        lines.sort();
+        want.sort();
+        assert_eq!(lines, want, "the printed images are the compose file's");
+
+        let dir = std::env::temp_dir().join(format!("sigillr-qs-images-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let pg = format!("postgres:17@sha256:{}", "a".repeat(64));
+        let bao = format!("openbao/openbao:2.7.3@sha256:{}", "b".repeat(64));
+        let fixture = dir.join("short.yaml");
+        std::fs::write(&fixture, format!("    image: {pg}\n    image: {bao}\n")).expect("fixture");
+        let env = (
+            "SIGILLR_QUICKSTART_TEST_COMPOSE",
+            fixture.to_str().expect("utf-8"),
+        );
+        let (code, lines) = run_print("scripts/quickstart-test.sh", "--print-images", Some(env));
+        assert_eq!(code, 0, "short names");
+        assert_eq!(lines, vec![pg, bao.clone()], "short names as written");
+
+        let unpinned = dir.join("unpinned.yaml");
+        std::fs::write(
+            &unpinned,
+            format!("    image: docker.io/library/postgres:17\n    image: {bao}\n"),
+        )
+        .expect("fixture");
+        let env = (
+            "SIGILLR_QUICKSTART_TEST_COMPOSE",
+            unpinned.to_str().expect("utf-8"),
+        );
+        let (code, _) = run_print("scripts/quickstart-test.sh", "--print-images", Some(env));
+        assert_eq!(code, 1, "an unpinned postgres image");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
