@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.3] - 2026-12-12
 
+### Changed
+
+- The operator's name is a reserved user_id of its own instance, taken from `SIGILLR_OPERATOR_NAME`, not from the built-in list; no tracked source outside the documentation names the public instance's host or operator (MNT-017).
+- The OpenTofu module takes `operator_name` (written as `SIGILLR_OPERATOR_NAME`) and `extra_settings`, a map of further plain `SIGILLR_` settings; it refuses a name the module already sets and any secret setting (DEF-062).
+- The release workflow starts no publishing step (the crates, the attestations, the GitHub release, the dashboards, the image) until every check job of the run has passed, the image's checks included; an architecture test holds the order and refuses a job-level condition on any job the publish waits for (DEF-069).
+- The architecture tests find the workspace manifest, lock file and toolchain file whether sigillr is its own workspace root or a folder inside a larger workspace (MNT-018).
+
 ### Fixed
 
 - The lock file resolves ecdsa 0.17.1 under p521 0.14.1, free of the versions RUSTSEC-2026-0662 names, so the supply-chain check passes again (DEF-060).
@@ -16,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README, the guide's landing page and the roadmap name v0.2.3 as the released version (DOC-016).
 - CI installs its tools with `taiki-e/install-action` v2.91.0, which unpacks with 7z on Windows runners that lack unzip; an architecture test refuses older pins (DEF-066).
 - The Windows CI job installs actionlint without unzip, by extracting its zip with Windows' own tar; an architecture test keeps the fallback (DEF-067).
+- `scripts/quickstart-test.sh` and `tools/screenshots/capture.sh` read the digest-pinned images of their Compose files as written, with or without a registry host, so the release's quickstart checks run again; two architecture tests hold each script to its file (DEF-068).
 
 ### Security
 
