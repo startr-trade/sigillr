@@ -1169,3 +1169,42 @@ fn release_dry_run_does_not_build_the_packages() {
         "the dry-run step has no condition:\n{step}"
     );
 }
+
+/// DEF-069 R-1, R-2. The jobs that publish (the crates, the attestations and the GitHub release in
+/// `publish`, the dashboards, the image) wait, directly or through another job, for every other
+/// job of the run, so nothing is published until every check has passed; a dry run runs the same
+/// `publish` job after the same checks.
+#[test]
+fn release_publishes_only_after_every_check() {
+    let jobs = jobs(&read(".github/workflows/release.yml"));
+    const PUBLISHING: [&str; 3] = ["publish", "dashboards", "publish-image"];
+    // Runs only when a manual run asks for it: needing it would skip every tag run's publish.
+    const OPTIONAL: [&str; 1] = ["image-scan-selftest"];
+    for p in PUBLISHING {
+        for j in jobs
+            .keys()
+            .filter(|j| !PUBLISHING.contains(&j.as_str()) && !OPTIONAL.contains(&j.as_str()))
+        {
+            assert!(reaches(&jobs, p, j), "{p} does not wait for {j}");
+        }
+    }
+    for (name, job) in &jobs {
+        for o in OPTIONAL {
+            assert!(
+                !job.needs.iter().any(|n| n == o),
+                "{name} needs the optional job {o}"
+            );
+        }
+    }
+    let publish = &jobs["publish"];
+    assert!(
+        !publish.body.lines().any(|l| l.starts_with("    if:")),
+        "publish has a job-level condition: a dry run would skip it"
+    );
+    for need in ["quickstart", "image-scan"] {
+        assert!(
+            publish.needs.iter().any(|n| n == need),
+            "publish does not need {need} directly"
+        );
+    }
+}
