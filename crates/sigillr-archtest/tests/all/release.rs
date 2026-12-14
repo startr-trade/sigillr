@@ -1207,4 +1207,10 @@ fn release_publishes_only_after_every_check() {
             "publish does not need {need} directly"
         );
     }
+    for (name, job) in jobs.iter().filter(|(n, _)| reaches(&jobs, "publish", n)) {
+        assert!(
+            !job.body.lines().any(|l| l.starts_with("    if:")),
+            "publish waits for {name}, which has a job-level if: a skipped {name} would skip publishing"
+        );
+    }
 }
